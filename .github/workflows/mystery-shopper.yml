@@ -19,7 +19,7 @@ on:
       operation:
         description: Evaluar gratis, diagnosticar QA o ejecutar campaña autorizada con topes
         type: choice
-        options: [evaluate, qa-preflight, observe-reel, campaign-real, quality-loop, quality-loop-mirror]
+        options: [evaluate, qa-preflight, observe-reel, campaign-real, quality-loop, quality-loop-mirror, qa-queue-probe]
         default: evaluate
       audio_project_id:
         description: Episodio QA existente sin gasto para recuperar configuración sin duplicarlo
@@ -61,19 +61,31 @@ permissions:
   statuses: read
 jobs:
   qa-preflight:
-    if: github.event_name == 'workflow_dispatch' && (inputs.operation == 'qa-preflight' || inputs.operation == 'observe-reel')
+    if: github.event_name == 'workflow_dispatch' && (inputs.operation == 'qa-preflight' || inputs.operation == 'observe-reel' || inputs.operation == 'qa-queue-probe')
     environment: ${{ inputs.qa_environment || 'orchestrator' }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.operation == 'observe-reel' && 25 || 5 }}
     concurrency:
-      group: mystery-shopper-qa-preflight
+      group: mystery-shopper-qa-session
+      queue: max
       cancel-in-progress: false
     steps:
+      - name: QA queue probe (public metadata only)
+        id: qa_queue_probe
+        if: inputs.operation == 'qa-queue-probe'
+        run: |
+          printf 'QA_QUEUE_PROBE start run=%s at=%s\n' "$GITHUB_RUN_ID" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          sleep 20
+          printf 'QA_QUEUE_PROBE end run=%s at=%s\n' "$GITHUB_RUN_ID" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
       - uses: actions/checkout@v4
+        if: inputs.operation != 'qa-queue-probe'
       - uses: actions/setup-node@v4
+        if: inputs.operation != 'qa-queue-probe'
         with: { node-version: 22, cache: npm }
       - run: npm ci --no-audit --no-fund
+        if: inputs.operation != 'qa-queue-probe'
       - name: Verificar cuenta QA sin crear trabajos ni reservar gasto
+        if: inputs.operation != 'qa-queue-probe'
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -83,8 +95,10 @@ jobs:
           MS_OUT_DIR: ${{ runner.temp }}/qa-preflight
         run: node --import tsx scripts/mystery-shopper/qa-preflight.ts
       - name: Navegador móvil de solo lectura
+        if: inputs.operation != 'qa-queue-probe'
         run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg && npm install --no-save --no-audit --no-fund playwright@1.49.1 && npx playwright install --with-deps chromium
       - name: Verificar acceso móvil y leer ledger acumulado sin reservar
+        if: inputs.operation != 'qa-queue-probe'
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -94,7 +108,7 @@ jobs:
           MS_OBSERVE_REEL_ID: ${{ inputs.operation == 'observe-reel' && inputs.observe_request_id || '' }}
         run: node --import tsx scripts/mystery-shopper/qa-authenticated-readonly.ts
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && inputs.operation != 'qa-queue-probe'
         with:
           name: qa-preflight-${{ github.run_id }}
           path: ${{ runner.temp }}/qa-preflight
@@ -104,11 +118,12 @@ jobs:
   # Un único grupo serializa toda la campaña para impedir gasto paralelo del mismo ledger.
   evaluar:
     environment: Preview
-    if: github.event_name == 'repository_dispatch' || (github.event_name == 'workflow_dispatch' && inputs.operation != 'qa-preflight' && inputs.operation != 'observe-reel' && inputs.operation != 'quality-loop' && inputs.operation != 'quality-loop-mirror')
+    if: github.event_name == 'repository_dispatch' || (github.event_name == 'workflow_dispatch' && inputs.operation != 'qa-preflight' && inputs.operation != 'observe-reel' && inputs.operation != 'quality-loop' && inputs.operation != 'quality-loop-mirror' && inputs.operation != 'qa-queue-probe')
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     concurrency:
-      group: mystery-shopper-campaign-real-serialized
+      group: mystery-shopper-qa-session
+      queue: max
       cancel-in-progress: false
     steps:
       - name: Alcance de campaña real autorizado
@@ -172,7 +187,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:
-      group: mystery-shopper-quality-loop
+      group: mystery-shopper-qa-session
+      queue: max
       cancel-in-progress: false
     permissions:
       contents: write
