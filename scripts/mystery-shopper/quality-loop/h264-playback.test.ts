@@ -14,7 +14,10 @@ import { GOOGLE_CHROME_STABLE, probePlayback, resolveInspectorBrowser } from "./
 const SAMPLE = 262144;
 const inCI = process.env.CI === "1" || process.env.CI === "true";
 const hasFfmpeg = (() => { try { execFileSync("ffmpeg", ["-version"], { stdio: "ignore" }); return true; } catch { return false; } })();
-async function loadPlaywright() { try { return await import("playwright"); } catch { return null; } }
+// Igual que browser.ts: import dinámico sin tipos, porque playwright no es dependencia del paquete
+// (el job `pruebas` lo instala en el runner).
+type Launcher = { launch(o: { headless: boolean; executablePath?: string }): Promise<{ version(): string; newPage(): Promise<{ evaluate(fn: string): Promise<unknown>; goto(u: string): Promise<unknown> }>; close(): Promise<void> }> };
+async function loadPlaywright(): Promise<{ chromium: Launcher } | null> { try { return await import(process.env.PLAYWRIGHT_MODULE || "playwright") as { chromium: Launcher }; } catch { return null; } }
 
 test("resolveInspectorBrowser: MS_CHROME > Chrome estable > Chromium de Playwright", () => {
   assert.equal(resolveInspectorBrowser({ MS_CHROME: "/x/chrome" }, () => false), "/x/chrome");
