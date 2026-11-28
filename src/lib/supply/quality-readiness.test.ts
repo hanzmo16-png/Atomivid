@@ -101,3 +101,16 @@ test("Production route validates the exact deployed commit before constructing i
   if(previous.sha===undefined)delete process.env.VERCEL_GIT_COMMIT_SHA;else process.env.VERCEL_GIT_COMMIT_SHA=previous.sha;
  }
 });
+
+test("Audio compute is not a financial wallet, and unknown compute still blocks readiness",()=>{
+ const observation={observedAt:new Date().toISOString(),sentinel:{accounts:["elevenlabs","openai"].map(provider=>({providers:[provider],operationalLevel:"GREEN",balanceStatus:"REAL",free:1})),resources:[{resource:"workers",state:"UNKNOWN",used:null,limit:null}]},coverage:{workers:"video_requests only; excludes separate Audio/Podcast workers"}};
+ const result=qualityReadiness(observation as never).products["audio-podcast"];
+ assert.equal(result.ready,false);
+ assert.equal(providerReadiness("audio-podcast",observation),false);
+ assert.deepEqual(result.blockers,["WORKER_CAPACITY_UNVERIFIED_OR_UNAVAILABLE","WORKER_COVERAGE_UNVERIFIED"]);
+ const noWallet={...observation,sentinel:{...observation.sentinel,accounts:observation.sentinel.accounts.filter(a=>!a.providers.includes("openai"))}};
+ assert.ok(qualityReadiness(noWallet as never).products["audio-podcast"].blockers.includes("OBSERVATION_MISSING"),"a genuinely missing financial account must still block");
+ const videoSlots={...observation,sentinel:{...observation.sentinel,resources:[{resource:"workers",state:"VERIFIED",used:0,limit:2}]}};
+ assert.deepEqual(qualityReadiness(videoSlots as never).products["audio-podcast"].blockers,["WORKER_COVERAGE_UNVERIFIED"],"verified generic video slots never prove Audio coverage");
+ assert.equal(providerReadiness("audio-podcast",videoSlots),false);
+});

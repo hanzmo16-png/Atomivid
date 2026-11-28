@@ -35,7 +35,9 @@ export function sentinelStatus(status: number, data: unknown): 'READ' | 'BLOCKED
 }
 export const PRODUCT_PROVIDER_IMPACT = {
   youtube:['openai','pexels','elevenlabs','recraft','flux','runpod'], reels:['openai','pexels','elevenlabs','recraft','flux'],
-  'audio-podcast':['elevenlabs','openai','ffmpeg-worker'], 'video-podcast':['elevenlabs','heygen','runpod'],
+  // ffmpeg is compute, not a billing wallet. The mandatory worker-capacity and
+  // separate Audio worker-coverage checks below remain its admission evidence.
+  'audio-podcast':['elevenlabs','openai'], 'video-podcast':['elevenlabs','heygen','runpod'],
 } as const;
 
 /** A partial green account list never establishes whole-product readiness. No balances leave this function. */
