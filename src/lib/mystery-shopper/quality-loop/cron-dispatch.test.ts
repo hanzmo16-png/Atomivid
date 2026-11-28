@@ -3,12 +3,11 @@ import test from "node:test";
 import { dispatchAqlTick, slotStart } from "./cron-dispatch";
 
 const env = { AQL_CRON_ENABLED: "true", AQL_DISPATCH_TOKEN: "tok-secret-value", AQL_DISPATCH_REPO: "o/r" };
-function fake(runs: object[], inProgress = 0, dispatchStatus = 204) {
+function fake(runs: object[], _unused = 0, dispatchStatus = 204) {
   const calls: { url: string; method: string; body?: string; auth?: string }[] = [];
   const f = async (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => {
     calls.push({ url, method: init.method, body: init.body, auth: init.headers.authorization });
     if (init.method === "POST") return { status: dispatchStatus, json: async () => ({}) };
-    if (url.includes("status=in_progress")) return { status: 200, json: async () => ({ total_count: inProgress }) };
     return { status: 200, json: async () => ({ workflow_runs: runs }) };
   };
   return { f, calls };
@@ -37,7 +36,7 @@ test("second invocation in the same slot is a duplicate", async () => {
 test("a run from the previous slot does not block; an active run does", async () => {
   const prev = fake([{ event: "repository_dispatch", created_at: "2026-11-28T20:53:05Z" }]);
   assert.equal((await dispatchAqlTick({ env, now, fetch: prev.f })).outcome, "DISPATCHED");
-  const busy = fake([], 1);
+  const busy = fake([{ event: "repository_dispatch", status: "in_progress", created_at: "2026-11-28T20:40:00Z" }]);
   assert.equal((await dispatchAqlTick({ env, now, fetch: busy.f })).outcome, "SKIPPED_IN_PROGRESS");
 });
 test("errors never echo the token", async () => {
@@ -45,4 +44,16 @@ test("errors never echo the token", async () => {
   const r = await dispatchAqlTick({ env, now, fetch: f });
   assert.deepEqual(r, { outcome: "ERROR", slot: "2026-11-28T21:00:00.000Z", stage: "dispatch", status: 403 });
   assert.equal(JSON.stringify(r).includes("tok-secret-value"), false);
+});
+test("daily hard cap: 48 dispatches in 24 h stop further ticks; env can only lower it", async () => {
+  // 48 completed dispatches between 21:05 the previous day and 20:58 today (all before this slot).
+  const full = Array.from({ length: 48 }, (_, i) => ({ event: "repository_dispatch", status: "completed", created_at: new Date(Date.parse("2026-11-27T21:05:00Z") + i * 29 * 60_000).toISOString() }));
+  assert.ok(full.every(r => Date.parse(r.created_at) < Date.parse("2026-11-28T21:00:00Z")));
+  const a = fake(full);
+  assert.equal((await dispatchAqlTick({ env, now, fetch: a.f })).outcome, "SKIPPED_DAILY_CAP");
+  const two = fake([{ event: "repository_dispatch", status: "completed", created_at: "2026-11-28T20:00:00Z" }, { event: "repository_dispatch", status: "completed", created_at: "2026-11-28T20:30:00Z" }]);
+  assert.equal((await dispatchAqlTick({ env: { ...env, AQL_CRON_MAX_PER_DAY: "2" }, now, fetch: two.f })).outcome, "SKIPPED_DAILY_CAP");
+  const big = fake([{ event: "repository_dispatch", status: "completed", created_at: "2026-11-28T20:00:00Z" }]);
+  assert.equal((await dispatchAqlTick({ env: { ...env, AQL_CRON_MAX_PER_DAY: "9999" }, now, fetch: big.f })).outcome, "DISPATCHED");
+  assert.equal(two.calls.some(c => c.method === "POST"), false);
 });

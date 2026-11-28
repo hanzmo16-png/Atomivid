@@ -2,7 +2,7 @@ import { authorizedSupplyCron } from "@/lib/supply/auth";
 import { dispatchAqlTick } from "@/lib/mystery-shopper/quality-loop/cron-dispatch";
 
 export const runtime = "nodejs";
-export const maxDuration = 15;
+export const maxDuration = 8; // cost bound: ≤ 8 s × 48/day (see docs/proposals/aql-cadence/COST.md)
 export async function GET(request: Request) {
   if (!authorizedSupplyCron(request.headers.get("authorization"), process.env.CRON_SECRET))
     return Response.json({ error: "Unauthorized" }, { status: 401 });
