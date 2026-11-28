@@ -1,0 +1,14 @@
+# Propuesta (no aplicada): requiere un token con permiso `workflow` para editar .github/workflows/.
+# Reemplaza (no añade) el disparador `schedule:` — evita doble planificador.
+ on:
+-  schedule:
+-    - cron: "23,53 * * * *"
+   repository_dispatch:
+-    types: [mystery-shopper-run]
++    types: [mystery-shopper-run, aql-tick]
+# En el job quality-loop, la condición de ejecución pasa de
+#   github.event_name == 'schedule'
+# a
+#   (github.event_name == 'repository_dispatch' && github.event.action == 'aql-tick')
+# y el ciclo se identifica como `cron-<client_payload.slot>` para distinguirlo de workflow_dispatch manual.
+# Concurrencia existente (mystery-shopper-qa-session, cancel-in-progress: false) se conserva.
