@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { GitHubQueueStore, update } from '../../../src/lib/mystery-shopper/quality-loop/github-store';
-import { claimCycle, finishCycle, event, publicView, PRODUCTS, type Cycle } from '../../../src/lib/mystery-shopper/quality-loop/model';
+import { claimCycle, finishCycle, event, PRODUCTS, type Cycle } from '../../../src/lib/mystery-shopper/quality-loop/model';
 import { completedReplayOutcome } from '../../../src/lib/mystery-shopper/quality-loop/replay-outcome';
 import { observe } from './browser';
 
@@ -43,7 +43,6 @@ async function main(){
  await update(store,q=>finishCycle(q,cycle,token));
  const final=(await store.read()).state;
  await writeFile(path.join(out,'cycle.json'),JSON.stringify(cycle,null,2));
- await writeFile(path.join(out,'summary.json'),JSON.stringify(publicView(final,new Date().toISOString()),null,2));
  const failures=cycle.checks.filter(c=>c.state==='FAIL'),blocks=cycle.checks.filter(c=>c.state==='BLOCKED');
  const signature=createHash('sha256').update(JSON.stringify(cycle.checks.filter(c=>c.state==='FAIL'||c.state==='BLOCKED').map(c=>[c.product,c.id,c.state,c.severity]))).digest('hex');
  if((failures.length||blocks.length)&&final.lastAlert!==signature){

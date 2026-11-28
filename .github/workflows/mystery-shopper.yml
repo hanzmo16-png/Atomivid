@@ -221,13 +221,6 @@ jobs:
             gh api --method POST "repos/$GITHUB_REPOSITORY/issues/320/comments" -f "body=Quality Loop: ejecución interrumpida o preflight bloqueado. Revisar $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. No se declara evaluación completada ni activación de agente externo."
           fi
       # Periodic results persist in the CAS state branch and private Drive, without recurring artifact storage.
-      - uses: actions/upload-artifact@v4
-        if: always() && github.event_name == 'workflow_dispatch'
-        with:
-          name: quality-loop-${{ github.run_id }}
-          path: ${{ runner.temp }}/quality-loop
-          if-no-files-found: warn
-          retention-days: 1
 
   quality-loop-drive:
     needs: quality-loop

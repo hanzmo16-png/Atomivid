@@ -81,3 +81,36 @@ test('normal manual inspection and paid campaign selectors retain their distinct
   assert.equal(selected('quality-loop-drive', 'workflow_dispatch', 'campaign-real', ref), false);
   assert.equal(selected('quality-loop-drive', 'schedule', '', ref), false);
 });
+
+test('native authenticated inspection never uploads its output directory as an Actions artifact', () => {
+  assert.ok(!workflow.jobs['quality-loop'].steps.some(step => /^actions\/upload-artifact@/.test(step.uses || '')));
+  assert.ok(workflow.jobs.pruebas.steps.some(step => /^actions\/upload-artifact@/.test(step.uses || '')), 'isolated fixture artifacts remain available');
+});
+
+test('runner emits its current cycle without serializing the complete persistent queue', async () => {
+  const require = createRequire(import.meta.url);
+  const ts = require('typescript');
+  const source = readFileSync('scripts/mystery-shopper/quality-loop/run.ts', 'utf8');
+  const writes = [];
+  const privateMarker = 'PRIVATE_PRIOR_QUEUE_HISTORY_NOT_FOR_ARTIFACTS';
+  const state = { enabled: true, cycles: [{ detail: privateMarker }], lastAlert: null };
+  const cycle = { id: 'manual-1', trigger: 'workflow_dispatch', authenticated: true, sha, checks: [{ state: 'PASS' }], spendUsd: 0 };
+  const env = { GITHUB_TOKEN: 'synthetic-only', GITHUB_SHA: sha, GITHUB_RUN_ID: '1', MYSTERY_SHOPPER_AUTO: '1', AQL_PUBLIC_REPO: 'true', RUNNER_OS: 'Linux', MS_OUT_DIR: '/synthetic-output', GITHUB_STEP_SUMMARY: '/synthetic-step-summary' };
+  const model = { claimCycle: () => 'fixture-lease', finishCycle: () => {}, event: () => {}, publicView: value => value, PRODUCTS: [] };
+  const modules = {
+    'node:crypto': require('node:crypto'), 'node:path': require('node:path'),
+    'node:fs/promises': { mkdir: async () => {}, writeFile: async (file, body) => { writes.push({ file, body }); } },
+    '../../../src/lib/mystery-shopper/quality-loop/github-store': { GitHubQueueStore: class { async read() { return { state }; } }, update: async (_store, change) => change(state) },
+    '../../../src/lib/mystery-shopper/quality-loop/model': model,
+    '../../../src/lib/mystery-shopper/quality-loop/replay-outcome': { completedReplayOutcome: () => { throw new Error('unexpected replay'); } },
+    './browser': { observe: async () => cycle },
+  };
+  const compiled = ts.transpileModule(source.replace('main().catch', 'globalThis.runnerDone=main().catch'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
+  const context = { exports: {}, process: { env }, console: { log() {}, error(message) { throw new Error(message); } }, require: name => { assert.ok(name in modules, `unexpected dependency: ${name}`); return modules[name]; } };
+  runInNewContext(compiled, context, { timeout: 1000 });
+  await context.runnerDone;
+  assert.deepEqual(writes.map(write => write.file).sort(), ['/synthetic-output/cycle.json', '/synthetic-step-summary']);
+  assert.ok(writes.every(write => !write.body.includes(privateMarker)), 'prior queue history must never be emitted');
+  assert.deepEqual(JSON.parse(writes.find(write => write.file.endsWith('/cycle.json')).body), cycle);
+  assert.equal(context.process.exitCode, undefined);
+});
