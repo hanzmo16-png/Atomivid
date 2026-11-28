@@ -189,6 +189,10 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
     // and prove the session is gone. The final public build fence follows this observation.
     const signOut=await (async():Promise<Pick<Check,'state'|'detail'>>=>{
       if(await stopped())throw new Error('STOPPED');
+      // The app's sign-out is global for the QA account and GitHub cannot exclude the other QA jobs
+      // without dropping their pending runs. Only an operator-dispatched inspection, started when no
+      // other QA job is active, may end the session; automatic cycles keep this gate BLOCKED.
+      if(input.trigger!=='workflow_dispatch'&&input.trigger!=='fixture')return {state:'BLOCKED',detail:'QA sign-out runs only in an operator-dispatched inspection; automatic cycles do not end the shared QA session'};
       try{
         await page.goto('/dashboard',{waitUntil:'load',timeout:30000});
         const button=page.locator('form button[aria-label="Cerrar sesión"]');
