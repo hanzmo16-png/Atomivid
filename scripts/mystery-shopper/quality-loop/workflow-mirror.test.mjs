@@ -29,6 +29,25 @@ test('the existing workflow exposes explicit mirror-only dispatch', () => {
   assert.deepEqual(workflow.jobs['quality-loop-drive'].permissions, { contents: 'write', 'id-token': 'write' });
 });
 
+test('QA credential consumers share the documented max queue while Drive remains independent', () => {
+  const consumers = Object.entries(workflow.jobs)
+    .filter(([, job]) => /MYSTERY_SHOPPER_QA_(?:EMAIL|PASSWORD)/.test(JSON.stringify(job)))
+    .map(([name]) => name).sort();
+  const expected = ['evaluar', 'qa-preflight', 'quality-loop'];
+  assert.deepEqual(consumers, expected);
+  // GitHub queue:max retains up to 100 pending; this checks configuration, not a simulated queue.
+  for (const name of consumers) assert.deepEqual(workflow.jobs[name].concurrency, {
+    group: 'mystery-shopper-qa-session', queue: 'max', 'cancel-in-progress': false,
+  });
+  assert.deepEqual(Object.entries(workflow.jobs)
+    .filter(([, job]) => job.concurrency?.group === 'mystery-shopper-qa-session')
+    .map(([name]) => name).sort(), expected);
+  assert.deepEqual(workflow.jobs['quality-loop-drive'].concurrency, {
+    group: 'quality-loop-drive-mirror', 'cancel-in-progress': false,
+  });
+  assert.ok(!workflow.on.workflow_dispatch.inputs.operation.options.includes('qa-queue-probe'));
+});
+
 test('mirror-only default-branch dispatch selects only Drive, never browser, evaluator, QA or tests', () => {
   const jobs = Object.keys(workflow.jobs).filter(job => selected(job, 'workflow_dispatch', 'quality-loop-mirror', `refs/heads/${defaultBranch}`));
   assert.deepEqual(jobs, ['quality-loop-drive']);
