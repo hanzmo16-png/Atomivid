@@ -21,7 +21,7 @@ Medido el 28-nov en el box:
 
 El peor caso queda por debajo de USD 1 porque está acotado por:
 - `maxDuration = 8` y un timeout de 2.5 s por llamada a GitHub;
-- un máximo de 2 llamadas de red por tick;
+- un máximo de 4 llamadas de red por tick (lista 24 h, en cola, en curso, despacho);
 - la frecuencia fija del cron.
 
 Controles:

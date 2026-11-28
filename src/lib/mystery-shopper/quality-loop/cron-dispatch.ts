@@ -27,7 +27,9 @@ export async function dispatchAqlTick(input: {
   if (env.AQL_CRON_ENABLED !== "true") return { outcome: "DISABLED" };
   const token = env.AQL_DISPATCH_TOKEN, repo = env.AQL_DISPATCH_REPO;
   if (!token || !repo || !/^[\w.-]+\/[\w.-]+$/.test(repo)) return { outcome: "NOT_CONFIGURED" };
-  const cap = Math.min(AQL_DEFAULT_MAX_PER_DAY, Math.max(0, Number.parseInt(env.AQL_CRON_MAX_PER_DAY ?? "", 10) || AQL_DEFAULT_MAX_PER_DAY));
+  // Absent/invalid → default; a valid value (including 0) can only LOWER the cap.
+  const raw = env.AQL_CRON_MAX_PER_DAY?.trim() ?? "";
+  const cap = /^\d+$/.test(raw) ? Math.min(AQL_DEFAULT_MAX_PER_DAY, Number(raw)) : AQL_DEFAULT_MAX_PER_DAY;
   const start = slotStart(now), slot = start.toISOString();
   const headers = {
     authorization: `Bearer ${token}`, accept: "application/vnd.github+json",
@@ -45,8 +47,13 @@ export async function dispatchAqlTick(input: {
     return { outcome: "SKIPPED_DUPLICATE", slot };
   if (runs.filter(r => r.display_title === AQL_EVENT_TYPE || r.event === "repository_dispatch").length >= cap)
     return { outcome: "SKIPPED_DAILY_CAP", slot };
-  if (runs.some(r => r.status === "queued" || r.status === "in_progress" || r.status === "waiting"))
-    return { outcome: "SKIPPED_IN_PROGRESS", slot };
+  // Any active run of the workflow, whatever its event (deployment_status, workflow_dispatch, …), blocks the tick.
+  for (const status of ["queued", "in_progress"] as const) {
+    const active = await input.fetch(`${api}/actions/workflows/${AQL_WORKFLOW_FILE}/runs?status=${status}&per_page=1`,
+      { method: "GET", headers, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    if (active.status !== 200) return { outcome: "ERROR", slot, stage: "list-runs", status: active.status };
+    if ((((await active.json()) as { total_count?: number }).total_count ?? 1) > 0) return { outcome: "SKIPPED_IN_PROGRESS", slot };
+  }
   const res = await input.fetch(`${api}/dispatches`, {
     method: "POST", headers: { ...headers, "content-type": "application/json" }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     body: JSON.stringify({ event_type: AQL_EVENT_TYPE, client_payload: { slot, source: "vercel-cron" } }),

@@ -1,14 +1,23 @@
-# Propuesta (no aplicada): requiere un token con permiso `workflow` para editar .github/workflows/.
-# Reemplaza (no añade) el disparador `schedule:` — evita doble planificador.
+# Propuesta: requiere un token con permiso `workflow` para editar .github/workflows/.
+# Reemplaza (no añade) el disparador `schedule:`, así no hay doble planificador.
  on:
 -  schedule:
 -    - cron: "23,53 * * * *"
    repository_dispatch:
 -    types: [mystery-shopper-run]
 +    types: [mystery-shopper-run, aql-tick]
-# En el job quality-loop, la condición de ejecución pasa de
-#   github.event_name == 'schedule'
-# a
-#   (github.event_name == 'repository_dispatch' && github.event.action == 'aql-tick')
-# y el ciclo se identifica como `cron-<client_payload.slot>` para distinguirlo de workflow_dispatch manual.
-# Concurrencia existente (mystery-shopper-qa-session, cancel-in-progress: false) se conserva.
+
+# Job `evaluar`: que los ticks no creen evaluaciones del panel.
+-    if: github.event_name == 'repository_dispatch' || (github.event_name == 'workflow_dispatch' && ...)
++    if: (github.event_name == 'repository_dispatch' && github.event.action == 'mystery-shopper-run') || (github.event_name == 'workflow_dispatch' && ...)
+
+# Job `quality-loop`, condición:
+-      github.event_name == 'schedule' ||
++      (github.event_name == 'repository_dispatch' && github.event.action == 'aql-tick') ||
+
+# Job `quality-loop`, env del paso «Recorrido periódico no mutante»:
++          AQL_DISPATCH_ACTION: ${{ github.event.action }}
++          AQL_DISPATCH_SLOT: ${{ github.event.client_payload.slot }}
+
+# run.ts (este PR) acepta repository_dispatch/aql-tick como disparador automático, con id de ciclo `cron-<slot>`.
+# claimCycle rechaza un segundo ciclo de la misma franja (ALREADY_COMPLETED). Se conserva la concurrencia mystery-shopper-qa-session.

@@ -3,11 +3,12 @@ import test from "node:test";
 import { dispatchAqlTick, slotStart } from "./cron-dispatch";
 
 const env = { AQL_CRON_ENABLED: "true", AQL_DISPATCH_TOKEN: "tok-secret-value", AQL_DISPATCH_REPO: "o/r" };
-function fake(runs: object[], _unused = 0, dispatchStatus = 204) {
+function fake(runs: object[], active = 0, dispatchStatus = 204) {
   const calls: { url: string; method: string; body?: string; auth?: string }[] = [];
   const f = async (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => {
     calls.push({ url, method: init.method, body: init.body, auth: init.headers.authorization });
     if (init.method === "POST") return { status: dispatchStatus, json: async () => ({}) };
+    if (url.includes("?status=")) return { status: 200, json: async () => ({ total_count: active }) };
     return { status: 200, json: async () => ({ workflow_runs: runs }) };
   };
   return { f, calls };
@@ -36,7 +37,7 @@ test("second invocation in the same slot is a duplicate", async () => {
 test("a run from the previous slot does not block; an active run does", async () => {
   const prev = fake([{ event: "repository_dispatch", created_at: "2026-11-28T20:53:05Z" }]);
   assert.equal((await dispatchAqlTick({ env, now, fetch: prev.f })).outcome, "DISPATCHED");
-  const busy = fake([{ event: "repository_dispatch", status: "in_progress", created_at: "2026-11-28T20:40:00Z" }]);
+  const busy = fake([], 1); // e.g. a deployment_status or workflow_dispatch run, invisible to the repository_dispatch filter
   assert.equal((await dispatchAqlTick({ env, now, fetch: busy.f })).outcome, "SKIPPED_IN_PROGRESS");
 });
 test("errors never echo the token", async () => {
@@ -56,4 +57,10 @@ test("daily hard cap: 48 dispatches in 24 h stop further ticks; env can only low
   const big = fake([{ event: "repository_dispatch", status: "completed", created_at: "2026-11-28T20:00:00Z" }]);
   assert.equal((await dispatchAqlTick({ env: { ...env, AQL_CRON_MAX_PER_DAY: "9999" }, now, fetch: big.f })).outcome, "DISPATCHED");
   assert.equal(two.calls.some(c => c.method === "POST"), false);
+});
+test("AQL_CRON_MAX_PER_DAY=0 stops dispatching; invalid values fall back to 48", async () => {
+  const z = fake([]);
+  assert.equal((await dispatchAqlTick({ env: { ...env, AQL_CRON_MAX_PER_DAY: "0" }, now, fetch: z.f })).outcome, "SKIPPED_DAILY_CAP");
+  assert.equal(z.calls.some(c => c.method === "POST"), false);
+  for (const v of ["abc", "-1", "1.5", ""]) assert.equal((await dispatchAqlTick({ env: { ...env, AQL_CRON_MAX_PER_DAY: v }, now, fetch: fake([]).f })).outcome, "DISPATCHED", v);
 });
