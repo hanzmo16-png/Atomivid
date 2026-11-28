@@ -293,5 +293,15 @@ for(const scenario of ['stable','changed-build','late-stop'] as const)test(scena
   assert.match(cycle.checks.find(c=>c.id==='read-only-boundary')?.detail||'',/1 pinned QA sign-out/);
   for(const id of ['registration-confirmation','checkout-test','subscription-mutation','job-recovery'])assert.equal(cycle.checks.find(c=>c.id===id)?.state,'BLOCKED');
   assert.equal(cycle.spendUsd,0);
+  // Automatic cycles never end the shared QA session: no write, gate stays BLOCKED, session survives.
+  for(const trigger of ['schedule','deployment_status'] as const){
+   const before:number=posts.length,logins:number=sessions;
+   const auto=await observe(env,{id:`fixture-signout-${trigger}`,trigger,runnerSha:sha,url:`http://local/fixture-signout-${trigger}`});
+   assert.equal(auto.checks.find(c=>c.id==='logout-action')?.state,'BLOCKED');
+   assert.equal(posts.length,before,'no sign-out request in an automatic cycle');
+   assert.equal(sessions,logins+1);assert.equal(session,true,'the QA session is left intact');
+   assert.match(auto.checks.find(c=>c.id==='read-only-boundary')?.detail||'',/0 pinned QA sign-out/);
+   session=false;
+  }
  }finally{server.close();}
 });
