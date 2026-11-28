@@ -1,0 +1,31 @@
+import type { SentinelTelemetry } from "./sentinel";
+
+/**
+ * Real worker telemetry for the Resource Sentinel (#320 blocker 1–4: WORKER_CAPACITY_UNVERIFIED).
+ * The render/audio/podcast workers are GitHub Actions runs, so live occupancy is the number of queued or
+ * running runs of those workflows, read from the GitHub API. Read-only; the token is never returned.
+ * Any failed or partial read yields verified=false (UNKNOWN), never a guessed number.
+ */
+export const WORKER_WORKFLOWS = ["render.yml", "audio-studio-worker.yml", "podcast-video.yml", "audio-podcast-studio.yml"] as const;
+type Fetch = (url: string, init: { headers: Record<string, string>; signal?: AbortSignal }) => Promise<{ status: number; json(): Promise<unknown> }>;
+
+export async function readWorkerTelemetry(input: {
+  repo: string | undefined; token: string | undefined; limit: number; now: number; fetch: Fetch;
+}): Promise<SentinelTelemetry> {
+  const checked_at = new Date(input.now).toISOString();
+  const unknown: SentinelTelemetry = { resource: "workers", verified: false, checked_at, used: null, limit: null, unit: "workers" };
+  if (!input.repo || !/^[\w.-]+\/[\w.-]+$/.test(input.repo) || !input.token || !Number.isSafeInteger(input.limit) || input.limit <= 0) return unknown;
+  const headers = { authorization: `Bearer ${input.token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "atomivid-sentinel" };
+  let used = 0;
+  try {
+    for (const wf of WORKER_WORKFLOWS) for (const status of ["queued", "in_progress"] as const) {
+      const res = await input.fetch(`https://api.github.com/repos/${input.repo}/actions/workflows/${wf}/runs?status=${status}&per_page=1`,
+        { headers, signal: AbortSignal.timeout(3000) });
+      if (res.status !== 200) return unknown;
+      const n = (await res.json() as { total_count?: unknown }).total_count;
+      if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0) return unknown;
+      used += n;
+    }
+  } catch { return unknown; }
+  return { resource: "workers", verified: true, checked_at, used, limit: input.limit, unit: "workers" };
+}

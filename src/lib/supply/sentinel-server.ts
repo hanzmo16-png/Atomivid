@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { readWorkerTelemetry } from "./worker-telemetry";
 import { requireCommandCenterAdmin, CommandCenterAccessError, type AuthUser } from "@/lib/command-center/access";
 import { buildSentinelOverview, type SentinelInput, type SentinelOperation, type SentinelReservation, type SentinelSnapshot, type SentinelPolicy, type SentinelTelemetry } from "./sentinel";
 
@@ -48,12 +49,13 @@ export async function readResourceSentinel(service: SupabaseClient, now = Date.n
     return { provider: p.provider, enabled: p.enabled === true, level: valid ? state!.level! : "UNKNOWN",
       reason: valid && typeof state!.reason === "string" ? state!.reason.slice(0, 180) : "control unavailable" };
   }));
-  // The existing RPC measures video_requests occupancy against a configured ceiling.
-  // It does not prove a live worker or available CPU/GPU, so it is not capacity telemetry.
-  const telemetry: SentinelTelemetry[] = [];
+  // The existing RPC measures video_requests occupancy against a configured ceiling; it does not prove a live
+  // worker. Live worker occupancy comes from the GitHub Actions worker runs (read-only, #320); a failed read is UNKNOWN.
   const configuredWorkerLimit = policies.data.find(p => p.provider === "__global__")?.max_concurrent;
   const maxWorkers = typeof configuredWorkerLimit === "number"
     || (typeof configuredWorkerLimit === "string" && configuredWorkerLimit.trim() !== "") ? Number(configuredWorkerLimit) : NaN;
+  const telemetry: SentinelTelemetry[] = [await readWorkerTelemetry({ repo: process.env.GH_WORKER_REPO, token: process.env.GH_WORKER_TOKEN,
+    limit: maxWorkers, now, fetch: (u, i) => fetch(u, i) })];
   const active = slots.data?.active;
   const accountingSlotsVerified = !slots.error && slots.data?.configured === true
     && Number.isSafeInteger(active) && active >= 0 && Number.isSafeInteger(maxWorkers) && maxWorkers > 0;
@@ -82,7 +84,7 @@ export async function readResourceSentinel(service: SupabaseClient, now = Date.n
       buildSentinelOverview({ ...input, uncoveredProviders: [] }).accounts.map(a => ({ account: a.account, unit: a.unit, consumption: a.consumption })) },
     refreshSeconds: 300, observedAt: new Date(now).toISOString(),
     coverage: { ledger: "pi_paid_operations + pi_supply_job_reservations", uncoveredProviders,
-      workers: "video_requests only; excludes separate Audio/Podcast workers", gpu: "UNVERIFIED_NO_GPU_QUERY", storage: "UNVERIFIED_NO_QUOTA_QUERY", rateLimits: "provider Retry-After enforced by monitor; remaining request quota unverified" },
+      workers: telemetry[0].verified ? "GitHub Actions worker runs (render, audio-studio-worker, podcast-video, audio-podcast-studio) vs __global__.max_concurrent" : "video_requests only; excludes separate Audio/Podcast workers", gpu: "UNVERIFIED_NO_GPU_QUERY", storage: "UNVERIFIED_NO_QUOTA_QUERY", rateLimits: "provider Retry-After enforced by monitor; remaining request quota unverified" },
     protection: { longForm: "EXISTING_ATOMIC_RPC_WITH_SAFE_WAITS", reels: "EXISTING_ATOMIC_RPC_WITH_SAFE_WAITS",
       audio: "AUDIO_COMMON_PI_CAPABILITY_AND_LEGACY_RECONCILIATION_REQUIRE_VERIFICATION", audiovisual: "EXISTING_PRIVATE_STUDIO_GUARDS_NOT_CERTIFIED_AS_SHARED_PI_POOL" },
     alternativeProviderPolicy: "NO_AUTOMATIC_SUBSTITUTION_WITHOUT_EXISTING_AUTHORIZATION_AND_EQUIVALENCE",
