@@ -11,6 +11,9 @@ on:
       - src/lib/mystery-shopper/quality-loop/accreditation*
       - src/lib/supply/operational-capacity*
       - .github/workflows/grok-isolated-acceptance.yml
+  # El SHA desplegado es el merge commit: la evidencia acreditable se produce en push a la rama por defecto.
+  push:
+    branches: [claude/atomivid-mvp-setup-0079jv]
   workflow_dispatch: {}
 permissions:
   contents: read
