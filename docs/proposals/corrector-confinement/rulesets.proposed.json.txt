@@ -1,0 +1,25 @@
+// PROPUESTA — NO APLICAR sin autorización expresa de Hans. Formato: POST /repos/hanzmo16-png/Atomivid/rulesets
+// <APP_ID> = id de la GitHub App atomivid-aql-corrector (aún no existe).
+[
+  { "name": "R1-default-branch", "target": "branch", "enforcement": "active",
+    "conditions": { "ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] } },
+    "bypass_actors": [],
+    "rules": [
+      { "type": "deletion" }, { "type": "non_fast_forward" },
+      { "type": "pull_request", "parameters": { "required_approving_review_count": 1, "dismiss_stale_reviews_on_push": true,
+        "require_code_owner_review": false, "require_last_push_approval": true, "required_review_thread_resolution": true } },
+      { "type": "required_status_checks", "parameters": { "strict_required_status_checks_policy": true, "required_status_checks": [
+        { "context": "regression" }, { "context": "typecheck" }, { "context": "pruebas" }, { "context": "e2e" },
+        { "context": "e2e-db" }, { "context": "render" }, { "context": "evidence" }, { "context": "corrector-scope" } ] } }
+    ] },
+  { "name": "R2-corrector-branches", "target": "branch", "enforcement": "active",
+    "conditions": { "ref_name": { "include": ["refs/heads/corrector/**"], "exclude": [] } },
+    "bypass_actors": [ { "actor_type": "Integration", "actor_id": "<APP_ID>", "bypass_mode": "always" } ],
+    "rules": [ { "type": "creation" }, { "type": "update" }, { "type": "non_fast_forward" } ] },
+  { "name": "R3-everything-else-not-for-app", "target": "branch", "enforcement": "active",
+    "conditions": { "ref_name": { "include": ["~ALL"], "exclude": ["refs/heads/corrector/**"] } },
+    "bypass_actors": [ { "actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "always" } ],
+    "rules": [ { "type": "creation" }, { "type": "update" }, { "type": "deletion" } ] }
+]
+// Nota R3: el bypass del rol admin (id 5) mantiene a hanzmo16-png operativo; la App (sin rol admin) queda restringida.
+// R3 también restringe a cualquier colaborador sin rol admin. Hoy no hay otros colaboradores; hay que verificarlo antes de aplicar.

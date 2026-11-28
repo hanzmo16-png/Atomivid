@@ -1,0 +1,28 @@
+# PROPUESTA — se crearía como .github/workflows/corrector-scope.yml (necesita un token con permiso workflow).
+name: corrector-scope
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+permissions:
+  contents: read
+jobs:
+  corrector-scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: No aplica a PR humanas
+        if: github.event.pull_request.user.login != 'atomivid-aql-corrector[bot]'
+        run: echo "PR no es del corrector; check neutral (PASS)."
+      - uses: actions/checkout@v4
+        if: github.event.pull_request.user.login == 'atomivid-aql-corrector[bot]'
+        with: { fetch-depth: 0, persist-credentials: false, ref: "${{ github.event.pull_request.base.sha }}" }
+      - name: Alcance aprobado (falla cerrado)
+        if: github.event.pull_request.user.login == 'atomivid-aql-corrector[bot]'
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          git fetch --no-tags origin "$HEAD_SHA"
+          # El verificador y la aprobación se leen desde la BASE, nunca desde la rama del corrector.
+          node docs/final-integration/corrector-scope-check.mjs

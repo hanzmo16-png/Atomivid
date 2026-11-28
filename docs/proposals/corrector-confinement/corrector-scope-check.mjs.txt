@@ -1,0 +1,24 @@
+// PROPUESTA — se instalaría (desde la base) como docs/final-integration/corrector-scope-check.mjs
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+const { HEAD_SHA, BASE_SHA, HEAD_REF } = process.env;
+const fail = m => { console.error(`::error::corrector-scope: ${m}`); process.exit(1); };
+const git = (...a) => execFileSync("git", a, { encoding: "utf8" }).trim();
+const GLOBAL_ALLOW = new Set(["src/lib/mystery-shopper/quality-loop/policy.ts", "src/lib/mystery-shopper/quality-loop/policy.test.ts"]);
+const DENY = [/^\.github\//, /^supabase\/migrations\//, /\/auth\//, /\/billing\//, /(^|\/)\.env/, /^package(-lock)?\.json$/, /^vercel\.json$/];
+const m = /^corrector\/([A-Za-z0-9._-]{1,80})$/.exec(HEAD_REF ?? ""); if (!m) fail("rama fuera de corrector/<defect-id>");
+const file = `docs/final-integration/corrector-approvals/${m[1]}.json`;
+if (!existsSync(file)) fail(`sin aprobación en la base: ${file}`);
+const a = JSON.parse(readFileSync(file, "utf8"));
+if (a.defectId !== m[1] || a.approver !== "hanzmo16-png" || !/^[a-f0-9]{40}$/.test(a.startSha ?? "")) fail("aprobación incompleta");
+if (!(Date.parse(a.expiresAt) > Date.now())) fail("aprobación vencida");
+const mergeBase = git("merge-base", BASE_SHA, HEAD_SHA);
+// La rama del corrector debe nacer exactamente del SHA aprobado.
+if (mergeBase !== a.startSha) fail(`merge-base ${mergeBase} != SHA de inicio aprobado ${a.startSha}`);
+const files = git("diff", "--name-only", `${mergeBase}..${HEAD_SHA}`).split("\n").filter(Boolean);
+const allowed = new Set((a.files ?? []).filter(f => GLOBAL_ALLOW.has(f)));
+for (const f of files) { if (DENY.some(r => r.test(f))) fail(`ruta prohibida: ${f}`); if (!allowed.has(f)) fail(`fuera de la lista aprobada: ${f}`); }
+const lines = git("diff", "--numstat", `${mergeBase}..${HEAD_SHA}`).split("\n").filter(Boolean).reduce((n, l) => { const [x, y] = l.split("\t"); if (x === "-") fail("binario"); return n + Number(x) + Number(y); }, 0);
+const max = Math.min(300, Number.isInteger(a.maxLines) ? a.maxLines : 300);
+if (lines > max) fail(`diff ${lines} > ${max} líneas`);
+console.log(`corrector-scope OK defect=${a.defectId} files=${files.length} lines=${lines}/${max}`);
