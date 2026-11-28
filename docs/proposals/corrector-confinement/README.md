@@ -47,7 +47,7 @@ GitHub App dedicada **`atomivid-aql-corrector`**, propiedad de la cuenta de Hans
 
 ⚠ **Riesgo de aplicar R1:** exige revisión distinta del último empujador. Con una sola identidad humana, toda PR quedaría bloqueada hasta que la apruebe otra identidad (la App no aprueba). Aplicarlo requiere decidir antes quién revisa.
 
-## 4. Check `corrector-scope` (propuesta): ver `corrector-scope.yml.txt` y `corrector-scope-check.mjs.txt`
+## 4. Check `corrector-scope` (propuesta): ver `corrector-scope.yml.txt` y el verificador **implementado y probado** `scripts/corrector/scope-check.ts` (+ `scope-check.test.ts`, en `test:unit`)
 Solo se ejecuta en PR cuyo autor sea `atomivid-aql-corrector[bot]` y falla cerrado si:
 - No existe el archivo de aprobación `docs/final-integration/corrector-approvals/<defect-id>.json` **en la rama base**, con defecto, SHA de inicio, lista de archivos, máximo de líneas, pruebas obligatorias y fecha de vencimiento.
 - La aprobación no tiene el *approver* de Hans o ya venció.
@@ -70,3 +70,17 @@ Solo se ejecuta en PR cuyo autor sea `atomivid-aql-corrector[bot]` y falla cerra
 5. Se reanuda la automatización con una primera aprobación de un solo defecto.
 
 Cada paso es una operación protegida y exige una autorización separada, con nombre y SHA.
+
+## 7. Condiciones para levantar el HOLD: estado verificable
+| # | Condición | Estado | Evidencia o quién |
+|---|---|---|---|
+| 1 | Verificador de alcance implementado con límites probados (rama, aprobación en la base, dueño, SHA de inicio, vencimiento, pruebas, rutas prohibidas, allowlist global, binarios, ≤300 líneas) | ✅ código y 5 pruebas | `scripts/corrector/scope-check.test.ts` |
+| 2 | Rollback probado: `git revert` del commit del corrector deja la base idéntica | ✅ prueba con git real | mismo archivo de pruebas |
+| 3 | Identidad propia (GitHub App `atomivid-aql-corrector`) | ❌ no existe | **Hans**: crear la App (permiso protegido) |
+| 4 | Workflow `corrector-scope.yml` activo y requerido | ❌ | **Hans o Codex**: hace falta un token con permiso `workflow`; requerirlo exige un ruleset |
+| 5 | Rulesets R2/R3 aplicados y probados (rechazar un push de la App fuera de `corrector/**`) | ❌ | **Hans**: autorización específica para rulesets |
+| 6 | Revisor distinto del empujador decidido y R1 aplicado | ❌ | **Hans**: decisión de gobernanza |
+| 7 | Kill switch `AQL_CORRECTOR_ENABLED` creado (variable de repo, `false`) | ❌ | **Hans**: cambio de configuración del repo |
+| 8 | Primera aprobación de un solo defecto (`corrector-approvals/<id>.json` en la base) | ❌ | **Hans** |
+
+**Mientras 3–8 no estén cumplidas, el HOLD no se levanta.** Grok no ejecuta ninguno de esos pasos sin una autorización específica que nombre la operación.
