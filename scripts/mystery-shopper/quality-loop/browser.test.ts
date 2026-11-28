@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { observe, existingVideoEpisodeSource, existingResultPlayerChecks, readinessBlockerDetail } from './browser';
 import { allowBrowserRequest } from '../../../src/lib/mystery-shopper/quality-loop/policy';
+import { initialQueue, claimCycle, finishCycle, claimDefect, transition, type Cycle } from '../../../src/lib/mystery-shopper/quality-loop/model';
 import { sampleMedia, mediaURL } from './media';
 import { safeRedirectTarget } from '../../../src/lib/auth/errors';
 import { runPageMaintenance } from '../../../src/lib/mystery-shopper/quality-loop/readonly-inspection';
@@ -205,4 +206,102 @@ test('real Chromium result-player checks require an owner result route, visible 
   await assert.rejects(existingResultPlayerChecks(page,origin,'reels',async()=>true),/STOPPED/);
   assert.equal(payloads,0,'preload=none and DOM inspection cause no media payload requests');
  }finally{await context.close();await browser.close();}
+});
+for(const scenario of ['stable','changed-build','late-stop'] as const)test(scenario==='late-stop'
+ ?'real Chromium: STOP set during form pinning blocks the final sign-out POST'
+ :scenario==='changed-build'?'real Chromium: build changes only after final sign-out blocks mixed-build revalidation'
+ :'real Chromium: pinned sign-out ends the session while retaining authenticated traversal evidence for exact-SHA revalidation',async()=>{
+ const changedAfterSignOut=scenario==='changed-build',stopDuringPinning=scenario==='late-stop';
+ const signOutId='7f'+'1'.repeat(40),decoyId='7f'+'2'.repeat(40);
+ const posts:{path:string,action:string|null}[]=[];const protectedAfterSignOut:{live:boolean;cookiePresent:boolean}[]=[];const buildReadsAfterSignOut:boolean[]=[];let session=false,sessions=0,signOutDone=false;
+ const trace:string[]=[];let stopNow=false;
+ const pinningHook=stopDuringPinning?'const form=document.getElementById("out"),query=form.querySelectorAll.bind(form);form.querySelectorAll=function(selector){if(selector==="input[type=hidden]"){const probe=new XMLHttpRequest();probe.open("GET","/api/build-info?stop=1",false);probe.send();}return query(selector);};':'';
+ const page=(body:string)=>'<!doctype html><meta charset="utf-8">'+body;
+ const server=createServer(async(req,res)=>{
+  const u=new URL(req.url!,'http://localhost'),p=u.pathname,cookie=req.headers.cookie||'';
+  const live=session&&cookie.includes('sb-fixture-auth-token=live');
+  if(req.method==='POST'){
+   for await(const _ of req){/* drain */}
+   if(p==='/login'){trace.push('login:POST');session=true;sessions++;res.writeHead(303,{'Set-Cookie':'sb-fixture-auth-token=live; Path=/','Location':'/dashboard?inspection=read-only'});return res.end();}
+   trace.push(stopNow?'signout:POST-after-STOP':'signout:POST');posts.push({path:p,action:(req.headers['next-action'] as string)||null});
+   if(p==='/dashboard'&&req.headers['next-action']===signOutId){session=false;signOutDone=true;res.writeHead(200,{'Set-Cookie':'sb-fixture-auth-token=; Path=/; Max-Age=0','content-type':'text/plain'});return res.end('ok');}
+   res.writeHead(500);return res.end();
+  }
+  if(p==='/api/build-info'){if(u.searchParams.get('stop')==='1'){trace.push('pinning:STOP-set');stopNow=true;}buildReadsAfterSignOut.push(signOutDone);res.setHeader('content-type','application/json');return res.end(JSON.stringify({sha:signOutDone&&changedAfterSignOut?'b'.repeat(40):sha,readOnlyInspectionVersion:1}));}
+  if(p.startsWith('/api/')){res.writeHead(404);return res.end('{}');}
+  res.setHeader('content-type','text/html; charset=utf-8');
+  if(p==='/login')return res.end(page('<form method="POST" action="/login"><label>Correo electrónico<input name="email"></label><label>Contraseña<input name="password" type="password"></label><button>Iniciar sesión</button></form>'));
+  if(p.startsWith('/dashboard')&&signOutDone)protectedAfterSignOut.push({live,cookiePresent:cookie.includes('sb-fixture-auth-token=live')});
+  if(p.startsWith('/dashboard')&&!live){res.writeHead(307,{location:'/login'});return res.end();}
+  if(p==='/dashboard'){
+   // Models Next.js: a bare Server Action form renders one $ACTION_ID_ field and, once hydrated,
+   // submits with fetch + Next-Action. A decoy action (e.g. generation) fires on load and must stay blocked.
+   return res.end(page('<h1>Biblioteca QA</h1><form id="decoy" method="POST" action=""><input type="hidden" name="$ACTION_ID_'+decoyId+'"><button>Generar</button></form>'
+    +'<form id="out" method="POST" action=""><input type="hidden" name="$ACTION_ID_'+signOutId+'"><button type="submit" aria-label="Cerrar sesión">Salir</button></form>'
+    +'<script>const send=(id)=>fetch("/dashboard",{method:"POST",headers:{"Next-Action":id},body:new FormData()});send("'+decoyId+'").catch(()=>{});'
+    +pinningHook+'document.getElementById("out").addEventListener("submit",async e=>{e.preventDefault();await send("'+signOutId+'");location.href="/login";});</script>'));
+  }
+  return res.end(page('<h1>Producto QA aislado</h1>'));
+ });
+ await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));const port=(server.address() as {port:number}).port;
+ const env={AQL_FIXTURE:'1',MS_TARGET_URL:`http://127.0.0.1:${port}`,MYSTERY_SHOPPER_QA_EMAIL:'local-fixture@example.test',MYSTERY_SHOPPER_QA_PASSWORD:'local-test-only',MS_CHROME:process.env.E2E_CHROME,PLAYWRIGHT_MODULE:process.env.PLAYWRIGHT_MODULE};
+ try{
+  let cycle:Cycle|null=null,observedError:unknown=null;
+  try{cycle=await observe(env,{id:'fixture-signout',trigger:'fixture',runnerSha:sha,url:'http://local/fixture-signout'},async()=>{trace.push(stopNow?'control:STOP':'control:RUN');return stopNow;});}
+  catch(error){observedError=error;}
+  if(stopDuringPinning){
+   const hook=trace.indexOf('pinning:STOP-set');
+   console.log('CONTROLLED_LATE_STOP_TRACE',JSON.stringify({trace,serverSignoutPosts:posts.length,cycleReturned:cycle!==null,errorCode:observedError instanceof Error?observedError.message:null}));
+   assert.ok(hook>trace.indexOf('login:POST')&&trace.indexOf('login:POST')>=0,'the hook activates only after the initial authenticated login');
+   assert.ok(trace.slice(0,hook).includes('control:RUN'),'an initial STOP check genuinely returned RUN before pinning');
+   assert.ok(!trace.slice(0,hook).includes('control:STOP'),'STOP must not be preactivated by a callback count');
+   assert.equal(trace.filter(e=>e==='pinning:STOP-set').length,1,'only the exact hidden-input query triggers late STOP');
+   assert.equal(posts.length,0,'no final sign-out POST may reach the server after STOP');
+   assert.ok(trace.slice(hook+1).includes('control:STOP'),'STOP is revalidated at the action boundary');
+   assert.ok(observedError instanceof Error&&observedError.message==='STOPPED','intentional STOP rejects observation, never emits a false logout failure');
+   assert.equal(cycle,null);assert.equal(session,true);assert.equal(sessions,1);
+   return;
+  }
+  if(observedError)throw observedError;
+  assert.ok(cycle);
+  assert.ok(!trace.includes('pinning:STOP-set'),'the late-STOP hook never runs in stable/build-change cases');
+  const out=cycle.checks.find(c=>c.id==='logout-action');
+  assert.equal(out?.state,'PASS',out?.detail);assert.equal(out?.module,'auth');
+  assert.deepEqual(posts,[{path:'/dashboard',action:signOutId}],'only the pinned sign-out reached the server, exactly once');
+  assert.equal(session,false);assert.equal(sessions,1);
+  assert.ok(protectedAfterSignOut.length>0,'a fresh protected navigation really occurred after sign-out');
+  assert.ok(protectedAfterSignOut.every(r=>!r.live&&!r.cookiePresent),'the protected probe had no live session or fixture auth cookie');
+  // The prior expectation false conflated final session state with historical traversal evidence,
+  // preventing every legitimate finishCycle revalidation. The guard still uses the live state.
+  assert.equal(cycle.authenticated,true,'the completed traversal was genuinely authenticated before final sign-out');
+  assert.equal(cycle.sha,changedAfterSignOut?null:sha,'a deployment that changes during final sign-out cannot retain the earlier SHA');
+  assert.equal(cycle.checks.find(c=>c.id==='deployment-sha-stability')?.state,changedAfterSignOut?'BLOCKED':'PASS');
+  assert.ok(buildReadsAfterSignOut.includes(true),'the final build observation occurs after session teardown and the protected probe');
+  // In-memory queue contract exercise only: fixture results never reach a persistent/production queue.
+  const at='2026-11-28T12:00:00.000Z',q=initialQueue(at);
+  const prior:Cycle={...cycle,id:'controlled-prior-logout-failure',trigger:'workflow_dispatch',scope:'authenticated-readonly',startedAt:at,finishedAt:'2026-11-28T12:00:10.000Z',sha,checks:[{...out!,state:'FAIL',detail:'Controlled prior failure'}]};
+  finishCycle(q,prior,claimCycle(q,prior.id,at));
+  const defect=q.defects[0],token=claimDefect(q,defect.id,'claude','controlled-contract','2026-11-28T12:01:00.000Z');
+  transition(q,defect.id,token,'FIXED_IN_BRANCH',sha,'2026-11-28T12:01:01.000Z');
+  transition(q,defect.id,token,'INTEGRATED',sha,'2026-11-28T12:01:02.000Z');
+  for(const matchingSha of [false,true]){
+   const state=structuredClone(q);
+   const next:Cycle={...prior,id:'controlled-post-fix',startedAt:'2026-11-28T12:02:00.000Z',finishedAt:'2026-11-28T12:02:10.000Z',sha:matchingSha?sha:'b'.repeat(40),checks:cycle.checks};
+   finishCycle(state,next,claimCycle(state,next.id,next.startedAt));
+   assert.equal(state.defects.find(d=>d.id===defect.id)?.state,matchingSha&&!changedAfterSignOut?'REVALIDATED':'INTEGRATED','exact runner/application/fix SHA and stability through final logout are both required');
+  }
+  assert.match(cycle.checks.find(c=>c.id==='read-only-boundary')?.detail||'',/1 pinned QA sign-out/);
+  for(const id of ['registration-confirmation','checkout-test','subscription-mutation','job-recovery'])assert.equal(cycle.checks.find(c=>c.id===id)?.state,'BLOCKED');
+  assert.equal(cycle.spendUsd,0);
+  // Automatic cycles never end the shared QA session: no write, gate stays BLOCKED, session survives.
+  for(const trigger of ['schedule','deployment_status'] as const){
+   const before:number=posts.length,logins:number=sessions;
+   const auto=await observe(env,{id:`fixture-signout-${trigger}`,trigger,runnerSha:sha,url:`http://local/fixture-signout-${trigger}`});
+   assert.equal(auto.checks.find(c=>c.id==='logout-action')?.state,'BLOCKED');
+   assert.equal(posts.length,before,'no sign-out request in an automatic cycle');
+   assert.equal(sessions,logins+1);assert.equal(session,true,'the QA session is left intact');
+   assert.match(auto.checks.find(c=>c.id==='read-only-boundary')?.detail||'',/0 pinned QA sign-out/);
+   session=false;
+  }
+ }finally{server.close();}
 });

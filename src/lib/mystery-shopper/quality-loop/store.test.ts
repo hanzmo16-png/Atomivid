@@ -30,3 +30,31 @@ test('state above GitHub inline-content limit uses raw representation and keeps 
  let calls=0;const fetcher=(async(_u:string,init:RequestInit)=>{calls++;if(calls===1)return Response.json({sha:'revision',size:1500000,encoding:'none',content:''});assert.equal((init.headers as Record<string,string>).accept,'application/vnd.github.raw+json');return Response.json(q);}) as typeof fetch;
  const s=await new GitHubQueueStore('owner/repo','token',fetcher).read();assert.equal(s.revision,'revision');assert.equal(s.state.version,'quality-loop/1');assert.equal(calls,2);
 });
+
+test('large queue read pins raw body to the metadata blob when the state branch advances',async()=>{
+ const firstSha='a'.repeat(40), first={...q,enabled:false}, advanced={...q,enabled:true};
+ const paths:string[]=[];
+ const fetcher=(async(url:string,init:RequestInit)=>{
+  const path=new URL(url).pathname;paths.push(path);
+  assert.equal(init.method??'GET','GET','snapshot reads never mutate queue');
+  if(paths.length===1)return Response.json({sha:firstSha,encoding:'none',content:''});
+  assert.equal((init.headers as Record<string,string>).accept,'application/vnd.github.raw+json');
+  return Response.json(path===`/repos/owner/repo/git/blobs/${firstSha}`?first:advanced);
+ }) as typeof fetch;
+ const snapshot=await new GitHubQueueStore('owner/repo','token',fetcher).read();
+ assert.equal(snapshot.revision,firstSha);
+ assert.equal(snapshot.state.enabled,false,'body must belong to the exact metadata revision, not the advanced branch');
+ assert.deepEqual(paths,['/repos/owner/repo/contents/state.json',`/repos/owner/repo/git/blobs/${firstSha}`]);
+});
+
+test('immutable raw queue blob HTTP failures fail closed without retrying the mutable branch',async()=>{
+ for(const status of [403,404,500]) {
+  const paths:string[]=[];const sha='b'.repeat(40);
+  const fetcher=(async(url:string)=>{
+   paths.push(new URL(url).pathname);
+   return paths.length===1?Response.json({sha,encoding:'none',content:''}):new Response('{}',{status});
+  }) as typeof fetch;
+  await assert.rejects(new GitHubQueueStore('owner/repo','token',fetcher).read(),new RegExp(`QUEUE_RAW_${status}`));
+  assert.deepEqual(paths,['/repos/owner/repo/contents/state.json',`/repos/owner/repo/git/blobs/${sha}`]);
+ }
+});
