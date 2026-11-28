@@ -22,8 +22,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      # Se ejecuta EXACTAMENTE el commit que la evidencia certifica (no el merge commit de GitHub).
       - uses: actions/checkout@v4
-        with: { persist-credentials: false }
+        with: { persist-credentials: false, ref: "${{ github.event.pull_request.head.sha || github.sha }}" }
+      - name: El código ejecutado es el SHA certificado
+        env: { EXPECTED: "${{ github.event.pull_request.head.sha || github.sha }}" }
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED" || { echo "::error::checkout != SHA certificado"; exit 1; }
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci --ignore-scripts --no-audit --no-fund
