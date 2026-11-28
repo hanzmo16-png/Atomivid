@@ -79,5 +79,5 @@ test("registro → correo de confirmación → enlace → sesión confirmada (ai
   assert.equal(later.error, null, "tras confirmar, el login funciona");
 
   await recordEvidence("registration-confirmation", { subject: mail.Subject, signupWithoutSession: true, loginBeforeConfirmRejected: true, mailDelivered: true,
-    verifyType: "signup", callbackPath: "/auth/callback", pkceCode: true, emailConfirmed: true, codeReplayRejected: true, codeReplaySameVerifier: true, codeReplayErrorCode: replayBody.error_code ?? null, linkSingleUse: true, loginAfterConfirm: true });
+    verifyType: "signup", callbackPath: "/auth/callback", pkceCode: true, emailConfirmed: true, codeReplayRejected: true, codeReplaySameVerifier: true, codeReplayErrorCode: replayBody.error_code ?? "none", linkSingleUse: true, loginAfterConfirm: true });
 });
