@@ -1,5 +1,5 @@
 # Aceptación AISLADA (orden t988u, puntos C y D) — Grok, issue #320.
-# GoTrue real + PostgreSQL + Mailpit en 127.0.0.1 del runner. Sin secretos, sin producción, sin clientes,
+# GoTrue real + PostgreSQL + Mailpit + PostgREST + stripe-mock en 127.0.0.1 del runner. Sin secretos, sin producción, sin clientes,
 # sin proveedores, sin dinero real, sin ledger ni reservas. No es un scheduler: solo PR y ejecución manual.
 name: Grok isolated acceptance
 on:
@@ -32,7 +32,11 @@ jobs:
       - name: Tipos
         run: npx next typegen && npx tsc --noEmit
       - name: Entorno aislado (GoTrue + PostgreSQL + Mailpit, 127.0.0.1)
-        run: scripts/mystery-shopper/isolated/auth-stack.sh > "$RUNNER_TEMP/isolated.env"
+        run: |
+          scripts/mystery-shopper/isolated/auth-stack.sh > "$RUNNER_TEMP/isolated.env"
+          . "$RUNNER_TEMP/isolated.env"
+          # PostgREST + stripe-mock (contrato de Stripe, clave sk_test ficticia), binarios fijados por SHA-256.
+          scripts/mystery-shopper/isolated/billing-stack.sh >> "$RUNNER_TEMP/isolated.env"
       - name: Recorridos aislados contra el SHA de este commit
         env:
           ISOLATED_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -40,10 +44,10 @@ jobs:
         run: |
           . "$RUNNER_TEMP/isolated.env"
           node --import tsx --test --test-concurrency=1 scripts/mystery-shopper/isolated/*.isolated.test.ts | tee "$RUNNER_TEMP/isolated-tap.txt"
-          # Nunca PASS por omisión: cada suite aislada debe dejar su evidencia.
-          expected=$(ls scripts/mystery-shopper/isolated/*.isolated.test.ts | wc -l)
-          got=$(cut -d'"' -f4 "$ISOLATED_EVIDENCE_FILE" | sort -u | wc -l)
-          echo "evidencias=$got suites=$expected"; [ "$got" -ge "$expected" ] || { echo "::error::falta evidencia aislada"; exit 1; }
+          # Nunca PASS por omisión: cada control aislado debe dejar su evidencia.
+          for id in logout-action registration-confirmation checkout-test subscription-mutation; do
+            grep -q "\"checkId\":\"$id\"" "$ISOLATED_EVIDENCE_FILE" || { echo "::error::falta evidencia aislada de $id"; exit 1; }
+          done
           (cd "$(dirname "$ISOLATED_EVIDENCE_FILE")" && sha256sum evidence.jsonl > SHA256SUMS && cat SHA256SUMS)
       - if: always()
         uses: actions/upload-artifact@v4
