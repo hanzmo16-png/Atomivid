@@ -1,8 +1,12 @@
 {
   "version": "quality-loop/1",
   "enabled": true,
-  "updatedAt": "2026-11-28T21:03:02.841Z",
-  "lease": null,
+  "updatedAt": "2026-11-28T21:26:25.616Z",
+  "lease": {
+    "cycleId": "schedule-46191518645",
+    "token": "20ba7564-332d-4a9f-a002-f5c14e291e8b",
+    "expiresAt": "2026-11-28T21:46:25.616Z"
+  },
   "cycles": [
     {
       "id": "manual-45886485209",
@@ -28956,6 +28960,10 @@
     {
       "at": "2026-11-28T21:03:02.841Z",
       "text": "Completed deployment-8135556668-ce88d050460262ace6222f2c7e8da0e56de5ee03"
+    },
+    {
+      "at": "2026-11-28T21:26:25.616Z",
+      "text": "Cycle schedule-46191518645 claimed"
     }
   ],
   "lastAlert": "b240db1c4b491037edfe372c78b988be06dbc8f2720cfe0ed637b46d2e2e8f58",
