@@ -210,7 +210,8 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
         await page.goto('/dashboard',{waitUntil:'domcontentloaded',timeout:30000});
         const denied=new URL(page.url()).pathname==='/login';
         const authCookies=(await context.cookies(origin)).filter((c:{name:string,value:string})=>/^sb-.*-auth-token/.test(c.name)&&c.value).length;
-        authenticated=!denied;
+        // `authenticated` stays true: it records that this traversal ran with a QA session, which
+        // finishCycle requires to revalidate defects. Ending the session afterwards does not undo that.
         return denied&&landed&&authCookies===0
           ?{state:'PASS',detail:'Real sign-out control ended the QA session: redirected to /login, protected route denied afterwards, no auth cookie left'}
           :{state:'FAIL',detail:`Sign-out incomplete: login redirect=${landed}; protected route denied=${denied}; auth cookies left=${authCookies}`};

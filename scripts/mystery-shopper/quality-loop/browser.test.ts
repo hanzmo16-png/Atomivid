@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { observe, existingVideoEpisodeSource, existingResultPlayerChecks, readinessBlockerDetail } from './browser';
 import { allowBrowserRequest } from '../../../src/lib/mystery-shopper/quality-loop/policy';
 import { sampleMedia, mediaURL } from './media';
+import { initialQueue, claimCycle, finishCycle, claimDefect, transition, fingerprint } from '../../../src/lib/mystery-shopper/quality-loop/model';
 import { safeRedirectTarget } from '../../../src/lib/auth/errors';
 import { runPageMaintenance } from '../../../src/lib/mystery-shopper/quality-loop/readonly-inspection';
 const sha='a'.repeat(40);
@@ -242,9 +243,19 @@ test('real Chromium: final sign-out sends only the pinned Server Action once and
   const out=cycle.checks.find(c=>c.id==='logout-action');
   assert.equal(out?.state,'PASS',out?.detail);assert.equal(out?.module,'auth');
   assert.deepEqual(posts,[{path:'/dashboard',action:signOutId}],'only the pinned sign-out reached the server, exactly once');
-  assert.equal(session,false);assert.equal(sessions,1);assert.equal(cycle.authenticated,false,'cycle records that the session was ended');
+  assert.equal(session,false);assert.equal(sessions,1);assert.equal(cycle.authenticated,true,'the traversal was authenticated; the final sign-out must not disable revalidation');
   assert.match(cycle.checks.find(c=>c.id==='read-only-boundary')?.detail||'',/1 pinned QA sign-out/);
   for(const id of ['registration-confirmation','checkout-test','subscription-mutation','job-recovery'])assert.equal(cycle.checks.find(c=>c.id===id)?.state,'BLOCKED');
   assert.equal(cycle.spendUsd,0);
+  // Contract with finishCycle: the observed cycle, sign-out included, still revalidates an
+  // integrated defect at the exact deployed SHA. Fixture-scope cycles never close defects, so the
+  // observed cycle is replayed as a production-scope cycle; `authenticated` is taken from observe().
+  const passing=cycle.checks.find(c=>c.state==='PASS'&&c.id==='logout-action')!;
+  const q=initialQueue(cycle.startedAt),seed=(c:typeof cycle)=>{const t=claimCycle(q,c.id,c.startedAt);finishCycle(q,c,t);};
+  seed({...cycle,scope:'authenticated-readonly',trigger:'deployment_status',id:'fixture-signout-failed',checks:[{...passing,state:'FAIL'}]});
+  const id=fingerprint(passing),token=claimDefect(q,id,passing.owner,'claude-session',cycle.finishedAt);
+  transition(q,id,token,'FIXED_IN_BRANCH',sha,cycle.finishedAt);transition(q,id,token,'INTEGRATED',sha,cycle.finishedAt);
+  seed({...cycle,scope:'authenticated-readonly',trigger:'deployment_status',id:'fixture-signout-revalidated'});
+  assert.equal(q.defects.find(d=>d.id===id)?.state,'REVALIDATED','a cycle ending in sign-out must not block INTEGRATED → REVALIDATED');
  }finally{server.close();}
 });
