@@ -1,0 +1,55 @@
+# Aceptación AISLADA (orden t988u, puntos C y D) — Grok, issue #320.
+# GoTrue real + PostgreSQL + Mailpit en 127.0.0.1 del runner. Sin secretos, sin producción, sin clientes,
+# sin proveedores, sin dinero real, sin ledger ni reservas. No es un scheduler: solo PR y ejecución manual.
+name: Grok isolated acceptance
+on:
+  pull_request:
+    paths:
+      - src/app/auth/**
+      - src/lib/auth/sign-out*
+      - scripts/mystery-shopper/isolated/**
+      - src/lib/mystery-shopper/quality-loop/accreditation*
+      - src/lib/supply/operational-capacity*
+      - .github/workflows/grok-isolated-acceptance.yml
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: grok-isolated-acceptance-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  isolated:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Pruebas unitarias del cambio
+        run: node --import tsx --test src/lib/auth/sign-out.test.ts $(ls src/lib/mystery-shopper/quality-loop/accreditation.test.ts src/lib/supply/operational-capacity.test.ts 2>/dev/null)
+      - name: Tipos
+        run: npx next typegen && npx tsc --noEmit
+      - name: Entorno aislado (GoTrue + PostgreSQL + Mailpit, 127.0.0.1)
+        run: scripts/mystery-shopper/isolated/auth-stack.sh > "$RUNNER_TEMP/isolated.env"
+      - name: Recorridos aislados contra el SHA de este commit
+        env:
+          ISOLATED_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          ISOLATED_EVIDENCE_FILE: ${{ runner.temp }}/isolated-evidence/evidence.jsonl
+        run: |
+          . "$RUNNER_TEMP/isolated.env"
+          node --import tsx --test --test-concurrency=1 scripts/mystery-shopper/isolated/*.isolated.test.ts | tee "$RUNNER_TEMP/isolated-tap.txt"
+          # Nunca PASS por omisión: cada suite aislada debe dejar su evidencia.
+          expected=$(ls scripts/mystery-shopper/isolated/*.isolated.test.ts | wc -l)
+          got=$(cut -d'"' -f4 "$ISOLATED_EVIDENCE_FILE" | sort -u | wc -l)
+          echo "evidencias=$got suites=$expected"; [ "$got" -ge "$expected" ] || { echo "::error::falta evidencia aislada"; exit 1; }
+          (cd "$(dirname "$ISOLATED_EVIDENCE_FILE")" && sha256sum evidence.jsonl > SHA256SUMS && cat SHA256SUMS)
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: isolated-evidence-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/isolated-evidence
+            ${{ runner.temp }}/isolated-tap.txt
+          retention-days: 30
