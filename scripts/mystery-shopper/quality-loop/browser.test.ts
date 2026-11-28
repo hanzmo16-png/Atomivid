@@ -207,9 +207,11 @@ test('real Chromium result-player checks require an owner result route, visible 
   assert.equal(payloads,0,'preload=none and DOM inspection cause no media payload requests');
  }finally{await context.close();await browser.close();}
 });
-test('real Chromium: pinned sign-out ends the session while retaining authenticated traversal evidence for exact-SHA revalidation',async()=>{
+for(const changedAfterSignOut of [false,true])test(changedAfterSignOut
+ ?'real Chromium: build changes only after final sign-out blocks mixed-build revalidation'
+ :'real Chromium: pinned sign-out ends the session while retaining authenticated traversal evidence for exact-SHA revalidation',async()=>{
  const signOutId='7f'+'1'.repeat(40),decoyId='7f'+'2'.repeat(40);
- const posts:{path:string,action:string|null}[]=[];const protectedAfterSignOut:{live:boolean;cookiePresent:boolean}[]=[];let session=false,sessions=0,signOutDone=false;
+ const posts:{path:string,action:string|null}[]=[];const protectedAfterSignOut:{live:boolean;cookiePresent:boolean}[]=[];const buildReadsAfterSignOut:boolean[]=[];let session=false,sessions=0,signOutDone=false;
  const page=(body:string)=>'<!doctype html><meta charset="utf-8">'+body;
  const server=createServer(async(req,res)=>{
   const u=new URL(req.url!,'http://localhost'),p=u.pathname,cookie=req.headers.cookie||'';
@@ -221,7 +223,7 @@ test('real Chromium: pinned sign-out ends the session while retaining authentica
    if(p==='/dashboard'&&req.headers['next-action']===signOutId){session=false;signOutDone=true;res.writeHead(200,{'Set-Cookie':'sb-fixture-auth-token=; Path=/; Max-Age=0','content-type':'text/plain'});return res.end('ok');}
    res.writeHead(500);return res.end();
   }
-  if(p==='/api/build-info'){res.setHeader('content-type','application/json');return res.end(JSON.stringify({sha,readOnlyInspectionVersion:1}));}
+  if(p==='/api/build-info'){buildReadsAfterSignOut.push(signOutDone);res.setHeader('content-type','application/json');return res.end(JSON.stringify({sha:signOutDone&&changedAfterSignOut?'b'.repeat(40):sha,readOnlyInspectionVersion:1}));}
   if(p.startsWith('/api/')){res.writeHead(404);return res.end('{}');}
   res.setHeader('content-type','text/html; charset=utf-8');
   if(p==='/login')return res.end(page('<form method="POST" action="/login"><label>Correo electrónico<input name="email"></label><label>Contraseña<input name="password" type="password"></label><button>Iniciar sesión</button></form>'));
@@ -250,9 +252,12 @@ test('real Chromium: pinned sign-out ends the session while retaining authentica
   // The prior expectation false conflated final session state with historical traversal evidence,
   // preventing every legitimate finishCycle revalidation. The guard still uses the live state.
   assert.equal(cycle.authenticated,true,'the completed traversal was genuinely authenticated before final sign-out');
+  assert.equal(cycle.sha,changedAfterSignOut?null:sha,'a deployment that changes during final sign-out cannot retain the earlier SHA');
+  assert.equal(cycle.checks.find(c=>c.id==='deployment-sha-stability')?.state,changedAfterSignOut?'BLOCKED':'PASS');
+  assert.ok(buildReadsAfterSignOut.includes(true),'the final build observation occurs after session teardown and the protected probe');
   // In-memory queue contract exercise only: fixture results never reach a persistent/production queue.
   const at='2026-11-28T12:00:00.000Z',q=initialQueue(at);
-  const prior:Cycle={...cycle,id:'controlled-prior-logout-failure',trigger:'workflow_dispatch',scope:'authenticated-readonly',startedAt:at,finishedAt:'2026-11-28T12:00:10.000Z',checks:[{...out!,state:'FAIL',detail:'Controlled prior failure'}]};
+  const prior:Cycle={...cycle,id:'controlled-prior-logout-failure',trigger:'workflow_dispatch',scope:'authenticated-readonly',startedAt:at,finishedAt:'2026-11-28T12:00:10.000Z',sha,checks:[{...out!,state:'FAIL',detail:'Controlled prior failure'}]};
   finishCycle(q,prior,claimCycle(q,prior.id,at));
   const defect=q.defects[0],token=claimDefect(q,defect.id,'claude','controlled-contract','2026-11-28T12:01:00.000Z');
   transition(q,defect.id,token,'FIXED_IN_BRANCH',sha,'2026-11-28T12:01:01.000Z');
@@ -261,7 +266,7 @@ test('real Chromium: pinned sign-out ends the session while retaining authentica
    const state=structuredClone(q);
    const next:Cycle={...prior,id:'controlled-post-fix',startedAt:'2026-11-28T12:02:00.000Z',finishedAt:'2026-11-28T12:02:10.000Z',sha:matchingSha?sha:'b'.repeat(40),checks:cycle.checks};
    finishCycle(state,next,claimCycle(state,next.id,next.startedAt));
-   assert.equal(state.defects.find(d=>d.id===defect.id)?.state,matchingSha?'REVALIDATED':'INTEGRATED','only exact runner/application/fix SHA may close the observed defect');
+   assert.equal(state.defects.find(d=>d.id===defect.id)?.state,matchingSha&&!changedAfterSignOut?'REVALIDATED':'INTEGRATED','exact runner/application/fix SHA and stability through final logout are both required');
   }
   assert.match(cycle.checks.find(c=>c.id==='read-only-boundary')?.detail||'',/1 pinned QA sign-out/);
   for(const id of ['registration-confirmation','checkout-test','subscription-mutation','job-recovery'])assert.equal(cycle.checks.find(c=>c.id===id)?.state,'BLOCKED');
