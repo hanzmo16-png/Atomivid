@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { qualityReadiness, qualityReadinessResponse, SENTINEL_READINESS_POLICY as policy, sentinelReadinessPolicy } from "./quality-readiness";
-import { PRODUCT_PROVIDER_IMPACT, sentinelStatus, providerReadiness } from "../mystery-shopper/quality-loop/policy";
+import { PRODUCT_PROVIDER_IMPACT, productProviderRequirements, sentinelStatus, providerReadiness } from "../mystery-shopper/quality-loop/policy";
 const {privateKey,publicKey}=generateKeyPairSync("rsa",{modulusLength:2048});
 const nowS=Math.floor(Date.now()/1000);
 const jwks=async()=>({keys:[{...publicKey.export({format:"jwk"}),kid:"test",kty:"RSA"}]});
@@ -101,3 +101,39 @@ test("Production route validates the exact deployed commit before constructing i
   if(previous.sha===undefined)delete process.env.VERCEL_GIT_COMMIT_SHA;else process.env.VERCEL_GIT_COMMIT_SHA=previous.sha;
  }
 });
+
+test("Audio compute is not a financial wallet, and unknown compute still blocks readiness",()=>{
+ const observation={observedAt:new Date().toISOString(),sentinel:{accounts:["elevenlabs","openai"].map(provider=>({providers:[provider],operationalLevel:"GREEN",balanceStatus:"REAL",free:1})),resources:[{resource:"workers",state:"UNKNOWN",used:null,limit:null}]},coverage:{workers:"video_requests only; excludes separate Audio/Podcast workers"}};
+ const result=qualityReadiness(observation as never).products["audio-podcast"];
+ assert.equal(result.ready,false);
+ assert.equal(providerReadiness("audio-podcast",observation),false);
+ assert.deepEqual(result.blockers,["WORKER_CAPACITY_UNVERIFIED_OR_UNAVAILABLE","WORKER_COVERAGE_UNVERIFIED"]);
+ const noWallet={...observation,sentinel:{...observation.sentinel,accounts:observation.sentinel.accounts.filter(a=>!a.providers.includes("openai"))}};
+ assert.ok(qualityReadiness(noWallet as never).products["audio-podcast"].blockers.includes("OBSERVATION_MISSING"),"a genuinely missing financial account must still block");
+ const videoSlots={...observation,sentinel:{...observation.sentinel,resources:[{resource:"workers",state:"VERIFIED",used:0,limit:2}]}};
+ assert.deepEqual(qualityReadiness(videoSlots as never).products["audio-podcast"].blockers,["WORKER_COVERAGE_UNVERIFIED"],"verified generic video slots never prove Audio coverage");
+ assert.equal(providerReadiness("audio-podcast",videoSlots),false);
+});
+
+for (const provider of ["runway","veo","unsupported"]) for (const enabled of [false,true]) for (const premium of [false,true]) {
+ test(`Long Form provider contract ${provider} enabled=${enabled} premium=${premium}`,()=>{
+  const keys=["LONG_FORM_AI_VIDEO_ENABLED","PREMIUM_CLIPS_ENABLED","VIDEO_PROVIDER"] as const;
+  const before=keys.map(k=>process.env[k]);
+  try {
+   process.env.LONG_FORM_AI_VIDEO_ENABLED=String(enabled);process.env.PREMIUM_CLIPS_ENABLED=String(premium);process.env.VIDEO_PROVIDER=provider;
+   const active=enabled&&premium&&["veo","runway"].includes(provider);
+   const base=["openai","pexels","elevenlabs","recraft","flux"];
+   assert.deepEqual(productProviderRequirements("youtube"),active?[...base,provider]:base);
+   const observation={observedAt:new Date().toISOString(),sentinel:{accounts:base.map(p=>({providers:[p],operationalLevel:"GREEN",balanceStatus:"REAL",free:1})),resources:[{resource:"workers",state:"VERIFIED",used:0,limit:2}]},coverage:{workers:"all verified"}};
+   const result=qualityReadiness(observation as never).products.youtube;
+   assert.equal(result.ready,!active);assert.equal(providerReadiness("youtube",observation),!active);
+   assert.deepEqual(result.blockers,active?["OBSERVATION_MISSING"]:[]);
+   const supplied={...observation,sentinel:{...observation.sentinel,accounts:[...observation.sentinel.accounts,{providers:[provider],operationalLevel:"GRAY",balanceStatus:"UNKNOWN",free:null}]}};
+   if(active){const blocked=qualityReadiness(supplied as never).products.youtube;assert.equal(blocked.ready,false);assert.ok(blocked.blockers.includes("BALANCE_UNKNOWN"));assert.ok(!blocked.blockers.includes("OBSERVATION_MISSING"));}
+   const verified={...observation,sentinel:{...observation.sentinel,accounts:[...observation.sentinel.accounts,{providers:[provider],operationalLevel:"GREEN",balanceStatus:"REAL",free:1}]}};
+   assert.equal(qualityReadiness(verified as never).products.youtube.ready,true);
+   const unknownWorker={...verified,sentinel:{...verified.sentinel,resources:[{resource:"workers",state:"UNKNOWN",used:null,limit:null}]}};
+   assert.equal(qualityReadiness(unknownWorker as never).products.youtube.ready,false);
+  } finally {keys.forEach((k,i)=>{if(before[i]===undefined)delete process.env[k];else process.env[k]=before[i];});}
+ });
+}

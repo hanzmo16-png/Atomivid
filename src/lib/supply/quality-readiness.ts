@@ -1,6 +1,6 @@
 /** Machine-only, amount-free projection. QA keeps its existing account permissions. */
 import { bearer, GITHUB_OIDC_JWKS, verifyGithubOidc, type OidcPolicy } from "../security/github-oidc";
-import { PRODUCT_PROVIDER_IMPACT, providerReadiness } from "../mystery-shopper/quality-loop/policy";
+import { PRODUCT_PROVIDER_IMPACT, productProviderRequirements, providerReadiness } from "../mystery-shopper/quality-loop/policy";
 import type { readResourceSentinel } from "./sentinel-server";
 export const SENTINEL_READINESS_AUDIENCE = "atomivid-sentinel-readiness";
 export const SENTINEL_READINESS_POLICY: OidcPolicy = {
@@ -20,7 +20,7 @@ type Observation = Awaited<ReturnType<typeof readResourceSentinel>>;
 function readinessBlockers(product: keyof typeof PRODUCT_PROVIDER_IMPACT, data: Observation): string[] {
   const blockers = new Set<string>();
   const accounts = data.sentinel?.accounts ?? [];
-  for (const provider of PRODUCT_PROVIDER_IMPACT[product]) {
+  for (const provider of productProviderRequirements(product)) {
     const matches = accounts.filter(a => a.providers?.includes(provider));
     if (!matches.length) { blockers.add("OBSERVATION_MISSING"); continue; }
     // Readiness remains the existing predicate; diagnostics only describe its evidence.

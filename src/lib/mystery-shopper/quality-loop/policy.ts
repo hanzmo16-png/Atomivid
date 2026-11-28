@@ -1,3 +1,4 @@
+import { getFeatureFlags, type FeatureFlags } from "../../video/feature-flags";
 /** Default-deny boundary: no generation, no checkout, no data mutations. */
 export function targetOrigin(value: string, fixture = false): string {
   const u=new URL(value);
@@ -41,9 +42,20 @@ export function sentinelStatus(status: number, data: unknown): 'READ' | 'BLOCKED
   return sentinel?.accountingScope === 'READ_ONLY_NOT_ATOMIC_ADMISSION' && Array.isArray(sentinel.accounts) && Array.isArray(d.admission) && typeof d.observedAt === 'string' && Number.isFinite(Date.parse(d.observedAt)) && Date.now()-Date.parse(d.observedAt)<600000 && Date.parse(d.observedAt)<=Date.now()+60000 ? 'READ' : 'BLOCKED';
 }
 export const PRODUCT_PROVIDER_IMPACT = {
-  youtube:['openai','pexels','elevenlabs','recraft','flux','runpod'], reels:['openai','pexels','elevenlabs','recraft','flux'],
-  'audio-podcast':['elevenlabs','openai','ffmpeg-worker'], 'video-podcast':['elevenlabs','heygen','runpod'],
+  youtube:['openai','pexels','elevenlabs','recraft','flux'], reels:['openai','pexels','elevenlabs','recraft','flux'],
+  // ffmpeg is compute, not a billing wallet. The mandatory worker-capacity and
+  // separate Audio worker-coverage checks below remain its admission evidence.
+  'audio-podcast':['elevenlabs','openai'], 'video-podcast':['elevenlabs','heygen','runpod'],
 } as const;
+
+/** Conservative base dependencies plus the configured Long Form clip provider.
+ * Mirrors isLongFormAiVideoConfigured without importing the production planner/provider graph.
+ * Unknown worker capacity is still rejected independently below. */
+export function productProviderRequirements(product: keyof typeof PRODUCT_PROVIDER_IMPACT, flags: Pick<FeatureFlags, "longFormAiVideoEnabled" | "premiumClipsEnabled" | "videoProvider"> = getFeatureFlags()): readonly string[] {
+ const base = PRODUCT_PROVIDER_IMPACT[product];
+ return product === 'youtube' && flags.longFormAiVideoEnabled && flags.premiumClipsEnabled && ['veo','runway'].includes(flags.videoProvider)
+  ? [...base, flags.videoProvider] : base;
+}
 
 /** A partial green account list never establishes whole-product readiness. No balances leave this function. */
 export function providerReadiness(product: keyof typeof PRODUCT_PROVIDER_IMPACT, data: unknown): boolean {
@@ -52,7 +64,7 @@ export function providerReadiness(product: keyof typeof PRODUCT_PROVIDER_IMPACT,
  if(minimal.version==='resource-sentinel-readiness/1')return sentinelStatus(200,data)==='READ'&&minimal.products?.[product]?.ready===true;
  const d=data as {sentinel?:{accounts?:{providers?:string[];operationalLevel?:string;balanceStatus?:string;free?:number|null}[];resources?:{resource?:string;state?:string;used?:number|null;limit?:number|null}[]};coverage?:{workers?:string}};
  const accounts=d.sentinel?.accounts||[];
- const providers=PRODUCT_PROVIDER_IMPACT[product];
+ const providers=productProviderRequirements(product);
  if(!providers.every(p=>accounts.some(a=>a.providers?.includes(p)&&a.operationalLevel==='GREEN'&&a.balanceStatus==='REAL'&&typeof a.free==='number'&&Number.isFinite(a.free)&&a.free>0)))return false;
  if((product==='audio-podcast'||product==='video-podcast')&&d.coverage?.workers==='video_requests only; excludes separate Audio/Podcast workers')return false;
  return !!d.sentinel?.resources?.some(r=>r.resource==='workers'&&r.state==='VERIFIED'&&typeof r.used==='number'&&Number.isSafeInteger(r.used)&&r.used>=0&&typeof r.limit==='number'&&Number.isSafeInteger(r.limit)&&r.limit>0&&r.used<r.limit);
