@@ -18,6 +18,18 @@ test('episode detail GET is default-denied and grants only one exact authenticat
  for(const url of [origin+path.replace('11111111-','22222222-'),'https://other.example'+path,'https://user:pass@atomivid.vercel.app'+path])assert.equal(allowBrowserRequest({...request,url,existingEpisodePath:path}),false);
  for(const existingEpisodePath of [null,undefined,'/api/podcast/v3/not-a-uuid','/api/podcast/v3/../render','/api/render'])assert.equal(allowBrowserRequest({...request,existingEpisodePath}),false);
 });
+test('sign-out: only one authenticated POST pinned to the exact rendered Server Action id is allowed',()=>{
+ const origin='https://atomivid.vercel.app',id='7f'+'a'.repeat(40);
+ const r={url:origin+'/dashboard',origin,method:'POST',authenticated:true,resourceType:'fetch',signOutActionId:id,nextAction:id};
+ assert.equal(allowBrowserRequest(r),true);
+ // Not pinned, or a different action (e.g. a generation/checkout Server Action), stays denied.
+ for(const signOutActionId of [null,undefined,'','x'.repeat(42),id.toUpperCase(),'7f'+'a'.repeat(20)])assert.equal(allowBrowserRequest({...r,signOutActionId}),false);
+ for(const nextAction of [null,undefined,'','7f'+'b'.repeat(40),id+'0'])assert.equal(allowBrowserRequest({...r,nextAction}),false);
+ for(const url of [origin+'/dashboard/billing',origin+'/dashboard/new',origin+'/dashboard?x=1',origin+'/dashboard#x',origin+'/login','https://user:pass@atomivid.vercel.app/dashboard','https://untrusted.example/dashboard'])assert.equal(allowBrowserRequest({...r,url}),false);
+ for(const method of ['PUT','PATCH','DELETE','GET'])assert.equal(allowBrowserRequest({...r,method}),method==='GET');
+ for(const resourceType of ['document','xhr','media','other'])assert.equal(allowBrowserRequest({...r,resourceType}),false);
+ assert.equal(allowBrowserRequest({...r,authenticated:false}),false);
+});
 test('admin readback is default-denied, manual GET only, authenticated and exact same origin',()=>{
  const r={url:'https://atomivid.vercel.app/api/command-center/quality-loop',method:'GET',origin:'https://atomivid.vercel.app',authenticated:true,resourceType:'fetch'};
  assert.equal(allowBrowserRequest(r),false);
