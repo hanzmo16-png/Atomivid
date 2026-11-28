@@ -8,6 +8,7 @@ export const ISOLATED_CHECKS = {
   "registration-confirmation": ["mailDelivered", "emailConfirmed", "loginBeforeConfirmRejected", "codeReplayRejected", "linkSingleUse", "loginAfterConfirm"],
   "checkout-test": ["sessionUrlReturned", "invalidParamsRejected", "noRowBeforePayment"],
   "subscription-mutation": ["invalidSignatureRejected", "activated", "cancelAtPeriodEnd", "canceled", "lateActiveReplayIgnored", "replacementSurvivesLateCancel", "rlsOwnOnly"],
+  "job-recovery": ["interruptionInjected", "slotHeldAfterInterruption", "noSteal", "foreignTokenRejected", "liveJobNotResumable", "tokenMustBeCleared", "casRequeueOnce", "newWorkerClaims", "staleWorkerFinishRejected", "singleResult", "slotReleased"],
   "logout-action": ["revokedCurrent", "otherSessionRefreshed", "otherSessionUserVerified", "negativeControlGlobalRevokedOthers"],
 } as const satisfies Record<string, readonly string[]>;
 export type IsolatedCheckId = keyof typeof ISOLATED_CHECKS;

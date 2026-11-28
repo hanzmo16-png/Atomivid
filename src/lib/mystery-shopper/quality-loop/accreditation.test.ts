@@ -25,6 +25,7 @@ test("todo lo demás queda BLOCKED con motivo, nunca SKIP", () => {
   assert.ok(all.every(r => r.state === "BLOCKED"));
   assert.ok(!JSON.stringify(all).includes("SKIP"));
 });
-test("job-recovery no tiene canal aislado todavía: no se puede acreditar por aquí", () => {
-  assert.ok(!("job-recovery" in ISOLATED_CHECKS));
+test("job-recovery exige todos los hechos de la interrupción inyectada", () => {
+  assert.equal(one(line("job-recovery"), "job-recovery").state, "PASS");
+  assert.equal(one(line("job-recovery", { facts: { ...full("job-recovery"), staleWorkerFinishRejected: false } }), "job-recovery").detail, "EVIDENCE_INCOMPLETE");
 });
