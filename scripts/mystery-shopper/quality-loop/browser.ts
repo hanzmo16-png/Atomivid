@@ -3,7 +3,7 @@ import { readOnlyInspectionLoginPath, readOnlyInspectionUrl, supportsReadOnlyIns
 import { findingsFrom, technicalTerms, type PageMetrics } from '../../../src/lib/mystery-shopper/live';
 import { inspectCampaign320SurfaceReadOnly } from '../../../src/lib/mystery-shopper/v3/campaign-320-readonly-preflight';
 import { classifyAuth } from '../../../src/lib/mystery-shopper/v3/auth-outcome';
-import { allowBrowserRequest, sentinelStatus, targetOrigin, providerReadiness, allowMediaProbe } from '../../../src/lib/mystery-shopper/quality-loop/policy';
+import { allowBrowserRequest, sentinelStatus, targetOrigin, providerReadiness, allowMediaProbe, SIGN_OUT_ACTION_ID } from '../../../src/lib/mystery-shopper/quality-loop/policy';
 import { sampleMedia, mediaURL } from './media';
 import { readSentinelReadiness } from './sentinel-readiness';
 import { smoke } from '../smoke';
@@ -37,12 +37,15 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
   const browser=await pw.chromium.launch({headless:true,executablePath:env.MS_CHROME||undefined});
   try {
     const context=await browser.newContext({baseURL:origin,viewport:{width:412,height:915},isMobile:true,hasTouch:true,locale:'es-MX',serviceWorkers:'block'});
-    let blockedRequests=0,existingEpisodePath:string|null=null;
+    let blockedRequests=0,existingEpisodePath:string|null=null,signOutActionId:string|null=null,signOutPosts=0;
     await context.routeWebSocket('**/*',(ws:{close():void})=>ws.close());
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     await context.route('**/*',async(route:any)=>{
       const r=route.request();
-      if(!allowBrowserRequest({url:r.url(),method:r.method(),origin,authenticated,resourceType:r.resourceType(),adminReadback,existingEpisodePath})){blockedRequests++;return route.abort();}
+      const nextAction=r.method()==='POST'?(await r.headerValue('next-action').catch(()=>null)):null;
+      if(!allowBrowserRequest({url:r.url(),method:r.method(),origin,authenticated,resourceType:r.resourceType(),adminReadback,existingEpisodePath,signOutActionId,nextAction})){blockedRequests++;return route.abort();}
+      // The pinned sign-out is single use: consume it before the request leaves the browser.
+      if(signOutActionId&&r.method()==='POST'&&nextAction===signOutActionId){signOutActionId=null;signOutPosts++;}
       if(!fixture && r.method()==='POST' && new URL(r.url()).pathname==='/login' && await stopped())return route.abort();
       const inspected=readOnlyInspectionUrl(r.url(),origin,r.method());
       return inspected ? route.continue({url:inspected}) : route.continue();
@@ -180,12 +183,41 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
         checks.push(...missing);
       }
     }
-    for(const id of ['registration-confirmation','checkout-test','subscription-mutation','job-recovery','logout-action'])add({id,product:id==='checkout-test'||id==='subscription-mutation'?'commercial':'account-nav',state:'BLOCKED',severity:'P1',owner:'codex',module:'isolated-fixture',detail:'Mutating flow restricted to isolated environment; periodic production run does not execute it'});
+    for(const id of ['registration-confirmation','checkout-test','subscription-mutation','job-recovery'])add({id,product:id==='checkout-test'||id==='subscription-mutation'?'commercial':'account-nav',state:'BLOCKED',severity:'P1',owner:'codex',module:'isolated-fixture',detail:'Mutating flow restricted to isolated environment; periodic production run does not execute it'});
     const finalBuild=await getJSON('/api/build-info');
     const stable=sha!==null&&finalBuild.status===200&&finalBuild.data?.sha===sha;
     add({id:'deployment-sha-stability',product:'account-nav',state:stable?'PASS':'BLOCKED',severity:'P1',owner:'codex',module:'deployment',detail:stable?'Application SHA stable before and after the traversal':'Unknown or changing deployment; no defect can be revalidated from mixed builds'});
     if(!stable)sha=null;
-    add({id:'read-only-boundary',product:'account-nav',state:'PASS',severity:'P0',owner:'codex',module:'safety',detail:`Default-deny request guard active; ${blockedRequests} requests blocked; zero generation/checkout dispatches; audited dashboard/result housekeeping opt-out requested`});
+    // Last step, after every read-only check: end this QA session through the real «Cerrar sesión»
+    // control and prove the session is gone. It writes only the QA account's own auth session.
+    const signOut=await (async():Promise<Pick<Check,'state'|'detail'>>=>{
+      if(await stopped())throw new Error('STOPPED');
+      try{
+        await page.goto('/dashboard',{waitUntil:'load',timeout:30000});
+        const button=page.locator('form button[aria-label="Cerrar sesión"]');
+        if(await button.count()!==1)return {state:'BLOCKED',detail:'Sign-out control not found exactly once; no write attempted'};
+        // Only a bare Server Action (no bound arguments) is pinned; its id is the form's single $ACTION_ID_ field.
+        const ids:string[]=await button.evaluate((b:HTMLButtonElement)=>[...(b.form?.querySelectorAll('input[type=hidden]')??[])].map(i=>(i as HTMLInputElement).name).filter(n=>n.startsWith('$ACTION_')));
+        const id=ids.length===1&&ids[0].startsWith('$ACTION_ID_')?ids[0].slice('$ACTION_ID_'.length):null;
+        if(!id||!SIGN_OUT_ACTION_ID.test(id))return {state:'BLOCKED',detail:'Sign-out Server Action could not be pinned; no write attempted'};
+        signOutActionId=id;
+        await button.click();
+        await page.waitForURL((u:URL)=>u.pathname==='/login',{timeout:30000}).catch(()=>{});
+        signOutActionId=null;
+        if(signOutPosts!==1)return {state:'FAIL',detail:`Expected exactly one pinned sign-out request, observed ${signOutPosts}`};
+        const landed=new URL(page.url()).pathname==='/login';
+        // A fresh protected navigation must no longer be served to this browser.
+        await page.goto('/dashboard',{waitUntil:'domcontentloaded',timeout:30000});
+        const denied=new URL(page.url()).pathname==='/login';
+        const authCookies=(await context.cookies(origin)).filter((c:{name:string,value:string})=>/^sb-.*-auth-token/.test(c.name)&&c.value).length;
+        authenticated=!denied;
+        return denied&&landed&&authCookies===0
+          ?{state:'PASS',detail:'Real sign-out control ended the QA session: redirected to /login, protected route denied afterwards, no auth cookie left'}
+          :{state:'FAIL',detail:`Sign-out incomplete: login redirect=${landed}; protected route denied=${denied}; auth cookies left=${authCookies}`};
+      }catch(error){if(error instanceof Error&&error.message==='STOPPED')throw error;signOutActionId=null;return {state:'BLOCKED',detail:'Sign-out observation failed; session state not asserted'};}
+    })();
+    add({id:'logout-action',product:'account-nav',severity:signOut.state==='FAIL'?'P0':'P1',owner:'claude',module:'auth',...signOut});
+    add({id:'read-only-boundary',product:'account-nav',state:'PASS',severity:'P0',owner:'codex',module:'safety',detail:`Default-deny request guard active; ${blockedRequests} requests blocked; zero generation/checkout dispatches; ${signOutPosts} pinned QA sign-out; audited dashboard/result housekeeping opt-out requested`});
     // No screenshots, DOM dumps, emails, media URLs, financial values or cookies are emitted.
   }finally{await browser.close();}
   return finish();

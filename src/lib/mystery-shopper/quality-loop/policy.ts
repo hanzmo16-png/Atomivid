@@ -5,9 +5,16 @@ export function targetOrigin(value: string, fixture = false): string {
   if(fixture && !['127.0.0.1','localhost'].includes(u.hostname))throw new Error('FIXTURE_MUST_BE_LOCAL');
   return u.origin;
 }
-export function allowBrowserRequest(input: { url: string; method: string; origin: string; authenticated: boolean; resourceType: string; adminReadback?: boolean; existingEpisodePath?: string | null }): boolean {
+/** Next.js Server Action ids are opaque lowercase hex; anything else is never pinned. */
+export const SIGN_OUT_ACTION_ID = /^[0-9a-f]{40,128}$/;
+export function allowBrowserRequest(input: { url: string; method: string; origin: string; authenticated: boolean; resourceType: string; adminReadback?: boolean; existingEpisodePath?: string | null; signOutActionId?: string | null; nextAction?: string | null }): boolean {
   const u=new URL(input.url);
   if(u.origin!==input.origin)return false;
+  // The one authenticated production write: the final sign-out of this QA session, pinned by the
+  // caller to the exact Server Action id rendered in the dashboard's «Cerrar sesión» form and
+  // consumed after a single use. Any other action id, path, query or method stays denied.
+  if(input.method==='POST'&&input.authenticated&&typeof input.signOutActionId==='string'&&SIGN_OUT_ACTION_ID.test(input.signOutActionId)
+    &&input.nextAction===input.signOutActionId&&u.pathname==='/dashboard'&&!u.search&&!u.hash&&!u.username&&!u.password&&input.resourceType==='fetch')return true;
   if(!['GET','HEAD','OPTIONS'].includes(input.method)) return !input.authenticated && input.method === 'POST' && u.pathname === '/login';
   // Never let a navigation replay a render/retry/delete through a mutating GET.
   if(u.pathname==='/api/command-center/quality-loop')return input.adminReadback===true&&input.authenticated&&input.method==='GET';

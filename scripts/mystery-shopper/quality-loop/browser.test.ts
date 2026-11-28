@@ -206,3 +206,45 @@ test('real Chromium result-player checks require an owner result route, visible 
   assert.equal(payloads,0,'preload=none and DOM inspection cause no media payload requests');
  }finally{await context.close();await browser.close();}
 });
+test('real Chromium: final sign-out sends only the pinned Server Action once and proves the session ended',async()=>{
+ const signOutId='7f'+'1'.repeat(40),decoyId='7f'+'2'.repeat(40);
+ const posts:{path:string,action:string|null}[]=[];let session=false,sessions=0;
+ const page=(body:string)=>'<!doctype html><meta charset="utf-8">'+body;
+ const server=createServer(async(req,res)=>{
+  const u=new URL(req.url!,'http://localhost'),p=u.pathname,cookie=req.headers.cookie||'';
+  const live=session&&cookie.includes('sb-fixture-auth-token=live');
+  if(req.method==='POST'){
+   for await(const _ of req){/* drain */}
+   if(p==='/login'){session=true;sessions++;res.writeHead(303,{'Set-Cookie':'sb-fixture-auth-token=live; Path=/','Location':'/dashboard?inspection=read-only'});return res.end();}
+   posts.push({path:p,action:(req.headers['next-action'] as string)||null});
+   if(p==='/dashboard'&&req.headers['next-action']===signOutId){session=false;res.writeHead(200,{'Set-Cookie':'sb-fixture-auth-token=; Path=/; Max-Age=0','content-type':'text/plain'});return res.end('ok');}
+   res.writeHead(500);return res.end();
+  }
+  if(p==='/api/build-info'){res.setHeader('content-type','application/json');return res.end(JSON.stringify({sha,readOnlyInspectionVersion:1}));}
+  if(p.startsWith('/api/')){res.writeHead(404);return res.end('{}');}
+  res.setHeader('content-type','text/html; charset=utf-8');
+  if(p==='/login')return res.end(page('<form method="POST" action="/login"><label>Correo electrónico<input name="email"></label><label>Contraseña<input name="password" type="password"></label><button>Iniciar sesión</button></form>'));
+  if(p.startsWith('/dashboard')&&!live){res.writeHead(307,{location:'/login'});return res.end();}
+  if(p==='/dashboard'){
+   // Models Next.js: a bare Server Action form renders one $ACTION_ID_ field and, once hydrated,
+   // submits with fetch + Next-Action. A decoy action (e.g. generation) fires on load and must stay blocked.
+   return res.end(page('<h1>Biblioteca QA</h1><form id="decoy" method="POST" action=""><input type="hidden" name="$ACTION_ID_'+decoyId+'"><button>Generar</button></form>'
+    +'<form id="out" method="POST" action=""><input type="hidden" name="$ACTION_ID_'+signOutId+'"><button type="submit" aria-label="Cerrar sesión">Salir</button></form>'
+    +'<script>const send=(id)=>fetch("/dashboard",{method:"POST",headers:{"Next-Action":id},body:new FormData()});send("'+decoyId+'").catch(()=>{});'
+    +'document.getElementById("out").addEventListener("submit",async e=>{e.preventDefault();await send("'+signOutId+'");location.href="/login";});</script>'));
+  }
+  return res.end(page('<h1>Producto QA aislado</h1>'));
+ });
+ await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));const port=(server.address() as {port:number}).port;
+ const env={AQL_FIXTURE:'1',MS_TARGET_URL:`http://127.0.0.1:${port}`,MYSTERY_SHOPPER_QA_EMAIL:'local-fixture@example.test',MYSTERY_SHOPPER_QA_PASSWORD:'local-test-only',MS_CHROME:process.env.E2E_CHROME,PLAYWRIGHT_MODULE:process.env.PLAYWRIGHT_MODULE};
+ try{
+  const cycle=await observe(env,{id:'fixture-signout',trigger:'fixture',runnerSha:sha,url:'http://local/fixture-signout'});
+  const out=cycle.checks.find(c=>c.id==='logout-action');
+  assert.equal(out?.state,'PASS',out?.detail);assert.equal(out?.module,'auth');
+  assert.deepEqual(posts,[{path:'/dashboard',action:signOutId}],'only the pinned sign-out reached the server, exactly once');
+  assert.equal(session,false);assert.equal(sessions,1);assert.equal(cycle.authenticated,false,'cycle records that the session was ended');
+  assert.match(cycle.checks.find(c=>c.id==='read-only-boundary')?.detail||'',/1 pinned QA sign-out/);
+  for(const id of ['registration-confirmation','checkout-test','subscription-mutation','job-recovery'])assert.equal(cycle.checks.find(c=>c.id===id)?.state,'BLOCKED');
+  assert.equal(cycle.spendUsd,0);
+ }finally{server.close();}
+});
