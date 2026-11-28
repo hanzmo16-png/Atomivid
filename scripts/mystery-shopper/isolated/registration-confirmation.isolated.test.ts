@@ -16,7 +16,7 @@ const required = process.env.CI === "true" || process.env.ISOLATED_REQUIRED === 
 const SITE = "http://127.0.0.1:3100";
 
 function memoryStorage() { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) }; }
-const pkceClient = (url: string, key: string) => new GoTrueClient({ url, headers: { apikey: key }, flowType: "pkce", persistSession: true, autoRefreshToken: false, storage: memoryStorage(), storageKey: `iso-${randomUUID()}` });
+const pkceClient = (url: string, key: string, storage = memoryStorage(), storageKey = `iso-${randomUUID()}`) => new GoTrueClient({ url, headers: { apikey: key }, flowType: "pkce", persistSession: true, autoRefreshToken: false, storage, storageKey });
 
 async function waitForMail(mailpit: string, to: string) {
   for (let i = 0; i < 50; i++) {
@@ -31,7 +31,8 @@ test("registro → correo de confirmación → enlace → sesión confirmada (ai
   assert.ok(env, "ISOLATED_AUTH_URL/ISOLATED_JWT_SECRET requeridos");
   const key = anonKey(env.secret);
   const email = `qa-${randomUUID()}@isolated.local`, password = `Iso-${randomUUID()}`;
-  const c = pkceClient(env.url, key);
+  const storage = memoryStorage(), storageKey = `iso-${randomUUID()}`;
+  const c = pkceClient(env.url, key, storage, storageKey);
 
   const { data: signed, error: signErr } = await c.signUp({ email, password, options: { emailRedirectTo: `${SITE}/auth/callback` } });
   assert.equal(signErr, null);
@@ -55,13 +56,22 @@ test("registro → correo de confirmación → enlace → sesión confirmada (ai
   const code = back.searchParams.get("code");
   assert.ok(code, "PKCE: el callback recibe ?code=");
 
+  // El verifier original (auth-js lo guarda como `<storageKey>-code-verifier`) se conserva para el replay.
+  const rawVerifier = storage.getItem(`${storageKey}-code-verifier`);
+  const verifier = (rawVerifier ? String(JSON.parse(rawVerifier)) : "").split("/")[0];
+  assert.ok(verifier, "el cliente original guarda el PKCE code_verifier");
   const { data: ex, error: exErr } = await c.exchangeCodeForSession(code!);
   assert.equal(exErr, null);
   assert.ok(ex.session?.access_token);
   assert.ok(ex.user?.email_confirmed_at, "correo confirmado");
 
-  const replay = await pkceClient(env.url, key).exchangeCodeForSession(code!);
-  assert.ok(replay.error, "el código no se reutiliza desde otro dispositivo");
+  // Replay con el MISMO code_verifier: debe rechazarlo el servidor por reutilización, no por falta de prueba PKCE.
+  const replay = await fetch(`${env.url}/token?grant_type=pkce`, { method: "POST",
+    headers: { apikey: key, "content-type": "application/json" }, body: JSON.stringify({ auth_code: code, code_verifier: verifier }) });
+  const replayBody = await replay.json().catch(() => ({})) as { error_code?: string };
+  assert.ok(replay.status >= 400 && replay.status < 500, `el código ya canjeado se rechaza aun con su verifier (HTTP ${replay.status})`);
+  assert.notEqual(replayBody.error_code, "bad_code_verifier", "el rechazo es por reutilización, no por verifier incorrecto");
+  console.log(`replay: HTTP ${replay.status} ${replayBody.error_code ?? ""}`);
   const reuse = await fetch(link, { redirect: "manual" });
   assert.ok(!new URL(reuse.headers.get("location") ?? `${SITE}/`).searchParams.get("code"), "el enlace de verificación es de un solo uso");
 
@@ -69,5 +79,5 @@ test("registro → correo de confirmación → enlace → sesión confirmada (ai
   assert.equal(later.error, null, "tras confirmar, el login funciona");
 
   await recordEvidence("registration-confirmation", { subject: mail.Subject, signupWithoutSession: true, loginBeforeConfirmRejected: true, mailDelivered: true,
-    verifyType: "signup", callbackPath: "/auth/callback", pkceCode: true, emailConfirmed: true, codeReplayRejected: true, linkSingleUse: true, loginAfterConfirm: true });
+    verifyType: "signup", callbackPath: "/auth/callback", pkceCode: true, emailConfirmed: true, codeReplayRejected: true, codeReplaySameVerifier: true, codeReplayErrorCode: replayBody.error_code ?? "none", linkSingleUse: true, loginAfterConfirm: true });
 });
