@@ -38,7 +38,7 @@ export function checkScope(i: ScopeInput): ScopeResult {
 }
 
 /** Lee git real. Uso (desde la base): HEAD_SHA, BASE_SHA, HEAD_REF en el entorno. */
-export function gatherFromGit(env: NodeJS.ProcessEnv, cwd = process.cwd()): ScopeInput {
+export function gatherFromGit(env: Record<string, string | undefined>, cwd = process.cwd()): ScopeInput {
   const git = (...a: string[]) => execFileSync("git", a, { cwd, encoding: "utf8" }).trim();
   const { HEAD_SHA, BASE_SHA, HEAD_REF } = env;
   if (!HEAD_SHA || !BASE_SHA || !HEAD_REF) throw new Error("MISSING_ENV");
