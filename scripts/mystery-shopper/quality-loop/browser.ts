@@ -15,8 +15,9 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
   const adminReadback=input.trigger==='workflow_dispatch';
   const startedAt=new Date().toISOString();const checks:Check[]=[];
   const add=(c:Check)=>checks.push(c);
-  let authenticated=false, sha:string|null=null, sentinel:Cycle['sentinel']='BLOCKED';
-  const finish=():Cycle=>({...input,scope:fixture?'fixture':'authenticated-readonly',startedAt,finishedAt:new Date().toISOString(),sha,authenticated,sentinel,checks,spendUsd:0});
+  // Cycle authentication is evidence of the traversal; the request guard tracks the current session separately.
+  let authenticatedDuringTraversal=false, sessionAuthenticated=false, sha:string|null=null, sentinel:Cycle['sentinel']='BLOCKED';
+  const finish=():Cycle=>({...input,scope:fixture?'fixture':'authenticated-readonly',startedAt,finishedAt:new Date().toISOString(),sha,authenticated:authenticatedDuringTraversal,sentinel,checks,spendUsd:0});
   // Legacy pages may perform housekeeping during GET. Capability must be known BEFORE
   // even the anonymous smoke visits dashboard, and before any login redirect/prefetch.
   let capability:{status:number;data:unknown}={status:0,data:null};
@@ -43,7 +44,7 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
     await context.route('**/*',async(route:any)=>{
       const r=route.request();
       const nextAction=r.method()==='POST'?(await r.headerValue('next-action').catch(()=>null)):null;
-      if(!allowBrowserRequest({url:r.url(),method:r.method(),origin,authenticated,resourceType:r.resourceType(),adminReadback,existingEpisodePath,signOutActionId,nextAction})){blockedRequests++;return route.abort();}
+      if(!allowBrowserRequest({url:r.url(),method:r.method(),origin,authenticated:sessionAuthenticated,resourceType:r.resourceType(),adminReadback,existingEpisodePath,signOutActionId,nextAction})){blockedRequests++;return route.abort();}
       // The pinned sign-out is single use: consume it before the request leaves the browser.
       if(signOutActionId&&r.method()==='POST'&&nextAction===signOutActionId){signOutActionId=null;signOutPosts++;}
       if(!fixture && r.method()==='POST' && new URL(r.url()).pathname==='/login' && await stopped())return route.abort();
@@ -58,9 +59,9 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
     await page.getByRole('button',{name:'Iniciar sesión',exact:true}).click();
     await page.waitForURL((u:URL)=>/^\/dashboard(?:\/|$)/.test(u.pathname)||u.searchParams.has('error'),{timeout:30000}).catch(()=>{});
     const outcome=classifyAuth({hasEmail:true,hasPassword:true,finalUrl:page.url(),alertText:await page.locator('[role="alert"]').first().innerText().catch(()=>''),timedOut:false});
-    authenticated=outcome.kind==='ok';
-    add({id:'qa-auth',product:'account-nav',state:authenticated?'PASS':outcome.state==='BLOCKED'?'BLOCKED':'FAIL',severity:'P1',owner:'codex',module:'auth',detail:authenticated?'Fresh QA browser login confirmed':'QA login unsuccessful; credentials and response omitted'});
-    if(!authenticated)return finish();
+    sessionAuthenticated=outcome.kind==='ok';authenticatedDuringTraversal=sessionAuthenticated;
+    add({id:'qa-auth',product:'account-nav',state:sessionAuthenticated?'PASS':outcome.state==='BLOCKED'?'BLOCKED':'FAIL',severity:'P1',owner:'codex',module:'auth',detail:sessionAuthenticated?'Fresh QA browser login confirmed':'QA login unsuccessful; credentials and response omitted'});
+    if(!sessionAuthenticated)return finish();
     const getJSON=async(p:string)=>page.evaluate(async(p:string)=>{try{const r=await fetch(p,{cache:'no-store',signal:AbortSignal.timeout(15000)});return {status:r.status,data:await r.json().catch(()=>null)};}catch{return {status:0,data:null};}},p);
     const build=await getJSON('/api/build-info');
     if(build.status===200&&/^[a-f0-9]{40}$/.test(build.data?.sha))sha=build.data.sha;
@@ -210,7 +211,7 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
         await page.goto('/dashboard',{waitUntil:'domcontentloaded',timeout:30000});
         const denied=new URL(page.url()).pathname==='/login';
         const authCookies=(await context.cookies(origin)).filter((c:{name:string,value:string})=>/^sb-.*-auth-token/.test(c.name)&&c.value).length;
-        authenticated=!denied;
+        sessionAuthenticated=!denied;
         return denied&&landed&&authCookies===0
           ?{state:'PASS',detail:'Real sign-out control ended the QA session: redirected to /login, protected route denied afterwards, no auth cookie left'}
           :{state:'FAIL',detail:`Sign-out incomplete: login redirect=${landed}; protected route denied=${denied}; auth cookies left=${authCookies}`};

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { observe, existingVideoEpisodeSource, existingResultPlayerChecks, readinessBlockerDetail } from './browser';
 import { allowBrowserRequest } from '../../../src/lib/mystery-shopper/quality-loop/policy';
+import { initialQueue, claimCycle, finishCycle, claimDefect, transition, type Cycle } from '../../../src/lib/mystery-shopper/quality-loop/model';
 import { sampleMedia, mediaURL } from './media';
 import { safeRedirectTarget } from '../../../src/lib/auth/errors';
 import { runPageMaintenance } from '../../../src/lib/mystery-shopper/quality-loop/readonly-inspection';
@@ -206,9 +207,9 @@ test('real Chromium result-player checks require an owner result route, visible 
   assert.equal(payloads,0,'preload=none and DOM inspection cause no media payload requests');
  }finally{await context.close();await browser.close();}
 });
-test('real Chromium: final sign-out sends only the pinned Server Action once and proves the session ended',async()=>{
+test('real Chromium: pinned sign-out ends the session while retaining authenticated traversal evidence for exact-SHA revalidation',async()=>{
  const signOutId='7f'+'1'.repeat(40),decoyId='7f'+'2'.repeat(40);
- const posts:{path:string,action:string|null}[]=[];let session=false,sessions=0;
+ const posts:{path:string,action:string|null}[]=[];const protectedAfterSignOut:{live:boolean;cookiePresent:boolean}[]=[];let session=false,sessions=0,signOutDone=false;
  const page=(body:string)=>'<!doctype html><meta charset="utf-8">'+body;
  const server=createServer(async(req,res)=>{
   const u=new URL(req.url!,'http://localhost'),p=u.pathname,cookie=req.headers.cookie||'';
@@ -217,13 +218,14 @@ test('real Chromium: final sign-out sends only the pinned Server Action once and
    for await(const _ of req){/* drain */}
    if(p==='/login'){session=true;sessions++;res.writeHead(303,{'Set-Cookie':'sb-fixture-auth-token=live; Path=/','Location':'/dashboard?inspection=read-only'});return res.end();}
    posts.push({path:p,action:(req.headers['next-action'] as string)||null});
-   if(p==='/dashboard'&&req.headers['next-action']===signOutId){session=false;res.writeHead(200,{'Set-Cookie':'sb-fixture-auth-token=; Path=/; Max-Age=0','content-type':'text/plain'});return res.end('ok');}
+   if(p==='/dashboard'&&req.headers['next-action']===signOutId){session=false;signOutDone=true;res.writeHead(200,{'Set-Cookie':'sb-fixture-auth-token=; Path=/; Max-Age=0','content-type':'text/plain'});return res.end('ok');}
    res.writeHead(500);return res.end();
   }
   if(p==='/api/build-info'){res.setHeader('content-type','application/json');return res.end(JSON.stringify({sha,readOnlyInspectionVersion:1}));}
   if(p.startsWith('/api/')){res.writeHead(404);return res.end('{}');}
   res.setHeader('content-type','text/html; charset=utf-8');
   if(p==='/login')return res.end(page('<form method="POST" action="/login"><label>Correo electrónico<input name="email"></label><label>Contraseña<input name="password" type="password"></label><button>Iniciar sesión</button></form>'));
+  if(p.startsWith('/dashboard')&&signOutDone)protectedAfterSignOut.push({live,cookiePresent:cookie.includes('sb-fixture-auth-token=live')});
   if(p.startsWith('/dashboard')&&!live){res.writeHead(307,{location:'/login'});return res.end();}
   if(p==='/dashboard'){
    // Models Next.js: a bare Server Action form renders one $ACTION_ID_ field and, once hydrated,
@@ -242,7 +244,25 @@ test('real Chromium: final sign-out sends only the pinned Server Action once and
   const out=cycle.checks.find(c=>c.id==='logout-action');
   assert.equal(out?.state,'PASS',out?.detail);assert.equal(out?.module,'auth');
   assert.deepEqual(posts,[{path:'/dashboard',action:signOutId}],'only the pinned sign-out reached the server, exactly once');
-  assert.equal(session,false);assert.equal(sessions,1);assert.equal(cycle.authenticated,false,'cycle records that the session was ended');
+  assert.equal(session,false);assert.equal(sessions,1);
+  assert.ok(protectedAfterSignOut.length>0,'a fresh protected navigation really occurred after sign-out');
+  assert.ok(protectedAfterSignOut.every(r=>!r.live&&!r.cookiePresent),'the protected probe had no live session or fixture auth cookie');
+  // The prior expectation false conflated final session state with historical traversal evidence,
+  // preventing every legitimate finishCycle revalidation. The guard still uses the live state.
+  assert.equal(cycle.authenticated,true,'the completed traversal was genuinely authenticated before final sign-out');
+  // In-memory queue contract exercise only: fixture results never reach a persistent/production queue.
+  const at='2026-11-28T12:00:00.000Z',q=initialQueue(at);
+  const prior:Cycle={...cycle,id:'controlled-prior-logout-failure',trigger:'workflow_dispatch',scope:'authenticated-readonly',startedAt:at,finishedAt:'2026-11-28T12:00:10.000Z',checks:[{...out!,state:'FAIL',detail:'Controlled prior failure'}]};
+  finishCycle(q,prior,claimCycle(q,prior.id,at));
+  const defect=q.defects[0],token=claimDefect(q,defect.id,'claude','controlled-contract','2026-11-28T12:01:00.000Z');
+  transition(q,defect.id,token,'FIXED_IN_BRANCH',sha,'2026-11-28T12:01:01.000Z');
+  transition(q,defect.id,token,'INTEGRATED',sha,'2026-11-28T12:01:02.000Z');
+  for(const matchingSha of [false,true]){
+   const state=structuredClone(q);
+   const next:Cycle={...prior,id:'controlled-post-fix',startedAt:'2026-11-28T12:02:00.000Z',finishedAt:'2026-11-28T12:02:10.000Z',sha:matchingSha?sha:'b'.repeat(40),checks:cycle.checks};
+   finishCycle(state,next,claimCycle(state,next.id,next.startedAt));
+   assert.equal(state.defects.find(d=>d.id===defect.id)?.state,matchingSha?'REVALIDATED':'INTEGRATED','only exact runner/application/fix SHA may close the observed defect');
+  }
   assert.match(cycle.checks.find(c=>c.id==='read-only-boundary')?.detail||'',/1 pinned QA sign-out/);
   for(const id of ['registration-confirmation','checkout-test','subscription-mutation','job-recovery'])assert.equal(cycle.checks.find(c=>c.id===id)?.state,'BLOCKED');
   assert.equal(cycle.spendUsd,0);
