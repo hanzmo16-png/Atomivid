@@ -47,7 +47,13 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
       if(!allowBrowserRequest({url:r.url(),method:r.method(),origin,authenticated:sessionAuthenticated,resourceType:r.resourceType(),adminReadback,existingEpisodePath,signOutActionId,nextAction})){blockedRequests++;return route.abort();}
       // The pinned sign-out is single use: consume it before the request leaves the browser.
       if(signOutActionId&&r.method()==='POST'&&nextAction===signOutActionId){signOutActionId=null;signOutPosts++;}
-      if(!fixture && r.method()==='POST' && new URL(r.url()).pathname==='/login' && await stopped())return route.abort();
+      if(r.method()==='POST'){
+        // Consume the one-use pin above before awaiting the live STOP control.
+        // An unavailable control cannot authorize a write; never throw from the route callback.
+        let stopRequested=true;
+        try{stopRequested=await stopped();}catch{/* fail closed */}
+        if(stopRequested)return route.abort().catch(()=>{});
+      }
       const inspected=readOnlyInspectionUrl(r.url(),origin,r.method());
       return inspected ? route.continue({url:inspected}) : route.continue();
     });
@@ -203,6 +209,7 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
         if(!id||!SIGN_OUT_ACTION_ID.test(id))return {state:'BLOCKED',detail:'Sign-out Server Action could not be pinned; no write attempted'};
         signOutActionId=id;
         await button.click();
+        if(await stopped())throw new Error('STOPPED');
         await page.waitForURL((u:URL)=>u.pathname==='/login',{timeout:30000}).catch(()=>{});
         signOutActionId=null;
         if(signOutPosts!==1)return {state:'FAIL',detail:`Expected exactly one pinned sign-out request, observed ${signOutPosts}`};

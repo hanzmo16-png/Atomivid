@@ -207,23 +207,27 @@ test('real Chromium result-player checks require an owner result route, visible 
   assert.equal(payloads,0,'preload=none and DOM inspection cause no media payload requests');
  }finally{await context.close();await browser.close();}
 });
-for(const changedAfterSignOut of [false,true])test(changedAfterSignOut
- ?'real Chromium: build changes only after final sign-out blocks mixed-build revalidation'
+for(const scenario of ['stable','changed-build','late-stop'] as const)test(scenario==='late-stop'
+ ?'real Chromium: STOP set during form pinning blocks the final sign-out POST'
+ :scenario==='changed-build'?'real Chromium: build changes only after final sign-out blocks mixed-build revalidation'
  :'real Chromium: pinned sign-out ends the session while retaining authenticated traversal evidence for exact-SHA revalidation',async()=>{
+ const changedAfterSignOut=scenario==='changed-build',stopDuringPinning=scenario==='late-stop';
  const signOutId='7f'+'1'.repeat(40),decoyId='7f'+'2'.repeat(40);
  const posts:{path:string,action:string|null}[]=[];const protectedAfterSignOut:{live:boolean;cookiePresent:boolean}[]=[];const buildReadsAfterSignOut:boolean[]=[];let session=false,sessions=0,signOutDone=false;
+ const trace:string[]=[];let stopNow=false;
+ const pinningHook=stopDuringPinning?'const form=document.getElementById("out"),query=form.querySelectorAll.bind(form);form.querySelectorAll=function(selector){if(selector==="input[type=hidden]"){const probe=new XMLHttpRequest();probe.open("GET","/api/build-info?stop=1",false);probe.send();}return query(selector);};':'';
  const page=(body:string)=>'<!doctype html><meta charset="utf-8">'+body;
  const server=createServer(async(req,res)=>{
   const u=new URL(req.url!,'http://localhost'),p=u.pathname,cookie=req.headers.cookie||'';
   const live=session&&cookie.includes('sb-fixture-auth-token=live');
   if(req.method==='POST'){
    for await(const _ of req){/* drain */}
-   if(p==='/login'){session=true;sessions++;res.writeHead(303,{'Set-Cookie':'sb-fixture-auth-token=live; Path=/','Location':'/dashboard?inspection=read-only'});return res.end();}
-   posts.push({path:p,action:(req.headers['next-action'] as string)||null});
+   if(p==='/login'){trace.push('login:POST');session=true;sessions++;res.writeHead(303,{'Set-Cookie':'sb-fixture-auth-token=live; Path=/','Location':'/dashboard?inspection=read-only'});return res.end();}
+   trace.push(stopNow?'signout:POST-after-STOP':'signout:POST');posts.push({path:p,action:(req.headers['next-action'] as string)||null});
    if(p==='/dashboard'&&req.headers['next-action']===signOutId){session=false;signOutDone=true;res.writeHead(200,{'Set-Cookie':'sb-fixture-auth-token=; Path=/; Max-Age=0','content-type':'text/plain'});return res.end('ok');}
    res.writeHead(500);return res.end();
   }
-  if(p==='/api/build-info'){buildReadsAfterSignOut.push(signOutDone);res.setHeader('content-type','application/json');return res.end(JSON.stringify({sha:signOutDone&&changedAfterSignOut?'b'.repeat(40):sha,readOnlyInspectionVersion:1}));}
+  if(p==='/api/build-info'){if(u.searchParams.get('stop')==='1'){trace.push('pinning:STOP-set');stopNow=true;}buildReadsAfterSignOut.push(signOutDone);res.setHeader('content-type','application/json');return res.end(JSON.stringify({sha:signOutDone&&changedAfterSignOut?'b'.repeat(40):sha,readOnlyInspectionVersion:1}));}
   if(p.startsWith('/api/')){res.writeHead(404);return res.end('{}');}
   res.setHeader('content-type','text/html; charset=utf-8');
   if(p==='/login')return res.end(page('<form method="POST" action="/login"><label>Correo electrónico<input name="email"></label><label>Contraseña<input name="password" type="password"></label><button>Iniciar sesión</button></form>'));
@@ -235,14 +239,32 @@ for(const changedAfterSignOut of [false,true])test(changedAfterSignOut
    return res.end(page('<h1>Biblioteca QA</h1><form id="decoy" method="POST" action=""><input type="hidden" name="$ACTION_ID_'+decoyId+'"><button>Generar</button></form>'
     +'<form id="out" method="POST" action=""><input type="hidden" name="$ACTION_ID_'+signOutId+'"><button type="submit" aria-label="Cerrar sesión">Salir</button></form>'
     +'<script>const send=(id)=>fetch("/dashboard",{method:"POST",headers:{"Next-Action":id},body:new FormData()});send("'+decoyId+'").catch(()=>{});'
-    +'document.getElementById("out").addEventListener("submit",async e=>{e.preventDefault();await send("'+signOutId+'");location.href="/login";});</script>'));
+    +pinningHook+'document.getElementById("out").addEventListener("submit",async e=>{e.preventDefault();await send("'+signOutId+'");location.href="/login";});</script>'));
   }
   return res.end(page('<h1>Producto QA aislado</h1>'));
  });
  await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));const port=(server.address() as {port:number}).port;
  const env={AQL_FIXTURE:'1',MS_TARGET_URL:`http://127.0.0.1:${port}`,MYSTERY_SHOPPER_QA_EMAIL:'local-fixture@example.test',MYSTERY_SHOPPER_QA_PASSWORD:'local-test-only',MS_CHROME:process.env.E2E_CHROME,PLAYWRIGHT_MODULE:process.env.PLAYWRIGHT_MODULE};
  try{
-  const cycle=await observe(env,{id:'fixture-signout',trigger:'fixture',runnerSha:sha,url:'http://local/fixture-signout'});
+  let cycle:Cycle|null=null,observedError:unknown=null;
+  try{cycle=await observe(env,{id:'fixture-signout',trigger:'fixture',runnerSha:sha,url:'http://local/fixture-signout'},async()=>{trace.push(stopNow?'control:STOP':'control:RUN');return stopNow;});}
+  catch(error){observedError=error;}
+  if(stopDuringPinning){
+   const hook=trace.indexOf('pinning:STOP-set');
+   console.log('CONTROLLED_LATE_STOP_TRACE',JSON.stringify({trace,serverSignoutPosts:posts.length,cycleReturned:cycle!==null,errorCode:observedError instanceof Error?observedError.message:null}));
+   assert.ok(hook>trace.indexOf('login:POST')&&trace.indexOf('login:POST')>=0,'the hook activates only after the initial authenticated login');
+   assert.ok(trace.slice(0,hook).includes('control:RUN'),'an initial STOP check genuinely returned RUN before pinning');
+   assert.ok(!trace.slice(0,hook).includes('control:STOP'),'STOP must not be preactivated by a callback count');
+   assert.equal(trace.filter(e=>e==='pinning:STOP-set').length,1,'only the exact hidden-input query triggers late STOP');
+   assert.equal(posts.length,0,'no final sign-out POST may reach the server after STOP');
+   assert.ok(trace.slice(hook+1).includes('control:STOP'),'STOP is revalidated at the action boundary');
+   assert.ok(observedError instanceof Error&&observedError.message==='STOPPED','intentional STOP rejects observation, never emits a false logout failure');
+   assert.equal(cycle,null);assert.equal(session,true);assert.equal(sessions,1);
+   return;
+  }
+  if(observedError)throw observedError;
+  assert.ok(cycle);
+  assert.ok(!trace.includes('pinning:STOP-set'),'the late-STOP hook never runs in stable/build-change cases');
   const out=cycle.checks.find(c=>c.id==='logout-action');
   assert.equal(out?.state,'PASS',out?.detail);assert.equal(out?.module,'auth');
   assert.deepEqual(posts,[{path:'/dashboard',action:signOutId}],'only the pinned sign-out reached the server, exactly once');
