@@ -185,12 +185,8 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
       }
     }
     for(const id of ['registration-confirmation','checkout-test','subscription-mutation','job-recovery'])add({id,product:id==='checkout-test'||id==='subscription-mutation'?'commercial':'account-nav',state:'BLOCKED',severity:'P1',owner:'codex',module:'isolated-fixture',detail:'Mutating flow restricted to isolated environment; periodic production run does not execute it'});
-    const finalBuild=await getJSON('/api/build-info');
-    const stable=sha!==null&&finalBuild.status===200&&finalBuild.data?.sha===sha;
-    add({id:'deployment-sha-stability',product:'account-nav',state:stable?'PASS':'BLOCKED',severity:'P1',owner:'codex',module:'deployment',detail:stable?'Application SHA stable before and after the traversal':'Unknown or changing deployment; no defect can be revalidated from mixed builds'});
-    if(!stable)sha=null;
-    // Last step, after every read-only check: end this QA session through the real «Cerrar sesión»
-    // control and prove the session is gone. It writes only the QA account's own auth session.
+    // Last authenticated step: end this QA session through the real «Cerrar sesión» control
+    // and prove the session is gone. The final public build fence follows this observation.
     const signOut=await (async():Promise<Pick<Check,'state'|'detail'>>=>{
       if(await stopped())throw new Error('STOPPED');
       try{
@@ -218,6 +214,11 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
       }catch(error){if(error instanceof Error&&error.message==='STOPPED')throw error;signOutActionId=null;return {state:'BLOCKED',detail:'Sign-out observation failed; session state not asserted'};}
     })();
     add({id:'logout-action',product:'account-nav',severity:signOut.state==='FAIL'?'P0':'P1',owner:'claude',module:'auth',...signOut});
+    // Session teardown is part of the traversal; a deployment during it must fence every revalidation.
+    const finalBuild=await getJSON('/api/build-info');
+    const stable=sha!==null&&finalBuild.status===200&&finalBuild.data?.sha===sha;
+    add({id:'deployment-sha-stability',product:'account-nav',state:stable?'PASS':'BLOCKED',severity:'P1',owner:'codex',module:'deployment',detail:stable?'Application SHA stable before and after the traversal':'Unknown or changing deployment; no defect can be revalidated from mixed builds'});
+    if(!stable)sha=null;
     add({id:'read-only-boundary',product:'account-nav',state:'PASS',severity:'P0',owner:'codex',module:'safety',detail:`Default-deny request guard active; ${blockedRequests} requests blocked; zero generation/checkout dispatches; ${signOutPosts} pinned QA sign-out; audited dashboard/result housekeeping opt-out requested`});
     // No screenshots, DOM dumps, emails, media URLs, financial values or cookies are emitted.
   }finally{await browser.close();}
