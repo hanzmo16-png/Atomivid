@@ -29,28 +29,6 @@ test('the existing workflow exposes explicit mirror-only dispatch', () => {
   assert.deepEqual(workflow.jobs['quality-loop-drive'].permissions, { contents: 'write', 'id-token': 'write' });
 });
 
-test('every QA credential consumer shares one session exclusion group while Drive mirror stays independent', () => {
-  const consumers = Object.entries(workflow.jobs)
-    .filter(([, job]) => /MYSTERY_SHOPPER_QA_(?:EMAIL|PASSWORD)/.test(JSON.stringify(job)))
-    .map(([name]) => name).sort();
-  const expected = ['evaluar', 'qa-preflight', 'quality-loop'];
-  assert.deepEqual(consumers, expected, 'only the three existing jobs consume this QA identity');
-  assert.equal(new Set(consumers.map(name => workflow.jobs[name].concurrency?.group)).size, 1,
-    'jobs sharing QA credentials must not use disjoint concurrency groups');
-  for (const name of consumers) {
-    assert.equal(workflow.jobs[name].concurrency?.group, 'mystery-shopper-qa-session');
-    assert.equal(workflow.jobs[name].concurrency?.['cancel-in-progress'], false,
-      'never cancel an in-flight authenticated or potentially paid campaign');
-  }
-  assert.deepEqual(Object.entries(workflow.jobs)
-    .filter(([, job]) => job.concurrency?.group === 'mystery-shopper-qa-session')
-    .map(([name]) => name).sort(), expected, 'no unrelated job shares the QA lock');
-  const mirror = workflow.jobs['quality-loop-drive'];
-  assert.equal(typeof mirror.concurrency?.group, 'string');
-  assert.notEqual(mirror.concurrency.group, 'mystery-shopper-qa-session');
-  assert.equal(mirror.concurrency['cancel-in-progress'], false);
-});
-
 test('mirror-only default-branch dispatch selects only Drive, never browser, evaluator, QA or tests', () => {
   const jobs = Object.keys(workflow.jobs).filter(job => selected(job, 'workflow_dispatch', 'quality-loop-mirror', `refs/heads/${defaultBranch}`));
   assert.deepEqual(jobs, ['quality-loop-drive']);

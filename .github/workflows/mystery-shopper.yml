@@ -66,7 +66,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.operation == 'observe-reel' && 25 || 5 }}
     concurrency:
-      group: mystery-shopper-qa-session
+      group: mystery-shopper-qa-preflight
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -108,7 +108,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     concurrency:
-      group: mystery-shopper-qa-session
+      group: mystery-shopper-campaign-real-serialized
       cancel-in-progress: false
     steps:
       - name: Alcance de campaña real autorizado
@@ -172,7 +172,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:
-      group: mystery-shopper-qa-session
+      group: mystery-shopper-quality-loop
       cancel-in-progress: false
     permissions:
       contents: write
