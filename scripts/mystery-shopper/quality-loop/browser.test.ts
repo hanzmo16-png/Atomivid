@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ISOLATED_CHECKS } from '../../../src/lib/mystery-shopper/quality-loop/accreditation';
@@ -462,3 +462,38 @@ function matches(el: Mini, selector: string): boolean {
   }
   return true;
 }
+test('real Chromium: admin checks are accredited only by a production 403 plus isolated evidence for the deployed SHA',async()=>{
+ let adminStatus=403;const adminHits:string[]=[];
+ const server=createServer(async(req,res)=>{
+  const p=new URL(req.url!,'http://localhost').pathname,cookie=req.headers.cookie||'';
+  if(req.method==='POST'&&p==='/login'){for await(const _ of req){/* drain */}res.writeHead(303,{'Set-Cookie':'qa=1; Path=/','Location':'/dashboard?inspection=read-only'});return res.end();}
+  if(req.method!=='GET'){res.writeHead(500);return res.end();}
+  if(p==='/api/build-info'){res.setHeader('content-type','application/json');return res.end(JSON.stringify({sha,readOnlyInspectionVersion:1}));}
+  if(p==='/api/command-center/quality-loop'){adminHits.push(String(adminStatus));res.writeHead(adminStatus,{'content-type':'application/json'});return res.end('{"error":"Access denied"}');}
+  if(p.startsWith('/api/')){res.writeHead(404);return res.end('{}');}
+  if(p.startsWith('/dashboard')&&!cookie.includes('qa=1')){res.writeHead(307,{location:'/login'});return res.end();}
+  if(p.startsWith('/dashboard/command-center/quality-loop')){res.writeHead(404);return res.end('not found');}
+  res.setHeader('content-type','text/html; charset=utf-8');
+  if(p==='/login')return res.end('<form method="POST" action="/login"><label>Correo electrónico<input name="email"></label><label>Contraseña<input name="password" type="password"></label><button>Iniciar sesión</button></form>');
+  return res.end('<h1>Producto QA aislado</h1>');
+ });
+ await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));const port=(server.address() as {port:number}).port;
+ const dir=mkdtempSync(join(tmpdir(),'aql-admin-')),evidence=join(dir,'evidence.jsonl');
+ const line=(id:string,facts:Record<string,boolean>,over:Record<string,unknown>={})=>JSON.stringify({checkId:id,state:'PASS',environment:'isolated-local',sourceSha:sha,at:new Date().toISOString(),facts,...over});
+ const write=(over:Record<string,unknown>={})=>writeFileSync(evidence,['admin-api-readback','admin-panel-390','admin-panel-1440'].map(id=>line(id,Object.fromEntries(ISOLATED_CHECKS[id as keyof typeof ISOLATED_CHECKS].map(k=>[k,true])),over)).join('\n')+'\n');
+ const env={AQL_FIXTURE:'1',MS_TARGET_URL:`http://127.0.0.1:${port}`,MYSTERY_SHOPPER_QA_EMAIL:'local-fixture@example.test',MYSTERY_SHOPPER_QA_PASSWORD:'local-test-only',MS_CHROME:process.env.E2E_CHROME,PLAYWRIGHT_MODULE:process.env.PLAYWRIGHT_MODULE,AQL_ISOLATED_EVIDENCE:evidence};
+ const admin=async(run:string)=>{const c=await observe(env,{id:run,trigger:'workflow_dispatch',runnerSha:sha,url:`http://local/${run}`});return Object.fromEntries(c.checks.filter(x=>x.id.startsWith('admin-')).map(x=>[x.id,x]));};
+ try{
+  write();
+  const ok=await admin('admin-403-evidence');
+  for(const id of ['admin-api-readback','admin-panel-390','admin-panel-1440']){assert.equal(ok[id]?.state,'PASS',ok[id]?.detail);assert.match(ok[id].detail,/HTTP 403.*accredited in isolation/);}
+  write({sourceSha:'b'.repeat(40)});
+  const foreign=await admin('admin-403-foreign-sha');
+  for(const id of ['admin-api-readback','admin-panel-390','admin-panel-1440'])assert.match(foreign[id]?.detail||'',/EVIDENCE_NOT_FOR_DEPLOYED_SHA/),assert.equal(foreign[id].state,'BLOCKED');
+  write();adminStatus=500;
+  const broken=await admin('admin-500-evidence');
+  for(const id of ['admin-api-readback','admin-panel-390','admin-panel-1440'])assert.equal(broken[id]?.state,'BLOCKED','a broken or missing gate is never accredited, whatever the isolated evidence says');
+  assert.match(broken['admin-api-readback'].detail,/HTTP 500/);
+  assert.deepEqual(adminHits,['403','403','500'],'exactly one read-only admin GET per manual cycle');
+ }finally{server.close();rmSync(dir,{recursive:true,force:true});}
+});

@@ -10,6 +10,9 @@ on:
       - scripts/mystery-shopper/isolated/**
       - src/lib/mystery-shopper/quality-loop/accreditation*
       - src/lib/supply/operational-capacity*
+      - src/lib/mystery-shopper/quality-loop/admin*
+      - src/lib/command-center/access*
+      - src/app/dashboard/command-center/quality-loop/**
       - .github/workflows/grok-isolated-acceptance.yml
   # El SHA desplegado es el merge commit: la evidencia acreditable se produce en push a la rama por defecto.
   push:
@@ -44,6 +47,9 @@ jobs:
           . "$RUNNER_TEMP/isolated.env"
           # PostgREST + stripe-mock (contrato de Stripe, clave sk_test ficticia), binarios fijados por SHA-256.
           scripts/mystery-shopper/isolated/billing-stack.sh >> "$RUNNER_TEMP/isolated.env"
+      # Chromium real para el panel de administración aislado (sin red: el HTML se sirve en memoria).
+      - name: Navegador para el panel aislado
+        run: npm install --no-save --no-audit --no-fund playwright@1.49.1 && npx playwright install --with-deps chromium
       - name: Recorridos aislados contra el SHA de este commit
         env:
           ISOLATED_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -52,7 +58,7 @@ jobs:
           . "$RUNNER_TEMP/isolated.env"
           node --import tsx --test --test-concurrency=1 scripts/mystery-shopper/isolated/*.isolated.test.ts | tee "$RUNNER_TEMP/isolated-tap.txt"
           # Nunca PASS por omisión: cada control aislado debe dejar su evidencia.
-          for id in logout-action registration-confirmation checkout-test subscription-mutation job-recovery; do
+          for id in logout-action registration-confirmation checkout-test subscription-mutation job-recovery admin-api-readback admin-panel-390 admin-panel-1440; do
             grep -q "\"checkId\":\"$id\"" "$ISOLATED_EVIDENCE_FILE" || { echo "::error::falta evidencia aislada de $id"; exit 1; }
           done
           (cd "$(dirname "$ISOLATED_EVIDENCE_FILE")" && sha256sum evidence.jsonl > SHA256SUMS && cat SHA256SUMS)
