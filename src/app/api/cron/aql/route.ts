@@ -8,5 +8,6 @@ export async function GET(request: Request) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   const result = await dispatchAqlTick({ env: process.env, now: new Date(), fetch: (u, i) => fetch(u, i) });
   // Outcome and slot only; never the token or GitHub response bodies.
+  console.log(JSON.stringify({ src: "aql-cron", ...result }));
   return Response.json(result, { status: result.outcome === "ERROR" ? 502 : 200 });
 }
