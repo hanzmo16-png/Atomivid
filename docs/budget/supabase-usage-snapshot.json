@@ -1,0 +1,15 @@
+{
+  "version": "supabase-usage-snapshot/1",
+  "source": "Owner dashboard capture (Hans), 2026-11-29 ~06:20-06:41 America/Cancun; relayed in issue #320 comment 7255314763",
+  "organization": "jgdorjmzcbalyxhrgbvi",
+  "plan": "pro",
+  "projects": 2,
+  "cycleStart": "2026-11-27T00:00:00Z",
+  "cycleEnd": "2026-12-27T00:00:00Z",
+  "capturedAt": "2026-11-29T11:41:00Z",
+  "egress": { "usedGb": 2.545, "quotaGb": 250 },
+  "cachedEgress": { "usedGb": 2.28, "quotaGb": 250 },
+  "storage": { "usedGb": 21.465, "quotaGb": 100 },
+  "spendCap": "disabled",
+  "note": "Point-in-time snapshot of the whole organization, not live telemetry and not authorization for overage. Additional budget USD 0."
+}
