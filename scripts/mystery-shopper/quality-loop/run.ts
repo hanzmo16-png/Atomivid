@@ -10,14 +10,18 @@ async function main(){
  const e=process.env,repo=e.GITHUB_REPOSITORY||'hanzmo16-png/Atomivid';
  if(!e.GITHUB_TOKEN)throw new Error('GITHUB_TOKEN_MISSING');
  const store=new GitHubQueueStore(repo,e.GITHUB_TOKEN);
- const startedAt=new Date().toISOString(),kind=e.AQL_TRIGGER||'workflow_dispatch';
+ const startedAt=new Date().toISOString();
+ // Vercel Cron tick (#366): repository_dispatch «aql-tick» with a half-hour slot. It is an automatic trigger
+ // (same rules as schedule) but keeps its own cycle id `cron-<slot>`, so one slot can never produce two cycles.
+ const cronSlot=e.AQL_TRIGGER==='repository_dispatch'&&e.AQL_DISPATCH_ACTION==='aql-tick'&&/^\d{4}-\d{2}-\d{2}T\d{2}:(00|30):00\.000Z$/.test(e.AQL_DISPATCH_SLOT||'')?e.AQL_DISPATCH_SLOT!:null;
+ const kind=cronSlot?'schedule':e.AQL_TRIGGER||'workflow_dispatch';
  if(!['schedule','deployment_status','workflow_dispatch'].includes(kind))throw new Error('INVALID_TRIGGER');
  if(e.MYSTERY_SHOPPER_AUTO!=='1')throw new Error('MYSTERY_SHOPPER_AUTO_DISABLED');
  // Public Linux standard hosted runners only: private/custom runners need a separately verified quota.
  if(e.AQL_PUBLIC_REPO!=='true'||e.RUNNER_OS!=='Linux')throw new Error('ZERO_COST_ACTIONS_CAPACITY_UNVERIFIED');
  if(!/^[a-f0-9]{40}$/.test(e.GITHUB_SHA||''))throw new Error('RUNNER_SHA_MISSING');
  if(kind==='deployment_status'&&(!/^\d+$/.test(e.AQL_DEPLOYMENT_ID||'')||!/^[a-f0-9]{40}$/.test(e.AQL_EXPECTED_SHA||'')||e.AQL_DEPLOYMENT_STATE!=='success'))throw new Error('DEPLOYMENT_NOT_VERIFIED');
- const id=kind==='schedule'?`schedule-${e.GITHUB_RUN_ID}`:kind==='deployment_status'?`deployment-${e.AQL_DEPLOYMENT_ID}-${e.AQL_EXPECTED_SHA}`:`manual-${e.GITHUB_RUN_ID}`;
+ const id=cronSlot?`cron-${cronSlot}`:kind==='schedule'?`schedule-${e.GITHUB_RUN_ID}`:kind==='deployment_status'?`deployment-${e.AQL_DEPLOYMENT_ID}-${e.AQL_EXPECTED_SHA}`:`manual-${e.GITHUB_RUN_ID}`;
  const out=e.MS_OUT_DIR||path.join(process.cwd(),'.quality-loop-out');await mkdir(out,{recursive:true});
  let token:string;
  // Preserve the same read that rejected the claim: a later GET could replace a negative history.

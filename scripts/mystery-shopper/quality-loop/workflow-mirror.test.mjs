@@ -16,6 +16,8 @@ function selected(job, event, operation, ref, result = 'skipped', environment = 
   return Boolean(runInNewContext(`(${expression})`, {
     github: { event_name: event, ref, ref_name: ref.replace(/^refs\/heads\//, ''), event: {
       repository: { private: false, default_branch: defaultBranch },
+      action: event === 'repository_dispatch' ? (operation || 'aql-tick') : undefined,
+      client_payload: { slot: '2026-11-29T03:00:00.000Z', source: 'vercel-cron' },
       deployment: { environment }, deployment_status: { state: 'success' },
     } },
     inputs: { operation }, needs: { 'quality-loop': { result } },
@@ -61,11 +63,21 @@ for (const ref of ['refs/heads/feature/untrusted', `refs/heads/${sha}`, 'refs/ta
 }
 
 for (const result of ['success', 'failure']) {
-  test(`a genuine default-branch schedule still mirrors after ${result}`, () => {
-    assert.equal(selected('quality-loop', 'schedule', '', `refs/heads/${defaultBranch}`), true);
-    assert.equal(selected('quality-loop-drive', 'schedule', '', `refs/heads/${defaultBranch}`, result), true);
+  test(`a genuine default-branch aql-tick still mirrors after ${result}`, () => {
+    assert.equal(selected('quality-loop', 'repository_dispatch', 'aql-tick', `refs/heads/${defaultBranch}`), true);
+    assert.equal(selected('quality-loop-drive', 'repository_dispatch', 'aql-tick', `refs/heads/${defaultBranch}`, result), true);
   });
 }
+
+test('aql-tick never starts the panel evaluator; mystery-shopper-run never starts quality-loop; GitHub schedule is gone', () => {
+  const ref = `refs/heads/${defaultBranch}`;
+  assert.equal(selected('evaluar', 'repository_dispatch', 'aql-tick', ref), false);
+  assert.equal(selected('quality-loop', 'repository_dispatch', 'mystery-shopper-run', ref), false);
+  assert.equal(selected('evaluar', 'repository_dispatch', 'mystery-shopper-run', ref), true);
+  assert.equal(selected('quality-loop', 'schedule', '', ref), false);
+  assert.ok(!('schedule' in (workflow.on || {})));
+});
+
 
 test('detached Production deployment retains its branch fence and cannot gain Drive credentials', () => {
   assert.equal(selected('quality-loop', 'deployment_status', '', `refs/heads/${sha}`), true);
