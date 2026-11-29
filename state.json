@@ -67961,6 +67961,23 @@
         "aspect": null,
         "fullDecode": true,
         "browserPlayed": true
+      },
+      "95613544e54fca4c6d9f6194e65b1dd2d195f812d00ab7bd80c58b61c524e6b9": {
+        "version": "complete-media/1",
+        "objectId": "95613544e54fca4c6d9f6194e65b1dd2d195f812d00ab7bd80c58b61c524e6b9",
+        "product": "video-podcast",
+        "etag": "\"f4b271d65b2d5daa409c8a578b3035b9\"",
+        "bytes": 4749264,
+        "sha256": "8e2499e66cb40af41f3a35084b9880462cfdacde23ab7c3ed8e251cb678f379c",
+        "verifiedAt": "2026-11-29T21:45:56.171Z",
+        "servedSha": "35ec18fa0712b7a68e105cf36a2c5a2cbd09f63d",
+        "durationSeconds": 57.759,
+        "audioTracks": 1,
+        "videoCodec": "h264",
+        "audioCodec": "aac",
+        "aspect": "16:9",
+        "fullDecode": true,
+        "browserPlayed": true
       }
     }
   }
