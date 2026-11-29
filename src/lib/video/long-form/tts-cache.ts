@@ -80,11 +80,11 @@ export function defaultTtsCacheDir(videoId: string): string {
 }
 
 function recordPath(cacheDir: string, key: string): string {
-  return join(cacheDir, `${key}.json`);
+  return join(/*turbopackIgnore: true*/ cacheDir, `${key}.json`);
 }
 
 function audioPathFor(cacheDir: string, key: string, extension: string): string {
-  return join(cacheDir, `${key}.${extension}`);
+  return join(/*turbopackIgnore: true*/ cacheDir, `${key}.${extension}`);
 }
 
 export function readTtsCacheRecord(cacheDir: string, key: string): TtsCacheRecord | undefined {
