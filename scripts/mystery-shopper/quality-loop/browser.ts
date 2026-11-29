@@ -150,7 +150,7 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
     try{usageSnapshot=JSON.parse(readFileSync(join(process.cwd(),'docs/budget/supabase-usage-snapshot.json'),'utf8'));}catch{/* missing snapshot admits nothing */}
     const admission=fixture?null:mediaTransferAdmission(usageSnapshot,{trigger:input.trigger,cycleId:input.id,priorOperatorCyclesToday:history.priorOperatorCyclesToday??Number.NaN},new Date());
     const mediaProbeAllowed=allowMediaProbe(input.trigger,fixture,admission);
-    let mediaBytesRead=0;
+    let mediaBytesRead=0;const sampledAssets=new Map<string,string>();
     // One bounded sample per product per eligible cycle; no provider or SDK request.
     for(const product of PRODUCTS){
       if(await stopped())throw new Error('STOPPED');
@@ -161,10 +161,8 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
       let assetPage=product==='audio-podcast'?'/dashboard/audio-studio':product==='video-podcast'?'/dashboard/podcast':null;
       if(!assetPage){
         await page.goto('/dashboard',{waitUntil:'domcontentloaded'});
-        assetPage=await page.evaluate((product:string)=>{
-          const links=[...document.querySelectorAll<HTMLAnchorElement>('a[href^="/dashboard/videos/"]')];
-          return links.find(a=>{const card=a.closest('div.rounded-lg');const text=card?.textContent||'';return product==='youtube'?/Documental/.test(text):!(/Documental|Avatar/.test(text));})?.getAttribute('href')||null;
-        },product);
+        // Structural picker (badge + preview aspect), not topic/style text. Serialized into the page; see pickExistingVideoHref.
+        assetPage=await page.evaluate(new Function('product',`return (${pickExistingVideoHref.toString()})(document,product);`) as (product:string)=>string|null,product);
       }
       if(!assetPage){
         if(product==='youtube'||product==='reels')checks.push(...await existingResultPlayerChecks(null,origin,product,stopped));
@@ -183,6 +181,15 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
           src=found.src;
         }else src=await page.locator(product==='audio-podcast'?'audio[src]':'video[controls][src]').first().getAttribute('src',{timeout:5000});
         if(!src)throw new Error('NO_MEDIA');
+        if(product==='youtube'||product==='reels'){
+          const cls=await page.locator('video[controls][src]').first().getAttribute('class');
+          if(!resultPlayerMatchesProduct(cls,product)){add({id:'existing-asset',product,state:'BLOCKED',severity:'P1',owner:'codex',module:'delivery',detail:'Result player aspect does not match this product; not sampled'});continue;}
+        }
+        // Two products must never be accredited by the same delivered file (or the same result page).
+        const assetKey=mediaAssetKey(src,origin,assetPage);
+        const reused=sampledAssets.get(assetKey);
+        if(reused){add({id:'existing-asset',product,state:'BLOCKED',severity:'P1',owner:'codex',module:'delivery',detail:`Picker resolved the same asset already sampled for ${reused}; not read again, not accredited twice`});continue;}
+        sampledAssets.set(assetKey,product);
         const cookie=(await context.cookies(origin)).map((c:{name:string,value:string})=>`${c.name}=${c.value}`).join('; ');
         const sample=await sampleMedia(src,origin,cookie);mediaBytesRead+=sample.bytes;
         add({id:'download-sample',product,state:'PASS',severity:'P1',owner:'codex',module:'delivery',detail:`Existing authorized asset GET sample: ${sample.bytes} bytes of ${sample.totalBytes??'unknown'}; cycle media bytes so far ${mediaBytesRead}; signed URL/private name omitted`});
@@ -255,6 +262,40 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
   return finish();
 }
 
+/** Identity of a delivered file: storage object path (signature/query dropped) or the same-origin route. */
+export function mediaAssetKey(src:string,origin:string,page?:string|null):string {
+  try{const u=mediaURL(src,origin);const m=/^\/storage\/v1\/object\/(?:sign|public)\/(.+)$/.exec(u.pathname);return m?`object:${decodeURIComponent(m[1])}`:`route:${u.pathname}`;}
+  catch{return `page:${page??src}`;}
+}
+
+/** YouTube Long Form is landscape; a Reel is portrait. Used after navigation so a wrong card is not sampled. */
+export function resultPlayerMatchesProduct(className:string|null,product:string):boolean {
+  const cls=new Set((className??'').split(/\s+/).filter(Boolean));
+  if(product==='youtube')return cls.has('aspect-16/9');
+  if(product==='reels')return cls.has('aspect-9/16');
+  return true;
+}
+
+/**
+ * Pick a completed owner card for youtube (Documental badge + 16:9 preview) or reels (no mode badge + 9:16 preview).
+ * Topic/style text is ignored: a Reel titled "Documental …" must not be taken as Long Form. Runs in the page via toString().
+ */
+export function pickExistingVideoHref(root:ParentNode,product:string):string|null {
+  const links=Array.from(root.querySelectorAll('a[href^="/dashboard/videos/"]'));
+  const hit=links.find((a)=>{
+    const card=a.closest('div.rounded-lg');
+    if(!card)return false;
+    const preview=card.querySelector('video[src]');
+    if(!preview)return false;
+    const badges=Array.from(card.querySelectorAll('span.rounded-full')).map((b)=>(b.textContent||'').trim());
+    const documental=badges.includes('Documental');
+    const avatar=badges.includes('Avatar');
+    if(product==='youtube')return documental&&preview.classList.contains('aspect-16/9');
+    return !documental&&!avatar&&preview.classList.contains('aspect-9/16');
+  });
+  return hit?hit.getAttribute('href'):null;
+}
+
 /** Only closed diagnostic codes may enter public checks; never echo server payloads. */
 export function readinessBlockerDetail(data:unknown,product:typeof PRODUCTS[number]):string {
   const allowed=new Set(['OBSERVATION_MISSING','BALANCE_UNKNOWN','BALANCE_STALE','BALANCE_ESTIMATED','FREE_CAPACITY_UNKNOWN','FREE_CAPACITY_NOT_POSITIVE','CROSS_PRODUCT_LEDGER_UNVERIFIED','ADMISSION_UNVERIFIED_OR_REFUSED','WORKER_CAPACITY_UNVERIFIED_OR_UNAVAILABLE','WORKER_COVERAGE_UNVERIFIED']);
@@ -279,7 +320,8 @@ export async function existingResultPlayerChecks(page:any|null,origin:string,pro
           await page.setViewportSize(viewport);
           const player=page.locator('video[controls][src]').first();
           const src=await player.getAttribute('src',{timeout:5000});
-          good=!!src&&!!mediaURL(src,origin)&&await player.isVisible();
+          const cls=await player.getAttribute('class');
+          good=!!src&&!!mediaURL(src,origin)&&resultPlayerMatchesProduct(cls,product)&&await player.isVisible();
         }
       }catch{/* Missing, hidden or unauthorized media remains unverified; omit private DOM/URLs. */}
     }

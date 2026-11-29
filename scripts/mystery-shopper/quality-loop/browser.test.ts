@@ -6,7 +6,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ISOLATED_CHECKS } from '../../../src/lib/mystery-shopper/quality-loop/accreditation';
-import { observe, existingVideoEpisodeSource, existingResultPlayerChecks, readinessBlockerDetail } from './browser';
+import { observe, existingVideoEpisodeSource, existingResultPlayerChecks, readinessBlockerDetail, mediaAssetKey, pickExistingVideoHref, resultPlayerMatchesProduct } from './browser';
 import { allowBrowserRequest } from '../../../src/lib/mystery-shopper/quality-loop/policy';
 import { initialQueue, claimCycle, finishCycle, claimDefect, transition, type Cycle } from '../../../src/lib/mystery-shopper/quality-loop/model';
 import { sampleMedia, mediaURL } from './media';
@@ -56,8 +56,9 @@ test('real Chromium: four products, controlled defect detected then corrected/re
    const hidden=target?'<input type="hidden" name="redirectedFrom" value="'+target.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;')+'">':'';
    return res.end('<form method="POST" action="/login">'+hidden+'<label>Correo electrónico<input name="email"></label><label>Contraseña<input name="password" type="password"></label><button>Iniciar sesión</button></form><script>fetch("/api/render",{method:"POST"}).catch(()=>{})</script>');
   }
-  if(p==='/dashboard')return res.end('<h1>Biblioteca QA</h1><div class="rounded-lg">Documental<a href="/dashboard/videos/documentary">Ver</a></div><div class="rounded-lg">Reel<a href="/dashboard/videos/reel">Ver</a></div>');
-  if(p.startsWith('/dashboard/videos/'))return res.end('<h1>Resultado existente</h1><video preload="none" src="/cinematic-cover.mp4"></video><video controls preload="none" style="width:200px;height:100px" src="https://fixture.supabase.co/storage/v1/object/sign/videos/result.mp4?token=fixture"></video>');
+  if(p==='/dashboard')return res.end('<h1>Biblioteca QA</h1><div class="rounded-lg"><a href="/dashboard/videos/documentary">Historia del café</a><span class="rounded-full"> Documental</span><video src="https://fixture.supabase.co/storage/v1/object/sign/videos/doc/final.mp4?token=fixture" class="aspect-16/9 w-64 rounded-lg"></video></div><div class="rounded-lg"><a href="/dashboard/videos/reel">Documental de la costa</a><video src="https://fixture.supabase.co/storage/v1/object/sign/videos/reel/final.mp4?token=fixture" class="aspect-9/16 w-36 rounded-lg"></video></div>');
+  if(p==='/dashboard/videos/documentary')return res.end('<h1>Resultado existente</h1><video preload="none" src="/cinematic-cover.mp4"></video><video controls preload="none" class="aspect-16/9 w-full max-w-md rounded-lg" style="width:200px;height:100px" src="https://fixture.supabase.co/storage/v1/object/sign/videos/doc/final.mp4?token=fixture"></video>');
+  if(p==='/dashboard/videos/reel')return res.end('<h1>Resultado existente</h1><video preload="none" src="/cinematic-cover.mp4"></video><video controls preload="none" class="aspect-9/16 w-full max-w-72 rounded-lg" style="width:200px;height:100px" src="https://fixture.supabase.co/storage/v1/object/sign/videos/reel/final.mp4?token=fixture"></video>');
   const reel=p==='/dashboard/new';
   res.end('<style>body{margin:20px;font-family:sans-serif}button,input,textarea{min-height:44px;max-width:90vw}h1{font-size:24px}</style><h1>'+ (reel?'Generar nuevo video':'Producto QA aislado')+'</h1>'+ (reel?'<div role="radiogroup" aria-label="Guion">Guion</div><label>Tema o instrucciones<textarea></textarea></label>'+(broken?'':'<div role="radiogroup" aria-label="Duración deseada">30 s</div>'):'<label>Idioma<select><option>Español</option></select></label>')+'<div data-testid="podcast-wizard" data-hydrated="1"><ol aria-label="Pasos"><li>Inicio</li></ol><button data-testid="modalidad-visual">Narración con imágenes</button><button data-testid="modalidad-avatar">Avatar</button><button data-testid="modalidad-dialogo">Conversación</button></div>');
  });
@@ -193,17 +194,23 @@ test('real Chromium result-player checks require an owner result route, visible 
  const page=await context.newPage();
  try{
   const body=(attrs:string)=>`<video preload="none" src="/cinematic-cover.mp4" style="display:block;width:200px;height:100px"></video><video ${attrs} preload="none" style="display:block;width:200px;height:100px"></video>`;
+  const owner='https://fixture.supabase.co/storage/v1/object/sign/videos/owner.mp4?token=fixture';
   await page.goto(origin+'/dashboard/videos/owner-result');
-  await page.setContent(body('controls src="https://fixture.supabase.co/storage/v1/object/sign/videos/owner.mp4?token=fixture"'));
+  await page.setContent(body(`controls class="aspect-16/9" src="${owner}"`));
   const out=await existingResultPlayerChecks(page,origin,'youtube',async()=>false);
   assert.deepEqual(out.map(c=>[c.id,c.state]),[['player-visible-youtube-412','PASS'],['player-visible-youtube-1440','PASS']]);
-  for(const attrs of ['src="https://fixture.supabase.co/storage/v1/object/sign/videos/owner.mp4?token=fixture"','controls src="https://api.provider.example/render.mp4"','controls src="/cinematic-cover.mp4"']){
+  assert.ok((await existingResultPlayerChecks(page,origin,'reels',async()=>false)).every(c=>c.state==='BLOCKED'),'landscape player is not a Reel');
+  await page.setContent(body(`controls class="aspect-9/16" src="${owner}"`));
+  const reelsOut=await existingResultPlayerChecks(page,origin,'reels',async()=>false);
+  assert.deepEqual(reelsOut.map(c=>[c.id,c.state]),[['player-visible-reels-412','PASS'],['player-visible-reels-1440','PASS']]);
+  assert.ok((await existingResultPlayerChecks(page,origin,'youtube',async()=>false)).every(c=>c.state==='BLOCKED'),'portrait player is not Long Form');
+  for(const attrs of [`src="${owner}"`,`controls class="aspect-9/16" src="https://api.provider.example/render.mp4"`,`controls class="aspect-9/16" src="/cinematic-cover.mp4"`]){
    await page.setContent(body(attrs));assert.ok((await existingResultPlayerChecks(page,origin,'reels',async()=>false)).every(c=>c.state==='BLOCKED'));
   }
-  await page.setContent('<video controls preload="none" hidden src="https://fixture.supabase.co/storage/v1/object/sign/videos/owner.mp4?token=fixture"></video>');
+  await page.setContent(`<video controls class="aspect-9/16" preload="none" hidden src="${owner}"></video>`);
   assert.ok((await existingResultPlayerChecks(page,origin,'reels',async()=>false)).every(c=>c.state==='BLOCKED'));
   for(const path of ['/dashboard/new','/dashboard/long-form/new','/dashboard/videos/owner-result/extra']){
-   await page.goto(origin+path);await page.setContent(body('controls src="https://fixture.supabase.co/storage/v1/object/sign/videos/owner.mp4?token=fixture"'));
+   await page.goto(origin+path);await page.setContent(body(`controls class="aspect-16/9" src="${owner}"`));
    assert.ok((await existingResultPlayerChecks(page,origin,'youtube',async()=>false)).every(c=>c.state==='BLOCKED'));
   }
   assert.ok((await existingResultPlayerChecks(null,origin,'reels',async()=>false)).every(c=>c.state==='BLOCKED'));
@@ -329,3 +336,129 @@ for(const scenario of ['stable','changed-build','late-stop'] as const)test(scena
   }
  }finally{server.close();}
 });
+
+test('mediaAssetKey: the same storage object with different signatures is one asset', async () => {
+  const { mediaAssetKey } = await import('./browser');
+  const o = 'https://atomivid.vercel.app';
+  const a = mediaAssetKey('https://abc.supabase.co/storage/v1/object/sign/videos/u/r1/final.mp4?token=one', o);
+  const b = mediaAssetKey('https://abc.supabase.co/storage/v1/object/sign/videos/u/r1/final.mp4?token=two', o);
+  const c = mediaAssetKey('https://abc.supabase.co/storage/v1/object/sign/videos/u/r2/final.mp4?token=one', o);
+  assert.equal(a, b);
+  assert.notEqual(a, c);
+  assert.equal(mediaAssetKey('/api/audio-studio/projects/p1/audio', o), 'route:/api/audio-studio/projects/p1/audio');
+});
+
+
+test('picker uses the mode badge and preview aspect, never topic text', () => {
+  const pick = new Function('root', 'product', `return (${pickExistingVideoHref.toString()})(root, product);`) as typeof pickExistingVideoHref;
+  const reel = card('/dashboard/videos/reel-1', 'Documental de la costa', null, 'aspect-9/16');
+  const doc = card('/dashboard/videos/doc-1', 'Historia del café', 'Documental', 'aspect-16/9');
+  const avatar = card('/dashboard/videos/av-1', 'Saludo', 'Avatar', 'aspect-9/16');
+  const root = dashboard([reel, doc, avatar]);
+  assert.equal(pick(root, 'youtube'), '/dashboard/videos/doc-1');
+  assert.equal(pick(root, 'reels'), '/dashboard/videos/reel-1');
+  assert.equal(pick(dashboard([reel, avatar]), 'youtube'), null);
+  assert.ok(resultPlayerMatchesProduct('aspect-16/9 w-full max-w-md rounded-lg', 'youtube'));
+  assert.equal(resultPlayerMatchesProduct('aspect-16/9 w-full max-w-md rounded-lg', 'reels'), false);
+  assert.ok(resultPlayerMatchesProduct('aspect-9/16 w-36 rounded-lg', 'reels'));
+  assert.equal(resultPlayerMatchesProduct('aspect-9/16 w-36 rounded-lg', 'youtube'), false);
+});
+
+type Mini = {
+  tag: string;
+  attrs: Record<string, string>;
+  children: Mini[];
+  parent: Mini | null;
+  classList: { contains(c: string): boolean };
+  textContent: string;
+  getAttribute(name: string): string | null;
+  closest(selector: string): Mini | null;
+  querySelector(selector: string): Mini | null;
+  querySelectorAll(selector: string): Mini[];
+};
+
+function card(href: string, topic: string, badge: 'Documental' | 'Avatar' | null, aspect: 'aspect-16/9' | 'aspect-9/16') {
+  const badgeHtml = badge
+    ? `<span class="inline-flex shrink-0 items-center gap-1 rounded-full"> ${badge}</span>`
+    : '';
+  return `<div class="rounded-lg border p-4"><div class="flex items-center gap-2"><a href="${href}">${topic}</a>${badgeHtml}</div><video src="https://example.invalid/final.mp4" class="${aspect} w-64 rounded-lg" controls></video></div>`;
+}
+
+function dashboard(cards: string[]): ParentNode {
+  return parseMini(`<ul>${cards.join('')}</ul>`) as unknown as ParentNode;
+}
+
+/** Minimal tree for the selectors pickExistingVideoHref uses. No extra test dependency. */
+function parseMini(html: string): Mini {
+  const root: Mini = makeEl('#document', {});
+  const stack: Mini[] = [root];
+  const re = /<(\/)?([a-zA-Z0-9]+)([^>]*)>|([^<]+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html))) {
+    if (m[4]) {
+      const text = m[4];
+      if (text.trim() || text.includes(' ')) stack[stack.length - 1].children.push(makeEl('#text', {}, text));
+      continue;
+    }
+    const tag = m[2].toLowerCase();
+    if (m[1]) {
+      if (stack.length > 1 && stack[stack.length - 1].tag === tag) stack.pop();
+      continue;
+    }
+    const attrs: Record<string, string> = {};
+    const attrRe = /([a-zA-Z0-9:-]+)=(?:"([^"]*)"|'([^']*)')/g;
+    let a: RegExpExecArray | null;
+    while ((a = attrRe.exec(m[3] || ''))) attrs[a[1]] = a[2] ?? a[3] ?? '';
+    const el = makeEl(tag, attrs);
+    el.parent = stack[stack.length - 1];
+    stack[stack.length - 1].children.push(el);
+    if (!/\/\s*$/.test(m[3] || '') && !['img', 'source', 'br', 'hr', 'input'].includes(tag)) stack.push(el);
+  }
+  return root;
+}
+
+function makeEl(tag: string, attrs: Record<string, string>, text = ''): Mini {
+  const el: Mini = {
+    tag,
+    attrs,
+    children: [],
+    parent: null,
+    classList: { contains(c: string) { return (el.attrs.class || '').split(/\s+/).includes(c); } },
+    get textContent() { return tag === '#text' ? text : el.children.map((c) => c.textContent).join(''); },
+    getAttribute(name: string) { return Object.prototype.hasOwnProperty.call(el.attrs, name) ? el.attrs[name] : null; },
+    closest(selector: string) {
+      let cur: Mini | null = el;
+      while (cur) {
+        if (matches(cur, selector)) return cur;
+        cur = cur.parent;
+      }
+      return null;
+    },
+    querySelector(selector: string) { return el.querySelectorAll(selector)[0] ?? null; },
+    querySelectorAll(selector: string) {
+      const out: Mini[] = [];
+      const walk = (n: Mini) => {
+        if (n.tag !== '#text' && n !== el && matches(n, selector)) out.push(n);
+        for (const c of n.children) walk(c);
+      };
+      walk(el);
+      return out;
+    },
+  };
+  return el;
+}
+
+function matches(el: Mini, selector: string): boolean {
+  // Supports: div.rounded-lg | a[href^="/dashboard/videos/"] | video[src] | span.rounded-full
+  const m = /^([a-z]+)?(?:\.([a-z0-9-]+))?(?:\[([a-z]+)(?:\^=(["'])([^"']*)\4)?\])?$/.exec(selector);
+  if (!m) return false;
+  if (m[1] && el.tag !== m[1]) return false;
+  if (m[2] && !(el.attrs.class || '').split(/\s+/).includes(m[2])) return false;
+  if (m[3]) {
+    const val = el.getAttribute(m[3]);
+    if (m[5] !== undefined) {
+      if (!(val && val.startsWith(m[5]))) return false;
+    } else if (val === null) return false;
+  }
+  return true;
+}

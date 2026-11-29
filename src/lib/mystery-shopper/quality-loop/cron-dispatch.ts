@@ -10,6 +10,8 @@ export type CronDispatchResult =
   | { outcome: "DISPATCHED"; slot: string }
   | { outcome: "ERROR"; slot: string; stage: "list-runs" | "dispatch"; status: number };
 
+const LOOP_EVENTS = new Set(["repository_dispatch", "schedule", "workflow_dispatch", "deployment_status"]);
+
 export function slotStart(now: Date): Date {
   return new Date(Math.floor(now.getTime() / AQL_SLOT_MS) * AQL_SLOT_MS);
 }
@@ -47,12 +49,18 @@ export async function dispatchAqlTick(input: {
     return { outcome: "SKIPPED_DUPLICATE", slot };
   if (runs.filter(r => r.display_title === AQL_EVENT_TYPE || r.event === "repository_dispatch").length >= cap)
     return { outcome: "SKIPPED_DAILY_CAP", slot };
-  // Any active run of the workflow, whatever its event (deployment_status, workflow_dispatch, …), blocks the tick.
+  // Only an active run that can execute the quality-loop job blocks the tick (it shares the cycle lease):
+  // aql-tick / repository_dispatch, schedule, workflow_dispatch (operator) and deployment_status. Pull-request
+  // and other CI runs of the same workflow file never run the loop, so they must not skip a slot (#320).
   for (const status of ["queued", "in_progress"] as const) {
-    const active = await input.fetch(`${api}/actions/workflows/${AQL_WORKFLOW_FILE}/runs?status=${status}&per_page=1`,
+    const active = await input.fetch(`${api}/actions/workflows/${AQL_WORKFLOW_FILE}/runs?status=${status}&per_page=100`,
       { method: "GET", headers, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
     if (active.status !== 200) return { outcome: "ERROR", slot, stage: "list-runs", status: active.status };
-    if ((((await active.json()) as { total_count?: number }).total_count ?? 1) > 0) return { outcome: "SKIPPED_IN_PROGRESS", slot };
+    const body = (await active.json()) as { total_count?: unknown; workflow_runs?: Run[] };
+    const page = Array.isArray(body.workflow_runs) ? body.workflow_runs : null;
+    // Unknown or more than one page: cannot prove no loop run is active → stay conservative.
+    if (!page || typeof body.total_count !== "number" || body.total_count > page.length) return { outcome: "SKIPPED_IN_PROGRESS", slot };
+    if (page.some(r => typeof r.event !== "string" || LOOP_EVENTS.has(r.event))) return { outcome: "SKIPPED_IN_PROGRESS", slot };
   }
   const res = await input.fetch(`${api}/dispatches`, {
     method: "POST", headers: { ...headers, "content-type": "application/json" }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
