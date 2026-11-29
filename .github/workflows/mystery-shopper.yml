@@ -187,6 +187,8 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify pinned multimedia executables without lifecycle scripts
+        run: node scripts/mystery-shopper/quality-loop/prepare-media-tools.mjs
       - name: Evidencia aislada del SHA desplegado (sin evidencia, los 4 controles quedan BLOCKED)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -297,6 +299,7 @@ jobs:
         run: |
           mkdir -p "$AQL_EVIDENCE_DIR"
           node scripts/mystery-shopper/quality-loop/workflow-mirror.test.mjs
+          node --test scripts/mystery-shopper/quality-loop/prepare-media-tools.test.mjs
           node --test scripts/mystery-shopper/quality-loop/interruption-alert.test.mjs
           node --import tsx --test src/lib/mystery-shopper/quality-loop/*.test.ts
           npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.49.1

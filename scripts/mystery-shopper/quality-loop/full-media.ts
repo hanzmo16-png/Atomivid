@@ -4,7 +4,7 @@ import { mkdtemp, writeFile, rm, statfs } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mediaURL } from './media';
-import { validateMedia } from '../../../src/lib/mystery-shopper/media';
+import { validateMedia, assertMediaToolsReady } from '../../../src/lib/mystery-shopper/media';
 import { probePlayback } from './playback-probe';
 import { MAX_FULL_FILE_BYTES, strongETag, type MediaCertificate } from '../../../src/lib/mystery-shopper/quality-loop/full-media-budget';
 import type { Product } from '../../../src/lib/mystery-shopper/quality-loop/model';
@@ -57,6 +57,7 @@ export function inspectCompleteMp4(bytes:Buffer){
 }
 export async function certifyCompleteMedia(value:string,origin:string,cookies:string,product:Product,servedSha:string,page:Page,control:CompleteMediaControl,stopped:()=>Promise<boolean>,fetcher:typeof fetch=fetch){
  if(await stopped())throw new Error('STOPPED');
+ await assertMediaToolsReady(); // Before HEAD, reservation or body reads; failure is BLOCKED.
  const meta=await describeMedia(value,origin,cookies,fetcher);
  if(product==='audio-podcast'?!/^audio\/(mpeg|mp3)$/.test(meta.mime):meta.mime!=='video/mp4')throw new Error('MEDIA_COMPLETE_DECODE_OR_PRODUCT_FAILED');
  const cached=await control.lookup(meta.objectId);
