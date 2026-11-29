@@ -153,10 +153,12 @@ async function renderPanel(width: number, handlers: Handlers) {
     await page.goto(PAGE, { waitUntil: "domcontentloaded" });
     await page.getByRole("heading", { name: "AUTONOMOUS QUALITY LOOP", exact: true }).waitFor({ timeout: 15000 });
     await page.waitForFunction(() => { const s = document.querySelector('section[aria-label="Estado del motor"] article p'); const busy = document.querySelector('[aria-live="polite"]')?.textContent; return (!!s && s.textContent !== "Sin evidencia") || !!document.querySelector('[role="alert"]') || busy === "Sin lectura válida"; }, {}, { timeout: 15000 });
-    const facts: { operational: boolean; alerts: number; overflow: number; background: string } = await page.evaluate(() => {
+    const facts: { operational: boolean; alerts: number; overflow: number; background: string; display: string; columns: number } = await page.evaluate(() => {
       const status = document.querySelector('section[aria-label="Estado del motor"] article p');
+      const grid = getComputedStyle(document.querySelector('section[aria-label="Estado del motor"]')!);
       return { operational: !!status && status.textContent !== "Sin evidencia", alerts: document.querySelectorAll('[role="alert"]').length,
-        overflow: document.documentElement.scrollWidth - innerWidth, background: getComputedStyle(document.body).backgroundColor };
+        overflow: document.documentElement.scrollWidth - innerWidth, background: getComputedStyle(document.body).backgroundColor,
+        display: grid.display, columns: grid.gridTemplateColumns.split(" ").filter(Boolean).length };
     });
     return { ...facts, api, cssBytes: css.length };
   } finally { await browser.close(); }
@@ -177,7 +179,11 @@ for (const width of [390, 1440]) {
     const f = await renderPanel(width, adminHandlers);
     const clientFetch = f.api.length >= 1 && f.api.every(s => s === 200);
     const appCssApplied = f.cssBytes > 0 && f.background === "rgb(8, 8, 12)"; // body { background: var(--color-canvas) } = #08080c
-    assert.deepEqual({ clientFetch, appCssApplied, operational: f.operational, alerts: f.alerts, overflow: f.overflow }, { clientFetch: true, appCssApplied: true, operational: true, alerts: 0, overflow: 0 });
-    recordEvidence(`admin-panel-${width}`, { realPanel: true, clientFetch, realAdminResponse: clientFetch, compiledAppCss: appCssApplied, heading: true, operationalState: f.operational, noAlert: f.alerts === 0, noHorizontalOverflow: f.overflow === 0, deniedShowsAlert: deniedAlert, pageGate });
+    // Only generated Tailwind utilities produce this: `grid sm:grid-cols-2 lg:grid-cols-4` on «Estado del motor».
+    const utilityCss = f.display === "grid" && f.columns === (width >= 1024 ? 4 : 1);
+    assert.deepEqual({ clientFetch, appCssApplied, utilityCss, operational: f.operational, alerts: f.alerts, overflow: f.overflow }, { clientFetch: true, appCssApplied: true, utilityCss: true, operational: true, alerts: 0, overflow: 0 });
+    // Scope: the panel module itself, not the dashboard chrome (nav, dock) around it; the page gate is the same
+    // isCommandCenterAdmin function page.tsx calls, not the page module's server wiring.
+    recordEvidence(`admin-panel-${width}`, { realPanel: true, clientFetch, realAdminResponse: clientFetch, compiledAppCss: appCssApplied, utilityCss, heading: true, operationalState: f.operational, noAlert: f.alerts === 0, noHorizontalOverflow: f.overflow === 0, deniedShowsAlert: deniedAlert, pageGate });
   });
 }

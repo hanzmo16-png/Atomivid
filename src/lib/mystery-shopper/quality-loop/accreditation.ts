@@ -13,8 +13,8 @@ export const ISOLATED_CHECKS = {
   "logout-action": ["revokedCurrent", "otherSessionRefreshed", "otherSessionUserVerified", "negativeControlGlobalRevokedOthers"],
   // The QA account is not an admin: production can only show the gate denies it; the admin path is proven in isolation.
   "admin-api-readback": ["adminReadable", "noStore", "nonAdminDenied", "controlDeniedForNonAdmin", "queueUntouchedOnDenial", "unconfirmedDenied", "anonymousDenied", "deniedBodyExact", "pageGate"],
-  "admin-panel-390": ["realPanel", "clientFetch", "realAdminResponse", "compiledAppCss", "heading", "operationalState", "noAlert", "noHorizontalOverflow", "deniedShowsAlert", "pageGate"],
-  "admin-panel-1440": ["realPanel", "clientFetch", "realAdminResponse", "compiledAppCss", "heading", "operationalState", "noAlert", "noHorizontalOverflow", "deniedShowsAlert", "pageGate"],
+  "admin-panel-390": ["realPanel", "clientFetch", "realAdminResponse", "compiledAppCss", "utilityCss", "heading", "operationalState", "noAlert", "noHorizontalOverflow", "deniedShowsAlert", "pageGate"],
+  "admin-panel-1440": ["realPanel", "clientFetch", "realAdminResponse", "compiledAppCss", "utilityCss", "heading", "operationalState", "noAlert", "noHorizontalOverflow", "deniedShowsAlert", "pageGate"],
 } as const satisfies Record<string, readonly string[]>;
 export type IsolatedCheckId = keyof typeof ISOLATED_CHECKS;
 export interface AccreditationResult { id: IsolatedCheckId; state: "PASS" | "BLOCKED"; detail: string }
