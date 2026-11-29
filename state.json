@@ -1,8 +1,12 @@
 {
   "version": "quality-loop/1",
   "enabled": true,
-  "updatedAt": "2026-11-29T13:10:53.798Z",
-  "lease": null,
+  "updatedAt": "2026-11-29T13:12:16.563Z",
+  "lease": {
+    "cycleId": "manual-46266116002",
+    "token": "8d2e053d-adb5-421a-a4fd-100756b20c0b",
+    "expiresAt": "2026-11-29T13:32:16.563Z"
+  },
   "cycles": [
     {
       "id": "manual-45886485209",
@@ -47935,6 +47939,10 @@
     {
       "at": "2026-11-29T13:10:53.798Z",
       "text": "Completed deployment-8145499017-892755e8644cde9741ad8c738d025d3a4d10807e"
+    },
+    {
+      "at": "2026-11-29T13:12:16.563Z",
+      "text": "Cycle manual-46266116002 claimed"
     }
   ],
   "lastAlert": "809a962df1fa96f204b52975145443fe0dfc54195305cc1d6f5a6c97f10e4e76",
