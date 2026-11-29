@@ -189,13 +189,21 @@ test("fusionar el orquestador no toca producción: nada en la app lo importa, si
     assert.doesNotMatch(w, /SUPABASE_SERVICE_ROLE_KEY: \$\{\{ secrets\.SUPABASE_SERVICE_ROLE_KEY \}\}/, `${name} never gets the production service key unconditionally`);
   }
   assert.match(wf("orchestrator-probe.yml"), /on:\n\s+push:\n\s+branches: \[claude\/orchestrator-v1\]/, "the probe only runs on its own branch");
-  assert.deepEqual(vercelConfigProblems(JSON.parse(readFileSync("vercel.json", "utf8"))), [], "vercel.json only disables branch previews (+ the single AQL cron Hans approved, t992u)");
+  assert.deepEqual(vercelConfigProblems(JSON.parse(readFileSync("vercel.json", "utf8"))), [], "vercel.json only disables branch previews (+ AQL t992u and supply observe t1023u)");
   assert.doesNotMatch(readFileSync("package.json", "utf8").match(/"build": "[^"]*"/)?.[0] ?? "", /orchestrator/);
 });
 
-// Hans t992u: the ONLY automatic trigger allowed in vercel.json is the AQL tick cron. Any other key, path,
-// schedule or extra entry is rejected, so the orchestrator still cannot gain an automatic trigger here.
+// Hans t992u: AQL tick cron. Hans t1023u: also exactly /api/cron/supply */5.
+// Any other key, path, schedule or extra entry is rejected, so the orchestrator
+// still cannot gain an automatic trigger here.
 const AQL_CRON = { path: "/api/cron/aql", schedule: "23,53 * * * *" };
+const SUPPLY_CRON = { path: "/api/cron/supply", schedule: "*/5 * * * *" };
+function isExactCron(entry: unknown, expected: { path: string; schedule: string }): boolean {
+  return !!entry && typeof entry === "object" && !Array.isArray(entry)
+    && JSON.stringify(Object.keys(entry as object).sort()) === '["path","schedule"]'
+    && (entry as Record<string, unknown>).path === expected.path
+    && (entry as Record<string, unknown>).schedule === expected.schedule;
+}
 function vercelConfigProblems(cfg: unknown): string[] {
   const p: string[] = [];
   if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) return ["not an object"];
@@ -206,29 +214,33 @@ function vercelConfigProblems(cfg: unknown): string[] {
       !Object.values(git.deploymentEnabled).every((v) => v === false)) p.push("git must only disable branch previews");
   if ("crons" in c) {
     const crons = c.crons;
-    if (!Array.isArray(crons) || crons.length !== 1 || !crons[0] || typeof crons[0] !== "object" ||
-        JSON.stringify(Object.keys(crons[0]).sort()) !== '["path","schedule"]' ||
-        (crons[0] as Record<string, unknown>).path !== AQL_CRON.path ||
-        (crons[0] as Record<string, unknown>).schedule !== AQL_CRON.schedule) p.push("crons may only hold the AQL tick");
+    const pair = Array.isArray(crons) && crons.length === 2
+      && ((isExactCron(crons[0], AQL_CRON) && isExactCron(crons[1], SUPPLY_CRON))
+        || (isExactCron(crons[0], SUPPLY_CRON) && isExactCron(crons[1], AQL_CRON)));
+    if (!pair) p.push("crons may only hold the AQL tick and the t1023u supply observe");
   }
   return p;
 }
 
-test("vercel.json: solo la excepción exacta del cron AQL; cualquier otro disparador se rechaza", () => {
+test("vercel.json: solo las excepciones exactas AQL (t992u) y supply observe (t1023u); cualquier otro disparador se rechaza", () => {
   const git = { deploymentEnabled: { "claude/orchestrator-v1": false } };
   assert.deepEqual(vercelConfigProblems({ git }), []);
-  assert.deepEqual(vercelConfigProblems({ git, crons: [AQL_CRON] }), []);
+  assert.deepEqual(vercelConfigProblems({ git, crons: [AQL_CRON, SUPPLY_CRON] }), []);
+  assert.deepEqual(vercelConfigProblems({ git, crons: [SUPPLY_CRON, AQL_CRON] }), []);
   for (const bad of [
+    { git, crons: [AQL_CRON] },
+    { git, crons: [SUPPLY_CRON] },
     { git, crons: [{ path: "/api/orchestrator/run", schedule: "23,53 * * * *" }] },
     { git, crons: [{ path: "/api/cron/aql", schedule: "* * * * *" }] },
-    { git, crons: [AQL_CRON, { path: "/api/cron/supply", schedule: "*/5 * * * *" }] },
+    { git, crons: [AQL_CRON, { path: "/api/cron/supply", schedule: "*/10 * * * *" }] },
+    { git, crons: [AQL_CRON, SUPPLY_CRON, { path: "/api/cron/extra", schedule: "*/5 * * * *" }] },
     { git, crons: [{ ...AQL_CRON, host: "evil.example" }] },
     { git, crons: [] },
     { git, crons: AQL_CRON },
     { git, functions: { "src/app/api/**": { memory: 3009 } } },
     { git, rewrites: [{ source: "/x", destination: "/api/orchestrator" }] },
     { git: { deploymentEnabled: { "claude/orchestrator-v1": true } } },
-    { crons: [AQL_CRON] },
+    { crons: [AQL_CRON, SUPPLY_CRON] },
   ]) assert.notDeepEqual(vercelConfigProblems(bad), [], JSON.stringify(bad));
 });
 
