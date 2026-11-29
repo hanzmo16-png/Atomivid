@@ -58,6 +58,7 @@ export function inspectCompleteMp4(bytes:Buffer){
 export async function certifyCompleteMedia(value:string,origin:string,cookies:string,product:Product,servedSha:string,page:Page,control:CompleteMediaControl,stopped:()=>Promise<boolean>,fetcher:typeof fetch=fetch){
  if(await stopped())throw new Error('STOPPED');
  const meta=await describeMedia(value,origin,cookies,fetcher);
+ if(product==='audio-podcast'?!/^audio\/(mpeg|mp3)$/.test(meta.mime):meta.mime!=='video/mp4')throw new Error('MEDIA_COMPLETE_DECODE_OR_PRODUCT_FAILED');
  const cached=await control.lookup(meta.objectId);
  if(cached && cached.product===product && cached.etag===meta.etag && cached.bytes===meta.bytes && cached.browserPlayed){
   return {certificate:cached,bytesRead:0,reused:true};
@@ -72,7 +73,7 @@ export async function certifyCompleteMedia(value:string,origin:string,cookies:st
   let coverage={frames:0,seconds:0};
   const report=await validateMedia(file,{fullDecodeTimeoutMs:120000,onFullDecode:c=>{coverage=c;}});
   const expectedAspect=product==='reels'?'9:16':product==='youtube'||product==='video-podcast'?'16:9':null;
-  if(!(coverage.seconds>0) || meta.mime==='video/mp4'&&!(coverage.frames>0) || report.decodeErrors.length || !report.exists || !report.durationSeconds || report.audioTracks<1 || expectedAspect&&report.aspect!==expectedAspect || meta.mime==='video/mp4'&&!report.videoCodec)throw new Error('MEDIA_COMPLETE_DECODE_OR_PRODUCT_FAILED');
+  if(product==='audio-podcast'&&report.container!=='mp3' || !(coverage.seconds>0) || meta.mime==='video/mp4'&&!(coverage.frames>0) || report.decodeErrors.length || !report.exists || !report.durationSeconds || report.audioTracks<1 || expectedAspect&&report.aspect!==expectedAspect || meta.mime==='video/mp4'&&!report.videoCodec)throw new Error('MEDIA_COMPLETE_DECODE_OR_PRODUCT_FAILED');
   if(await stopped())throw new Error('STOPPED');
   const playback=await probePlayback(page,{base64:bytes.toString('base64'),mime:meta.mime});
   const certificate:MediaCertificate={version:'complete-media/1',objectId:meta.objectId,product,etag:meta.etag,bytes:meta.bytes,sha256,verifiedAt:new Date().toISOString(),servedSha,durationSeconds:report.durationSeconds,audioTracks:report.audioTracks,videoCodec:report.videoCodec,audioCodec:report.audioCodec,aspect:report.aspect,fullDecode:true,browserPlayed:playback.played&&playback.currentTime>0};

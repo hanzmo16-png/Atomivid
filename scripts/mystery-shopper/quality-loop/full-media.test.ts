@@ -72,10 +72,18 @@ test('complete tail-moov SYNTHETIC H264/AAC file: all frames decoded, actual bro
   }else{if(process.env.CI==='true'||process.env.CI==='1')assert.fail('CI requires actual Chrome H264 instrument');t.diagnostic('Browser is a controlled double locally; authentic Chrome playback remains a CI/native gate.');}
   const r=await certifyCompleteMedia(url,origin,'','reels','c'.repeat(40),page,control,async()=>false,fake);
   assert.equal(r.certificate.fullDecode,true);assert.equal(r.certificate.aspect,'9:16');assert.equal(r.certificate.browserPlayed,true);assert.ok(proof);
+  // A mislabeled MP4 must never certify an MP3, even when FFmpeg could auto-detect and decode it.
+  const mislabeled=(async(_u:unknown,init:RequestInit={})=>new Response(init.method==='HEAD'?null:new Uint8Array(payload),{status:200,headers:{'content-length':String(payload.length),'content-type':'audio/mpeg',etag}})) as typeof fetch;
+  await assert.rejects(certifyCompleteMedia(url,origin,'','audio-podcast','c'.repeat(40),page,control,async()=>false,mislabeled),/MEDIA_COMPLETE_DECODE_OR_PRODUCT_FAILED/);
  }finally{if(browser)await browser.close();rmSync(dir,{recursive:true,force:true});}
 });
 
 test('confirmed complete-container/decode defects are FAIL, admission or transport uncertainty remains BLOCKED',()=>{
  for(const code of ['MEDIA_MP4_TRUNCATED_BOX','MEDIA_MP4_INVALID_BOX','MEDIA_MP4_MISSING_REQUIRED_BOX','MEDIA_COMPLETE_DECODE_OR_PRODUCT_FAILED'])assert.equal(isConfirmedMediaDefect(code),true);
  for(const code of ['MEDIA_BODY_TRUNCATED','MEDIA_CYCLE_BYTES_EXHAUSTED','MEDIA_COMPLETE_RESPONSE_MISMATCH','MEDIA_LEASE_FENCED'])assert.equal(isConfirmedMediaDefect(code),false);
+});
+
+test('a video product never plays an audio element because its response is audio/mpeg',async()=>{
+ let reserved=false;const control:CompleteMediaControl={lookup:async()=>null,reserve:async()=>{reserved=true;},remember:async()=>assert.fail('no certificate')};
+ await assert.rejects(certifyCompleteMedia(url,origin,'','youtube','c'.repeat(40),{evaluate:async()=>assert.fail('no audio-only playback for video')},control,async()=>false,transport()),/MEDIA_COMPLETE_DECODE_OR_PRODUCT_FAILED/);assert.equal(reserved,false);
 });
