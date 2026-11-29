@@ -29,3 +29,11 @@ test("job-recovery exige todos los hechos de la interrupción inyectada", () => 
   assert.equal(one(line("job-recovery"), "job-recovery").state, "PASS");
   assert.equal(one(line("job-recovery", { facts: { ...full("job-recovery"), staleWorkerFinishRejected: false } }), "job-recovery").detail, "EVIDENCE_INCOMPLETE");
 });
+
+test("cada control aislado queda BLOCKED si falta cualquiera de sus hechos o si un hecho no es exactamente true", () => {
+  for (const id of Object.keys(ISOLATED_CHECKS) as IsolatedCheckId[]) for (const k of ISOLATED_CHECKS[id]) {
+    assert.equal(one(line(id, { facts: { ...full(id), [k]: false } }), id).detail, "EVIDENCE_INCOMPLETE", `${id}.${k}=false`);
+    assert.equal(one(line(id, { facts: { ...full(id), [k]: "true" } }), id).detail, "EVIDENCE_INCOMPLETE", `${id}.${k}="true"`);
+  }
+  assert.equal(one("", "admin-panel-390").detail, "NO_ISOLATED_EVIDENCE");
+});

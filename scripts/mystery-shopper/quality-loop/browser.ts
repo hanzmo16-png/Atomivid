@@ -91,11 +91,12 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
       // The QA account is deliberately not an admin. A production 403 proves the deployed gate denies it; the admin path
       // itself is then accredited only by isolated evidence for THIS deployed SHA (real gate, real local GoTrue users,
       // real panel in real Chromium). Any other status (401, 404, 5xx, unknown SHA) accredits nothing.
-      if(!readable&&admin.status===403){
+      // Only the app's own denial body counts: a WAF, deployment-protection or proxy 403 proves nothing about the gate.
+      if(!readable&&admin.status===403&&admin.data?.error==='Access denied'){
         let evidence='';
         try{ if(env.AQL_ISOLATED_EVIDENCE) evidence=readFileSync(env.AQL_ISOLATED_EVIDENCE,'utf8').slice(0,1_000_000); }catch{ /* unreadable evidence accredits nothing */ }
         for(const r of accreditIsolated(evidence,{deployedSha:sha??'',now:Date.now(),checks:['admin-api-readback','admin-panel-390','admin-panel-1440']}))
-          add({id:r.id,product:'command-center',state:r.state,severity:'P1',owner:'codex',module:r.id==='admin-api-readback'?'permissions':'admin-ui',detail:r.state==='PASS'?`Production gate denies the non-admin QA account (HTTP 403); admin path accredited in isolation for the deployed SHA: ${r.detail}`:`Production gate denies the non-admin QA account (HTTP 403); QA privileges unchanged; isolated accreditation: ${r.detail}`});
+          add({id:r.id,product:'command-center',state:r.state,severity:'P1',owner:'codex',module:r.id==='admin-api-readback'?'permissions':'admin-ui',detail:r.state==='PASS'?`Production gate denies the non-admin QA account (HTTP 403 Access denied); admin path accredited in isolation for the deployed SHA (production admin configuration itself is not observable by QA): ${r.detail}`:`Production gate denies the non-admin QA account (HTTP 403); QA privileges unchanged; isolated accreditation: ${r.detail}`});
       } else {
       add({id:'admin-api-readback',product:'command-center',state:readable?'PASS':'BLOCKED',severity:'P1',owner:'codex',module:'permissions',detail:`Manual admin GET HTTP ${admin.status}; existing QA authorization only; no roles, claims or control mutations`});
       for(const width of [390,1440]){

@@ -49,11 +49,13 @@ jobs:
           scripts/mystery-shopper/isolated/billing-stack.sh >> "$RUNNER_TEMP/isolated.env"
       # Chromium real para el panel de administración aislado (sin red: el HTML se sirve en memoria).
       - name: Navegador para el panel aislado
-        run: npm install --no-save --no-audit --no-fund playwright@1.49.1 && npx playwright install --with-deps chromium
+        run: npm install --no-save --no-audit --no-fund --ignore-scripts playwright@1.49.1 && npx playwright install --with-deps chromium
       - name: Recorridos aislados contra el SHA de este commit
         env:
           ISOLATED_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           ISOLATED_EVIDENCE_FILE: ${{ runner.temp }}/isolated-evidence/evidence.jsonl
+        # pipefail: a failing test must fail this step even though its output is piped through tee.
+        shell: bash
         run: |
           . "$RUNNER_TEMP/isolated.env"
           node --import tsx --test --test-concurrency=1 scripts/mystery-shopper/isolated/*.isolated.test.ts | tee "$RUNNER_TEMP/isolated-tap.txt"
