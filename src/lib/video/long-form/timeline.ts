@@ -103,11 +103,11 @@ export function measureAudioSeconds(buffer: Buffer, extension: string): number |
       return bytesPerSecond > 0 ? w.pcm.length / bytesPerSecond : null;
     } catch { return null; }
   }
-  const dir = mkdtempSync(join(/*turbopackIgnore: true*/ tmpdir(), "atomivid-longform-probe-"));
+  const dir = mkdtempSync(join(tmpdir(), "atomivid-longform-probe-"));
   try {
-    const file = join(/*turbopackIgnore: true*/ dir, `a.${extension}`);
+    const file = join(dir, `a.${extension}`);
     writeFileSync(file, buffer);
-    const r = spawnSync(/*turbopackIgnore: true*/ process.env.FFPROBE_BIN || ffprobe.path, ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file], { encoding: "utf8", timeout: 15000 });
+    const r = spawnSync(process.env.FFPROBE_BIN || ffprobe.path, ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file], { encoding: "utf8", timeout: 15000 });
     const seconds = r.status === 0 ? Number(String(r.stdout).trim()) : NaN;
     return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
   } catch { return null; } finally {
@@ -339,18 +339,18 @@ function concatWithFfmpeg(
   extension: string,
   mimeType: string,
 ): { buffer: Buffer; mimeType: string; extension: string } {
-  const dir = mkdtempSync(join(/*turbopackIgnore: true*/ tmpdir(), "atomivid-longform-tts-"));
+  const dir = mkdtempSync(join(tmpdir(), "atomivid-longform-tts-"));
   try {
     const files = buffers.map((buf, i) => {
-      const filePath = join(/*turbopackIgnore: true*/ dir, `part-${i}.${extension}`);
+      const filePath = join(dir, `part-${i}.${extension}`);
       writeFileSync(filePath, buf);
       return filePath;
     });
-    const listPath = join(/*turbopackIgnore: true*/ dir, "list.txt");
+    const listPath = join(dir, "list.txt");
     writeFileSync(listPath, files.map((f) => `file '${f}'`).join("\n"));
-    const outPath = join(/*turbopackIgnore: true*/ dir, `out.${extension}`);
+    const outPath = join(dir, `out.${extension}`);
 
-    const result = spawnSync(/*turbopackIgnore: true*/ process.env.FFMPEG_BIN || "ffmpeg", ["-y", "-f", "concat", "-safe", "0", "-i", listPath, "-c", "copy", outPath], {
+    const result = spawnSync(process.env.FFMPEG_BIN || "ffmpeg", ["-y", "-f", "concat", "-safe", "0", "-i", listPath, "-c", "copy", outPath], {
       encoding: "utf8",
     });
     if (result.status !== 0) {

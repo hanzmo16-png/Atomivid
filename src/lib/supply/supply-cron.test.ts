@@ -44,3 +44,12 @@ test("monitor failure is ERROR and does not resume", async () => {
   assert.deepEqual(result, { outcome: "ERROR", stage: "monitor" });
   assert.equal(resumed, 0);
 });
+
+test("the cron route exports maxDuration as a numeric literal equal to SUPPLY_CRON_MAX_DURATION_S", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { SUPPLY_CRON_MAX_DURATION_S } = await import("./supply-cron");
+  const src = await readFile(new URL("../../app/api/cron/supply/route.ts", import.meta.url), "utf8");
+  const match = src.match(/^export const maxDuration = (\d+);/m);
+  assert.ok(match, "Next segment config requires a numeric literal, not an imported constant");
+  assert.equal(Number(match[1]), SUPPLY_CRON_MAX_DURATION_S);
+});

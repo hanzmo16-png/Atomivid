@@ -121,7 +121,7 @@ export async function executeP2BPillarTransportVeoOnce(): Promise<P2BExecutionRe
   let imageBuffer: Buffer | undefined;
   if (approval) {
     // process.cwd() (no __dirname): portable entre `tsx scripts/...` (cwd=raíz del repo, convención ya usada por todos los scripts) y una función serverless de Vercel (cwd=raíz del deployment).
-    const imagePath = join(/*turbopackIgnore: true*/ process.cwd(), approval.sourceImagePath);
+    const imagePath = join(process.cwd(), approval.sourceImagePath);
     if (!existsSync(imagePath)) {
       failures.push({ check: "reference_image_exists", detail: `No se encontró el archivo de imagen de referencia en "${approval.sourceImagePath}" (cwd=${process.cwd()}).` });
     } else {
@@ -296,9 +296,9 @@ export async function executeP2BPillarTransportVeoOnce(): Promise<P2BExecutionRe
       storageWarning = "Sin cliente de Supabase disponible en este proceso — el video generado se preserva localmente (nunca se pierde, pero esto no es durable en un contenedor serverless efímero).";
     }
     if (!canonicalStoragePath) {
-      const outputDir = join(/*turbopackIgnore: true*/ process.cwd(), ".atomivid-state", "p2b-results");
+      const outputDir = join(process.cwd(), ".atomivid-state", "p2b-results");
       mkdirSync(outputDir, { recursive: true });
-      const outputPath = join(/*turbopackIgnore: true*/ outputDir, `bench-v2-a-pillar-transport-veo-${Date.now()}.${asset.extension}`);
+      const outputPath = join(outputDir, `bench-v2-a-pillar-transport-veo-${Date.now()}.${asset.extension}`);
       writeFileSync(outputPath, asset.buffer);
       storedLocallyAt = outputPath;
     }

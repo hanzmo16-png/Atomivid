@@ -1,8 +1,8 @@
 import { authorizedSupplyCron } from "@/lib/supply/auth";
-import { SUPPLY_CRON_MAX_DURATION_S, supplyCronEnabled } from "@/lib/supply/supply-cron";
+import { supplyCronEnabled } from "@/lib/supply/supply-cron";
 
 export const runtime = "nodejs";
-export const maxDuration = SUPPLY_CRON_MAX_DURATION_S; // cost bound: see docs/proposals/supply-cron/COST.md
+export const maxDuration = 15; // literal required by Next segment config; keep in sync with SUPPLY_CRON_MAX_DURATION_S (docs/proposals/supply-cron/COST.md)
 export async function GET(request: Request) {
   if (!authorizedSupplyCron(request.headers.get("authorization"), process.env.CRON_SECRET))
     return Response.json({ error: "Unauthorized" }, { status: 401 });
