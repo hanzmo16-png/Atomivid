@@ -17,8 +17,19 @@ export type EstimatedBalanceDeclaration = {
   recordedAt: string;
   /** Provenance (invoice, provider dashboard, etc.). Required, non-empty. */
   source: string;
-  /** ISO-8601 instant after which the figure must not be used. Must be after recordedAt. */
+  /**
+   * ISO-8601 instant after which the figure must not be used for capacity.
+   * This is observation staleness (e.g. 24h), not the prepaid credit expiry.
+   */
   expiresAt: string;
+  /** Owner-stated auto-recharge switch. Optional; not used in the free-capacity formula. */
+  autoRecharge?: boolean;
+  /**
+   * Calendar date or ISO instant of the prepaid credit's own expiry, recorded
+   * separately from expiresAt. Optional. Subscription promotional credits must
+   * not be included in amountUsd and are not stored here.
+   */
+  prepaidCreditExpiresAt?: string | null;
 };
 
 export type EstimatedBalanceView = {
@@ -32,6 +43,8 @@ export type EstimatedBalanceView = {
   recordedAt: string | null;
   source: string | null;
   expiresAt: string | null;
+  autoRecharge: boolean | null;
+  prepaidCreditExpiresAt: string | null;
   usable: boolean;
   expired: boolean;
   reason?: "MISSING" | "EXPIRED" | "INVALID_DECLARATION";
@@ -57,6 +70,16 @@ export function validateDeclaration(input: EstimatedBalanceDeclaration): string 
   const recorded = parseInstant(input.recordedAt);
   const expires = parseInstant(input.expiresAt);
   if (recorded === null || expires === null || expires <= recorded) return "INVALID_DECLARATION";
+  if (input.prepaidCreditExpiresAt != null && input.prepaidCreditExpiresAt !== "") {
+    // Accept a calendar date (YYYY-MM-DD) as the start of that date in UTC, or a full instant.
+    const credit = parseInstant(
+      /^\d{4}-\d{2}-\d{2}$/.test(input.prepaidCreditExpiresAt)
+        ? `${input.prepaidCreditExpiresAt}T00:00:00Z`
+        : input.prepaidCreditExpiresAt,
+    );
+    if (credit === null) return "INVALID_DECLARATION";
+  }
+  if (input.autoRecharge !== undefined && typeof input.autoRecharge !== "boolean") return "INVALID_DECLARATION";
   return null;
 }
 
@@ -66,7 +89,9 @@ export function appendEstimatedBalance(
   next: EstimatedBalanceDeclaration,
 ): { ok: true; history: EstimatedBalanceDeclaration[] } | { ok: false; reason: "INVALID_DECLARATION" } {
   if (validateDeclaration(next) !== null) return { ok: false, reason: "INVALID_DECLARATION" };
-  return { ok: true, history: [...history, { ...next, source: next.source.trim() }] };
+  const row: EstimatedBalanceDeclaration = { ...next, source: next.source.trim() };
+  if (row.prepaidCreditExpiresAt === "") row.prepaidCreditExpiresAt = null;
+  return { ok: true, history: [...history, row] };
 }
 
 export function latestDeclaration(
@@ -95,15 +120,15 @@ export function viewEstimatedBalance(input: {
   };
   const latest = latestDeclaration(input.history, input.provider);
   if (!latest) {
-    return { ...base, amountUsd: null, recordedAt: null, source: null, expiresAt: null, usable: false, expired: false, reason: "MISSING", freeUsd: null };
+    return { ...base, amountUsd: null, recordedAt: null, source: null, expiresAt: null, autoRecharge: null, prepaidCreditExpiresAt: null, usable: false, expired: false, reason: "MISSING", freeUsd: null };
   }
   if (validateDeclaration(latest) !== null) {
-    return { ...base, amountUsd: null, recordedAt: latest.recordedAt, source: latest.source, expiresAt: latest.expiresAt, usable: false, expired: false, reason: "INVALID_DECLARATION", freeUsd: null };
+    return { ...base, amountUsd: null, recordedAt: latest.recordedAt, source: latest.source, expiresAt: latest.expiresAt, autoRecharge: latest.autoRecharge ?? null, prepaidCreditExpiresAt: latest.prepaidCreditExpiresAt ?? null, usable: false, expired: false, reason: "INVALID_DECLARATION", freeUsd: null };
   }
   const expires = Date.parse(latest.expiresAt);
   const expired = !Number.isFinite(input.nowMs) || input.nowMs >= expires;
   if (expired) {
-    return { ...base, amountUsd: latest.amountUsd, recordedAt: latest.recordedAt, source: latest.source, expiresAt: latest.expiresAt, usable: false, expired: true, reason: "EXPIRED", freeUsd: null };
+    return { ...base, amountUsd: latest.amountUsd, recordedAt: latest.recordedAt, source: latest.source, expiresAt: latest.expiresAt, autoRecharge: latest.autoRecharge ?? null, prepaidCreditExpiresAt: latest.prepaidCreditExpiresAt ?? null, usable: false, expired: true, reason: "EXPIRED", freeUsd: null };
   }
   const free = declaredPrepaidFreeCapacity({
     provider: input.provider,
@@ -118,6 +143,8 @@ export function viewEstimatedBalance(input: {
     recordedAt: latest.recordedAt,
     source: latest.source,
     expiresAt: latest.expiresAt,
+    autoRecharge: latest.autoRecharge ?? null,
+    prepaidCreditExpiresAt: latest.prepaidCreditExpiresAt ?? null,
     usable: free.freeUsd !== null,
     expired: false,
     freeUsd: free.freeUsd,

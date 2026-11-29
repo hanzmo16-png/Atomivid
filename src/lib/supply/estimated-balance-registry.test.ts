@@ -70,3 +70,80 @@ test("manual updates are append-only and reject incomplete figures", () => {
     assert.equal(rejected.ok, false);
   }
 });
+
+test("t1024u owner-console figures are ESTIMATED/GRAY; 24h staleness is independent of prepaid credit expiry", () => {
+  const recordedAt = "2026-11-29T19:26:00.000Z";
+  const expiresAt = "2026-11-30T19:26:00.000Z";
+  const openai: EstimatedBalanceDeclaration = {
+    provider: "openai",
+    amountUsd: 16.38,
+    recordedAt,
+    source: "owner_console_screenshot",
+    expiresAt,
+    autoRecharge: false,
+    prepaidCreditExpiresAt: "2027-10-31",
+  };
+  const anthropic: EstimatedBalanceDeclaration = {
+    provider: "anthropic",
+    amountUsd: 28.23,
+    recordedAt,
+    source: "owner_console_screenshot",
+    expiresAt,
+    autoRecharge: false,
+    prepaidCreditExpiresAt: null,
+  };
+  const first = appendEstimatedBalance([], openai);
+  assert.equal(first.ok, true);
+  if (!first.ok) return;
+  const both = appendEstimatedBalance(first.history, anthropic);
+  assert.equal(both.ok, true);
+  if (!both.ok) return;
+
+  const asOf = Date.parse("2026-11-29T19:33:38.000Z");
+  const openaiView = viewEstimatedBalance({
+    history: both.history,
+    provider: "openai",
+    nowMs: asOf,
+    consumptionUsd: 0,
+    commitmentsUsd: 0.415,
+    reservationsUsd: 6.33,
+  });
+  assert.equal(openaiView.usable, true);
+  assert.equal(openaiView.freeUsd, 9.635);
+  assert.equal(openaiView.balanceStatus, "ESTIMATED");
+  assert.equal(openaiView.operationalLevel, "GRAY");
+  assert.equal(openaiView.autoRecharge, false);
+  assert.equal(openaiView.prepaidCreditExpiresAt, "2027-10-31");
+  assert.equal(openaiView.expiresAt, expiresAt);
+  assert.notEqual(openaiView.balanceStatus, "REAL");
+  assert.notEqual(openaiView.operationalLevel, "GREEN");
+
+  const anthropicView = viewEstimatedBalance({
+    history: both.history,
+    provider: "anthropic",
+    nowMs: asOf,
+    consumptionUsd: 0,
+    commitmentsUsd: 0.1399,
+    reservationsUsd: 0.897,
+  });
+  assert.equal(anthropicView.usable, true);
+  assert.equal(anthropicView.freeUsd, 27.1931);
+  assert.equal(anthropicView.balanceStatus, "ESTIMATED");
+  assert.equal(anthropicView.operationalLevel, "GRAY");
+  assert.equal(anthropicView.prepaidCreditExpiresAt, null);
+
+  const afterWindow = viewEstimatedBalance({
+    history: both.history,
+    provider: "openai",
+    nowMs: Date.parse("2026-11-30T19:26:00.000Z"),
+    consumptionUsd: 0,
+    commitmentsUsd: 0.415,
+    reservationsUsd: 6.33,
+  });
+  assert.equal(afterWindow.usable, false);
+  assert.equal(afterWindow.expired, true);
+  assert.equal(afterWindow.reason, "EXPIRED");
+  assert.equal(afterWindow.freeUsd, null);
+  assert.equal(afterWindow.prepaidCreditExpiresAt, "2027-10-31");
+  assert.equal(afterWindow.amountUsd, 16.38);
+});
