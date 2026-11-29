@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, existsSync, appendFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 
@@ -127,4 +130,23 @@ test('runner emits its current cycle without serializing the complete persistent
   assert.ok(writes.every(write => !write.body.includes(privateMarker)), 'prior queue history must never be emitted');
   assert.deepEqual(JSON.parse(writes.find(write => write.file.endsWith('/cycle.json')).body), cycle);
   assert.equal(context.process.exitCode, undefined);
+});
+
+
+test('isolated browser evidence directory is created before any regression runs', () => {
+  const step = workflow.jobs.pruebas.steps.find(value => value.name === 'Quality loop regression and controlled browser cycle (isolated fixtures)');
+  assert.ok(step);
+  const bootstrap = step.run.trim().split('\n')[0].trim();
+  assert.equal(bootstrap, 'mkdir -p "$AQL_EVIDENCE_DIR"');
+  const root = mkdtempSync(join(tmpdir(), 'aql-evidence-bootstrap-'));
+  const directory = join(root, 'previously-absent', 'quality-loop-fixtures');
+  try {
+    assert.equal(existsSync(directory), false);
+    execFileSync('bash', ['-eu', '-c', bootstrap], { env: { PATH: process.env.PATH, AQL_EVIDENCE_DIR: directory } });
+    const evidence = join(directory, 'h264-playback.jsonl');
+    appendFileSync(evidence, JSON.stringify({ fixtureOnly: true, bootstrap: 'verified' }) + '\n');
+    assert.deepEqual(JSON.parse(readFileSync(evidence, 'utf8')), { fixtureOnly: true, bootstrap: 'verified' });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
