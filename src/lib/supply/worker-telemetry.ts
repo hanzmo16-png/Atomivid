@@ -18,16 +18,20 @@ export async function readWorkerTelemetry(input: {
   const unknown: SentinelTelemetry = { resource: "workers", verified: false, checked_at, used: null, limit: null, unit: "workers" };
   if (!input.repo || !/^[\w.-]+\/[\w.-]+$/.test(input.repo) || !input.token || !Number.isSafeInteger(input.limit) || input.limit <= 0) return unknown;
   const headers = { authorization: `Bearer ${input.token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "atomivid-sentinel" };
-  let used = 0;
+  // Run identities, not summed totals: a run moving queued → in_progress between the two reads counts once.
+  const ids = new Set<number>();
   try {
     for (const wf of WORKER_WORKFLOWS) for (const status of ["queued", "in_progress"] as const) {
-      const res = await input.fetch(`https://api.github.com/repos/${input.repo}/actions/workflows/${wf}/runs?status=${status}&per_page=1`,
+      const res = await input.fetch(`https://api.github.com/repos/${input.repo}/actions/workflows/${wf}/runs?status=${status}&per_page=100`,
         { headers, signal: AbortSignal.timeout(3000) });
       if (res.status !== 200) return unknown;
-      const n = (await res.json() as { total_count?: unknown }).total_count;
-      if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0) return unknown;
-      used += n;
+      const body = await res.json() as { total_count?: unknown; workflow_runs?: unknown };
+      const runs = body.workflow_runs;
+      // More runs than one page, or a malformed body, cannot be identified → UNKNOWN (never a guessed count).
+      if (!Array.isArray(runs) || typeof body.total_count !== "number" || body.total_count !== runs.length) return unknown;
+      for (const r of runs) { const id = (r as { id?: unknown }).id; if (typeof id !== "number" || !Number.isSafeInteger(id)) return unknown; ids.add(id); }
     }
   } catch { return unknown; }
+  const used = ids.size;
   return { resource: "workers", verified: true, checked_at, used, limit: input.limit, unit: "workers" };
 }
