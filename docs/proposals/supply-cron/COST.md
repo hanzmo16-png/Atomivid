@@ -29,6 +29,19 @@ No se añade `functions` a `vercel.json` (esa clave la rechaza
 El interruptor `SUPPLY_CRON_ENABLED` queda en false por defecto.
 `SUPPLY_RESUME_ENABLED` permanece en false.
 
+Parada presupuestaria (t1023u), verificada en pruebas aisladas antes de
+encender el interruptor: cada invocación se estima de forma conservadora
+(gru1, 4 GB, segundos con techo de `maxDuration`) y se suma en el mes UTC.
+Si el siguiente peor caso no cabe en USD 1 (o en un tope menor vía
+`SUPPLY_CRON_MONTHLY_BUDGET_USD`, que solo puede bajarlo), la ruta
+responde `BUDGET_STOPPED` y no llama a proveedores. Si el registro no es
+legible, responde `BUDGET_UNVERIFIED` y tampoco observa. No hay reintentos
+automáticos del monitor. La tabla `pi_supply_cron_budget_events` es nueva y
+vacía; no toca el ledger PI. No se aplica ni se enciende el interruptor
+hasta que esa tabla exista en producción y las pruebas del guarda estén
+verdes. El `schedule:` de GitHub se mantiene hasta acreditar el cadence.
+
+
 Tope de 1 s a 8.928 invocaciones:
 
 | Escenario (gru1, 4 GB, 100 % CPU, 1 s) | Invocaciones | CPU | Memoria | Total / mes |
