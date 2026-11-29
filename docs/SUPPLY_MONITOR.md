@@ -2,6 +2,12 @@
 
 Standalone hourly billing observation, independent of generation and admission controls. Intended for the default branch only after one live run is verified. GitHub Actions schedules can be delayed; this is not a real-time capacity guarantee.
 
+## Current cadence (November 2026)
+
+The live observer today is GitHub Actions `.github/workflows/supply-observe.yml` (`*/5`, often delayed — hence BALANCE_STALE). The route `/api/cron/supply` (`maxDuration` 15 s, same `CRON_SECRET` as `/api/cron/aql`) is ready, but it is **not** registered in `vercel.json`. Hans t992u / `src/lib/orchestrator/readiness.test.ts` allows only the AQL tick cron there. Adding `/api/cron/supply` requires the authorization in `docs/proposals/resource-sentinel-cert/APPROVAL.md` (item A), including a bounded update of that test. Until then the GitHub schedule remains the only live observer — not a duplicate scheduler. `SUPPLY_RESUME_ENABLED` stays false. The switch `SUPPLY_CRON_ENABLED` stays off until that same authorization also turns it on.
+
+OpenAI and Anthropic still have no simple balance API; this cron does not invent those balances.
+
 ## Behavior
 
 - Reads ElevenLabs subscription balance, Runway organization credit balance and HeyGen wallet using the same GitHub secret references as the render worker.

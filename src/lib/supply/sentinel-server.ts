@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { readWorkerTelemetry } from "./worker-telemetry";
 import { requireCommandCenterAdmin, CommandCenterAccessError, type AuthUser } from "@/lib/command-center/access";
+import { uncoveredProviders as uncoveredProvidersFromLedger } from "./ledger-coverage";
 import { buildSentinelOverview, type SentinelInput, type SentinelOperation, type SentinelReservation, type SentinelSnapshot, type SentinelPolicy, type SentinelTelemetry } from "./sentinel";
 
 /** Only existing service-only tables. Bounded pagination must never turn missing rows into zero usage. */
@@ -68,7 +69,7 @@ export async function readResourceSentinel(service: SupabaseClient, now = Date.n
   };
   // Existing Audio/Podcast ledgers are NOT silently counted as PI. Their cross-product
   // reservations/history need reconciliation; an API wallet can be real while free cash is unknown.
-  const uncoveredProviders = ["elevenlabs", "heygen", "anthropic", "openai", "recraft", "flux"];
+  const uncoveredProviders = uncoveredProvidersFromLedger();
   const input = { now, policies: configured, snapshots, operations, reservations, ledgerComplete: complete, historySince, telemetry, uncoveredProviders } as SentinelInput;
   const model = buildSentinelOverview(input);
   const accounts = model.accounts.map(account => {
