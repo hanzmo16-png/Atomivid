@@ -4,8 +4,8 @@
  *
  * QUÉ ACREDITA: los primitivos de los que depende la recuperación de contraseña de la app, con servicios reales:
  *  - GoTrue: correo de recuperación, enlace `type=recovery` de un solo uso, código PKCE que el servidor rechaza al
- *    reutilizarlo, cambio de contraseña con la sesión de recuperación, revocación de otras sesiones tras el cierre
- *    global, sin enumeración de cuentas desde la respuesta de GoTrue;
+ *    reutilizarlo, cambio de contraseña con la sesión de recuperación, otras sesiones revocadas después del cambio y
+ *    del cierre global (no se aísla cuál de los dos causa la revocación), sin enumeración en la respuesta de GoTrue;
  *  - src/lib/auth/recovery.ts real: la prueba HMAC queda atada a la sesión de recuperación (una sesión normal, una
  *    prueba manipulada, firmada con otra clave o caducada se rechazan) y la política de contraseñas.
  * QUÉ NO ACREDITA (no se ejecutan aquí): las server actions de /forgot-password y /reset-password, la ruta
@@ -112,7 +112,7 @@ test("primitivos de recuperación: GoTrue real + recovery.ts real (las acciones 
   const replay = await fetch(`${env.url}/token?grant_type=pkce`, { method: "POST", headers: { apikey: key, "content-type": "application/json" }, body: JSON.stringify({ auth_code: code, code_verifier: verifier }) });
   const replayBody = await replay.json().catch(() => ({})) as { error_code?: string };
   assert.ok(replay.status >= 400 && replay.status < 500, `código ya canjeado rechazado por el servidor (HTTP ${replay.status})`);
-  assert.notEqual(replayBody.error_code, "bad_code_verifier");
+  assert.equal(replayBody.error_code, "flow_state_not_found", "rechazado porque el flujo ya se consumió, no por el verifier");
 
   // El enlace ya usado vuelve al redirect con un error, nunca con otro code.
   const reuse = await fetch(link, { redirect: "manual" });
@@ -128,7 +128,7 @@ test("primitivos de recuperación: GoTrue real + recovery.ts real (las acciones 
   const revoked = await refresh(env.url, key, otherRefresh);
   assert.ok(revoked.status === 400 || revoked.status === 401 || revoked.status === 403, `refresh del otro dispositivo rechazado (HTTP ${revoked.status})`);
   assert.ok(!revoked.body.access_token, "sin nueva sesión para el otro dispositivo");
-  assert.ok(revoked.body.error_code && revoked.body.error_code !== "bad_json", `error específico de sesión: ${revoked.body.error_code}`);
+  assert.ok(["refresh_token_not_found", "session_not_found"].includes(revoked.body.error_code ?? ""), `error específico de sesión: ${revoked.body.error_code}`);
 
   assert.ok((await client(env.url, key).c.signInWithPassword({ email, password: oldPassword })).error, "la contraseña anterior ya no entra");
   assert.equal((await client(env.url, key).c.signInWithPassword({ email, password: newPassword })).error, null, "la contraseña nueva entra");

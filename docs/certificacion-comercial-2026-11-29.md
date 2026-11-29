@@ -32,7 +32,7 @@
 
 ## 2. Productos (412 y 1440 px) — producción `35ec18f`
 
-**Fuente:** ciclo manual `manual-46313594457`: 73 PASS / 0 FAIL / 7 BLOCKED / 12 SKIP. El SHA servido coincidió con el del ejecutor y se mantuvo estable durante el recorrido. Los 4 ciclos programados posteriores (`cron-…21:30` a `cron-…23:00`) dan 73 PASS / 4 BLOCKED.
+**Fuente:** ciclo manual `manual-46313594457`: 73 PASS / 0 FAIL / 7 BLOCKED / 12 SKIP. El SHA servido coincidió con el del ejecutor y se mantuvo estable durante el recorrido. Los 4 ciclos programados posteriores (`cron-…21:30` a `cron-…23:00`) dan 73 PASS / 0 FAIL / 4 BLOCKED / 12 SKIP.
 
 | Producto | Ruta, diseño y configuración | Reproductor visible | Lectura completa / reproducción / integridad | Proveedores |
 |---|---|---|---|---|
@@ -55,7 +55,11 @@
 
 **Historial conservado:** el ciclo `manual-46308442081` (`e3c74e7`) dio 4 FAIL falsos porque `ffprobe` no era ejecutable en el worker. Lo corrigió #378.
 
-**Proveedores (Resource Sentinel):** `ADMISSION_UNVERIFIED_OR_REFUSED`, `BALANCE_ESTIMATED`, `BALANCE_STALE`, `CROSS_PRODUCT_LEDGER_UNVERIFIED`. Responsable: Codex/Grok (#381). Los saldos estimados siguen etiquetados como estimados.
+**Proveedores (Resource Sentinel), motivos tal como aparecen en el ciclo:**
+- **Los 4 productos:** `ADMISSION_UNVERIFIED_OR_REFUSED`, `BALANCE_STALE`, `CROSS_PRODUCT_LEDGER_UNVERIFIED` y `FREE_CAPACITY_UNKNOWN`.
+- **Todos salvo Podcast audiovisual:** `BALANCE_ESTIMATED`.
+- **Todos salvo Audio Podcast:** `OBSERVATION_MISSING`.
+- No se hizo ninguna llamada a proveedores. Responsable: Codex/Grok (#381). Los saldos estimados siguen etiquetados como estimados.
 
 **Cola de defectos:** las 4 incidencias `full-file-integrity` del fallo histórico siguen en estado DETECTED. Las cerrará el administrador por el flujo existente, sin forzar estados.
 
@@ -64,7 +68,7 @@
 | Control | Estado | Evidencia |
 |---|---|---|
 | Página de planes (412 y 1440 px) | PASS | `route-commercial-*`, `layout-commercial-*` |
-| Sesión de Checkout en modo prueba, sin cargo | PASS (aislado, contra stripe-mock) | `checkout-test`. Contrato de la API de Stripe, sin cobro. **No** acredita Stripe real en modo test. |
+| Sesión de Checkout en modo prueba, sin cargo | PASS (aislado, contra stripe-mock; aceptar esta excepción es **decisión del propietario**) | `checkout-test`. Contrato de la API de Stripe, sin cobro. **No** acredita Stripe real en modo test. |
 | Alta, cancelación, baja, réplica tardía y reemplazo de suscripción | PASS (aislado) | `subscription-mutation`: webhooks firmados contra PostgreSQL y RLS locales reales. |
 
 ## 4. Command Center (administración)
