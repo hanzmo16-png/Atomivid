@@ -147,3 +147,67 @@ test("t1024u owner-console figures are ESTIMATED/GRAY; 24h staleness is independ
   assert.equal(afterWindow.prepaidCreditExpiresAt, "2027-10-31");
   assert.equal(afterWindow.amountUsd, 16.38);
 });
+
+test("an observation still fresh is unusable after prepaid credit expiry, without mixing the two clocks", () => {
+  const declaration: EstimatedBalanceDeclaration = {
+    provider: "openai",
+    amountUsd: 50,
+    recordedAt: "2026-11-29T18:00:00.000Z",
+    source: "owner_console_screenshot",
+    expiresAt: "2026-11-30T18:00:00.000Z",
+    autoRecharge: false,
+    prepaidCreditExpiresAt: "2026-11-29T19:00:00.000Z",
+  };
+  const added = appendEstimatedBalance([], declaration);
+  assert.equal(added.ok, true);
+  if (!added.ok) return;
+  const afterCredit = viewEstimatedBalance({
+    history: added.history,
+    provider: "openai",
+    nowMs: Date.parse("2026-11-29T20:00:00.000Z"),
+  });
+  assert.equal(afterCredit.usable, false);
+  assert.equal(afterCredit.freeUsd, null);
+  assert.equal(afterCredit.reason, "PREPAID_CREDIT_EXPIRED");
+  assert.equal(afterCredit.expired, false);
+  assert.equal(afterCredit.expiresAt, declaration.expiresAt);
+  assert.equal(afterCredit.prepaidCreditExpiresAt, "2026-11-29T19:00:00.000Z");
+  assert.equal(afterCredit.amountUsd, 50);
+  assert.equal(afterCredit.balanceStatus, "ESTIMATED");
+  assert.equal(afterCredit.operationalLevel, "GRAY");
+
+  const beforeCredit = viewEstimatedBalance({
+    history: added.history,
+    provider: "openai",
+    nowMs: Date.parse("2026-11-29T18:30:00.000Z"),
+  });
+  assert.equal(beforeCredit.usable, true);
+  assert.equal(beforeCredit.freeUsd, 50);
+  assert.equal(beforeCredit.reason, undefined);
+
+  // Date-only expiry is inclusive of that day in America/Cancun.
+  const dated: EstimatedBalanceDeclaration = {
+    ...declaration,
+    expiresAt: "2027-12-01T00:00:00.000Z",
+    prepaidCreditExpiresAt: "2027-10-31",
+  };
+  const datedHist = appendEstimatedBalance([], dated);
+  assert.equal(datedHist.ok, true);
+  if (!datedHist.ok) return;
+  const stillOnExpiryDay = viewEstimatedBalance({
+    history: datedHist.history,
+    provider: "openai",
+    nowMs: Date.parse("2027-10-31T23:59:59-05:00"),
+  });
+  assert.equal(stillOnExpiryDay.usable, true);
+  const nextMorning = viewEstimatedBalance({
+    history: datedHist.history,
+    provider: "openai",
+    nowMs: Date.parse("2027-11-01T00:00:00-05:00"),
+  });
+  assert.equal(nextMorning.usable, false);
+  assert.equal(nextMorning.reason, "PREPAID_CREDIT_EXPIRED");
+  assert.equal(nextMorning.freeUsd, null);
+  assert.equal(nextMorning.prepaidCreditExpiresAt, "2027-10-31");
+  assert.equal(nextMorning.expiresAt, dated.expiresAt);
+});

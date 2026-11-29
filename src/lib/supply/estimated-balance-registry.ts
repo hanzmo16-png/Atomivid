@@ -47,7 +47,7 @@ export type EstimatedBalanceView = {
   prepaidCreditExpiresAt: string | null;
   usable: boolean;
   expired: boolean;
-  reason?: "MISSING" | "EXPIRED" | "INVALID_DECLARATION";
+  reason?: "MISSING" | "EXPIRED" | "INVALID_DECLARATION" | "PREPAID_CREDIT_EXPIRED";
   freeUsd: number | null;
 };
 
@@ -61,6 +61,20 @@ function parseInstant(value: string): number | null {
   if (typeof value !== "string" || value.trim() === "") return null;
   const ms = Date.parse(value);
   return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * Instant after which prepaid credit must not be treated as usable capacity.
+ * A calendar date is inclusive of that day in America/Cancun (UTC-5, no DST):
+ * unusable from 00:00 of the following day. A full instant expires at that instant.
+ * This is independent of observation freshness (expiresAt).
+ */
+export function prepaidCreditUnusableFromMs(value: string): number | null {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const start = Date.parse(`${value}T00:00:00-05:00`);
+    return Number.isFinite(start) ? start + 86_400_000 : null;
+  }
+  return parseInstant(value);
 }
 
 export function validateDeclaration(input: EstimatedBalanceDeclaration): string | null {
@@ -129,6 +143,12 @@ export function viewEstimatedBalance(input: {
   const expired = !Number.isFinite(input.nowMs) || input.nowMs >= expires;
   if (expired) {
     return { ...base, amountUsd: latest.amountUsd, recordedAt: latest.recordedAt, source: latest.source, expiresAt: latest.expiresAt, autoRecharge: latest.autoRecharge ?? null, prepaidCreditExpiresAt: latest.prepaidCreditExpiresAt ?? null, usable: false, expired: true, reason: "EXPIRED", freeUsd: null };
+  }
+  if (latest.prepaidCreditExpiresAt != null && latest.prepaidCreditExpiresAt !== "") {
+    const creditFrom = prepaidCreditUnusableFromMs(latest.prepaidCreditExpiresAt);
+    if (creditFrom !== null && input.nowMs >= creditFrom) {
+      return { ...base, amountUsd: latest.amountUsd, recordedAt: latest.recordedAt, source: latest.source, expiresAt: latest.expiresAt, autoRecharge: latest.autoRecharge ?? null, prepaidCreditExpiresAt: latest.prepaidCreditExpiresAt, usable: false, expired: false, reason: "PREPAID_CREDIT_EXPIRED", freeUsd: null };
+    }
   }
   const free = declaredPrepaidFreeCapacity({
     provider: input.provider,

@@ -30,10 +30,11 @@ export async function runSupplyCron(input: {
   if (!supplyCronEnabled(input.env)) return { outcome: "DISABLED" };
   // No automatic retries: a second monitor() would double provider/API and budget use.
   if (!input.budget) return { outcome: "BUDGET_UNVERIFIED" };
+  const budget = input.budget;
   const nowMs = input.nowMs ?? Date.now();
   const started = nowMs;
   // Debit first. A later append must not be what admits the tick: if this fails, monitor never runs.
-  const decision = await debitCronBudget({ nowMs, store: input.budget, env: input.env, maxDurationS: SUPPLY_CRON_MAX_DURATION_S });
+  const decision = await debitCronBudget({ nowMs, store: budget, env: input.env, maxDurationS: SUPPLY_CRON_MAX_DURATION_S });
   if (!decision.admit) {
     if (decision.reason === "BUDGET_STOPPED") {
       return { outcome: "BUDGET_STOPPED", month: decision.month, spentUsd: decision.spentUsd, budgetUsd: decision.budgetUsd };
@@ -41,8 +42,8 @@ export async function runSupplyCron(input: {
     return { outcome: "BUDGET_UNVERIFIED" };
   }
   const finalize = async (outcome: string, ended: number) => {
-    if (decision.id == null || typeof input.budget.finalizeDebit !== "function") return;
-    try { await input.budget.finalizeDebit(decision.id, outcome, Math.max(0, ended - started)); } catch { /* debit already counts */ }
+    if (decision.id == null || typeof budget.finalizeDebit !== "function") return;
+    try { await budget.finalizeDebit(decision.id, outcome, Math.max(0, ended - started)); } catch { /* debit already counts */ }
   };
   try {
     const result = await input.monitor();
