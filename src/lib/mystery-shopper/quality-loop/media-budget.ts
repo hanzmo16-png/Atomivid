@@ -21,14 +21,26 @@ function quotaOk(q: Quota | undefined): boolean {
   return used !== null && quota !== null && quota > 0 && used <= quota * (1 - MIN_REMAINING_FRACTION) && plannedMonthlyBytes() / 1024 ** 3 < (quota - used) * 0.01;
 }
 
-/** Trigger cadence: operator runs, or the automatic :23 tick of 00/06/12/18 UTC (4/day). Never deployment_status. */
-export function mediaSlotEligible(trigger: string, now: Date): boolean {
-  if (trigger === 'workflow_dispatch') return true;
-  if (trigger !== 'schedule' && trigger !== 'repository_dispatch') return false;
-  return now.getUTCHours() % 6 === 0 && now.getUTCMinutes() < 30;
+/** Media slots: the automatic `cron-<slot>` cycles whose slot starts at 00/06/12/18 UTC (the :23 tick, 4/day,
+ * from the validated dispatch slot, never the wall clock), or an operator run while fewer than
+ * OPERATOR_PROBES_PER_DAY_ALLOWANCE operator cycles already ran that UTC day (persisted cycle history). */
+export type MediaRun = { trigger: string; cycleId: string; priorOperatorCyclesToday: number };
+export function mediaSlotEligible(run: MediaRun): boolean {
+  const slot = /^cron-(\d{4}-\d{2}-\d{2}T(\d{2}):(00|30):00\.000Z)$/.exec(run.cycleId);
+  if (slot) return Number(slot[2]) % 6 === 0 && slot[3] === '00';
+  if (run.trigger === 'workflow_dispatch' && /^manual-\d+$/.test(run.cycleId))
+    return Number.isSafeInteger(run.priorOperatorCyclesToday) && run.priorOperatorCyclesToday >= 0 && run.priorOperatorCyclesToday < OPERATOR_PROBES_PER_DAY_ALLOWANCE;
+  return false;
 }
 
-export function mediaTransferAdmission(snapshot: unknown, trigger: string, now: Date): MediaAdmission {
+/** Operator cycles already recorded for the UTC day of `now` (unknown history counts as exhausted). */
+export function priorOperatorCyclesToday(cycles: unknown, now: Date): number {
+  if (!Array.isArray(cycles)) return OPERATOR_PROBES_PER_DAY_ALLOWANCE;
+  const day = now.toISOString().slice(0, 10);
+  return cycles.filter(c => c && typeof c === 'object' && /^manual-/.test(String((c as { id?: unknown }).id)) && String((c as { startedAt?: unknown }).startedAt).slice(0, 10) === day).length;
+}
+
+export function mediaTransferAdmission(snapshot: unknown, run: MediaRun, now: Date): MediaAdmission {
   const planned = plannedMonthlyBytes();
   const s = (snapshot && typeof snapshot === 'object' ? snapshot : {}) as UsageSnapshot;
   const deny = (reason: string): MediaAdmission => ({ allowed: false, reason, plannedMonthlyBytes: planned });
@@ -39,6 +51,6 @@ export function mediaTransferAdmission(snapshot: unknown, trigger: string, now: 
   if (now.getTime() < start || now.getTime() >= end) return deny('USAGE_SNAPSHOT_OUT_OF_CYCLE');
   if (!quotaOk(s.egress) || !quotaOk(s.cachedEgress)) return deny('EGRESS_HEADROOM_INSUFFICIENT');
   if (planned > MONTHLY_AUTHORIZED_BYTES) return deny('PLAN_EXCEEDS_AUTHORIZED_MONTHLY_BYTES');
-  if (!mediaSlotEligible(trigger, now)) return deny('NOT_A_MEDIA_SLOT');
+  if (!mediaSlotEligible(run)) return deny('NOT_A_MEDIA_SLOT_OR_ALLOWANCE_USED');
   return { allowed: true, reason: 'ADMITTED', plannedMonthlyBytes: planned };
 }

@@ -5,6 +5,7 @@ import { GitHubQueueStore, update } from '../../../src/lib/mystery-shopper/quali
 import { claimCycle, finishCycle, event, publicView, PRODUCTS, type Cycle } from '../../../src/lib/mystery-shopper/quality-loop/model';
 import { completedReplayOutcome } from '../../../src/lib/mystery-shopper/quality-loop/replay-outcome';
 import { observe } from './browser';
+import { priorOperatorCyclesToday } from '../../../src/lib/mystery-shopper/quality-loop/media-budget';
 
 async function main(){
  const e=process.env,repo=e.GITHUB_REPOSITORY||'hanzmo16-png/Atomivid';
@@ -41,7 +42,8 @@ async function main(){
  const stopped=async()=>{const q=(await store.read()).state;return !q.enabled||q.lease?.token!==token;};
  let cycle:Cycle;
  const input={id,trigger:kind as Cycle['trigger'],runnerSha:e.GITHUB_SHA!,url:`https://github.com/${repo}/actions/runs/${e.GITHUB_RUN_ID}`};
- try {cycle=await observe(e,input,stopped);}
+ // Operator media allowance is counted from the same persisted history read by the claim (excludes this cycle).
+ try {cycle=await observe(e,input,stopped,{priorOperatorCyclesToday:priorOperatorCyclesToday(completedCycles,new Date())});}
  catch {cycle={...input,scope:'authenticated-readonly',startedAt,finishedAt:new Date().toISOString(),sha:null,authenticated:false,sentinel:'BLOCKED',spendUsd:0,checks:PRODUCTS.map(product=>({id:'runner',product,state:'BLOCKED',severity:'P1',owner:'codex',module:'runner',detail:'Runner interrupted or observation unavailable; raw authenticated error omitted'}))};}
  // Readback inside CAS preserves a concurrent emergency stop and fences an expired worker.
  await update(store,q=>finishCycle(q,cycle,token));

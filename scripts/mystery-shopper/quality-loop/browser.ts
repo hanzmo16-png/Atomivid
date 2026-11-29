@@ -14,7 +14,7 @@ import { readSentinelReadiness } from './sentinel-readiness';
 import { smoke } from '../smoke';
 import { PRODUCTS, type Cycle, type Check } from '../../../src/lib/mystery-shopper/quality-loop/model';
 // Playwright remains a worker-only dependency, just like the existing Mystery Shopper worker.
-export async function observe(env: Record<string,string|undefined>, input: Pick<Cycle,'id'|'trigger'|'runnerSha'|'url'>, stopped: () => Promise<boolean> = async () => false): Promise<Cycle> {
+export async function observe(env: Record<string,string|undefined>, input: Pick<Cycle,'id'|'trigger'|'runnerSha'|'url'>, stopped: () => Promise<boolean> = async () => false, history: { priorOperatorCyclesToday?: number } = {}): Promise<Cycle> {
   const fixture=env.AQL_FIXTURE==='1', origin=targetOrigin(env.MS_TARGET_URL||'https://atomivid.vercel.app',fixture);
   // Explicit manual QA only: never add recurring queue payload/egress or admin mutations.
   const adminReadback=input.trigger==='workflow_dispatch';
@@ -148,7 +148,7 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
     // fixtures exercise the same no-payload boundary as production schedules.
     let usageSnapshot:unknown=null;
     try{usageSnapshot=JSON.parse(readFileSync(join(process.cwd(),'docs/budget/supabase-usage-snapshot.json'),'utf8'));}catch{/* missing snapshot admits nothing */}
-    const admission=fixture?null:mediaTransferAdmission(usageSnapshot,input.trigger,new Date());
+    const admission=fixture?null:mediaTransferAdmission(usageSnapshot,{trigger:input.trigger,cycleId:input.id,priorOperatorCyclesToday:history.priorOperatorCyclesToday??Number.NaN},new Date());
     const mediaProbeAllowed=allowMediaProbe(input.trigger,fixture,admission);
     let mediaBytesRead=0;
     // One bounded sample per product per eligible cycle; no provider or SDK request.
