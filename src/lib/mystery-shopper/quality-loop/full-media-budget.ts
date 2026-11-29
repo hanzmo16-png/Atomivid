@@ -3,6 +3,19 @@ import { mediaTransferAdmission, plannedMonthlyBytes, MONTHLY_AUTHORIZED_BYTES, 
 import type { Queue, Product } from './model';
 export const MAX_FULL_FILE_BYTES = 64 * 1024 ** 2;
 export const FULL_MEDIA_CYCLE_CAP = 512 * 1024 ** 2;
+// Three owner-scoped metadata responses, each capped at64KiB, per automatic/operator cycle.
+export const FULL_METADATA_MONTHLY_BYTES = (48 + 4) * 31 * 3 * 65536;
+export const combinedMediaPlan = () => plannedMonthlyBytes() + FULL_MEDIA_CYCLE_CAP + FULL_METADATA_MONTHLY_BYTES;
+function combinedQuotaOk(snapshot:unknown):boolean {
+ const s=snapshot as {egress:{usedGb:number;quotaGb:number};cachedEgress:{usedGb:number;quotaGb:number}};
+ return combinedMediaPlan()<=MONTHLY_AUTHORIZED_BYTES && [s.egress,s.cachedEgress].every(q=>combinedMediaPlan()/1024**3<(q.quotaGb-q.usedGb)*0.01);
+}
+/** Only metadata outside payload slots; no fabricated trigger and no body-read allowance. */
+export function fullMetadataAllowed(snapshot:unknown,run:MediaRun,now:Date):boolean {
+ const a=mediaTransferAdmission(snapshot,run,now);
+ const automaticMetadata=run.trigger==='schedule' && /^cron-\d{4}-\d{2}-\d{2}T\d{2}:(00|30):00\.000Z$/.test(run.cycleId) && a.reason==='NOT_A_MEDIA_SLOT_OR_ALLOWANCE_USED';
+ return (a.allowed || automaticMetadata) && combinedQuotaOk(snapshot);
+}
 export type MediaCertificate = { version:'complete-media/1'; objectId:string; product:Product; etag:string; bytes:number; sha256:string; verifiedAt:string; servedSha:string; durationSeconds:number; audioTracks:number; videoCodec:string|null; audioCodec:string|null; aspect:string|null; fullDecode:true; browserPlayed:boolean };
 type TransferState = { version:1; cycleStart:string; cycleEnd:string; reservedBytes:number; reservations:Record<string,number>; certificates:Record<string,MediaCertificate> };
 type WithMedia = Queue & { mediaCertification?:TransferState };
@@ -21,9 +34,8 @@ function transferState(q:Queue,snapshot:unknown):TransferState {
 export function reserveFullTransfer(q:Queue,token:string,snapshot:unknown,run:MediaRun,objectId:string,bytes:number,now:Date):void {
  if(!Number.isFinite(now.getTime()) || !q.enabled || q.lease?.token!==token || q.lease.cycleId!==run.cycleId || !Number.isFinite(Date.parse(q.lease.expiresAt)) || Date.parse(q.lease.expiresAt)<=now.getTime())throw new Error('MEDIA_LEASE_FENCED');
  if(!mediaTransferAdmission(snapshot,run,now).allowed)throw new Error('MEDIA_ADMISSION_DENIED');
- const combinedPlan=plannedMonthlyBytes()+FULL_MEDIA_CYCLE_CAP;
- const quotas=snapshot as {egress:{usedGb:number;quotaGb:number};cachedEgress:{usedGb:number;quotaGb:number}};
- if(![quotas.egress,quotas.cachedEgress].every(q=>combinedPlan/1024**3<(q.quotaGb-q.usedGb)*0.01))throw new Error('MEDIA_COMBINED_HEADROOM_INSUFFICIENT');
+ const combinedPlan=combinedMediaPlan();
+ if(!combinedQuotaOk(snapshot))throw new Error('MEDIA_COMBINED_HEADROOM_INSUFFICIENT');
  if(combinedPlan>MONTHLY_AUTHORIZED_BYTES)throw new Error('MEDIA_COMBINED_PLAN_EXCEEDED');
  if(!/^[a-f0-9]{64}$/.test(objectId) || !Number.isSafeInteger(bytes) || bytes<=0 || bytes>MAX_FULL_FILE_BYTES)throw new Error('MEDIA_LENGTH_NOT_ADMITTED');
  const m=transferState(q,snapshot);const key=run.cycleId+':'+objectId;

@@ -8,6 +8,7 @@ import { sampleMedia, mediaURL } from './media';
 import { certifyCompleteMedia, isConfirmedMediaDefect, type CompleteMediaControl } from './full-media';
 import { resolveInspectorBrowser } from './playback-probe';
 import { accreditIsolated } from '../../../src/lib/mystery-shopper/quality-loop/accreditation';
+import { fullMetadataAllowed } from '../../../src/lib/mystery-shopper/quality-loop/full-media-budget';
 import { mediaTransferAdmission } from '../../../src/lib/mystery-shopper/quality-loop/media-budget';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
@@ -151,11 +152,12 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
     try{usageSnapshot=JSON.parse(readFileSync(join(process.cwd(),'docs/budget/supabase-usage-snapshot.json'),'utf8'));}catch{/* missing snapshot admits nothing */}
     const admission=fixture?null:mediaTransferAdmission(usageSnapshot,{trigger:input.trigger,cycleId:input.id,priorOperatorCyclesToday:history.priorOperatorCyclesToday??Number.NaN},new Date());
     const mediaProbeAllowed=allowMediaProbe(input.trigger,fixture,admission);
+    const completeMode=!fixture && !!history.completeMedia && sha===input.runnerSha && !!sha && fullMetadataAllowed(usageSnapshot,{trigger:input.trigger,cycleId:input.id,priorOperatorCyclesToday:history.priorOperatorCyclesToday??Number.NaN},new Date());
     let mediaBytesRead=0;const sampledAssets=new Map<string,string>();
     // One bounded sample per product per eligible cycle; no provider or SDK request.
     for(const product of PRODUCTS){
       if(await stopped())throw new Error('STOPPED');
-      if(!mediaProbeAllowed){
+      if(!mediaProbeAllowed&&!completeMode){
         for(const id of ['download-sample','playback-sample','full-file-integrity'])add({id,product,state:'BLOCKED',severity:'P1',owner:'codex',module:'delivery',detail:`Production media payload read not executed: transfer admission ${admission?.reason??'FIXTURE_ONLY'}; isolated fixtures remain available`});
         if(product!=='youtube'&&product!=='reels')continue;
       }
@@ -172,9 +174,9 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
       try{
         await page.goto(assetPage,{waitUntil:'domcontentloaded'});
         if(product==='youtube'||product==='reels')checks.push(...await existingResultPlayerChecks(page,origin,product,stopped));
-        // Never read cookies, sample media, play or inspect episode payloads when
-        // transfers are not permitted. Browser request guards still deny media.
-        if(!mediaProbeAllowed)continue;
+        // Complete-cache mode permits bounded owner metadata + HEAD only. A missing/changed
+        // certificate still needs a separate CAS payload admission; normal slots cannot grant it.
+        if(!mediaProbeAllowed&&!completeMode)continue;
         let src:string|null;
         if(product==='video-podcast'){
           const found=await existingVideoEpisodeSource(page,origin,sha===input.runnerSha,stopped,path=>{existingEpisodePath=path;});
@@ -192,7 +194,7 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
         if(reused){add({id:'existing-asset',product,state:'BLOCKED',severity:'P1',owner:'codex',module:'delivery',detail:`Picker resolved the same asset already sampled for ${reused}; not read again, not accredited twice`});continue;}
         sampledAssets.set(assetKey,product);
         const cookie=(await context.cookies(origin)).map((c:{name:string,value:string})=>`${c.name}=${c.value}`).join('; ');
-        if(!fixture && history.completeMedia && sha===input.runnerSha && sha){
+        if(completeMode && history.completeMedia && sha){
           try{
             const proof=await certifyCompleteMedia(src,origin,cookie,product,sha,page,history.completeMedia,stopped);
             mediaBytesRead+=proof.bytesRead;
@@ -372,7 +374,9 @@ export async function existingVideoEpisodeSource(page:any,origin:string,matchedB
         await stop();const path=`/api/podcast/v3/${id}`;pin(path);
         try {
           const metadata=await page.evaluate(async({path,id}:{path:string;id:string})=>{
-            try {const r=await fetch(path,{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});const d=await r.json().catch(()=>null);
+            try {const r=await fetch(path,{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});const reader=r.body?.getReader();if(!reader)return {status:0,ready:false};let count=0;const parts:Uint8Array[]=[];
+              try{while(true){const p=await reader.read();if(p.done)break;if(p.value){count+=p.value.length;if(count>65536)return {status:0,ready:false};parts.push(p.value);}}}finally{await reader.cancel();}
+              const joined=new Uint8Array(count);let offset=0;for(const p of parts){joined.set(p,offset);offset+=p.length;}const d=JSON.parse(new TextDecoder().decode(joined));
               return {status:r.status,ready:r.status===200&&d?.episode?.id===id&&d?.episode?.status==='ready'&&d?.episode?.output==='video'&&typeof d?.video_url==='string'&&d.video_url.length>0};
             }catch{return {status:0,ready:false};}
           },{path,id});
