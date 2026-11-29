@@ -2,17 +2,16 @@
 # Gratuito por defecto; campaign-real exige despacho explícito, topes y ledger acumulado existente.
 #
 #  - repository_dispatch «mystery-shopper-run»: lo envía el panel (Command Center) al crear una evaluación.
+#  - repository_dispatch «aql-tick»: lo envía Vercel Cron /api/cron/aql (apagado salvo AQL_CRON_ENABLED=true). Sustituye schedule:.
 #  - deployment_status: solo Production success; el runner verifica el SHA servido, sin generaciones.
 #  - workflow_dispatch: repetir a mano un trabajo existente por su id.
 #  - pull_request: pruebas del módulo y E2E autenticado en el arnés local (cuenta QA local, USD 0).
 name: Mystery Shopper AI
 on:
-  schedule:
-    # Re-register the existing half-hour surveillance after missing schedule events.
-    # Bounded registration experiment; success still requires two actual schedule events.
-    - cron: "23,53 * * * *"
+  # Vercel Cron → repository_dispatch «aql-tick» (#366). Replaces GitHub schedule: (throttled).
+  # The tick route is off unless AQL_CRON_ENABLED=true. Do not add schedule: back (would duplicate the scheduler).
   repository_dispatch:
-    types: [mystery-shopper-run]
+    types: [mystery-shopper-run, aql-tick]
   deployment_status:
   workflow_dispatch:
     inputs:
@@ -105,7 +104,7 @@ jobs:
   # Un único grupo serializa toda la campaña para impedir gasto paralelo del mismo ledger.
   evaluar:
     environment: Preview
-    if: github.event_name == 'repository_dispatch' || (github.event_name == 'workflow_dispatch' && inputs.operation != 'qa-preflight' && inputs.operation != 'observe-reel' && inputs.operation != 'quality-loop' && inputs.operation != 'quality-loop-mirror')
+    if: (github.event_name == 'repository_dispatch' && github.event.action == 'mystery-shopper-run') || (github.event_name == 'workflow_dispatch' && inputs.operation != 'qa-preflight' && inputs.operation != 'observe-reel' && inputs.operation != 'quality-loop' && inputs.operation != 'quality-loop-mirror')
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     concurrency:
@@ -166,7 +165,7 @@ jobs:
   quality-loop:
     if: >-
       github.event.repository.private == false && (
-      github.event_name == 'schedule' ||
+      (github.event_name == 'repository_dispatch' && github.event.action == 'aql-tick') ||
       (github.event_name == 'workflow_dispatch' && inputs.operation == 'quality-loop') ||
       (github.event_name == 'deployment_status' && github.event.deployment_status.state == 'success' &&
        github.event.deployment.environment == 'Production'))
@@ -213,6 +212,8 @@ jobs:
           MYSTERY_SHOPPER_QA_EMAIL: ${{ secrets.MYSTERY_SHOPPER_QA_EMAIL }}
           MYSTERY_SHOPPER_QA_PASSWORD: ${{ secrets.MYSTERY_SHOPPER_QA_PASSWORD }}
           AQL_TRIGGER: ${{ github.event_name }}
+          AQL_DISPATCH_ACTION: ${{ github.event.action }}
+          AQL_DISPATCH_SLOT: ${{ github.event.client_payload.slot }}
           AQL_PUBLIC_REPO: ${{ !github.event.repository.private }}
           AQL_EXPECTED_SHA: ${{ github.event.deployment.sha }}
           AQL_DEPLOYMENT_ID: ${{ github.event.deployment.id }}
