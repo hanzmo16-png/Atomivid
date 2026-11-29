@@ -150,3 +150,12 @@ test('isolated browser evidence directory is created before any regression runs'
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('native worker prepares pinned binaries after ignore-scripts install and before any production observation', () => {
+  const steps = workflow.jobs['quality-loop'].steps;
+  const install = steps.findIndex(s => s.run === 'npm ci --ignore-scripts --no-audit --no-fund');
+  const prepare = steps.findIndex(s => s.run === 'node scripts/mystery-shopper/quality-loop/prepare-media-tools.mjs');
+  const observe = steps.findIndex(s => s.name === 'Recorrido periódico no mutante');
+  assert.ok(install >= 0 && prepare > install && observe > prepare);
+  assert.ok(workflow.jobs.pruebas.steps.some(s => s.run?.includes('node --test scripts/mystery-shopper/quality-loop/prepare-media-tools.test.mjs')));
+});

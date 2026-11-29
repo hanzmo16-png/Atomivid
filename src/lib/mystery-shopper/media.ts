@@ -13,6 +13,17 @@ import type { MediaReport } from "./types";
 
 const run = promisify(execFile);
 
+/** An unavailable validator is an environment block, never evidence of corrupt media. */
+export async function assertMediaToolsReady(): Promise<void> {
+  try {
+    for (const tool of [ffprobe, ffmpeg]) {
+      await run(tool.path, ['-version'], { timeout: 5000, maxBuffer: 32768, encoding: 'utf8' });
+    }
+  } catch {
+    throw new Error('MEDIA_VALIDATOR_UNAVAILABLE');
+  }
+}
+
 type ProbeJson = {
   format?: { format_name?: string; duration?: string };
   streams?: { codec_type?: string; codec_name?: string; width?: number; height?: number; avg_frame_rate?: string; channels?: number }[];
