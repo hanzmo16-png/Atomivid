@@ -21,7 +21,10 @@ function transferState(q:Queue,snapshot:unknown):TransferState {
 export function reserveFullTransfer(q:Queue,token:string,snapshot:unknown,run:MediaRun,objectId:string,bytes:number,now:Date):void {
  if(!Number.isFinite(now.getTime()) || !q.enabled || q.lease?.token!==token || q.lease.cycleId!==run.cycleId || !Number.isFinite(Date.parse(q.lease.expiresAt)) || Date.parse(q.lease.expiresAt)<=now.getTime())throw new Error('MEDIA_LEASE_FENCED');
  if(!mediaTransferAdmission(snapshot,run,now).allowed)throw new Error('MEDIA_ADMISSION_DENIED');
- if(plannedMonthlyBytes()+FULL_MEDIA_CYCLE_CAP>MONTHLY_AUTHORIZED_BYTES)throw new Error('MEDIA_COMBINED_PLAN_EXCEEDED');
+ const combinedPlan=plannedMonthlyBytes()+FULL_MEDIA_CYCLE_CAP;
+ const quotas=snapshot as {egress:{usedGb:number;quotaGb:number};cachedEgress:{usedGb:number;quotaGb:number}};
+ if(![quotas.egress,quotas.cachedEgress].every(q=>combinedPlan/1024**3<(q.quotaGb-q.usedGb)*0.01))throw new Error('MEDIA_COMBINED_HEADROOM_INSUFFICIENT');
+ if(combinedPlan>MONTHLY_AUTHORIZED_BYTES)throw new Error('MEDIA_COMBINED_PLAN_EXCEEDED');
  if(!/^[a-f0-9]{64}$/.test(objectId) || !Number.isSafeInteger(bytes) || bytes<=0 || bytes>MAX_FULL_FILE_BYTES)throw new Error('MEDIA_LENGTH_NOT_ADMITTED');
  const m=transferState(q,snapshot);const key=run.cycleId+':'+objectId;
  if(Object.hasOwn(m.reservations,key))throw new Error('MEDIA_ALREADY_RESERVED_NO_RETRY');

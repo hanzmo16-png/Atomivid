@@ -37,3 +37,7 @@ test('future, partial, weak-validator and malformed digest certificates cannot b
  const q=queue();reserveFullTransfer(q,'t',snapshot,run,id,1000,now);
  for(const bad of [{sha256:'partial'},{etag:'W/"x"'},{fullDecode:false},{audioTracks:0},{durationSeconds:0},{verifiedAt:'2026-11-30T00:00:00Z'}])assert.throws(()=>rememberCertificate(q,'t',run.cycleId,{...certificate(),...bad} as MediaCertificate,now),/NOT_RESERVED/);
 });
+
+test('both uncached and cached quotas cover combined samples + full attempts, not just the sample plan',()=>{
+ for(const key of ['egress','cachedEgress']){const thin={...snapshot,[key]:{usedGb:50,quotaGb:100}};assert.throws(()=>reserveFullTransfer(queue(),'t',thin,run,id,1000,now),/COMBINED_HEADROOM/);}
+});
