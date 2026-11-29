@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { reserveFullTransfer, fullMetadataAllowed, combinedMediaPlan, certificateFor, rememberCertificate, MAX_FULL_FILE_BYTES, FULL_MEDIA_CYCLE_CAP, type MediaCertificate } from './full-media-budget';
+import { reserveFullTransfer, fullMetadataAllowed, combinedMediaPlan, certificateFor, rememberCertificate, MAX_FULL_FILE_BYTES, type MediaCertificate } from './full-media-budget';
 import { MONTHLY_AUTHORIZED_BYTES } from './media-budget';
 import type { Queue } from './model';
 const now=new Date('2026-11-29T12:23:00Z');
