@@ -34,5 +34,34 @@ export function supabaseCronBudgetStore(service: SupabaseClient): CronBudgetStor
       });
       return !result.error;
     },
+    async tryDebit({ month, budgetUsd, entry }) {
+      const result = await service.rpc("pi_supply_cron_try_debit", {
+        p_month: month,
+        p_occurred_at: entry.at,
+        p_outcome: entry.outcome,
+        p_duration_ms: entry.durationMs,
+        p_estimated_usd: entry.estimatedUsd,
+        p_budget_usd: budgetUsd,
+      });
+      if (result.error || !result.data || typeof result.data !== "object") {
+        return { admit: false as const, reason: "BUDGET_UNVERIFIED" as const, spentUsd: null };
+      }
+      const data = result.data as { admit?: unknown; reason?: unknown; id?: unknown; spentUsd?: unknown };
+      if (data.admit === true) {
+        const spentUsd = Number(data.spentUsd);
+        if (!Number.isFinite(spentUsd)) return { admit: false as const, reason: "BUDGET_UNVERIFIED" as const, spentUsd: null };
+        return { admit: true as const, id: data.id == null ? null : (data.id as string | number), spentUsd };
+      }
+      if (data.reason === "BUDGET_STOPPED" || data.reason === "BUDGET_UNVERIFIED") {
+        const spentUsd = data.spentUsd == null ? null : Number(data.spentUsd);
+        return { admit: false as const, reason: data.reason, spentUsd: spentUsd != null && Number.isFinite(spentUsd) ? spentUsd : null };
+      }
+      return { admit: false as const, reason: "BUDGET_UNVERIFIED" as const, spentUsd: null };
+    },
+    async finalizeDebit(id, outcome, durationMs) {
+      if (id == null) return false;
+      const result = await service.from(TABLE).update({ outcome, duration_ms: durationMs }).eq("id", id);
+      return !result.error;
+    },
   };
 }

@@ -21,9 +21,23 @@ export type CronBudgetEntry = {
   estimatedUsd: number;
 };
 
+export type CronBudgetDebitResult =
+  | { admit: true; month: string; id: string | number | null; spentUsd: number; budgetUsd: number }
+  | { admit: false; reason: "BUDGET_STOPPED" | "BUDGET_UNVERIFIED"; month: string; spentUsd: number | null; budgetUsd: number };
+
 export type CronBudgetStore = {
   listMonth(month: string): Promise<CronBudgetEntry[] | null>;
   append(month: string, entry: CronBudgetEntry): Promise<boolean>;
+  /**
+   * Atomically refuse or persist a worst-case debit. Must serialize concurrent
+   * callers for the same month so two ticks cannot both admit against one remaining slot.
+   */
+  tryDebit(input: { month: string; budgetUsd: number; entry: CronBudgetEntry }): Promise<
+    | { admit: true; id: string | number | null; spentUsd: number }
+    | { admit: false; reason: "BUDGET_STOPPED" | "BUDGET_UNVERIFIED"; spentUsd: number | null }
+  >;
+  /** Optional: update the debit row's outcome after the tick. Must not add a second estimatedUsd. */
+  finalizeDebit?(id: string | number, outcome: string, durationMs: number): Promise<boolean>;
 };
 
 export type CronBudgetDecision =
@@ -115,5 +129,34 @@ export async function recordCronBudget(input: {
     return await input.store.append(month, entry);
   } catch {
     return false;
+  }
+}
+
+/** Persist the worst-case debit with admission. Fail closed. Never a substitute for tryDebit. */
+export async function debitCronBudget(input: {
+  nowMs: number;
+  store: CronBudgetStore;
+  env?: Record<string, string | undefined>;
+  maxDurationS?: number;
+  outcome?: string;
+}): Promise<CronBudgetDebitResult> {
+  const month = utcMonth(input.nowMs);
+  const budgetUsd = monthlyBudgetUsd(input.env);
+  if (!month || typeof input.store.tryDebit !== "function") {
+    return { admit: false, reason: "BUDGET_UNVERIFIED", month, spentUsd: null, budgetUsd };
+  }
+  const maxDurationS = input.maxDurationS ?? CRON_BUDGET_MAX_DURATION_S;
+  const entry: CronBudgetEntry = {
+    at: new Date(input.nowMs).toISOString(),
+    outcome: input.outcome ?? "DEBITED",
+    durationMs: Math.round(maxDurationS * 1000),
+    estimatedUsd: worstCaseUsdForDuration(maxDurationS),
+  };
+  try {
+    const result = await input.store.tryDebit({ month, budgetUsd, entry });
+    if (result.admit) return { admit: true, month, id: result.id, spentUsd: result.spentUsd, budgetUsd };
+    return { admit: false, reason: result.reason, month, spentUsd: result.spentUsd, budgetUsd };
+  } catch {
+    return { admit: false, reason: "BUDGET_UNVERIFIED", month, spentUsd: null, budgetUsd };
   }
 }
