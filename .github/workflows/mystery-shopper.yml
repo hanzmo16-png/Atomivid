@@ -227,6 +227,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           OUT: ${{ runner.temp }}/quality-loop
           AQL_TRIGGER: ${{ github.event_name }}
+          AQL_DISPATCH_ACTION: ${{ github.event.action }}
+          AQL_DISPATCH_SLOT: ${{ github.event.client_payload.slot }}
           AQL_EXPECTED_SHA: ${{ github.event.deployment.sha }}
           AQL_DEPLOYMENT_ID: ${{ github.event.deployment.id }}
         run: |
