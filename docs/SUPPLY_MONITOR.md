@@ -4,7 +4,7 @@ Standalone hourly billing observation, independent of generation and admission c
 
 ## Current cadence (November 2026)
 
-The live observer today is GitHub Actions `.github/workflows/supply-observe.yml` (`*/5`, often delayed — hence BALANCE_STALE). Vercel Cron `*/5 * * * *` now hits `/api/cron/supply` (`maxDuration` 15 s) with the same `CRON_SECRET` as `/api/cron/aql`. The switch `SUPPLY_CRON_ENABLED` stays off until Hans authorizes the cost in `docs/proposals/supply-cron/COST.md` and `docs/proposals/resource-sentinel-cert/APPROVAL.md` (item A). While the switch is off, the route returns `DISABLED` and does not call providers, so the GitHub schedule remains the only live observer — not a duplicate scheduler. After the Vercel cadence is accredited and the switch is on, a follow-up PR removes the GitHub `schedule:` (same sequence as AQL #369 → #370). `SUPPLY_RESUME_ENABLED` stays false.
+The live observer today is GitHub Actions `.github/workflows/supply-observe.yml` (`*/5`, often delayed — hence BALANCE_STALE). The route `/api/cron/supply` (`maxDuration` 15 s, same `CRON_SECRET` as `/api/cron/aql`) is ready, but it is **not** registered in `vercel.json`. Hans t992u / `src/lib/orchestrator/readiness.test.ts` allows only the AQL tick cron there. Adding `/api/cron/supply` requires the authorization in `docs/proposals/resource-sentinel-cert/APPROVAL.md` (item A), including a bounded update of that test. Until then the GitHub schedule remains the only live observer — not a duplicate scheduler. `SUPPLY_RESUME_ENABLED` stays false. The switch `SUPPLY_CRON_ENABLED` stays off until that same authorization also turns it on.
 
 OpenAI and Anthropic still have no simple balance API; this cron does not invent those balances.
 

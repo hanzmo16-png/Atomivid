@@ -7,10 +7,17 @@ Precios tomados de la documentación pública de Vercel Functions (Pro, on-deman
 - CPU: 0,128 USD/h (iad1) — 0,221 USD/h (gru1)
 - Memoria: 0,0106 USD/GB-h (iad1) — 0,0183 USD/GB-h (gru1)
 
-Frecuencia: `*/5 * * * *` → 12 invocaciones/hora × 24 × 31 = **8.928 / mes**.
+Frecuencia propuesta: `*/5 * * * *` → 12 invocaciones/hora × 24 × 31 = **8.928 / mes**.
 `maxDuration` de la ruta: **15 s** (antes 120 s). El interruptor
 `SUPPLY_CRON_ENABLED` queda en **false** por defecto: la ruta autentica, registra
 `DISABLED` y vuelve sin llamar a proveedores ni al ledger.
+
+**Este cron NO se registra en `vercel.json` en este PR.** El test
+`src/lib/orchestrator/readiness.test.ts` (t992u) exige que `crons` contenga
+únicamente el tick AQL (`/api/cron/aql`, `23,53 * * * *`). Añadir
+`/api/cron/supply` rompe esa prueba (`crons may only hold the AQL tick`).
+Hace falta autorización expresa de Hans para ampliar esa excepción y
+entonces sí editar `vercel.json` y el test, de forma acotada.
 
 `SUPPLY_RESUME_ENABLED` permanece en false. Este cron no reanuda la cola ni
 dispara generaciones.

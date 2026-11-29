@@ -7,15 +7,28 @@ exacto.
 
 ---
 
-## A. Encender el cron de observación de 5 minutos
+## A. Registrar y encender el cron de observación de 5 minutos
 
-**Qué cambia:** variable de entorno de producción (y preview, si se desea el
-mismo comportamiento) `SUPPLY_CRON_ENABLED=true` en el proyecto Vercel
-`prj_d2APVqG7KqQ7ZqZbUVaF50UUwOZQ`. No se toca `CRON_SECRET`. No se toca
-`SUPPLY_RESUME_ENABLED` (sigue en false: este cron no reanuda la cola ni
-genera). Tras acreditar el cadence, un PR de seguimiento elimina el
-`schedule:` de `.github/workflows/supply-observe.yml` para no dejar dos
-planificadores vivos.
+Hoy `vercel.json` no incluye `/api/cron/supply`. El test
+`src/lib/orchestrator/readiness.test.ts` (Hans t992u) exige que `crons`
+contenga únicamente el tick AQL. Este PR no modifica ese test ni registra
+el segundo cron.
+
+**Qué cambiaría, si se autoriza, en un PR posterior:**
+
+1. En `vercel.json`, añadir exactamente:
+   `{ "path": "/api/cron/supply", "schedule": "*/5 * * * *" }`
+   junto al cron AQL ya existente (ninguna otra clave, path o schedule).
+2. Actualizar `vercelConfigProblems` / la prueba «crons may only hold the
+   AQL tick» para aceptar esa segunda entrada y solo esa (el test ya enumera
+   hoy `[AQL_CRON, { path: "/api/cron/supply", schedule: "*/5 * * * *" }]`
+   como caso prohibido).
+3. Variable de entorno de producción `SUPPLY_CRON_ENABLED=true` en el
+   proyecto Vercel `prj_d2APVqG7KqQ7ZqZbUVaF50UUwOZQ`. No se toca
+   `CRON_SECRET`. No se toca `SUPPLY_RESUME_ENABLED` (sigue en false: este
+   cron no reanuda la cola ni genera). Tras acreditar el cadence, un PR
+   de seguimiento elimina el `schedule:` de
+   `.github/workflows/supply-observe.yml` para no dejar dos planificadores vivos.
 
 **Costo (docs/proposals/supply-cron/COST.md, precios Vercel Pro 28 nov 2026):**
 
@@ -29,14 +42,18 @@ queda bajo 1 USD; el peor caso no.
 
 **Texto para autorizar:**
 
-> Autorizo encender `SUPPLY_CRON_ENABLED=true` en producción (proyecto
-> Atomivid / prj_d2APVqG7KqQ7ZqZbUVaF50UUwOZQ) para observar saldos cada
-> 5 minutos vía `/api/cron/supply`. Autorizo el gasto de esta función en el
-> caso esperado de aproximadamente 0,40 USD/mes (conservador 0,75). Entiendo
-> que el peor caso teórico es aproximadamente 10,95 USD/mes si cada
-> invocación consume los 15 s de `maxDuration` al 100 % de CPU en gru1 a 4 GB,
-> y acepto ese techo / o bien: no acepto el techo de 10,95 y pido que no se
-> encienda hasta reducir `maxDuration` u otro tope. No se enciende
+> Autorizo ampliar la excepción t992u de `vercel.json` para registrar, además
+> del tick AQL, exactamente `{ "path": "/api/cron/supply", "schedule": "*/5 * * * *" }`,
+> y a actualizar de forma acotada `src/lib/orchestrator/readiness.test.ts`
+> (`vercelConfigProblems`) para aceptar solo esa segunda entrada. Autorizo
+> encender `SUPPLY_CRON_ENABLED=true` en producción (proyecto Atomivid /
+> prj_d2APVqG7KqQ7ZqZbUVaF50UUwOZQ) para observar saldos cada 5 minutos vía
+> `/api/cron/supply`. Autorizo el gasto de esta función en el caso esperado
+> de aproximadamente 0,40 USD/mes (conservador 0,75). Entiendo que el peor
+> caso teórico es aproximadamente 10,95 USD/mes si cada invocación consume
+> los 15 s de `maxDuration` al 100 % de CPU en gru1 a 4 GB, y acepto ese
+> techo / o bien: no acepto el techo de 10,95 y pido que no se registre ni
+> se encienda hasta reducir `maxDuration` u otro tope. No se enciende
 > `SUPPLY_RESUME_ENABLED`. Después de acreditar el cadence, se eliminará el
 > `schedule:` de GitHub `supply-observe.yml`.
 
@@ -107,8 +124,9 @@ inventado.
 
 ## Lo que este PR sí hace, sin estas autorizaciones
 
-- Añade el cron de Vercel `*/5` a `/api/cron/supply` con interruptor apagado
-  (`SUPPLY_CRON_ENABLED` no se crea ni se pone en true).
+- Deja lista la ruta `/api/cron/supply` con interruptor apagado
+  (`SUPPLY_CRON_ENABLED` no se crea ni se pone en true). No registra el
+  cron en `vercel.json` (la invariante t992u lo impide hasta autorización).
 - Baja `maxDuration` de 120 s a 15 s.
 - Documenta el costo y deja el `schedule:` de GitHub como observador único
   mientras el interruptor esté apagado.
