@@ -87,3 +87,17 @@ test('a video product never plays an audio element because its response is audio
  let reserved=false;const control:CompleteMediaControl={lookup:async()=>null,reserve:async()=>{reserved=true;},remember:async()=>assert.fail('no certificate')};
  await assert.rejects(certifyCompleteMedia(url,origin,'','youtube','c'.repeat(40),{evaluate:async()=>assert.fail('no audio-only playback for video')},control,async()=>false,transport()),/MEDIA_COMPLETE_DECODE_OR_PRODUCT_FAILED/);assert.equal(reserved,false);
 });
+
+test('unavailable pinned ffprobe is BLOCKED before any HEAD, GET, reservation or certificate',async()=>{
+ const ffprobe=(await import('@ffprobe-installer/ffprobe')).default;
+ const original=ffprobe.path;const dir=mkdtempSync(join(tmpdir(),'missing-validator-'));
+ let requests=0,reservations=0;
+ try{
+  const fixture=join(dir,'synthetic-valid.mp3');execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','sine=frequency=440:duration=0.1','-c:a','libmp3lame',fixture]);const payload=readFileSync(fixture);
+  ffprobe.path=join(dir,'absent-ffprobe');
+  const fake=(async(_u:unknown,init:RequestInit={})=>{requests++;return new Response(init.method==='HEAD'?null:new Uint8Array(payload),{status:200,headers:{'content-length':String(payload.length),'content-type':'audio/mpeg',etag}});}) as typeof fetch;
+  const control:CompleteMediaControl={lookup:async()=>null,reserve:async()=>{reservations++;},remember:async()=>assert.fail('unavailable validator must never certify')};
+  await assert.rejects(certifyCompleteMedia(url,origin,'','audio-podcast','c'.repeat(40),{evaluate:async()=>assert.fail('no playback without validator')},control,async()=>false,fake),/MEDIA_VALIDATOR_UNAVAILABLE/);
+  assert.equal(requests,0);assert.equal(reservations,0);assert.equal(isConfirmedMediaDefect('MEDIA_VALIDATOR_UNAVAILABLE'),false);
+ }finally{ffprobe.path=original;rmSync(dir,{recursive:true,force:true});}
+});
