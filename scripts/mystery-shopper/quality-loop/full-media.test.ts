@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describeMedia, readCompleteMedia, inspectCompleteMp4, certifyCompleteMedia, type CompleteMediaControl } from './full-media';
+import { describeMedia, readCompleteMedia, inspectCompleteMp4, isConfirmedMediaDefect, certifyCompleteMedia, type CompleteMediaControl } from './full-media';
 import type { MediaCertificate } from '../../../src/lib/mystery-shopper/quality-loop/full-media-budget';
 const origin='https://atomivid.vercel.app',url='https://msyxczcdjhbednmfzxqq.supabase.co/storage/v1/object/sign/audio/test.mp3?token=PRIVATE_SYNTHETIC';
 const bytes=Buffer.from('complete-fixture-bytes'),etag='"test-version"';
@@ -73,4 +73,9 @@ test('complete tail-moov SYNTHETIC H264/AAC file: all frames decoded, actual bro
   const r=await certifyCompleteMedia(url,origin,'','reels','c'.repeat(40),page,control,async()=>false,fake);
   assert.equal(r.certificate.fullDecode,true);assert.equal(r.certificate.aspect,'9:16');assert.equal(r.certificate.browserPlayed,true);assert.ok(proof);
  }finally{if(browser)await browser.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('confirmed complete-container/decode defects are FAIL, admission or transport uncertainty remains BLOCKED',()=>{
+ for(const code of ['MEDIA_MP4_TRUNCATED_BOX','MEDIA_MP4_INVALID_BOX','MEDIA_MP4_MISSING_REQUIRED_BOX','MEDIA_COMPLETE_DECODE_OR_PRODUCT_FAILED'])assert.equal(isConfirmedMediaDefect(code),true);
+ for(const code of ['MEDIA_BODY_TRUNCATED','MEDIA_CYCLE_BYTES_EXHAUSTED','MEDIA_COMPLETE_RESPONSE_MISMATCH','MEDIA_LEASE_FENCED'])assert.equal(isConfirmedMediaDefect(code),false);
 });

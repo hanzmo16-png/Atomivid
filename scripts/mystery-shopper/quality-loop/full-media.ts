@@ -8,6 +8,7 @@ import { validateMedia } from '../../../src/lib/mystery-shopper/media';
 import { probePlayback } from './playback-probe';
 import { MAX_FULL_FILE_BYTES, strongETag, type MediaCertificate } from '../../../src/lib/mystery-shopper/quality-loop/full-media-budget';
 import type { Product } from '../../../src/lib/mystery-shopper/quality-loop/model';
+export const isConfirmedMediaDefect = (code:string):boolean => ['MEDIA_MP4_TRUNCATED_BOX','MEDIA_MP4_INVALID_BOX','MEDIA_MP4_MISSING_REQUIRED_BOX','MEDIA_COMPLETE_DECODE_OR_PRODUCT_FAILED'].includes(code);
 export type CompleteMediaControl = { lookup(id:string):Promise<MediaCertificate|null>; reserve(id:string,bytes:number):Promise<void>; remember(c:MediaCertificate):Promise<void> };
 type Page = Parameters<typeof probePlayback>[0];
 export async function describeMedia(value:string,origin:string,cookies:string,fetcher:typeof fetch=fetch){

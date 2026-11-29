@@ -5,7 +5,7 @@ import { inspectCampaign320SurfaceReadOnly } from '../../../src/lib/mystery-shop
 import { classifyAuth } from '../../../src/lib/mystery-shopper/v3/auth-outcome';
 import { allowBrowserRequest, sentinelStatus, targetOrigin, providerReadiness, allowMediaProbe, SIGN_OUT_ACTION_ID } from '../../../src/lib/mystery-shopper/quality-loop/policy';
 import { sampleMedia, mediaURL } from './media';
-import { certifyCompleteMedia, type CompleteMediaControl } from './full-media';
+import { certifyCompleteMedia, isConfirmedMediaDefect, type CompleteMediaControl } from './full-media';
 import { resolveInspectorBrowser } from './playback-probe';
 import { accreditIsolated } from '../../../src/lib/mystery-shopper/quality-loop/accreditation';
 import { mediaTransferAdmission } from '../../../src/lib/mystery-shopper/quality-loop/media-budget';
@@ -199,11 +199,11 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
             const c=proof.certificate;
             add({id:'download-sample',product,state:'PASS',severity:'P1',owner:'codex',module:'delivery',detail:`Complete object ${proof.reused?'receipt revalidated by strong ETag + exact length':'read'}; bytes=${c.bytes}; cycle transferred=${mediaBytesRead}; private source omitted`});
             add({id:'playback-sample',product,state:c.browserPlayed?'PASS':'FAIL',severity:'P1',owner:'codex',module:'delivery',detail:c.browserPlayed?`Browser playback of COMPLETE bytes confirmed${proof.reused?' by prior receipt bound to unchanged object version':''}`:'Complete file decoded offline but actual browser playback did not advance'});
-            add({id:'full-file-integrity',product,state:'PASS',severity:'P1',owner:'codex',module:'delivery',detail:`complete-media/1; SHA256=${c.sha256}; bytes=${c.bytes}; object=${c.objectId}; full audio/video decode; duration=${c.durationSeconds}s; ${proof.reused?'cached proof bound to same strong ETag and size':'all bytes read this cycle'}; no original-render hash attested; narrative/lip-sync not certified`});
+            add({id:'full-file-integrity',product,state:'PASS',severity:'P1',owner:'codex',module:'delivery',detail:`complete-media/1; SHA256=${c.sha256}; bytes=${c.bytes}; object=${c.objectId}; verifiedAt=${c.verifiedAt}; sourceSha=${c.servedSha}; full audio/video decode; duration=${c.durationSeconds}s; ${proof.reused?'cached proof bound to same strong ETag and size':'all bytes read this cycle'}; no original-render hash attested; narrative/lip-sync not certified`});
           }catch(error){
             if(error instanceof Error&&error.message==='STOPPED')throw error;
             const reason=error instanceof Error&&/^MEDIA_[A-Z_]+$/.test(error.message)?error.message:'MEDIA_COMPLETE_VERIFICATION_UNAVAILABLE';
-            for(const id of ['download-sample','playback-sample','full-file-integrity'])add({id,product,state:'BLOCKED',severity:'P1',owner:'codex',module:'delivery',detail:`Complete verification not accredited: ${reason}; no partial-to-full inference or automatic paid retry`});
+            for(const id of ['download-sample','playback-sample','full-file-integrity'])add({id,product,state:id==='full-file-integrity'&&isConfirmedMediaDefect(reason)?'FAIL':'BLOCKED',severity:'P1',owner:'codex',module:'delivery',detail:`Complete verification not accredited: ${reason}; no partial-to-full inference or automatic paid retry`});
           }
           continue;
         }
