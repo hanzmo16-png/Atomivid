@@ -295,6 +295,7 @@ jobs:
         env:
           AQL_EVIDENCE_DIR: ${{ runner.temp }}/quality-loop-fixtures
         run: |
+          mkdir -p "$AQL_EVIDENCE_DIR"
           node scripts/mystery-shopper/quality-loop/workflow-mirror.test.mjs
           node --test scripts/mystery-shopper/quality-loop/interruption-alert.test.mjs
           node --import tsx --test src/lib/mystery-shopper/quality-loop/*.test.ts

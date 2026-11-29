@@ -1,7 +1,10 @@
 name: Atomivid provider balances (no generation)
 on:
   workflow_dispatch: {}
-  # Activates only when this workflow is merged into the default branch.
+  # Live observer until Hans authorizes a second Vercel cron (t992u today
+  # allows only /api/cron/aql in vercel.json). After that cron is registered,
+  # accredited, and SUPPLY_CRON_ENABLED is on, a follow-up PR removes this
+  # schedule (same sequence as AQL #369 → #370). Activates only on the default branch.
   schedule:
     - cron: "*/5 * * * *"
 permissions:

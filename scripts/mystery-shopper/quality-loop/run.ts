@@ -6,6 +6,9 @@ import { claimCycle, finishCycle, event, PRODUCTS, type Cycle } from '../../../s
 import { completedReplayOutcome } from '../../../src/lib/mystery-shopper/quality-loop/replay-outcome';
 import { observe } from './browser';
 import { priorOperatorCyclesToday } from '../../../src/lib/mystery-shopper/quality-loop/media-budget';
+import { reserveFullTransfer, certificateFor, rememberCertificate } from '../../../src/lib/mystery-shopper/quality-loop/full-media-budget';
+import { readFile } from 'node:fs/promises';
+import type { CompleteMediaControl } from './full-media';
 
 async function main(){
  const e=process.env,repo=e.GITHUB_REPOSITORY||'hanzmo16-png/Atomivid';
@@ -43,7 +46,15 @@ async function main(){
  let cycle:Cycle;
  const input={id,trigger:kind as Cycle['trigger'],runnerSha:e.GITHUB_SHA!,url:`https://github.com/${repo}/actions/runs/${e.GITHUB_RUN_ID}`};
  // Operator media allowance is counted from the same persisted history read by the claim (excludes this cycle).
- try {cycle=await observe(e,input,stopped,{priorOperatorCyclesToday:priorOperatorCyclesToday(completedCycles,new Date())});}
+ let usageSnapshot:unknown=null;
+ try{usageSnapshot=JSON.parse(await readFile(path.join(process.cwd(),'docs/budget/supabase-usage-snapshot.json'),'utf8'));}catch{/* missing admits no payload */}
+ const mediaRun={trigger:kind,cycleId:id,priorOperatorCyclesToday:priorOperatorCyclesToday(completedCycles,new Date())};
+ const completeMedia:CompleteMediaControl={
+  lookup:async objectId=>certificateFor((await store.read()).state,objectId,new Date()),
+  reserve:async(objectId,bytes)=>{await update(store,q=>reserveFullTransfer(q,token,usageSnapshot,mediaRun,objectId,bytes,new Date()));},
+  remember:async certificate=>{await update(store,q=>rememberCertificate(q,token,id,certificate,new Date()));}
+ };
+ try {cycle=await observe(e,input,stopped,{priorOperatorCyclesToday:mediaRun.priorOperatorCyclesToday,completeMedia});}
  catch {cycle={...input,scope:'authenticated-readonly',startedAt,finishedAt:new Date().toISOString(),sha:null,authenticated:false,sentinel:'BLOCKED',spendUsd:0,checks:PRODUCTS.map(product=>({id:'runner',product,state:'BLOCKED',severity:'P1',owner:'codex',module:'runner',detail:'Runner interrupted or observation unavailable; raw authenticated error omitted'}))};}
  // Readback inside CAS preserves a concurrent emergency stop and fences an expired worker.
  await update(store,q=>finishCycle(q,cycle,token));

@@ -42,7 +42,8 @@ function pairs(text: string, startKey: string, endKey: string): [number, number]
   return starts.map((s, i) => [s, ends[i] ?? s] as [number, number]).filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]));
 }
 
-export async function validateMedia(filePath: string, opts: { labeledFixture?: boolean } = {}): Promise<MediaReport> {
+export async function validateMedia(filePath: string, opts: { labeledFixture?: boolean; fullDecodeTimeoutMs?: number; onFullDecode?: (coverage: { frames: number; seconds: number }) => void } = {}): Promise<MediaReport> {
+  const decodeTimeout = Math.min(120000, Math.max(30000, opts.fullDecodeTimeoutMs ?? 30000));
   const base: MediaReport = {
     path: filePath,
     labeledFixture: Boolean(opts.labeledFixture),
@@ -106,14 +107,17 @@ export async function validateMedia(filePath: string, opts: { labeledFixture?: b
   base.fps = fpsOf(video?.avg_frame_rate);
 
   try {
-    await run(ffmpeg.path, ["-v", "error", "-xerror", "-i", filePath, "-f", "null", "-"], { timeout: 30000, maxBuffer: 1_000_000, encoding: "utf8" });
+    const { stdout } = await run(ffmpeg.path, ["-v", "error", "-xerror", "-i", filePath, "-map", "0:v?", "-map", "0:a?", "-progress", "pipe:1", "-nostats", "-f", "null", "-"], { timeout: decodeTimeout, maxBuffer: 1_000_000, encoding: "utf8" });
+    const frames = Number([...stdout.matchAll(/^frame=(\d+)$/gm)].at(-1)?.[1] ?? 0);
+    const seconds = Number([...stdout.matchAll(/^out_time_us=(\d+)$/gm)].at(-1)?.[1] ?? 0) / 1_000_000;
+    opts.onFullDecode?.({ frames, seconds });
   } catch (e) {
     base.decodeErrors.push(e instanceof Error ? e.message.slice(0, 200) : "la decodificación falló");
   }
 
   if (audios.length) {
     try {
-      const { stderr } = await run(ffmpeg.path, ["-i", filePath, "-af", "silencedetect=n=-50dB:d=0.4,volumedetect", "-f", "null", "-"], { timeout: 30000, maxBuffer: 1_000_000, encoding: "utf8" });
+      const { stderr } = await run(ffmpeg.path, ["-i", filePath, "-af", "silencedetect=n=-50dB:d=0.4,volumedetect", "-f", "null", "-"], { timeout: decodeTimeout, maxBuffer: 1_000_000, encoding: "utf8" });
       const log = stderr ?? "";
       base.silenceRanges = pairs(log, "silence_start", "silence_end");
       const mean = log.match(/mean_volume:\s*(-?[0-9.]+)\s*dB/);
@@ -137,7 +141,7 @@ export async function validateMedia(filePath: string, opts: { labeledFixture?: b
 
   if (video) {
     try {
-      const { stderr } = await run(ffmpeg.path, ["-i", filePath, "-vf", "blackdetect=d=0.2:pix_th=0.10", "-an", "-f", "null", "-"], { timeout: 30000, maxBuffer: 1_000_000, encoding: "utf8" });
+      const { stderr } = await run(ffmpeg.path, ["-i", filePath, "-vf", "blackdetect=d=0.2:pix_th=0.10", "-an", "-f", "null", "-"], { timeout: decodeTimeout, maxBuffer: 1_000_000, encoding: "utf8" });
       base.blackRanges = pairs(stderr ?? "", "black_start", "black_end");
     } catch (e) {
       const log = (e as { stderr?: string }).stderr ?? "";
