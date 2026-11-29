@@ -63659,5 +63659,15 @@
   "mirror": {
     "at": "2026-11-29T19:57:05.751Z",
     "state": "PENDING"
+  },
+  "mediaCertification": {
+    "version": 1,
+    "cycleStart": "2026-11-27T00:00:00Z",
+    "cycleEnd": "2026-12-27T00:00:00Z",
+    "reservedBytes": 53994214,
+    "reservations": {
+      "manual-46308442081:74cf6e933e743fcedaa92428e7eebcf09df5ee48a924f59352384a8c4bfd9014": 53994214
+    },
+    "certificates": {}
   }
 }
