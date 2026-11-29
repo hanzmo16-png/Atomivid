@@ -463,13 +463,13 @@ function matches(el: Mini, selector: string): boolean {
   return true;
 }
 test('real Chromium: admin checks are accredited only by a production 403 plus isolated evidence for the deployed SHA',async()=>{
- let adminStatus=403;const adminHits:string[]=[];
+ let adminStatus=403,adminBody='{"error":"Access denied"}';const adminHits:string[]=[];
  const server=createServer(async(req,res)=>{
   const p=new URL(req.url!,'http://localhost').pathname,cookie=req.headers.cookie||'';
   if(req.method==='POST'&&p==='/login'){for await(const _ of req){/* drain */}res.writeHead(303,{'Set-Cookie':'qa=1; Path=/','Location':'/dashboard?inspection=read-only'});return res.end();}
   if(req.method!=='GET'){res.writeHead(500);return res.end();}
   if(p==='/api/build-info'){res.setHeader('content-type','application/json');return res.end(JSON.stringify({sha,readOnlyInspectionVersion:1}));}
-  if(p==='/api/command-center/quality-loop'){adminHits.push(String(adminStatus));res.writeHead(adminStatus,{'content-type':'application/json'});return res.end('{"error":"Access denied"}');}
+  if(p==='/api/command-center/quality-loop'){adminHits.push(String(adminStatus));res.writeHead(adminStatus,{'content-type':'application/json'});return res.end(adminBody);}
   if(p.startsWith('/api/')){res.writeHead(404);return res.end('{}');}
   if(p.startsWith('/dashboard')&&!cookie.includes('qa=1')){res.writeHead(307,{location:'/login'});return res.end();}
   if(p.startsWith('/dashboard/command-center/quality-loop')){res.writeHead(404);return res.end('not found');}
@@ -494,6 +494,14 @@ test('real Chromium: admin checks are accredited only by a production 403 plus i
   const broken=await admin('admin-500-evidence');
   for(const id of ['admin-api-readback','admin-panel-390','admin-panel-1440'])assert.equal(broken[id]?.state,'BLOCKED','a broken or missing gate is never accredited, whatever the isolated evidence says');
   assert.match(broken['admin-api-readback'].detail,/HTTP 500/);
-  assert.deepEqual(adminHits,['403','403','500'],'exactly one read-only admin GET per manual cycle');
+  // A 403 that is not the app's own denial (WAF, deployment protection, proxy) proves nothing about the gate.
+  adminStatus=403;adminBody='<html>Authentication Required</html>';
+  const foreign403=await admin('admin-403-not-app');
+  for(const id of ['admin-api-readback','admin-panel-390','admin-panel-1440'])assert.equal(foreign403[id]?.state,'BLOCKED',id);
+  adminBody='{"error":"Access denied"}';
+  rmSync(evidence,{force:true});
+  const missing=await admin('admin-403-no-evidence');
+  for(const id of ['admin-api-readback','admin-panel-390','admin-panel-1440']){assert.equal(missing[id]?.state,'BLOCKED',id);assert.match(missing[id].detail,/NO_ISOLATED_EVIDENCE/);}
+  assert.deepEqual(adminHits,['403','403','500','403','403'],'exactly one read-only admin GET per manual cycle');
  }finally{server.close();rmSync(dir,{recursive:true,force:true});}
 });
