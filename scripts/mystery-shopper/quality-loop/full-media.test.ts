@@ -53,7 +53,7 @@ test('MP4 atom bounds: front/end moov accepted only with complete declared mdat;
  assert.equal(inspectCompleteMp4(front).fastStart,true);assert.equal(inspectCompleteMp4(end).fastStart,false);
  assert.throws(()=>inspectCompleteMp4(front.subarray(0,-1)),/TRUNCATED_BOX/);
  assert.throws(()=>inspectCompleteMp4(Buffer.concat([atom('ftyp'),atom('moov')])),/MISSING_REQUIRED/);
- const wide=Buffer.alloc(16);wide.writeUInt32BE(1,0);wide.write('mdat',4);wide.writeBigUInt64BE(2n**63n,8);assert.throws(()=>inspectCompleteMp4(wide),/INVALID_BOX/);
+ const wide=Buffer.alloc(16);wide.writeUInt32BE(1,0);wide.write('mdat',4);wide.writeBigUInt64BE(BigInt(2)**BigInt(63),8);assert.throws(()=>inspectCompleteMp4(wide),/INVALID_BOX/);
 });
 
 test('complete tail-moov SYNTHETIC H264/AAC file: all frames decoded, actual browser probe where Chrome exists',async t=>{
