@@ -67907,6 +67907,24 @@
       "manual-46308442081:95613544e54fca4c6d9f6194e65b1dd2d195f812d00ab7bd80c58b61c524e6b9": 4749264,
       "manual-46313594457:74cf6e933e743fcedaa92428e7eebcf09df5ee48a924f59352384a8c4bfd9014": 53994214
     },
-    "certificates": {}
+    "certificates": {
+      "74cf6e933e743fcedaa92428e7eebcf09df5ee48a924f59352384a8c4bfd9014": {
+        "version": "complete-media/1",
+        "objectId": "74cf6e933e743fcedaa92428e7eebcf09df5ee48a924f59352384a8c4bfd9014",
+        "product": "youtube",
+        "etag": "\"fe59223d8d6a27a997825740a242225b-4\"",
+        "bytes": 53994214,
+        "sha256": "30da802a300c0dd46f06f8deb01fe4131b948a4d04e9a40a449b7b415ed38600",
+        "verifiedAt": "2026-11-29T21:44:55.097Z",
+        "servedSha": "35ec18fa0712b7a68e105cf36a2c5a2cbd09f63d",
+        "durationSeconds": 180,
+        "audioTracks": 1,
+        "videoCodec": "h264",
+        "audioCodec": "aac",
+        "aspect": "16:9",
+        "fullDecode": true,
+        "browserPlayed": true
+      }
+    }
   }
 }
