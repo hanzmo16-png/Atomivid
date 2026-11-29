@@ -14,6 +14,8 @@ test("sums queued + running worker runs across the worker workflows", async () =
   const t = await readWorkerTelemetry({ repo: "o/r", token: "t", limit: 4, now, fetch: f });
   assert.deepEqual(t, { resource: "workers", verified: true, checked_at: "2026-11-28T23:00:00.000Z", used: 3, limit: 4, unit: "workers" });
   assert.equal(urls.length, WORKER_WORKFLOWS.length * 2);
+  assert.ok(urls.some(u => u.includes("/documentary-script.yml/")), "documentary script workers share the ceiling");
+  assert.ok(!urls.some(u => u.includes("audio-podcast-studio.yml")), "CI/test pipelines are not production workers");
 });
 test("any failed, malformed or unconfigured read is UNKNOWN, never a guessed number", async () => {
   for (const f of [async () => ({ status: 403, json: async () => ({}) }), async () => ({ status: 200, json: async () => ({ total_count: "2" }) }), async () => { throw new Error("net"); }]) {

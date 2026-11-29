@@ -6,7 +6,9 @@ import type { SentinelTelemetry } from "./sentinel";
  * running runs of those workflows, read from the GitHub API. Read-only; the token is never returned.
  * Any failed or partial read yields verified=false (UNKNOWN), never a guessed number.
  */
-export const WORKER_WORKFLOWS = ["render.yml", "audio-studio-worker.yml", "podcast-video.yml", "audio-podcast-studio.yml"] as const;
+// Production workers sharing __global__.max_concurrent (documentary-script counts against it, see
+// 20261006180218_durable_documentary_script_jobs.sql). CI/test pipelines (e.g. audio-podcast-studio.yml) are excluded.
+export const WORKER_WORKFLOWS = ["render.yml", "documentary-script.yml", "audio-studio-worker.yml", "podcast-video.yml"] as const;
 type Fetch = (url: string, init: { headers: Record<string, string>; signal?: AbortSignal }) => Promise<{ status: number; json(): Promise<unknown> }>;
 
 export async function readWorkerTelemetry(input: {

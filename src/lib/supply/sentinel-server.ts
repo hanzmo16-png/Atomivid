@@ -84,7 +84,7 @@ export async function readResourceSentinel(service: SupabaseClient, now = Date.n
       buildSentinelOverview({ ...input, uncoveredProviders: [] }).accounts.map(a => ({ account: a.account, unit: a.unit, consumption: a.consumption })) },
     refreshSeconds: 300, observedAt: new Date(now).toISOString(),
     coverage: { ledger: "pi_paid_operations + pi_supply_job_reservations", uncoveredProviders,
-      workers: telemetry[0].verified ? "GitHub Actions worker runs (render, audio-studio-worker, podcast-video, audio-podcast-studio) vs __global__.max_concurrent" : "video_requests only; excludes separate Audio/Podcast workers", gpu: "UNVERIFIED_NO_GPU_QUERY", storage: "UNVERIFIED_NO_QUOTA_QUERY", rateLimits: "provider Retry-After enforced by monitor; remaining request quota unverified" },
+      workers: telemetry[0].verified ? "GitHub Actions worker runs (render, documentary-script, audio-studio-worker, podcast-video) vs __global__.max_concurrent" : "video_requests only; excludes separate Audio/Podcast workers", gpu: "UNVERIFIED_NO_GPU_QUERY", storage: "UNVERIFIED_NO_QUOTA_QUERY", rateLimits: "provider Retry-After enforced by monitor; remaining request quota unverified" },
     protection: { longForm: "EXISTING_ATOMIC_RPC_WITH_SAFE_WAITS", reels: "EXISTING_ATOMIC_RPC_WITH_SAFE_WAITS",
       audio: "AUDIO_COMMON_PI_CAPABILITY_AND_LEGACY_RECONCILIATION_REQUIRE_VERIFICATION", audiovisual: "EXISTING_PRIVATE_STUDIO_GUARDS_NOT_CERTIFIED_AS_SHARED_PI_POOL" },
     alternativeProviderPolicy: "NO_AUTOMATIC_SUBSTITUTION_WITHOUT_EXISTING_AUTHORIZATION_AND_EQUIVALENCE",
