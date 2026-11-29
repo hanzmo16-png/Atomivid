@@ -6,6 +6,10 @@ import { pathToFileURL } from 'node:url';
 export function expectedCycleId(env) {
   if (!/^\d+$/.test(env.GITHUB_RUN_ID || '')) return null;
   if (env.AQL_TRIGGER === 'schedule') return `schedule-${env.GITHUB_RUN_ID}`;
+  // Vercel Cron tick (#366): same completed-observation rule as schedule, id cron-<slot>.
+  if (env.AQL_TRIGGER === 'repository_dispatch' && env.AQL_DISPATCH_ACTION === 'aql-tick'
+    && /^\d{4}-\d{2}-\d{2}T\d{2}:(00|30):00\.000Z$/.test(env.AQL_DISPATCH_SLOT || ''))
+    return `cron-${env.AQL_DISPATCH_SLOT}`;
   if (env.AQL_TRIGGER === 'workflow_dispatch') return `manual-${env.GITHUB_RUN_ID}`;
   if (env.AQL_TRIGGER === 'deployment_status' && /^\d+$/.test(env.AQL_DEPLOYMENT_ID || '')
     && /^[a-f0-9]{40}$/.test(env.AQL_EXPECTED_SHA || ''))

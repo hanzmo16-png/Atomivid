@@ -11,5 +11,11 @@
       "claude/orchestrator-v1": false,
       "automation/quality-loop-state": false
     }
-  }
+  },
+  "crons": [
+    {
+      "path": "/api/cron/aql",
+      "schedule": "23,53 * * * *"
+    }
+  ]
 }

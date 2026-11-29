@@ -1,4 +1,5 @@
 import { SupplyUnavailableError } from "@/lib/supply/policy";
+import { attestOutput, attestationPath } from "@/lib/video/output-attestation";
 import { verifyDeliverableMp4 } from "@/lib/video/deliverable-check";
 import { reelNarration } from "./reel-narration";
 import { getPricingConfig } from "@/lib/billing/pricing";
@@ -784,6 +785,14 @@ export async function generateVideoFromScript({
     videoBuffer,
     "video/mp4",
   );
+  // Producer attestation (#320): digest of exactly the uploaded bytes, as a tiny sidecar. Best effort:
+  // a failed sidecar never fails a playable video; the quality loop then keeps integrity BLOCKED.
+  try {
+    const attestation = attestOutput(videoPath, videoBuffer, "video/mp4");
+    await uploadToStorage(supabase, attestationPath(videoPath), Buffer.from(JSON.stringify(attestation)), "application/json");
+  } catch (err) {
+    console.warn(`No se pudo registrar el sha256 de ${requestId}:`, err instanceof Error ? err.message : err);
+  }
   await fs.unlink(outputPath).catch(() => {});
   if (outputPath !== rawOutputPath) {
     await fs.unlink(rawOutputPath).catch(() => {});

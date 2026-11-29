@@ -5,11 +5,16 @@ import { inspectCampaign320SurfaceReadOnly } from '../../../src/lib/mystery-shop
 import { classifyAuth } from '../../../src/lib/mystery-shopper/v3/auth-outcome';
 import { allowBrowserRequest, sentinelStatus, targetOrigin, providerReadiness, allowMediaProbe, SIGN_OUT_ACTION_ID } from '../../../src/lib/mystery-shopper/quality-loop/policy';
 import { sampleMedia, mediaURL } from './media';
+import { resolveInspectorBrowser } from './playback-probe';
+import { accreditIsolated } from '../../../src/lib/mystery-shopper/quality-loop/accreditation';
+import { mediaTransferAdmission } from '../../../src/lib/mystery-shopper/quality-loop/media-budget';
+import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { readSentinelReadiness } from './sentinel-readiness';
 import { smoke } from '../smoke';
 import { PRODUCTS, type Cycle, type Check } from '../../../src/lib/mystery-shopper/quality-loop/model';
 // Playwright remains a worker-only dependency, just like the existing Mystery Shopper worker.
-export async function observe(env: Record<string,string|undefined>, input: Pick<Cycle,'id'|'trigger'|'runnerSha'|'url'>, stopped: () => Promise<boolean> = async () => false): Promise<Cycle> {
+export async function observe(env: Record<string,string|undefined>, input: Pick<Cycle,'id'|'trigger'|'runnerSha'|'url'>, stopped: () => Promise<boolean> = async () => false, history: { priorOperatorCyclesToday?: number } = {}): Promise<Cycle> {
   const fixture=env.AQL_FIXTURE==='1', origin=targetOrigin(env.MS_TARGET_URL||'https://atomivid.vercel.app',fixture);
   // Explicit manual QA only: never add recurring queue payload/egress or admin mutations.
   const adminReadback=input.trigger==='workflow_dispatch';
@@ -35,7 +40,8 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const pw=await import(env.PLAYWRIGHT_MODULE||'playwright') as any;
-  const browser=await pw.chromium.launch({headless:true,executablePath:env.MS_CHROME||undefined});
+  // Google Chrome (H.264/AAC) when present; Playwright's open Chromium cannot decode MP4 (#361).
+  const browser=await pw.chromium.launch({headless:true,executablePath:resolveInspectorBrowser(env)});
   try {
     const context=await browser.newContext({baseURL:origin,viewport:{width:412,height:915},isMobile:true,hasTouch:true,locale:'es-MX',serviceWorkers:'block'});
     let blockedRequests=0,existingEpisodePath:string|null=null,signOutActionId:string|null=null,signOutPosts=0;
@@ -71,6 +77,8 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
     const getJSON=async(p:string)=>page.evaluate(async(p:string)=>{try{const r=await fetch(p,{cache:'no-store',signal:AbortSignal.timeout(15000)});return {status:r.status,data:await r.json().catch(()=>null)};}catch{return {status:0,data:null};}},p);
     const build=await getJSON('/api/build-info');
     if(build.status===200&&/^[a-f0-9]{40}$/.test(build.data?.sha))sha=build.data.sha;
+    // Declared by the evaluated build (#360). Only an explicit 'local' allows an automatic sign-out.
+    const localSignOut=build.status===200&&build.data?.signOutScope==='local';
     add({id:'deployed-sha',product:'account-nav',state:sha?'PASS':'BLOCKED',severity:'P1',owner:'codex',module:'deployment',detail:sha?'SHA returned by the evaluated application':'Evaluated application SHA unavailable; runner SHA is not production identity'});
     if(env.AQL_EXPECTED_SHA && sha!==env.AQL_EXPECTED_SHA)add({id:'deployment-sha-match',product:'account-nav',state:'FAIL',severity:'P1',owner:'codex',module:'deployment',detail:'Deployment event SHA does not match evaluated application'});
     const sent=fixture ? await getJSON('/api/command-center/resource-sentinel') : await readSentinelReadiness(env);sentinel=sentinelStatus(sent.status,sent.data);
@@ -138,21 +146,23 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
     // Result-page DOM inspection is independent of a media transfer allowance.
     // Only an explicit fixture event grants fixture payload permission; schedule
     // fixtures exercise the same no-payload boundary as production schedules.
-    const mediaProbeAllowed=allowMediaProbe(input.trigger,fixture&&input.trigger==='fixture');
+    let usageSnapshot:unknown=null;
+    try{usageSnapshot=JSON.parse(readFileSync(join(process.cwd(),'docs/budget/supabase-usage-snapshot.json'),'utf8'));}catch{/* missing snapshot admits nothing */}
+    const admission=fixture?null:mediaTransferAdmission(usageSnapshot,{trigger:input.trigger,cycleId:input.id,priorOperatorCyclesToday:history.priorOperatorCyclesToday??Number.NaN},new Date());
+    const mediaProbeAllowed=allowMediaProbe(input.trigger,fixture,admission);
+    let mediaBytesRead=0;const sampledAssets=new Map<string,string>();
     // One bounded sample per product per eligible cycle; no provider or SDK request.
     for(const product of PRODUCTS){
       if(await stopped())throw new Error('STOPPED');
       if(!mediaProbeAllowed){
-        for(const id of ['download-sample','playback-sample','full-file-integrity'])add({id,product,state:'BLOCKED',severity:'P1',owner:'codex',module:'delivery',detail:'Recurring production media payload read not executed: free egress quota unverified; isolated fixtures remain available'});
+        for(const id of ['download-sample','playback-sample','full-file-integrity'])add({id,product,state:'BLOCKED',severity:'P1',owner:'codex',module:'delivery',detail:`Production media payload read not executed: transfer admission ${admission?.reason??'FIXTURE_ONLY'}; isolated fixtures remain available`});
         if(product!=='youtube'&&product!=='reels')continue;
       }
       let assetPage=product==='audio-podcast'?'/dashboard/audio-studio':product==='video-podcast'?'/dashboard/podcast':null;
       if(!assetPage){
         await page.goto('/dashboard',{waitUntil:'domcontentloaded'});
-        assetPage=await page.evaluate((product:string)=>{
-          const links=[...document.querySelectorAll<HTMLAnchorElement>('a[href^="/dashboard/videos/"]')];
-          return links.find(a=>{const card=a.closest('div.rounded-lg');const text=card?.textContent||'';return product==='youtube'?/Documental/.test(text):!(/Documental|Avatar/.test(text));})?.getAttribute('href')||null;
-        },product);
+        // Structural picker (badge + preview aspect), not topic/style text. Serialized into the page; see pickExistingVideoHref.
+        assetPage=await page.evaluate(new Function('product',`return (${pickExistingVideoHref.toString()})(document,product);`) as (product:string)=>string|null,product);
       }
       if(!assetPage){
         if(product==='youtube'||product==='reels')checks.push(...await existingResultPlayerChecks(null,origin,product,stopped));
@@ -171,15 +181,24 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
           src=found.src;
         }else src=await page.locator(product==='audio-podcast'?'audio[src]':'video[controls][src]').first().getAttribute('src',{timeout:5000});
         if(!src)throw new Error('NO_MEDIA');
+        if(product==='youtube'||product==='reels'){
+          const cls=await page.locator('video[controls][src]').first().getAttribute('class');
+          if(!resultPlayerMatchesProduct(cls,product)){add({id:'existing-asset',product,state:'BLOCKED',severity:'P1',owner:'codex',module:'delivery',detail:'Result player aspect does not match this product; not sampled'});continue;}
+        }
+        // Two products must never be accredited by the same delivered file (or the same result page).
+        const assetKey=mediaAssetKey(src,origin,assetPage);
+        const reused=sampledAssets.get(assetKey);
+        if(reused){add({id:'existing-asset',product,state:'BLOCKED',severity:'P1',owner:'codex',module:'delivery',detail:`Picker resolved the same asset already sampled for ${reused}; not read again, not accredited twice`});continue;}
+        sampledAssets.set(assetKey,product);
         const cookie=(await context.cookies(origin)).map((c:{name:string,value:string})=>`${c.name}=${c.value}`).join('; ');
-        const sample=await sampleMedia(src,origin,cookie);
-        add({id:'download-sample',product,state:'PASS',severity:'P1',owner:'codex',module:'delivery',detail:`Existing authorized asset GET sample: ${sample.bytes} bytes; signed URL/private name omitted`});
+        const sample=await sampleMedia(src,origin,cookie);mediaBytesRead+=sample.bytes;
+        add({id:'download-sample',product,state:'PASS',severity:'P1',owner:'codex',module:'delivery',detail:`Existing authorized asset GET sample: ${sample.bytes} bytes of ${sample.totalBytes??'unknown'}; cycle media bytes so far ${mediaBytesRead}; signed URL/private name omitted`});
         const playable=await page.evaluate(async({base64,mime}:{base64:string,mime:string})=>{
           const bytes=Uint8Array.from(atob(base64),c=>c.charCodeAt(0));const url=URL.createObjectURL(new Blob([bytes],{type:mime}));const media=document.createElement(mime.startsWith('audio')?'audio':'video');media.muted=true;media.src=url;
           const result=await new Promise<boolean>(resolve=>{const timer=setTimeout(()=>resolve(media.currentTime>0),3000);media.onloadeddata=()=>void media.play().catch(()=>{});media.ontimeupdate=()=>{if(media.currentTime>0){clearTimeout(timer);resolve(true);}};media.onerror=()=>{clearTimeout(timer);resolve(false);};});media.pause();media.removeAttribute('src');URL.revokeObjectURL(url);return result;
         },{base64:sample.base64,mime:sample.mime});
         add({id:'playback-sample',product,state:playable?'PASS':'BLOCKED',severity:'P1',owner:'codex',module:'delivery',detail:playable?'Browser decoded/played the bounded sample':'Sample insufficient to establish playback; full file not downloaded automatically'});
-        add({id:'full-file-integrity',product,state:'BLOCKED',severity:'P1',owner:'codex',module:'delivery',detail:'Full decode and content/lip-sync quality require isolated acceptance; periodic sample does not certify them'});
+        add({id:'full-file-integrity',product,state:'BLOCKED',severity:'P1',owner:'codex',module:'delivery',detail:`Full file not read (${sample.totalBytes??'unknown'} bytes; bounded sample is ${sample.bytes}); full decode and content/lip-sync quality require isolated acceptance; a sample does not certify them`});
       }catch(error){if(error instanceof Error&&error.message==='STOPPED')throw error;add({id:'existing-asset',product,state:'BLOCKED',severity:'P1',owner:'codex',module:'delivery',detail:'Existing asset unavailable or not authorized for bounded read; no generation/retry'});}
     }
     // Even when a recurring cycle forbids payload inspection or navigation failed,
@@ -190,7 +209,12 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
         checks.push(...missing);
       }
     }
-    for(const id of ['registration-confirmation','checkout-test','subscription-mutation','job-recovery'])add({id,product:id==='checkout-test'||id==='subscription-mutation'?'commercial':'account-nav',state:'BLOCKED',severity:'P1',owner:'codex',module:'isolated-fixture',detail:'Mutating flow restricted to isolated environment; periodic production run does not execute it'});
+    // Mutating flows never run in production. They are accredited only by isolated evidence produced for THIS
+    // deployed SHA (#363); missing, stale, foreign-SHA or incomplete evidence stays BLOCKED, never SKIP.
+    let isolatedEvidence='';
+    try{ if(env.AQL_ISOLATED_EVIDENCE) isolatedEvidence=readFileSync(env.AQL_ISOLATED_EVIDENCE,'utf8').slice(0,1_000_000); }catch{ /* unreadable evidence accredits nothing */ }
+    for(const r of accreditIsolated(isolatedEvidence,{deployedSha:sha??'',now:Date.now(),checks:['registration-confirmation','checkout-test','subscription-mutation','job-recovery']}))
+      add({id:r.id,product:r.id==='checkout-test'||r.id==='subscription-mutation'?'commercial':'account-nav',state:r.state,severity:'P1',owner:'codex',module:'isolated-fixture',detail:r.state==='PASS'?`Isolated acceptance for the deployed SHA (no production mutation): ${r.detail}`:`Mutating flow restricted to isolated environment; production run does not execute it; isolated accreditation: ${r.detail}`});
     // Last authenticated step: end this QA session through the real «Cerrar sesión» control
     // and prove the session is gone. The final public build fence follows this observation.
     const signOut=await (async():Promise<Pick<Check,'state'|'detail'>>=>{
@@ -198,7 +222,9 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
       // Global QA sign-out remains operator-only even with the shared queued job mutex.
       // Native queue evidence does not establish external or legacy-session quiescence;
       // automatic cycles keep this gate BLOCKED and leave the shared QA session intact.
-      if(input.trigger!=='workflow_dispatch'&&input.trigger!=='fixture')return {state:'BLOCKED',detail:'QA sign-out runs only in an operator-dispatched inspection; automatic cycles do not end the shared QA session'};
+      // A GLOBAL sign-out would end every QA session, so automatic cycles stay BLOCKED unless the evaluated build
+      // declares local scope (#360): then only this cycle's own fresh session ends and other sessions remain.
+      if(input.trigger!=='workflow_dispatch'&&input.trigger!=='fixture'&&!localSignOut)return {state:'BLOCKED',detail:'Evaluated build does not declare local sign-out; automatic cycles do not end the shared QA session'};
       try{
         await page.goto('/dashboard',{waitUntil:'load',timeout:30000});
         const button=page.locator('form button[aria-label="Cerrar sesión"]');
@@ -220,7 +246,7 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
         const authCookies=(await context.cookies(origin)).filter((c:{name:string,value:string})=>/^sb-.*-auth-token/.test(c.name)&&c.value).length;
         sessionAuthenticated=!denied;
         return denied&&landed&&authCookies===0
-          ?{state:'PASS',detail:'Real sign-out control ended the QA session: redirected to /login, protected route denied afterwards, no auth cookie left'}
+          ?{state:'PASS',detail:`Real sign-out control ended this QA session (${localSignOut?'local scope declared by the build':'operator inspection'}): redirected to /login, protected route denied afterwards, no auth cookie left`}
           :{state:'FAIL',detail:`Sign-out incomplete: login redirect=${landed}; protected route denied=${denied}; auth cookies left=${authCookies}`};
       }catch(error){if(error instanceof Error&&error.message==='STOPPED')throw error;signOutActionId=null;return {state:'BLOCKED',detail:'Sign-out observation failed; session state not asserted'};}
     })();
@@ -234,6 +260,40 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
     // No screenshots, DOM dumps, emails, media URLs, financial values or cookies are emitted.
   }finally{await browser.close();}
   return finish();
+}
+
+/** Identity of a delivered file: storage object path (signature/query dropped) or the same-origin route. */
+export function mediaAssetKey(src:string,origin:string,page?:string|null):string {
+  try{const u=mediaURL(src,origin);const m=/^\/storage\/v1\/object\/(?:sign|public)\/(.+)$/.exec(u.pathname);return m?`object:${decodeURIComponent(m[1])}`:`route:${u.pathname}`;}
+  catch{return `page:${page??src}`;}
+}
+
+/** YouTube Long Form is landscape; a Reel is portrait. Used after navigation so a wrong card is not sampled. */
+export function resultPlayerMatchesProduct(className:string|null,product:string):boolean {
+  const cls=new Set((className??'').split(/\s+/).filter(Boolean));
+  if(product==='youtube')return cls.has('aspect-16/9');
+  if(product==='reels')return cls.has('aspect-9/16');
+  return true;
+}
+
+/**
+ * Pick a completed owner card for youtube (Documental badge + 16:9 preview) or reels (no mode badge + 9:16 preview).
+ * Topic/style text is ignored: a Reel titled "Documental …" must not be taken as Long Form. Runs in the page via toString().
+ */
+export function pickExistingVideoHref(root:ParentNode,product:string):string|null {
+  const links=Array.from(root.querySelectorAll('a[href^="/dashboard/videos/"]'));
+  const hit=links.find((a)=>{
+    const card=a.closest('div.rounded-lg');
+    if(!card)return false;
+    const preview=card.querySelector('video[src]');
+    if(!preview)return false;
+    const badges=Array.from(card.querySelectorAll('span.rounded-full')).map((b)=>(b.textContent||'').trim());
+    const documental=badges.includes('Documental');
+    const avatar=badges.includes('Avatar');
+    if(product==='youtube')return documental&&preview.classList.contains('aspect-16/9');
+    return !documental&&!avatar&&preview.classList.contains('aspect-9/16');
+  });
+  return hit?hit.getAttribute('href'):null;
 }
 
 /** Only closed diagnostic codes may enter public checks; never echo server payloads. */
@@ -260,7 +320,8 @@ export async function existingResultPlayerChecks(page:any|null,origin:string,pro
           await page.setViewportSize(viewport);
           const player=page.locator('video[controls][src]').first();
           const src=await player.getAttribute('src',{timeout:5000});
-          good=!!src&&!!mediaURL(src,origin)&&await player.isVisible();
+          const cls=await player.getAttribute('class');
+          good=!!src&&!!mediaURL(src,origin)&&resultPlayerMatchesProduct(cls,product)&&await player.isVisible();
         }
       }catch{/* Missing, hidden or unauthorized media remains unverified; omit private DOM/URLs. */}
     }

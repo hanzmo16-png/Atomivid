@@ -18,7 +18,8 @@ export async function sampleMedia(value:string,origin:string,cookies:string,fetc
    const reader=r.body?.getReader();if(!reader)throw new Error('EMPTY_MEDIA');let count=0;const parts:Uint8Array[]=[];
    while(count<limit){const {value,done}=await reader.read();if(done)break;if(value){const p=value.subarray(0,limit-count);parts.push(p);count+=p.length;}}
    await reader.cancel();const bytes=Buffer.concat(parts);if(!count)throw new Error('EMPTY_MEDIA');
-   return {base64:bytes.toString('base64'),mime,bytes:count,fullFileVerified:false as const};
+   const total=Number(/\/(\d+)$/.exec(r.headers.get('content-range')||'')?.[1]??(r.status===200?r.headers.get('content-length'):NaN));
+   return {base64:bytes.toString('base64'),mime,bytes:count,totalBytes:Number.isSafeInteger(total)&&total>0?total:null,fullFileVerified:false as const};
   }
   throw new Error('MEDIA_REDIRECT_LIMIT');
  }finally{clearTimeout(timer);controller.abort();}

@@ -70,6 +70,9 @@ export function providerReadiness(product: keyof typeof PRODUCT_PROVIDER_IMPACT,
  return !!d.sentinel?.resources?.some(r=>r.resource==='workers'&&r.state==='VERIFIED'&&typeof r.used==='number'&&Number.isSafeInteger(r.used)&&r.used>=0&&typeof r.limit==='number'&&Number.isSafeInteger(r.limit)&&r.limit>0&&r.used<r.limit);
 }
 
-/** A manual dispatch is not proof of free egress. Remote probes remain closed
- * until authoritative transfer admission exists; bounded local fixtures remain available. */
-export function allowMediaProbe(trigger: string, localFixture: boolean): boolean { return trigger === 'fixture' && localFixture; }
+/** A trigger alone is never proof of free egress. Remote probes need an explicit transfer admission
+ * (media-budget.ts, from the owner's Supabase usage snapshot); bounded local fixtures remain available. */
+export function allowMediaProbe(trigger: string, localFixture: boolean, admission?: { allowed?: unknown } | null): boolean {
+  if (trigger === 'fixture') return localFixture;
+  return !localFixture && admission?.allowed === true;
+}
