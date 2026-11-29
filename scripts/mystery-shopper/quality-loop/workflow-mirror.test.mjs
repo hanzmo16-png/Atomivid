@@ -69,13 +69,13 @@ for (const result of ['success', 'failure']) {
   });
 }
 
-test('aql-tick never starts the panel evaluator; mystery-shopper-run never starts quality-loop; schedule remains the automatic fallback', () => {
+test('aql-tick never starts the panel evaluator; mystery-shopper-run never starts quality-loop; GitHub schedule is gone', () => {
   const ref = `refs/heads/${defaultBranch}`;
   assert.equal(selected('evaluar', 'repository_dispatch', 'aql-tick', ref), false);
   assert.equal(selected('quality-loop', 'repository_dispatch', 'mystery-shopper-run', ref), false);
   assert.equal(selected('evaluar', 'repository_dispatch', 'mystery-shopper-run', ref), true);
-  assert.equal(selected('quality-loop', 'schedule', '', ref), true);
-  assert.ok('schedule' in (workflow.on || {}));
+  assert.equal(selected('quality-loop', 'schedule', '', ref), false);
+  assert.ok(!('schedule' in (workflow.on || {})));
 });
 
 

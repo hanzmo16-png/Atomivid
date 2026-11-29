@@ -8,11 +8,8 @@
 #  - pull_request: pruebas del módulo y E2E autenticado en el arnés local (cuenta QA local, USD 0).
 name: Mystery Shopper AI
 on:
-  # Fallback automático (#366): se restaura schedule: porque el cron de Vercel aún no se pudo acreditar
-  # (no hay prueba de invocación a /api/cron/aql). aql-tick se conserva, pero AQL_CRON_ENABLED sigue OFF,
-  # así no hay dos planificadores activos. Cuando el cron esté acreditado, retirar schedule: y encender el interruptor.
-  schedule:
-    - cron: "23,53 * * * *"
+  # Vercel Cron → repository_dispatch «aql-tick» (#366). Replaces GitHub schedule: (throttled).
+  # The tick route is off unless AQL_CRON_ENABLED=true. Do not add schedule: back (would duplicate the scheduler).
   repository_dispatch:
     types: [mystery-shopper-run, aql-tick]
   deployment_status:
@@ -168,7 +165,6 @@ jobs:
   quality-loop:
     if: >-
       github.event.repository.private == false && (
-      github.event_name == 'schedule' ||
       (github.event_name == 'repository_dispatch' && github.event.action == 'aql-tick') ||
       (github.event_name == 'workflow_dispatch' && inputs.operation == 'quality-loop') ||
       (github.event_name == 'deployment_status' && github.event.deployment_status.state == 'success' &&
