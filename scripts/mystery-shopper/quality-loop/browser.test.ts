@@ -56,8 +56,9 @@ test('real Chromium: four products, controlled defect detected then corrected/re
    const hidden=target?'<input type="hidden" name="redirectedFrom" value="'+target.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;')+'">':'';
    return res.end('<form method="POST" action="/login">'+hidden+'<label>Correo electrónico<input name="email"></label><label>Contraseña<input name="password" type="password"></label><button>Iniciar sesión</button></form><script>fetch("/api/render",{method:"POST"}).catch(()=>{})</script>');
   }
-  if(p==='/dashboard')return res.end('<h1>Biblioteca QA</h1><div class="rounded-lg">Documental<a href="/dashboard/videos/documentary">Ver</a></div><div class="rounded-lg">Reel<a href="/dashboard/videos/reel">Ver</a></div>');
-  if(p.startsWith('/dashboard/videos/'))return res.end('<h1>Resultado existente</h1><video preload="none" src="/cinematic-cover.mp4"></video><video controls preload="none" style="width:200px;height:100px" src="https://fixture.supabase.co/storage/v1/object/sign/videos/result.mp4?token=fixture"></video>');
+  if(p==='/dashboard')return res.end('<h1>Biblioteca QA</h1><div class="rounded-lg"><a href="/dashboard/videos/documentary">Historia del café</a><span class="rounded-full"> Documental</span><video src="https://fixture.supabase.co/storage/v1/object/sign/videos/doc/final.mp4?token=fixture" class="aspect-16/9 w-64 rounded-lg"></video></div><div class="rounded-lg"><a href="/dashboard/videos/reel">Documental de la costa</a><video src="https://fixture.supabase.co/storage/v1/object/sign/videos/reel/final.mp4?token=fixture" class="aspect-9/16 w-36 rounded-lg"></video></div>');
+  if(p==='/dashboard/videos/documentary')return res.end('<h1>Resultado existente</h1><video preload="none" src="/cinematic-cover.mp4"></video><video controls preload="none" class="aspect-16/9 w-full max-w-md rounded-lg" style="width:200px;height:100px" src="https://fixture.supabase.co/storage/v1/object/sign/videos/doc/final.mp4?token=fixture"></video>');
+  if(p==='/dashboard/videos/reel')return res.end('<h1>Resultado existente</h1><video preload="none" src="/cinematic-cover.mp4"></video><video controls preload="none" class="aspect-9/16 w-full max-w-72 rounded-lg" style="width:200px;height:100px" src="https://fixture.supabase.co/storage/v1/object/sign/videos/reel/final.mp4?token=fixture"></video>');
   const reel=p==='/dashboard/new';
   res.end('<style>body{margin:20px;font-family:sans-serif}button,input,textarea{min-height:44px;max-width:90vw}h1{font-size:24px}</style><h1>'+ (reel?'Generar nuevo video':'Producto QA aislado')+'</h1>'+ (reel?'<div role="radiogroup" aria-label="Guion">Guion</div><label>Tema o instrucciones<textarea></textarea></label>'+(broken?'':'<div role="radiogroup" aria-label="Duración deseada">30 s</div>'):'<label>Idioma<select><option>Español</option></select></label>')+'<div data-testid="podcast-wizard" data-hydrated="1"><ol aria-label="Pasos"><li>Inicio</li></ol><button data-testid="modalidad-visual">Narración con imágenes</button><button data-testid="modalidad-avatar">Avatar</button><button data-testid="modalidad-dialogo">Conversación</button></div>');
  });
@@ -193,17 +194,23 @@ test('real Chromium result-player checks require an owner result route, visible 
  const page=await context.newPage();
  try{
   const body=(attrs:string)=>`<video preload="none" src="/cinematic-cover.mp4" style="display:block;width:200px;height:100px"></video><video ${attrs} preload="none" style="display:block;width:200px;height:100px"></video>`;
+  const owner='https://fixture.supabase.co/storage/v1/object/sign/videos/owner.mp4?token=fixture';
   await page.goto(origin+'/dashboard/videos/owner-result');
-  await page.setContent(body('controls src="https://fixture.supabase.co/storage/v1/object/sign/videos/owner.mp4?token=fixture"'));
+  await page.setContent(body(`controls class="aspect-16/9" src="${owner}"`));
   const out=await existingResultPlayerChecks(page,origin,'youtube',async()=>false);
   assert.deepEqual(out.map(c=>[c.id,c.state]),[['player-visible-youtube-412','PASS'],['player-visible-youtube-1440','PASS']]);
-  for(const attrs of ['src="https://fixture.supabase.co/storage/v1/object/sign/videos/owner.mp4?token=fixture"','controls src="https://api.provider.example/render.mp4"','controls src="/cinematic-cover.mp4"']){
+  assert.ok((await existingResultPlayerChecks(page,origin,'reels',async()=>false)).every(c=>c.state==='BLOCKED'),'landscape player is not a Reel');
+  await page.setContent(body(`controls class="aspect-9/16" src="${owner}"`));
+  const reelsOut=await existingResultPlayerChecks(page,origin,'reels',async()=>false);
+  assert.deepEqual(reelsOut.map(c=>[c.id,c.state]),[['player-visible-reels-412','PASS'],['player-visible-reels-1440','PASS']]);
+  assert.ok((await existingResultPlayerChecks(page,origin,'youtube',async()=>false)).every(c=>c.state==='BLOCKED'),'portrait player is not Long Form');
+  for(const attrs of [`src="${owner}"`,`controls class="aspect-9/16" src="https://api.provider.example/render.mp4"`,`controls class="aspect-9/16" src="/cinematic-cover.mp4"`]){
    await page.setContent(body(attrs));assert.ok((await existingResultPlayerChecks(page,origin,'reels',async()=>false)).every(c=>c.state==='BLOCKED'));
   }
-  await page.setContent('<video controls preload="none" hidden src="https://fixture.supabase.co/storage/v1/object/sign/videos/owner.mp4?token=fixture"></video>');
+  await page.setContent(`<video controls class="aspect-9/16" preload="none" hidden src="${owner}"></video>`);
   assert.ok((await existingResultPlayerChecks(page,origin,'reels',async()=>false)).every(c=>c.state==='BLOCKED'));
   for(const path of ['/dashboard/new','/dashboard/long-form/new','/dashboard/videos/owner-result/extra']){
-   await page.goto(origin+path);await page.setContent(body('controls src="https://fixture.supabase.co/storage/v1/object/sign/videos/owner.mp4?token=fixture"'));
+   await page.goto(origin+path);await page.setContent(body(`controls class="aspect-16/9" src="${owner}"`));
    assert.ok((await existingResultPlayerChecks(page,origin,'youtube',async()=>false)).every(c=>c.state==='BLOCKED'));
   }
   assert.ok((await existingResultPlayerChecks(null,origin,'reels',async()=>false)).every(c=>c.state==='BLOCKED'));
