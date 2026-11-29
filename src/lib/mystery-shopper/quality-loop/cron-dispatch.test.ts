@@ -3,12 +3,13 @@ import test from "node:test";
 import { dispatchAqlTick, slotStart } from "./cron-dispatch";
 
 const env = { AQL_CRON_ENABLED: "true", AQL_DISPATCH_TOKEN: "tok-secret-value", AQL_DISPATCH_REPO: "o/r" };
-function fake(runs: object[], active = 0, dispatchStatus = 204) {
+function fake(runs: object[], active: number | object[] = 0, dispatchStatus = 204) {
+  const activeRuns = typeof active === "number" ? Array.from({ length: active }, () => ({ event: "deployment_status" })) : active;
   const calls: { url: string; method: string; body?: string; auth?: string }[] = [];
   const f = async (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => {
     calls.push({ url, method: init.method, body: init.body, auth: init.headers.authorization });
     if (init.method === "POST") return { status: dispatchStatus, json: async () => ({}) };
-    if (url.includes("?status=")) return { status: 200, json: async () => ({ total_count: active }) };
+    if (url.includes("?status=")) return { status: 200, json: async () => ({ total_count: activeRuns.length, workflow_runs: activeRuns }) };
     return { status: 200, json: async () => ({ workflow_runs: runs }) };
   };
   return { f, calls };
@@ -63,4 +64,27 @@ test("AQL_CRON_MAX_PER_DAY=0 stops dispatching; invalid values fall back to 48",
   assert.equal((await dispatchAqlTick({ env: { ...env, AQL_CRON_MAX_PER_DAY: "0" }, now, fetch: z.f })).outcome, "SKIPPED_DAILY_CAP");
   assert.equal(z.calls.some(c => c.method === "POST"), false);
   for (const v of ["abc", "-1", "1.5", ""]) assert.equal((await dispatchAqlTick({ env: { ...env, AQL_CRON_MAX_PER_DAY: v }, now, fetch: fake([]).f })).outcome, "DISPATCHED", v);
+});
+
+test("pull_request/push CI runs of the same workflow do not skip a slot; loop-capable runs do", async () => {
+  const ci = fake([], [{ event: "pull_request" }, { event: "push" }]);
+  assert.equal((await dispatchAqlTick({ env, now, fetch: ci.f })).outcome, "DISPATCHED");
+  for (const event of ["repository_dispatch", "schedule", "workflow_dispatch", "deployment_status"]) {
+    const busy = fake([], [{ event: "pull_request" }, { event }]);
+    assert.equal((await dispatchAqlTick({ env, now, fetch: busy.f })).outcome, "SKIPPED_IN_PROGRESS", event);
+    assert.equal(busy.calls.some(c => c.method === "POST"), false);
+  }
+});
+test("unknown event, malformed body or more active runs than one page stay conservative", async () => {
+  const noEvent = fake([], [{}]);
+  assert.equal((await dispatchAqlTick({ env, now, fetch: noEvent.f })).outcome, "SKIPPED_IN_PROGRESS");
+  const paged = async (url: string, init: { method: string; headers: Record<string, string> }) => {
+    if (init.method === "POST") return { status: 204, json: async () => ({}) };
+    if (url.includes("?status=")) return { status: 200, json: async () => ({ total_count: 101, workflow_runs: [{ event: "pull_request" }] }) };
+    return { status: 200, json: async () => ({ workflow_runs: [] }) };
+  };
+  assert.equal((await dispatchAqlTick({ env, now, fetch: paged })).outcome, "SKIPPED_IN_PROGRESS");
+  const bad = async (url: string, init: { method: string }) => url.includes("?status=")
+    ? { status: 200, json: async () => ({ total_count: 0 }) } : { status: init.method === "POST" ? 204 : 200, json: async () => ({ workflow_runs: [] }) };
+  assert.equal((await dispatchAqlTick({ env, now, fetch: bad })).outcome, "SKIPPED_IN_PROGRESS");
 });
