@@ -67943,6 +67943,23 @@
         "aspect": "9:16",
         "fullDecode": true,
         "browserPlayed": true
+      },
+      "d6d190566c7a133b0ae9033b3a98149d3d3449e37920bf82749dfb285459e71f": {
+        "version": "complete-media/1",
+        "objectId": "d6d190566c7a133b0ae9033b3a98149d3d3449e37920bf82749dfb285459e71f",
+        "product": "audio-podcast",
+        "etag": "\"8d819a5b0a9ad0966745141b991a5b29\"",
+        "bytes": 4496877,
+        "sha256": "bde3a69d88f7980c0b319206f379ffd44fa91c179c123ea1d4faad79217d7c0e",
+        "verifiedAt": "2026-11-29T21:45:27.859Z",
+        "servedSha": "35ec18fa0712b7a68e105cf36a2c5a2cbd09f63d",
+        "durationSeconds": 187.344,
+        "audioTracks": 1,
+        "videoCodec": null,
+        "audioCodec": "mp3",
+        "aspect": null,
+        "fullDecode": true,
+        "browserPlayed": true
       }
     }
   }
