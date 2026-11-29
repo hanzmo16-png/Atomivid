@@ -7,12 +7,14 @@ import { allowBrowserRequest, sentinelStatus, targetOrigin, providerReadiness, a
 import { sampleMedia, mediaURL } from './media';
 import { resolveInspectorBrowser } from './playback-probe';
 import { accreditIsolated } from '../../../src/lib/mystery-shopper/quality-loop/accreditation';
+import { mediaTransferAdmission } from '../../../src/lib/mystery-shopper/quality-loop/media-budget';
+import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { readSentinelReadiness } from './sentinel-readiness';
 import { smoke } from '../smoke';
 import { PRODUCTS, type Cycle, type Check } from '../../../src/lib/mystery-shopper/quality-loop/model';
 // Playwright remains a worker-only dependency, just like the existing Mystery Shopper worker.
-export async function observe(env: Record<string,string|undefined>, input: Pick<Cycle,'id'|'trigger'|'runnerSha'|'url'>, stopped: () => Promise<boolean> = async () => false): Promise<Cycle> {
+export async function observe(env: Record<string,string|undefined>, input: Pick<Cycle,'id'|'trigger'|'runnerSha'|'url'>, stopped: () => Promise<boolean> = async () => false, history: { priorOperatorCyclesToday?: number } = {}): Promise<Cycle> {
   const fixture=env.AQL_FIXTURE==='1', origin=targetOrigin(env.MS_TARGET_URL||'https://atomivid.vercel.app',fixture);
   // Explicit manual QA only: never add recurring queue payload/egress or admin mutations.
   const adminReadback=input.trigger==='workflow_dispatch';
@@ -144,12 +146,16 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
     // Result-page DOM inspection is independent of a media transfer allowance.
     // Only an explicit fixture event grants fixture payload permission; schedule
     // fixtures exercise the same no-payload boundary as production schedules.
-    const mediaProbeAllowed=allowMediaProbe(input.trigger,fixture&&input.trigger==='fixture');
+    let usageSnapshot:unknown=null;
+    try{usageSnapshot=JSON.parse(readFileSync(join(process.cwd(),'docs/budget/supabase-usage-snapshot.json'),'utf8'));}catch{/* missing snapshot admits nothing */}
+    const admission=fixture?null:mediaTransferAdmission(usageSnapshot,{trigger:input.trigger,cycleId:input.id,priorOperatorCyclesToday:history.priorOperatorCyclesToday??Number.NaN},new Date());
+    const mediaProbeAllowed=allowMediaProbe(input.trigger,fixture,admission);
+    let mediaBytesRead=0;
     // One bounded sample per product per eligible cycle; no provider or SDK request.
     for(const product of PRODUCTS){
       if(await stopped())throw new Error('STOPPED');
       if(!mediaProbeAllowed){
-        for(const id of ['download-sample','playback-sample','full-file-integrity'])add({id,product,state:'BLOCKED',severity:'P1',owner:'codex',module:'delivery',detail:'Recurring production media payload read not executed: free egress quota unverified; isolated fixtures remain available'});
+        for(const id of ['download-sample','playback-sample','full-file-integrity'])add({id,product,state:'BLOCKED',severity:'P1',owner:'codex',module:'delivery',detail:`Production media payload read not executed: transfer admission ${admission?.reason??'FIXTURE_ONLY'}; isolated fixtures remain available`});
         if(product!=='youtube'&&product!=='reels')continue;
       }
       let assetPage=product==='audio-podcast'?'/dashboard/audio-studio':product==='video-podcast'?'/dashboard/podcast':null;
@@ -178,14 +184,14 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
         }else src=await page.locator(product==='audio-podcast'?'audio[src]':'video[controls][src]').first().getAttribute('src',{timeout:5000});
         if(!src)throw new Error('NO_MEDIA');
         const cookie=(await context.cookies(origin)).map((c:{name:string,value:string})=>`${c.name}=${c.value}`).join('; ');
-        const sample=await sampleMedia(src,origin,cookie);
-        add({id:'download-sample',product,state:'PASS',severity:'P1',owner:'codex',module:'delivery',detail:`Existing authorized asset GET sample: ${sample.bytes} bytes; signed URL/private name omitted`});
+        const sample=await sampleMedia(src,origin,cookie);mediaBytesRead+=sample.bytes;
+        add({id:'download-sample',product,state:'PASS',severity:'P1',owner:'codex',module:'delivery',detail:`Existing authorized asset GET sample: ${sample.bytes} bytes of ${sample.totalBytes??'unknown'}; cycle media bytes so far ${mediaBytesRead}; signed URL/private name omitted`});
         const playable=await page.evaluate(async({base64,mime}:{base64:string,mime:string})=>{
           const bytes=Uint8Array.from(atob(base64),c=>c.charCodeAt(0));const url=URL.createObjectURL(new Blob([bytes],{type:mime}));const media=document.createElement(mime.startsWith('audio')?'audio':'video');media.muted=true;media.src=url;
           const result=await new Promise<boolean>(resolve=>{const timer=setTimeout(()=>resolve(media.currentTime>0),3000);media.onloadeddata=()=>void media.play().catch(()=>{});media.ontimeupdate=()=>{if(media.currentTime>0){clearTimeout(timer);resolve(true);}};media.onerror=()=>{clearTimeout(timer);resolve(false);};});media.pause();media.removeAttribute('src');URL.revokeObjectURL(url);return result;
         },{base64:sample.base64,mime:sample.mime});
         add({id:'playback-sample',product,state:playable?'PASS':'BLOCKED',severity:'P1',owner:'codex',module:'delivery',detail:playable?'Browser decoded/played the bounded sample':'Sample insufficient to establish playback; full file not downloaded automatically'});
-        add({id:'full-file-integrity',product,state:'BLOCKED',severity:'P1',owner:'codex',module:'delivery',detail:'Full decode and content/lip-sync quality require isolated acceptance; periodic sample does not certify them'});
+        add({id:'full-file-integrity',product,state:'BLOCKED',severity:'P1',owner:'codex',module:'delivery',detail:`Full file not read (${sample.totalBytes??'unknown'} bytes; bounded sample is ${sample.bytes}); full decode and content/lip-sync quality require isolated acceptance; a sample does not certify them`});
       }catch(error){if(error instanceof Error&&error.message==='STOPPED')throw error;add({id:'existing-asset',product,state:'BLOCKED',severity:'P1',owner:'codex',module:'delivery',detail:'Existing asset unavailable or not authorized for bounded read; no generation/retry'});}
     }
     // Even when a recurring cycle forbids payload inspection or navigation failed,
