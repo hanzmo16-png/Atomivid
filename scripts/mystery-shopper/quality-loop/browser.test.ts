@@ -2,6 +2,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ISOLATED_CHECKS } from '../../../src/lib/mystery-shopper/quality-loop/accreditation';
 import { observe, existingVideoEpisodeSource, existingResultPlayerChecks, readinessBlockerDetail } from './browser';
 import { allowBrowserRequest } from '../../../src/lib/mystery-shopper/quality-loop/policy';
 import { initialQueue, claimCycle, finishCycle, claimDefect, transition, type Cycle } from '../../../src/lib/mystery-shopper/quality-loop/model';
@@ -213,6 +217,7 @@ for(const scenario of ['stable','changed-build','late-stop'] as const)test(scena
  :'real Chromium: pinned sign-out ends the session while retaining authenticated traversal evidence for exact-SHA revalidation',async()=>{
  const changedAfterSignOut=scenario==='changed-build',stopDuringPinning=scenario==='late-stop';
  const signOutId='7f'+'1'.repeat(40),decoyId='7f'+'2'.repeat(40);
+ let declareLocalSignOut=false;
  const posts:{path:string,action:string|null}[]=[];const protectedAfterSignOut:{live:boolean;cookiePresent:boolean}[]=[];const buildReadsAfterSignOut:boolean[]=[];let session=false,sessions=0,signOutDone=false;
  const trace:string[]=[];let stopNow=false;
  const pinningHook=stopDuringPinning?'const form=document.getElementById("out"),query=form.querySelectorAll.bind(form);form.querySelectorAll=function(selector){if(selector==="input[type=hidden]"){const probe=new XMLHttpRequest();probe.open("GET","/api/build-info?stop=1",false);probe.send();}return query(selector);};':'';
@@ -227,7 +232,7 @@ for(const scenario of ['stable','changed-build','late-stop'] as const)test(scena
    if(p==='/dashboard'&&req.headers['next-action']===signOutId){session=false;signOutDone=true;res.writeHead(200,{'Set-Cookie':'sb-fixture-auth-token=; Path=/; Max-Age=0','content-type':'text/plain'});return res.end('ok');}
    res.writeHead(500);return res.end();
   }
-  if(p==='/api/build-info'){if(u.searchParams.get('stop')==='1'){trace.push('pinning:STOP-set');stopNow=true;}buildReadsAfterSignOut.push(signOutDone);res.setHeader('content-type','application/json');return res.end(JSON.stringify({sha:signOutDone&&changedAfterSignOut?'b'.repeat(40):sha,readOnlyInspectionVersion:1}));}
+  if(p==='/api/build-info'){if(u.searchParams.get('stop')==='1'){trace.push('pinning:STOP-set');stopNow=true;}buildReadsAfterSignOut.push(signOutDone);res.setHeader('content-type','application/json');return res.end(JSON.stringify({sha:signOutDone&&changedAfterSignOut?'b'.repeat(40):sha,readOnlyInspectionVersion:1,...(declareLocalSignOut?{signOutScope:'local'}:{})}));}
   if(p.startsWith('/api/')){res.writeHead(404);return res.end('{}');}
   res.setHeader('content-type','text/html; charset=utf-8');
   if(p==='/login')return res.end(page('<form method="POST" action="/login"><label>Correo electrónico<input name="email"></label><label>Contraseña<input name="password" type="password"></label><button>Iniciar sesión</button></form>'));
@@ -302,6 +307,25 @@ for(const scenario of ['stable','changed-build','late-stop'] as const)test(scena
    assert.equal(sessions,logins+1);assert.equal(session,true,'the QA session is left intact');
    assert.match(auto.checks.find(c=>c.id==='read-only-boundary')?.detail||'',/0 pinned QA sign-out/);
    session=false;
+  }
+  // #360/#363 integration: a build that declares LOCAL sign-out lets an automatic cycle end only its own session,
+  // and isolated evidence for the exact evaluated SHA accredits the mutating flows (anything else stays BLOCKED).
+  if(!changedAfterSignOut&&!stopDuringPinning){
+   declareLocalSignOut=true;
+   const dir=mkdtempSync(join(tmpdir(),'aql-iso-')),file=join(dir,'evidence.jsonl');
+   const ids=['registration-confirmation','checkout-test','subscription-mutation','job-recovery'] as const;
+   writeFileSync(file,ids.map(id=>JSON.stringify({checkId:id,state:'PASS',environment:'isolated-local',sourceSha:sha,at:new Date().toISOString(),facts:Object.fromEntries(ISOLATED_CHECKS[id].map(k=>[k,true]))})).join('\n')+'\n');
+   const before:number=posts.length;
+   const auto=await observe({...env,AQL_ISOLATED_EVIDENCE:file},{id:'fixture-signout-local',trigger:'schedule',runnerSha:sha,url:'http://local/fixture-signout-local'});
+   const out=auto.checks.find(c=>c.id==='logout-action');
+   assert.equal(out?.state,'PASS',out?.detail);assert.match(out?.detail||'',/local scope declared by the build/);
+   assert.equal(posts.length,before+1,'exactly one pinned sign-out in the automatic cycle');
+   for(const id of ids)assert.equal(auto.checks.find(c=>c.id===id)?.state,'PASS',id);
+   writeFileSync(file,ids.map(id=>JSON.stringify({checkId:id,state:'PASS',environment:'isolated-local',sourceSha:'b'.repeat(40),at:new Date().toISOString(),facts:Object.fromEntries(ISOLATED_CHECKS[id].map(k=>[k,true]))})).join('\n'));
+   session=false;
+   const foreign=await observe({...env,AQL_ISOLATED_EVIDENCE:file},{id:'fixture-iso-foreign',trigger:'schedule',runnerSha:sha,url:'http://local/fixture-iso-foreign'});
+   for(const id of ids){const c=foreign.checks.find(x=>x.id===id);assert.equal(c?.state,'BLOCKED',id);assert.match(c?.detail||'',/EVIDENCE_NOT_FOR_DEPLOYED_SHA/);}
+   declareLocalSignOut=false;session=false;
   }
  }finally{server.close();}
 });

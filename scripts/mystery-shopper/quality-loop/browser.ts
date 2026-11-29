@@ -5,6 +5,9 @@ import { inspectCampaign320SurfaceReadOnly } from '../../../src/lib/mystery-shop
 import { classifyAuth } from '../../../src/lib/mystery-shopper/v3/auth-outcome';
 import { allowBrowserRequest, sentinelStatus, targetOrigin, providerReadiness, allowMediaProbe, SIGN_OUT_ACTION_ID } from '../../../src/lib/mystery-shopper/quality-loop/policy';
 import { sampleMedia, mediaURL } from './media';
+import { resolveInspectorBrowser } from './playback-probe';
+import { accreditIsolated } from '../../../src/lib/mystery-shopper/quality-loop/accreditation';
+import { readFileSync } from 'node:fs';
 import { readSentinelReadiness } from './sentinel-readiness';
 import { smoke } from '../smoke';
 import { PRODUCTS, type Cycle, type Check } from '../../../src/lib/mystery-shopper/quality-loop/model';
@@ -35,7 +38,8 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const pw=await import(env.PLAYWRIGHT_MODULE||'playwright') as any;
-  const browser=await pw.chromium.launch({headless:true,executablePath:env.MS_CHROME||undefined});
+  // Google Chrome (H.264/AAC) when present; Playwright's open Chromium cannot decode MP4 (#361).
+  const browser=await pw.chromium.launch({headless:true,executablePath:resolveInspectorBrowser(env)});
   try {
     const context=await browser.newContext({baseURL:origin,viewport:{width:412,height:915},isMobile:true,hasTouch:true,locale:'es-MX',serviceWorkers:'block'});
     let blockedRequests=0,existingEpisodePath:string|null=null,signOutActionId:string|null=null,signOutPosts=0;
@@ -71,6 +75,8 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
     const getJSON=async(p:string)=>page.evaluate(async(p:string)=>{try{const r=await fetch(p,{cache:'no-store',signal:AbortSignal.timeout(15000)});return {status:r.status,data:await r.json().catch(()=>null)};}catch{return {status:0,data:null};}},p);
     const build=await getJSON('/api/build-info');
     if(build.status===200&&/^[a-f0-9]{40}$/.test(build.data?.sha))sha=build.data.sha;
+    // Declared by the evaluated build (#360). Only an explicit 'local' allows an automatic sign-out.
+    const localSignOut=build.status===200&&build.data?.signOutScope==='local';
     add({id:'deployed-sha',product:'account-nav',state:sha?'PASS':'BLOCKED',severity:'P1',owner:'codex',module:'deployment',detail:sha?'SHA returned by the evaluated application':'Evaluated application SHA unavailable; runner SHA is not production identity'});
     if(env.AQL_EXPECTED_SHA && sha!==env.AQL_EXPECTED_SHA)add({id:'deployment-sha-match',product:'account-nav',state:'FAIL',severity:'P1',owner:'codex',module:'deployment',detail:'Deployment event SHA does not match evaluated application'});
     const sent=fixture ? await getJSON('/api/command-center/resource-sentinel') : await readSentinelReadiness(env);sentinel=sentinelStatus(sent.status,sent.data);
@@ -190,7 +196,12 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
         checks.push(...missing);
       }
     }
-    for(const id of ['registration-confirmation','checkout-test','subscription-mutation','job-recovery'])add({id,product:id==='checkout-test'||id==='subscription-mutation'?'commercial':'account-nav',state:'BLOCKED',severity:'P1',owner:'codex',module:'isolated-fixture',detail:'Mutating flow restricted to isolated environment; periodic production run does not execute it'});
+    // Mutating flows never run in production. They are accredited only by isolated evidence produced for THIS
+    // deployed SHA (#363); missing, stale, foreign-SHA or incomplete evidence stays BLOCKED, never SKIP.
+    let isolatedEvidence='';
+    try{ if(env.AQL_ISOLATED_EVIDENCE) isolatedEvidence=readFileSync(env.AQL_ISOLATED_EVIDENCE,'utf8').slice(0,1_000_000); }catch{ /* unreadable evidence accredits nothing */ }
+    for(const r of accreditIsolated(isolatedEvidence,{deployedSha:sha??'',now:Date.now(),checks:['registration-confirmation','checkout-test','subscription-mutation','job-recovery']}))
+      add({id:r.id,product:r.id==='checkout-test'||r.id==='subscription-mutation'?'commercial':'account-nav',state:r.state,severity:'P1',owner:'codex',module:'isolated-fixture',detail:r.state==='PASS'?`Isolated acceptance for the deployed SHA (no production mutation): ${r.detail}`:`Mutating flow restricted to isolated environment; production run does not execute it; isolated accreditation: ${r.detail}`});
     // Last authenticated step: end this QA session through the real «Cerrar sesión» control
     // and prove the session is gone. The final public build fence follows this observation.
     const signOut=await (async():Promise<Pick<Check,'state'|'detail'>>=>{
@@ -198,7 +209,9 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
       // Global QA sign-out remains operator-only even with the shared queued job mutex.
       // Native queue evidence does not establish external or legacy-session quiescence;
       // automatic cycles keep this gate BLOCKED and leave the shared QA session intact.
-      if(input.trigger!=='workflow_dispatch'&&input.trigger!=='fixture')return {state:'BLOCKED',detail:'QA sign-out runs only in an operator-dispatched inspection; automatic cycles do not end the shared QA session'};
+      // A GLOBAL sign-out would end every QA session, so automatic cycles stay BLOCKED unless the evaluated build
+      // declares local scope (#360): then only this cycle's own fresh session ends and other sessions remain.
+      if(input.trigger!=='workflow_dispatch'&&input.trigger!=='fixture'&&!localSignOut)return {state:'BLOCKED',detail:'Evaluated build does not declare local sign-out; automatic cycles do not end the shared QA session'};
       try{
         await page.goto('/dashboard',{waitUntil:'load',timeout:30000});
         const button=page.locator('form button[aria-label="Cerrar sesión"]');
@@ -220,7 +233,7 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
         const authCookies=(await context.cookies(origin)).filter((c:{name:string,value:string})=>/^sb-.*-auth-token/.test(c.name)&&c.value).length;
         sessionAuthenticated=!denied;
         return denied&&landed&&authCookies===0
-          ?{state:'PASS',detail:'Real sign-out control ended the QA session: redirected to /login, protected route denied afterwards, no auth cookie left'}
+          ?{state:'PASS',detail:`Real sign-out control ended this QA session (${localSignOut?'local scope declared by the build':'operator inspection'}): redirected to /login, protected route denied afterwards, no auth cookie left`}
           :{state:'FAIL',detail:`Sign-out incomplete: login redirect=${landed}; protected route denied=${denied}; auth cookies left=${authCookies}`};
       }catch(error){if(error instanceof Error&&error.message==='STOPPED')throw error;signOutActionId=null;return {state:'BLOCKED',detail:'Sign-out observation failed; session state not asserted'};}
     })();
