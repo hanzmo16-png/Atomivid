@@ -1,5 +1,5 @@
 // PROPUESTA — NO APLICAR sin autorización expresa de Hans. Formato: POST /repos/hanzmo16-png/Atomivid/rulesets
-// <APP_ID> = id de la GitHub App atomivid-aql-corrector (aún no existe).
+// <APP_ID> = id de la GitHub App atomivid-aql-corrector (identidad e instalación pendientes de acreditación).
 [
   { "name": "R1-default-branch", "target": "branch", "enforcement": "disabled",
     "conditions": { "ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] } },

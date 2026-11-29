@@ -1,6 +1,6 @@
 /**
  * corrector-scope — verificador de alcance del corrector autónomo (propuesta #364, orden t988u).
- * NO ACTIVO: ningún workflow lo invoca todavía y la GitHub App no existe.
+ * NO ACTIVO: este parche no instala workflows ni activa identidades o automatizaciones.
  * Falla cerrado. La aprobación y este verificador se leen SIEMPRE desde la rama base.
  */
 import { execFileSync } from "node:child_process";
