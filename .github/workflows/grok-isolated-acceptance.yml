@@ -63,7 +63,7 @@ jobs:
           . "$RUNNER_TEMP/isolated.env"
           node --import tsx --test --test-concurrency=1 scripts/mystery-shopper/isolated/*.isolated.test.ts | tee "$RUNNER_TEMP/isolated-tap.txt"
           # Nunca PASS por omisión: cada control aislado debe dejar su evidencia.
-          for id in logout-action registration-confirmation password-recovery checkout-test subscription-mutation job-recovery admin-api-readback admin-panel-390 admin-panel-1440; do
+          for id in logout-action registration-confirmation auth-recovery-primitives checkout-test subscription-mutation job-recovery admin-api-readback admin-panel-390 admin-panel-1440; do
             grep -q "\"checkId\":\"$id\"" "$ISOLATED_EVIDENCE_FILE" || { echo "::error::falta evidencia aislada de $id"; exit 1; }
           done
           (cd "$(dirname "$ISOLATED_EVIDENCE_FILE")" && sha256sum evidence.jsonl > SHA256SUMS && cat SHA256SUMS)
