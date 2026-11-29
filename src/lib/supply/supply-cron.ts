@@ -1,6 +1,6 @@
 /** Vercel Cron for provider balance observations. Off unless SUPPLY_CRON_ENABLED === "true".
  * Reuses CRON_SECRET and monitorSupply; never logs secrets, amounts or provider payloads. */
-export const SUPPLY_CRON_MAX_DURATION_S = 15;
+export const SUPPLY_CRON_MAX_DURATION_S = 1;
 
 export type SupplyCronOutcome =
   | { outcome: "DISABLED" }

@@ -30,15 +30,21 @@ el segundo cron.
    de seguimiento elimina el `schedule:` de
    `.github/workflows/supply-observe.yml` para no dejar dos planificadores vivos.
 
-**Costo (docs/proposals/supply-cron/COST.md, precios Vercel Pro 28 nov 2026):**
+**Costo (docs/proposals/supply-cron/COST.md, precios Vercel Fluid Pro
+consultados el 29-nov-2026, mismas tarifas que el 28-nov en AQL):**
 
-- Esperado con interruptor encendido: **≈ 0,40 USD/mes** (5 s pared, 400 ms CPU, 2 GB, iad1, 8.928 inv.).
-- Conservador: **≈ 0,75 USD/mes**.
-- Peor caso (15 s al 100 % CPU, 4 GB, gru1): **≈ 10,95 USD/mes**.
+Esta variante usa `maxDuration = 1` s (literal) para que el **peor caso
+quede ≤ USD 1/mes**, sin anclar la región y sin tocar `vercel.json` ni la
+invariante t992u hasta que se autorice el registro del cron.
 
-El peor caso supera el cupo t992u de 1 USD/mes (ese cupo cubrió `/api/cron/aql`).
-Esta es una función distinta. El caso esperado (0,40) más AQL esperado (0,013)
-queda bajo 1 USD; el peor caso no.
+- Esperado con interruptor encendido: **≈ 0,12 USD/mes** (1 s pared, 200 ms CPU, 2 GB, iad1, 8.928 inv.).
+- Conservador: **≈ 0,16 USD/mes**.
+- Peor caso absoluto (1 s al 100 % CPU, 4 GB, gru1): **≈ 0,73 USD/mes**.
+
+El peor caso cabe bajo USD 1. Con 2 s en gru1/4 GB sería ≈ 1,47 USD y no se
+propone. El tope de 1 s puede cortar un tick en arranque en frío o si las
+cinco lecturas en serie tardan más de un segundo; el siguiente ciclo a los
+5 minutos reintenta.
 
 **Texto para autorizar:**
 
@@ -46,16 +52,14 @@ queda bajo 1 USD; el peor caso no.
 > del tick AQL, exactamente `{ "path": "/api/cron/supply", "schedule": "*/5 * * * *" }`,
 > y a actualizar de forma acotada `src/lib/orchestrator/readiness.test.ts`
 > (`vercelConfigProblems`) para aceptar solo esa segunda entrada. Autorizo
-> encender `SUPPLY_CRON_ENABLED=true` en producción (proyecto Atomivid /
+> `maxDuration = 1` segundo en `/api/cron/supply` (peor caso ≈ 0,73 USD/mes
+> en gru1, 4 GB, 100 % CPU; esperado ≈ 0,12 USD/mes). Autorizo encender
+> `SUPPLY_CRON_ENABLED=true` en producción (proyecto Atomivid /
 > prj_d2APVqG7KqQ7ZqZbUVaF50UUwOZQ) para observar saldos cada 5 minutos vía
-> `/api/cron/supply`. Autorizo el gasto de esta función en el caso esperado
-> de aproximadamente 0,40 USD/mes (conservador 0,75). Entiendo que el peor
-> caso teórico es aproximadamente 10,95 USD/mes si cada invocación consume
-> los 15 s de `maxDuration` al 100 % de CPU en gru1 a 4 GB, y acepto ese
-> techo / o bien: no acepto el techo de 10,95 y pido que no se registre ni
-> se encienda hasta reducir `maxDuration` u otro tope. No se enciende
-> `SUPPLY_RESUME_ENABLED`. Después de acreditar el cadence, se eliminará el
-> `schedule:` de GitHub `supply-observe.yml`.
+> `/api/cron/supply`. Entiendo que un tick puede cortarse si el arranque en
+> frío o las cinco lecturas en serie superan 1 s, y que el siguiente ciclo
+> reintenta. No se enciende `SUPPLY_RESUME_ENABLED`. Después de acreditar el
+> cadence, se eliminará el `schedule:` de GitHub `supply-observe.yml`.
 
 ---
 
@@ -127,7 +131,7 @@ inventado.
 - Deja lista la ruta `/api/cron/supply` con interruptor apagado
   (`SUPPLY_CRON_ENABLED` no se crea ni se pone en true). No registra el
   cron en `vercel.json` (la invariante t992u lo impide hasta autorización).
-- Baja `maxDuration` de 120 s a 15 s.
+- Baja `maxDuration` de 15 s a 1 s (peor caso ≤ USD 1/mes). En #374 el valor sigue en 15 hasta que se autorice esta variante.
 - Documenta el costo y deja el `schedule:` de GitHub como observador único
   mientras el interruptor esté apagado.
 - Publica el registro de cobertura de los seis proveedores (hoy los seis
