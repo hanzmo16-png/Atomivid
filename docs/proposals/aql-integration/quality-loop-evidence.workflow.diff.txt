@@ -1,0 +1,19 @@
+# Propuesta (no aplicada): conectar la evidencia aislada al job real `quality-loop` (hallazgo Codex P2 en #365).
+# Bloqueo exacto: editar .github/workflows/* exige un token con permiso `workflow`; el del agente no lo tiene.
+# Productor: docs/proposals/isolated-acceptance/grok-isolated-acceptance.yml.txt, con `push` a la rama por defecto,
+#   que sube `isolated-evidence-<run_id>` (evidence.jsonl con sourceSha = SHA ejecutado).
+# Consumidor (mystery-shopper.yml, job quality-loop):
+     permissions:
+       contents: write
+       issues: write
+       id-token: write
++      actions: read            # solo para localizar/descargar el artefacto de evidencia del SHA desplegado
+     steps:
++      - name: Evidencia aislada del SHA desplegado (si existe; si no, los 4 controles quedan BLOCKED)
++        env: { GH_TOKEN: "${{ github.token }}", SHA: "${{ github.event.deployment.sha || github.sha }}" }
++        run: |
++          mkdir -p "$RUNNER_TEMP/isolated-evidence"
++          run_id=$(gh run list -R "$GITHUB_REPOSITORY" -w "Grok isolated acceptance" --commit "$SHA" --status success -L 1 --json databaseId -q '.[0].databaseId')
++          [ -n "$run_id" ] && gh run download "$run_id" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/isolated-evidence" || echo "sin evidencia para $SHA"
++          f=$(find "$RUNNER_TEMP/isolated-evidence" -name evidence.jsonl | head -1); echo "AQL_ISOLATED_EVIDENCE=${f:-}" >> "$GITHUB_ENV"
+# `browser.ts` (este PR) ya lee AQL_ISOLATED_EVIDENCE y acredita solo si sourceSha == SHA servido por /api/build-info.

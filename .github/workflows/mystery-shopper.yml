@@ -181,12 +181,26 @@ jobs:
       contents: write
       issues: write
       id-token: write
+      actions: read  # only to locate/download the isolated-evidence artifact of the deployed SHA (#365)
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Evidencia aislada del SHA desplegado (sin evidencia, los 4 controles quedan BLOCKED)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SERVED_URL: https://atomivid.vercel.app/api/build-info
+        run: |
+          mkdir -p "$RUNNER_TEMP/isolated-evidence"
+          sha=$(curl -fsS --max-time 10 "$SERVED_URL" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const v=JSON.parse(s).sha;process.stdout.write(/^[a-f0-9]{40}$/.test(v)?v:"")})' || true)
+          run_id=""
+          [ -n "$sha" ] && run_id=$(gh run list -R "$GITHUB_REPOSITORY" -w "Grok isolated acceptance" --commit "$sha" --status success -L 1 --json databaseId -q '.[0].databaseId' || true)
+          if [ -n "$run_id" ]; then gh run download "$run_id" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/isolated-evidence" || true; fi
+          f=$(find "$RUNNER_TEMP/isolated-evidence" -name evidence.jsonl | head -1)
+          echo "AQL_ISOLATED_EVIDENCE=${f}" >> "$GITHUB_ENV"
+          echo "sha=${sha:-none} run=${run_id:-none} evidence=${f:+present}"
       - name: Browser only, no provider SDK or financial credentials
         run: npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.49.1 && npx playwright install --with-deps chromium
       - name: Checkout y recuperación en fixtures aisladas (sin Stripe ni producción)
