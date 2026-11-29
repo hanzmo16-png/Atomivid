@@ -115,6 +115,7 @@ test('runner emits its current cycle without serializing the complete persistent
     '../../../src/lib/mystery-shopper/quality-loop/github-store': { GitHubQueueStore: class { async read() { return { state }; } }, update: async (_store, change) => change(state) },
     '../../../src/lib/mystery-shopper/quality-loop/model': model,
     '../../../src/lib/mystery-shopper/quality-loop/replay-outcome': { completedReplayOutcome: () => { throw new Error('unexpected replay'); } },
+    '../../../src/lib/mystery-shopper/quality-loop/media-budget': { priorOperatorCyclesToday: () => 0 },
     './browser': { observe: async () => cycle },
   };
   const compiled = ts.transpileModule(source.replace('main().catch', 'globalThis.runnerDone=main().catch'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
