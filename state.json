@@ -63664,9 +63664,10 @@
     "version": 1,
     "cycleStart": "2026-11-27T00:00:00Z",
     "cycleEnd": "2026-12-27T00:00:00Z",
-    "reservedBytes": 53994214,
+    "reservedBytes": 65926802,
     "reservations": {
-      "manual-46308442081:74cf6e933e743fcedaa92428e7eebcf09df5ee48a924f59352384a8c4bfd9014": 53994214
+      "manual-46308442081:74cf6e933e743fcedaa92428e7eebcf09df5ee48a924f59352384a8c4bfd9014": 53994214,
+      "manual-46308442081:aaad2298ac7dbf73409728686e86036ab846afb4759c379bca4ab5004b44df14": 11932588
     },
     "certificates": {}
   }
