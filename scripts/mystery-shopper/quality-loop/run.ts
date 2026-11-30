@@ -4,6 +4,7 @@ import path from 'node:path';
 import { GitHubQueueStore, update } from '../../../src/lib/mystery-shopper/quality-loop/github-store';
 import { claimCycle, finishCycle, event, PRODUCTS, type Cycle } from '../../../src/lib/mystery-shopper/quality-loop/model';
 import { completedReplayOutcome } from '../../../src/lib/mystery-shopper/quality-loop/replay-outcome';
+import { certificationMarkdown, certificationReport } from '../../../src/lib/mystery-shopper/quality-loop/certification';
 import { observe } from './browser';
 import { priorOperatorCyclesToday } from '../../../src/lib/mystery-shopper/quality-loop/media-budget';
 import { reserveFullTransfer, certificateFor, rememberCertificate } from '../../../src/lib/mystery-shopper/quality-loop/full-media-budget';
@@ -60,6 +61,7 @@ async function main(){
  await update(store,q=>finishCycle(q,cycle,token));
  const final=(await store.read()).state;
  await writeFile(path.join(out,'cycle.json'),JSON.stringify(cycle,null,2));
+ await writeFile(path.join(out,'certification.json'),JSON.stringify({cycleId:cycle.id,sha:cycle.sha,products:certificationReport(cycle,cycle.finishedAt)},null,2));
  const failures=cycle.checks.filter(c=>c.state==='FAIL'),blocks=cycle.checks.filter(c=>c.state==='BLOCKED');
  const signature=createHash('sha256').update(JSON.stringify(cycle.checks.filter(c=>c.state==='FAIL'||c.state==='BLOCKED').map(c=>[c.product,c.id,c.state,c.severity]))).digest('hex');
  if((failures.length||blocks.length)&&final.lastAlert!==signature){
@@ -69,6 +71,7 @@ async function main(){
  }
  if(!failures.length&&!blocks.length)await update(store,q=>{q.lastAlert=null;});
  if(e.GITHUB_STEP_SUMMARY)await writeFile(e.GITHUB_STEP_SUMMARY,`### AUTONOMOUS QUALITY LOOP\n\n${id} · SHA ${cycle.sha||'NO VERIFICADO'} · USD 0 de proveedores\n\nPASS ${cycle.checks.filter(c=>c.state==='PASS').length} / FAIL ${failures.length} / BLOCKED ${blocks.length}\n\nAuthenticated: ${cycle.authenticated}; Sentinel: ${cycle.sentinel}.\n`,{flag:'a'});
+ if(e.GITHUB_STEP_SUMMARY)await writeFile(e.GITHUB_STEP_SUMMARY,certificationMarkdown(cycle,cycle.finishedAt),{flag:'a'});
  if(failures.length||blocks.length)process.exitCode=1;
  event(final,new Date().toISOString(),'Summary emitted');
 }
