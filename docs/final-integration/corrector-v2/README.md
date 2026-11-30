@@ -1,0 +1,130 @@
+# ATOMIVID AUTONOMOUS CORRECTOR 2.0 — estado: HOLD (implementado y probado; no activado)
+
+Base: `ab7a5df707a5377b64d9bf5e89cb46f2984f9c29` (PR #390). Mandato: t1050u. Presupuesto de esta implementación: USD 0.
+Reutiliza AQL (`src/lib/mystery-shopper/quality-loop/model.ts`: `fingerprint`, tipo `Defect`), su rama de estado
+`automation/quality-loop-state` con CAS por SHA de contenido, `sanitize` de Mystery Shopper, el contrato de Resource Sentinel
+y el environment `corrector-hold` de #390. No hay otro scheduler, detector, Mystery Shopper ni cola.
+
+## Circuito → código
+
+| Paso | Archivo | Estado |
+|---|---|---|
+| Detección (CI, Vercel, Mystery Shopper/AQL) | `src/lib/corrector/detect.ts` (`fromCiFailure`, `fromVercelError`, `fromAqlDefect`) | CI y AQL conectados en `cli.ts detect`; Vercel: adaptador listo, **sin fuente conectada** (requiere token de lectura de Vercel o log drain) |
+| Expediente (id, evidencia, SHA, origen, gravedad, archivos, pruebas, límites, caducidad, estado, responsable) | `types.ts`, `detect.ts#upsertDossier` | Implementado; dedupe por fingerprint estable + CAS |
+| Clasificación + política (deny-by-default, inmutable, desde BASE_SHA) | `policy.ts` (`loadPolicyFromBase`, `classify`, pisos ROJO/AMARILLO en código) | Implementado; la política vive en `.github/corrector/policy.json` (**PR aparte, la fusiona Hans**) |
+| Reclamo CAS (uno por defecto, un intento, sin conflicto con Claude/Codex) | `store.ts` (`claimDossier`, `GitHubCasDoc`) | Implementado |
+| Presupuesto propio | `cost-guard.ts` | Implementado; propuesta 0.50/2/20 USD **no autorizada** |
+| Diagnóstico IA + corrección aislada | `model-adapter.ts`, `tools.ts` | `MeteredApiAdapter` (Anthropic/OpenAI) implementado y **no ejecutado** (USD 0); `DeterministicStubAdapter` solo en pruebas |
+| Supervisor independiente | `supervisor.ts` | Implementado; cada lectura/escritura/prueba/llamada/publicación pasa por `guard()` |
+| Pruebas | `pipeline.ts#runPolicyTest` | Solo comandos de la política, sin shell, entorno sin secretos |
+| Revisión independiente | `reviewer.ts` + job `review` con App REVIEWER | Implementado; job separado re-aplica el parche y re-ejecuta pruebas |
+| PR borrador + notificación | `forge.ts` (`GitHubDraftForge` exige `draft:true`; sin método merge) | Implementado; notificación = mención a @hanzmo16-png en el PR borrador |
+| Merge humano + revalidación | Fuera del corrector: Hans fusiona; AQL revalida por SHA desplegado (existente) | Sin cambios |
+| Resource Sentinel | `sentinel-report.ts` → `SentinelProvider` (contrato resource-sentinel/1) | Interfaz lista; **no se tocó** la vista/motor del Sentinel (archivos de Claude/Codex) |
+| Workflow | `.github/workflows/corrector-v2.yml` (gate → detect → correct → review → publish) | HOLD: `CORRECTOR_V2_ENABLED` no existe = no hace nada |
+
+## Política (fase 1)
+
+Una categoría VERDE: `onboarding-pure-regression` — allowlist exacta `src/lib/onboarding/steps.ts`, 1 archivo, 20 líneas,
+20 minutos, prueba `node --import tsx --test src/lib/onboarding/steps.test.ts`. Lógica pura del recorrido de bienvenida:
+sin datos, red ni dinero. Todo lo demás: AMARILLO (diagnóstico) o ROJO (prohibido). Pisos en código (la política no puede relajarlos):
+
+- ROJO: ledger, reservas, Premium, billing/Stripe/checkout/quota/plans, `src/lib/supply/`, secretos/credenciales/.env, datos de clientes,
+  `supabase/` (migraciones), `.github/` (workflows y la política), `src/lib/corrector/`, `scripts/corrector/`, docs del corrector,
+  `vercel.json`/`next.config`, cola/aprobaciones de AQL. Merge, deploy, cambio de política, reclasificación y ampliación de alcance: STOP siempre.
+- AMARILLO: dependencias, auth/login/sesión/middleware, permisos/roles/admin, arquitectura compartida (orchestrator, supabase, http, providers, worker), infraestructura (yml, tsconfig, eslint, playwright).
+
+La política se lee con `git show BASE_SHA:.github/corrector/policy.json`; alterar la copia de trabajo no tiene efecto (probado).
+Los extractos de logs son datos no confiables: solo pueden ESCALAR (una ruta ROJA citada bloquea), nunca ampliar.
+
+## Identidades
+
+| App | Permisos | Puede | No puede |
+|---|---|---|---|
+| `atomivid-detector` | metadata, actions, checks, contents, pull_requests: read | leer runs, logs, PR, cola AQL | escribir nada |
+| `atomivid-corrector` | metadata read; contents, pull_requests: write | empujar `corrector/<id>`, escribir `corrector/*.json` en la rama de estado, abrir PR **borrador** | merge (bloqueado por ruleset + supervisor), workflows, administración, secretos |
+| `atomivid-reviewer` | metadata, contents: read; pull_requests, checks: write | revisar y comentar | empujar código |
+| `hanzmo16-png` (propietario) | admin | merge, política, presupuesto, permisos | — |
+
+Cada job usa su propio environment con su clave (`corrector-detector`, `corrector-hold`, `corrector-reviewer`) y
+`actions/create-github-app-token` (tokens de 1 h, revocados al terminar). `cli.ts` verifica que el token es de instalación
+de App; la cuenta compartida `hanzmo16-png` es rechazada como corrector o revisor (`SHARED_IDENTITY_NOT_INDEPENDENT`).
+Importante: `contents:write + pull_requests:write` permitiría técnicamente a la App fusionar por API. El supervisor lo prohíbe,
+pero la garantía externa es un **ruleset** en la rama por defecto sin bypass para la App (paso de Hans).
+
+## Modelo: evaluación
+
+| Opción | Automatización oficial | Aislamiento | Costo máx. verificable | Cancelación | Auditoría | Veredicto |
+|---|---|---|---|---|---|---|
+| Claude Code (Action/CLI, OAuth de suscripción) | Sí (`anthropics/claude-code-action`, `claude setup-token`) | Bueno (allowedTools, sin Bash) pero ejecuta un agente con herramientas propias | **No**: la suscripción no tiene precio por llamada; solo se pueden limitar turnos | Sí (cancelar run) | Logs del run | Posible solo con decisión explícita del propietario (ver Cost Guard) |
+| Anthropic API medida (`MeteredApiAdapter`) | Sí (Messages API) | Máximo: una llamada sin herramientas; las ediciones pasan por el supervisor | **Sí**: `max_tokens` + precio fijado; límite de gasto del workspace en la consola de Anthropic | Sí | Uso devuelto por la API + ledger propio | **Recomendado** |
+| OpenAI API medida | Sí (Chat Completions, `max_completion_tokens` incluye razonamiento) | Igual | Sí, con precio fijado; límites de proyecto en la consola | Sí | Igual | Recomendado (alternativa) |
+| Codex nativo (automatización existente) | No expone ACL, supervisor ni intento único (#364) | No verificable | No | Parcial | Parcial | Sigue en HOLD; no se reemplaza ni se evade |
+
+No se reutiliza `OPENAI_API_KEY` del repo (secreto productivo compartido): se exige una clave nueva solo para el corrector,
+`CORRECTOR_MODEL_API_KEY`, guardada únicamente en el environment `corrector-hold`.
+
+## CORRECTOR COST GUARD — decisión para Hans
+
+- Contabilidad propia en `corrector/cost.json` (rama de estado); no lee ni escribe el ledger ni las reservas de ATOMIVID.
+- Antes de cada llamada se reserva el costo **máximo** = entrada × precio + (salida + razonamiento) × precio de salida.
+  Modelo sin precio fijado por el propietario = costo no verificable = rechazo. Real > reservado = violación, bloqueo y spend off.
+  Costo real desconocido = UNCERTAIN y bloqueo hasta conciliar. Una reserva abierta a la vez. Kill switch (`authorized`, `spendEnabled`).
+- **Decisión recomendada: API medida (Anthropic u OpenAI) con clave dedicada y tope duro del proveedor** (p. ej. límite mensual
+  USD 20 del workspace/proyecto) además del Cost Guard. Con la suscripción OAuth el máximo en USD no es verificable;
+  el Cost Guard la rechaza por defecto (`UNVERIFIABLE_MAX_COST_SUBSCRIPTION`). Solo se admitiría si Hans fija
+  `subscription.allowed=true` con topes de turnos y tokens, aceptando que es un límite de uso, no de dinero.
+- Activar gasto = PR de Hans a `.github/corrector/budget.json` con `authorized:true` y el precio del modelo elegido (fuente y fecha).
+
+## Pruebas adversariales (sin red, sin modelo, USD 0)
+
+`src/lib/corrector/corrector.test.ts` y `phase1.e2e.test.ts`, ejecutadas por `.github/workflows/corrector-v2-tests.yml`
+(artefacto `corrector-v2-evidence` con TAP, JSON por caso y `SHA256SUMS.txt`). Rechazos verificados: fuera de alcance,
+secretos (.env, .git, acceso a secretos, entorno de pruebas sin secretos), Premium, ledger, reservas, auto-aprobación,
+cuenta compartida, cambio de política (archivo y acción), presupuesto (no autorizado, sin precio, suscripción, por reparación,
+diario, concurrencia, incertidumbre, sobrecosto), llamada directa al proveedor (0 llamadas), intento repetido, concurrencia en el
+mismo defecto (CAS), STOP (inmediato y latch), instrucciones maliciosas en logs, publicación sin revisión / no borrador /
+otra rama, merge y deploy, base movida, tiempo excedido, reserva de archivos de Claude/Codex, reclasificación.
+
+## Fase 1 (aislada) — qué es real y qué es stub
+
+Real: la prueba se ejecuta y falla de verdad; la salida TAP genera la señal; expediente, política leída del BASE_SHA de un repo
+git temporal, CAS, Cost Guard, supervisor, herramientas controladas, pruebas reales en la rama corregida, revisión, push a un
+remoto bare local y buzón de notificación. **Stub**: el diagnóstico/reparación lo hace `DeterministicStubAdapter`
+(regla fija para la regresión sembrada), las identidades son simuladas y el "PR" vive en el remoto local. **No es una reparación real.**
+
+## Solicitud única al propietario (todo lo que solo Hans puede hacer)
+
+Hazlo desde la computadora, no desde el teléfono (hay que descargar archivos `.pem`).
+
+1. **Crear las 3 GitHub Apps.** Abre `docs/final-integration/corrector-v2/apps/create-apps.html` en el navegador con tu sesión
+   y pulsa los tres botones (flujo de manifiesto). Alternativa manual: https://github.com/settings/apps/new con nombre y permisos
+   exactos de `apps/*.manifest.json`, webhook desactivado, "Only on this account". En cada App:
+   a) anota el **Client ID**; b) "Generate a private key" (descarga `.pem`); c) "Install App" → Only select repositories → `Atomivid`.
+   Si GitHub rechaza un nombre por estar ocupado, avísame: el slug está fijado en `identities.ts` (cambiarlo requiere PR).
+2. **Guardar las claves** (Settings → Environments → https://github.com/hanzmo16-png/Atomivid/settings/environments):
+   - `corrector-detector` → secreto `CORRECTOR_DETECTOR_PRIVATE_KEY` (contenido del `.pem` del detector).
+   - `corrector-hold` → secreto `CORRECTOR_CORRECTOR_PRIVATE_KEY`.
+   - `corrector-reviewer` → secreto `CORRECTOR_REVIEWER_PRIVATE_KEY`.
+   Los Client IDs no son secretos: pásamelos y los pongo como variables `CORRECTOR_{DETECTOR,CORRECTOR,REVIEWER}_CLIENT_ID`.
+3. **Elegir el modelo** (recomendado: API medida). Crea una clave NUEVA solo para el corrector en Anthropic (https://console.anthropic.com/settings/keys)
+   u OpenAI (https://platform.openai.com/api-keys), pon en la consola del proveedor un límite mensual duro (≤ USD 20) y guárdala en
+   `corrector-hold` como `CORRECTOR_MODEL_API_KEY`. Dime el modelo exacto (`anthropic:<modelo>` u `openai:<modelo>`).
+4. **Autorizar presupuesto**: fusionar (o pedirme) el PR de `.github/corrector/budget.json` con `authorized:true`, límites 0.50/2/20 USD
+   y el precio por millón de tokens del modelo elegido (fuente y fecha). Hasta entonces el tope efectivo es USD 0.
+5. **Revisar y fusionar el PR de política** (`.github/corrector/policy.json`, fase 1). Sin él, todo se clasifica AMARILLO.
+6. **Aplicar el ruleset** `ruleset.corrector-v2.proposed.json` (Settings → Rules → Rulesets). Es lo que impide por fuera que la App fusione o escriba en otras ramas.
+7. **Encender**: cuando 1–6 estén hechos y el primer ciclo real haya pasado bajo tu aprobación del environment, variable `CORRECTOR_V2_ENABLED=true`.
+   El environment `corrector-hold` conserva tu aprobación obligatoria por ejecución hasta que decidas quitarla.
+
+## Bloqueos exactos para ACTIVE / OPERATIONAL / VERIFIED
+
+| Requisito | Estado | Bloquea |
+|---|---|---|
+| Identidades independientes | Código y workflow listos | Apps no creadas (pasos 1–2) |
+| Modelo conectado bajo presupuesto | Adaptador y Cost Guard listos | Clave dedicada + precio + `authorized:true` (pasos 3–4) |
+| Autorización por política | Motor listo; política fase 1 en PR | Merge de Hans (paso 5) |
+| Confinamiento externo de la App | Ruleset propuesto | Aplicación por Hans (paso 6) |
+| Detección Vercel | Adaptador listo | Fuente de logs de Vercel (token de solo lectura o log drain) no conectada |
+| Reparación automática real comprobada | Solo fase 1 aislada con STUB | Requiere 1–6 y un defecto real VERDE |
+| Activación formal | HOLD | `CORRECTOR_V2_ENABLED` sin definir (paso 7) |

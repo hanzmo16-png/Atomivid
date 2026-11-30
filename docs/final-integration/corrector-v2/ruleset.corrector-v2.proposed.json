@@ -1,0 +1,12 @@
+{
+  "_comment": "PROPUESTA (no aplicada). Hans la crea en Settings → Rules → Rulesets → New branch ruleset → Import (o API) DESPUÉS de crear las Apps. Limita a la App atomivid-corrector a corrector/** y a la rama de estado; nadie salvo admin (Hans) y GitHub Actions (AQL, id 15368) actualiza otras ramas. No hay bypass para las Apps del corrector.",
+  "name": "corrector-v2-confinement",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": { "ref_name": { "include": ["~ALL"], "exclude": ["refs/heads/corrector/**", "refs/heads/automation/quality-loop-state"] } },
+  "rules": [{ "type": "creation" }, { "type": "update" }, { "type": "deletion" }, { "type": "non_fast_forward" }],
+  "bypass_actors": [
+    { "actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "always" },
+    { "actor_type": "Integration", "actor_id": 15368, "bypass_mode": "always" }
+  ]
+}

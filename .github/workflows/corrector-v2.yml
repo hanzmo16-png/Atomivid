@@ -1,0 +1,198 @@
+# ATOMIVID AUTONOMOUS CORRECTOR 2.0 — circuito en HOLD.
+# Detección (DETECTOR, lectura) → corrección (CORRECTOR) → revisión independiente (REVIEWER) → PR borrador (CORRECTOR).
+# HOLD por diseño hasta que el propietario: cree las 3 GitHub Apps, fusione la política (.github/corrector/policy.json),
+# autorice presupuesto/modelo y ponga CORRECTOR_V2_ENABLED=true. Sin merge, sin deploy, sin migraciones.
+# Cada job usa SU environment con SU clave privada: las credenciales no se comparten entre ejecutores.
+name: Corrector 2.0 (HOLD)
+run-name: corrector-v2 ${{ github.event_name }} ${{ inputs.source || 'ci' }} ${{ inputs.source_run_id || github.event.workflow_run.id }}
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: "ci = run fallido de GitHub Actions; aql = defectos de Mystery Shopper/AQL"
+        type: choice
+        options: [ci, aql]
+        default: ci
+      source_run_id:
+        description: "ID del run fallido (solo source=ci)"
+        type: string
+        default: "0"
+  workflow_run:
+    workflows: [podcast-3-0-e2e, podcast-2-1-e2e]
+    types: [completed]
+permissions: {}
+concurrency:
+  group: corrector-v2
+  cancel-in-progress: false
+env:
+  DEFAULT_BRANCH: claude/atomivid-mvp-setup-0079jv
+
+jobs:
+  gate:
+    name: Gate HOLD
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    outputs:
+      armed: ${{ steps.g.outputs.armed }}
+      source_run_id: ${{ steps.g.outputs.source_run_id }}
+      base_sha: ${{ steps.g.outputs.base_sha }}
+    steps:
+      - id: g
+        timeout-minutes: 1
+        shell: bash
+        env:
+          ENABLED: ${{ vars.CORRECTOR_V2_ENABLED }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          ATTEMPT: ${{ github.run_attempt }}
+          WR_ID: ${{ github.event.workflow_run.id }}
+          WR_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          WR_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          WR_SHA: ${{ github.event.workflow_run.head_sha }}
+          IN_RUN: ${{ inputs.source_run_id }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          hold() { echo "armed=false" >> "$GITHUB_OUTPUT"; echo "### HOLD: $1" >> "$GITHUB_STEP_SUMMARY"; echo "HOLD: $1"; exit 0; }
+          [[ "$ATTEMPT" == "1" ]] || { echo "::error::RERUN_FORBIDDEN_SINGLE_ATTEMPT"; exit 1; }
+          [[ "$ENABLED" == "true" ]] || hold "CORRECTOR_V2_ENABLED != true"
+          if [[ "$EVENT" == "workflow_run" ]]; then
+            [[ "$WR_CONCLUSION" == "failure" ]] || hold "source run not failed ($WR_CONCLUSION)"
+            [[ "$WR_BRANCH" == "$DEFAULT_BRANCH" ]] || hold "source run not on default branch"
+            run_id="$WR_ID"; base="$WR_SHA"
+          else
+            [[ "$REF" == "refs/heads/$DEFAULT_BRANCH" ]] || { echo "::error::NOT_DEFAULT_BRANCH"; exit 1; }
+            run_id="$IN_RUN"; base="$SHA"
+          fi
+          [[ "$run_id" =~ ^[0-9]{1,20}$ && "$base" =~ ^[a-f0-9]{40}$ ]] || { echo "::error::INVALID_SOURCE"; exit 1; }
+          { echo "armed=true"; echo "source_run_id=$run_id"; echo "base_sha=$base"; } >> "$GITHUB_OUTPUT"
+
+  detect:
+    needs: gate
+    if: needs.gate.outputs.armed == 'true'
+    runs-on: ubuntu-latest
+    environment: corrector-detector
+    timeout-minutes: 6
+    permissions: {}
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.CORRECTOR_DETECTOR_CLIENT_ID }}
+          private-key: ${{ secrets.CORRECTOR_DETECTOR_PRIVATE_KEY }}
+          permission-actions: read
+          permission-contents: read
+          permission-pull-requests: read
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { ref: "${{ needs.gate.outputs.base_sha }}", persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22 }
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        timeout-minutes: 4
+      - run: node --import tsx src/lib/corrector/cli.ts detect
+        timeout-minutes: 2
+        env:
+          DETECTOR_TOKEN: ${{ steps.app.outputs.token }}
+          SOURCE_RUN_ID: ${{ needs.gate.outputs.source_run_id }}
+          DETECT_SOURCE: ${{ inputs.source || 'ci' }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: signals, path: signals.json, retention-days: 30 }
+
+  correct:
+    needs: [gate, detect]
+    runs-on: ubuntu-latest
+    environment: corrector-hold
+    timeout-minutes: 20
+    permissions: {}
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.CORRECTOR_CORRECTOR_CLIENT_ID }}
+          private-key: ${{ secrets.CORRECTOR_CORRECTOR_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: read
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { ref: "${{ needs.gate.outputs.base_sha }}", fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22 }
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        timeout-minutes: 4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: signals }
+      - run: node --import tsx src/lib/corrector/cli.ts correct
+        timeout-minutes: 14
+        env:
+          CORRECTOR_TOKEN: ${{ steps.app.outputs.token }}
+          CORRECTOR_APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          BASE_SHA: ${{ needs.gate.outputs.base_sha }}
+          CORRECTOR_V2_ENABLED: ${{ vars.CORRECTOR_V2_ENABLED }}
+          CORRECTOR_MODEL: ${{ vars.CORRECTOR_MODEL }}
+          CORRECTOR_MODEL_API_KEY: ${{ secrets.CORRECTOR_MODEL_API_KEY }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with: { name: correct, path: "correct.json\ncorrector.patch", retention-days: 30, if-no-files-found: ignore }
+
+  review:
+    needs: [gate, correct]
+    runs-on: ubuntu-latest
+    environment: corrector-reviewer
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.CORRECTOR_REVIEWER_CLIENT_ID }}
+          private-key: ${{ secrets.CORRECTOR_REVIEWER_PRIVATE_KEY }}
+          permission-contents: read
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { ref: "${{ needs.gate.outputs.base_sha }}", persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22 }
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        timeout-minutes: 4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: correct }
+      - run: node --import tsx src/lib/corrector/cli.ts review
+        timeout-minutes: 5
+        env:
+          REVIEWER_TOKEN: ${{ steps.app.outputs.token }}
+          REVIEWER_APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          BASE_SHA: ${{ needs.gate.outputs.base_sha }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: verdict, path: verdict.json, retention-days: 30 }
+
+  publish:
+    needs: [gate, correct, review]
+    runs-on: ubuntu-latest
+    environment: corrector-hold
+    timeout-minutes: 6
+    permissions: {}
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.CORRECTOR_CORRECTOR_CLIENT_ID }}
+          private-key: ${{ secrets.CORRECTOR_CORRECTOR_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { ref: "${{ needs.gate.outputs.base_sha }}", fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22 }
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        timeout-minutes: 4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: correct }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: verdict }
+      - run: node --import tsx src/lib/corrector/cli.ts publish
+        timeout-minutes: 2
+        env:
+          CORRECTOR_TOKEN: ${{ steps.app.outputs.token }}
+          CORRECTOR_APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          REVIEWER_APP_SLUG: atomivid-reviewer
+          BASE_SHA: ${{ needs.gate.outputs.base_sha }}
+          CORRECTOR_V2_ENABLED: ${{ vars.CORRECTOR_V2_ENABLED }}

@@ -1,0 +1,11 @@
+{
+  "version": "corrector-budget/1",
+  "authorized": false,
+  "perRepairUsd": 0.5,
+  "dailyUsd": 2,
+  "monthlyUsd": 20,
+  "maxConcurrent": 1,
+  "timezone": "America/Cancun",
+  "prices": {},
+  "subscription": { "allowed": false, "maxTurns": 0, "maxOutputTokens": 0 }
+}

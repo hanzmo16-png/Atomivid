@@ -1,0 +1,17 @@
+{
+  "name": "atomivid-corrector",
+  "url": "https://github.com/hanzmo16-png/Atomivid",
+  "public": false,
+  "hook_attributes": {
+    "url": "https://example.invalid/no-webhook",
+    "active": false
+  },
+  "redirect_url": "https://github.com/hanzmo16-png/Atomivid",
+  "default_permissions": {
+    "metadata": "read",
+    "contents": "write",
+    "pull_requests": "write"
+  },
+  "default_events": [],
+  "description": "ATOMIVID CORRECTOR: identidad técnica del corrector autónomo (permisos mínimos, sin merge ni administración)."
+}
