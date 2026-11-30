@@ -1,8 +1,12 @@
 {
   "version": "quality-loop/1",
   "enabled": true,
-  "updatedAt": "2026-11-30T03:56:37.010Z",
-  "lease": null,
+  "updatedAt": "2026-11-30T04:24:54.105Z",
+  "lease": {
+    "cycleId": "cron-2026-11-30T04:00:00.000Z",
+    "token": "252fa6b2-6eab-42b7-87dc-fd323e2f7a96",
+    "expiresAt": "2026-11-30T04:44:54.105Z"
+  },
   "cycles": [
     {
       "id": "manual-45889636661",
@@ -78743,10 +78747,6 @@
   ],
   "activity": [
     {
-      "at": "2026-11-26T20:17:48.350152+00:00",
-      "text": "Same existing task persisted in official Drive mailbox; actual Codex ACK/EN_PROCESO and task read back byte-identically. Manual mirror only; automatic OIDC mirror not certified."
-    },
-    {
       "at": "2026-11-26T20:26:48.543571+00:00",
       "text": "Verification: state-only journal update after Vercel branch-specific deployment exclusion; no application or financial data changed."
     },
@@ -79541,12 +79541,16 @@
     {
       "at": "2026-11-30T03:56:37.010Z",
       "text": "Completed cron-2026-11-30T03:30:00.000Z"
+    },
+    {
+      "at": "2026-11-30T04:24:54.105Z",
+      "text": "Cycle cron-2026-11-30T04:00:00.000Z claimed"
     }
   ],
   "lastAlert": "0d34c9bc712628e4da56e8f1d9020c47507b8f4c4c1d1b1f4600b556b1381e0f",
   "mirror": {
     "at": "2026-11-30T03:57:25.449Z",
-    "state": "VERIFIED"
+    "state": "PENDING"
   },
   "mediaCertification": {
     "version": 1,
