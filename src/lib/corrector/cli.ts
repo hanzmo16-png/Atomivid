@@ -158,6 +158,8 @@ async function publish() {
   const policy = loadPolicyFromBase(baseSha); const state = new GitHubCasDoc<CorrectorState>(REPO, "state", initialState, token);
   const d = (await state.read()).value.dossiers.find(x => x.id === c.dossierId);
   if (!d || !policy) throw new StopError("PUBLISH_WITHOUT_DOSSIER_OR_POLICY");
+  // Solo un expediente que el job `correct` dejó en TESTED (reclamo CAS consumido en este mismo run) puede publicarse.
+  if (d.state !== "TESTED" || !(await state.read()).value.events.some(e => e.text === `claim ${d.id} run=${env("GITHUB_RUN_ID")}`)) throw new StopError("PUBLISH_WITHOUT_CAS_CLAIM_IN_THIS_RUN");
   const claim = { dossierId: d.id, token: "publish", actor: appIdentity("CORRECTOR").login, runId: env("GITHUB_RUN_ID"), baseSha, expiresAt: new Date(Date.now() + 10 * 60_000).toISOString() };
   const sup = new Supervisor({ runId: claim.runId, baseSha, policy, dossier: d, claim, corrector: appIdentity("CORRECTOR"), startedAt: Date.now(), now: Date.now, stopRequested,
     currentBaseSha: () => git("ls-remote", `https://github.com/${REPO}.git`, `refs/heads/${DEFAULT}`).split(/\s/)[0], foreignReservedFiles: [], allowedHosts: [], openReservationIds: () => [] });
