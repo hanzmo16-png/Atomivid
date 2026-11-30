@@ -112,3 +112,12 @@ test("approved path cannot become an executable or symlink", () => {
   unlinkSync(join(d,P));symlinkSync("never-read-target",join(d,P));g("add",P);g("commit","-qm","symlink");
   assert.throws(()=>gatherFromGit({...env,HEAD_SHA:g("rev-parse","HEAD")},d),/CHANGED_FILE_MODE_NOT_ALLOWED/);
 });
+
+
+test("an explicit invalid line cap cannot silently become300", () => {
+  for(const maxLines of [0,-1,0.5,NaN,Infinity])assert.equal(reason({approval:approval({maxLines})}),"APPROVAL_MAX_LINES_INVALID");
+});
+
+test("ambiguous approval file lists fail closed even when the actual diff is allowed", () => {
+  for(const files of [[],[P,P],[P,"src/lib/billing/forbidden.ts"]])assert.equal(reason({approval:approval({files})}),"APPROVAL_FILES_INVALID");
+});

@@ -26,7 +26,9 @@ export function checkScope(i: ScopeInput): ScopeResult {
   if (!Array.isArray(a.tests) || !a.tests.length) return no("APPROVAL_WITHOUT_TESTS");
   if (i.mergeBase !== a.startSha) return no("MERGE_BASE_NOT_APPROVED_START");
   if (!i.changed.length) return no("EMPTY_DIFF");
-  const allowed = new Set((a.files ?? []).filter(f => (GLOBAL_ALLOW as readonly string[]).includes(f)));
+  if (!Array.isArray(a.files) || !a.files.length) return no("APPROVAL_FILES_INVALID");
+  if (a.maxLines !== undefined && (!Number.isSafeInteger(a.maxLines) || a.maxLines <= 0)) return no("APPROVAL_MAX_LINES_INVALID");
+  const allowed = new Set(a.files.filter(f => (GLOBAL_ALLOW as readonly string[]).includes(f)));
   let lines = 0;
   for (const c of i.changed) {
     if (DENY.some(r => r.test(c.path))) return no(`DENIED_PATH:${c.path}`);
@@ -34,7 +36,8 @@ export function checkScope(i: ScopeInput): ScopeResult {
     if (c.added === null || c.deleted === null) return no(`BINARY:${c.path}`);
     lines += c.added + c.deleted;
   }
-  const max = Math.min(MAX_LINES, Number.isInteger(a.maxLines) && a.maxLines! > 0 ? a.maxLines! : MAX_LINES);
+  if (allowed.size !== a.files.length) return no("APPROVAL_FILES_INVALID");
+  const max = Math.min(MAX_LINES, a.maxLines ?? MAX_LINES);
   if (lines > max) return no(`DIFF_TOO_LARGE:${lines}>${max}`);
   return { ok: true, summary: `defect=${a.defectId} files=${i.changed.length} lines=${lines}/${max}` };
 }
