@@ -1,8 +1,12 @@
 {
   "version": "quality-loop/1",
   "enabled": true,
-  "updatedAt": "2026-11-30T06:56:24.867Z",
-  "lease": null,
+  "updatedAt": "2026-11-30T07:25:11.615Z",
+  "lease": {
+    "cycleId": "cron-2026-11-30T07:00:00.000Z",
+    "token": "dfebbf86-6b5c-42c8-8b62-bf31e9e1028f",
+    "expiresAt": "2026-11-30T07:45:11.615Z"
+  },
   "cycles": [
     {
       "id": "manual-46013161630",
@@ -78914,10 +78918,6 @@
   ],
   "activity": [
     {
-      "at": "2026-11-26T23:08:47.527Z",
-      "text": "Scheduler P1 Drive request published and read back; no external agent activation implied"
-    },
-    {
       "at": "2026-11-26T23:10:14.272Z",
       "text": "Scheduler P1 remains blocked: no schedule event, service cause unexposed; active Codex diagnosis recorded, module claim released without declaring a fix"
     },
@@ -79712,12 +79712,16 @@
     {
       "at": "2026-11-30T06:56:24.867Z",
       "text": "Completed cron-2026-11-30T06:30:00.000Z"
+    },
+    {
+      "at": "2026-11-30T07:25:11.615Z",
+      "text": "Cycle cron-2026-11-30T07:00:00.000Z claimed"
     }
   ],
   "lastAlert": "0d34c9bc712628e4da56e8f1d9020c47507b8f4c4c1d1b1f4600b556b1381e0f",
   "mirror": {
     "at": "2026-11-30T06:57:23.014Z",
-    "state": "VERIFIED"
+    "state": "PENDING"
   },
   "mediaCertification": {
     "version": 1,
