@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { readWorkerTelemetry } from "./worker-telemetry";
 import { requireCommandCenterAdmin, CommandCenterAccessError, type AuthUser } from "@/lib/command-center/access";
 import { uncoveredProviders as uncoveredProvidersFromLedger } from "./ledger-coverage";
+import { mergeRegistrySnapshots, registryEntryFromRow, registrySentinelSnapshots, registrySummary, type BalanceRegistryEntry, type RegistrySummary } from "./balance-registry";
 import { buildSentinelOverview, type SentinelInput, type SentinelOperation, type SentinelReservation, type SentinelSnapshot, type SentinelPolicy, type SentinelTelemetry } from "./sentinel";
 
 /** Only existing service-only tables. Bounded pagination must never turn missing rows into zero usage. */
@@ -33,6 +34,21 @@ export async function readResourceSentinel(service: SupabaseClient, now = Date.n
     if (read.error) complete = false;
     else if (read.data) snapshots.push(read.data as SentinelSnapshot);
   }
+  // Registro de saldos con origen (propuesta supabase/proposals/20261130150000_pi_balance_registry.sql).
+  // Mejor esfuerzo: si la tabla no existe o la lectura falla, el registro no aporta nada (UNAVAILABLE) y el
+  // Sentinel se comporta exactamente como antes. Solo api_confirmed vigente entra como evidencia provider_api.
+  let balanceRegistry: RegistrySummary = { state: "UNAVAILABLE" };
+  try {
+    const read = await service.from("pi_balance_registry")
+      .select("provider,amount,currency,origin,credit_kind,observed_at,recorded_by,expires_at,provider_health,evidence_ref")
+      .order("observed_at", { ascending: false }).limit(500);
+    if (!read.error && Array.isArray(read.data)) {
+      const entries = (read.data as Record<string, unknown>[]).map(registryEntryFromRow).filter((e): e is BalanceRegistryEntry => e !== null);
+      const merged = mergeRegistrySnapshots(snapshots, registrySentinelSnapshots(entries, now));
+      snapshots.splice(0, snapshots.length, ...merged);
+      balanceRegistry = registrySummary(entries, now);
+    }
+  } catch { balanceRegistry = { state: "UNAVAILABLE" }; }
   const [operations, reservations, slots] = await Promise.all([
     allRows<SentinelOperation>((start, end) => service.from("pi_paid_operations")
       .select("idempotency_key,project_id,provider,method,status,reserved_usd,committed_usd,capacity_units,supply_job_key,supply_reconciled,supply_pool,result_ref,created_at,updated_at", { count: "exact" })
@@ -80,7 +96,7 @@ export async function readResourceSentinel(service: SupabaseClient, now = Date.n
     return { ...account, operationalLevel };
   });
   return {
-    sentinel: { ...model, accounts }, admission, accountingSlots, timezones: [...new Set(configured.map(p => p.timezone ?? "UTC"))],
+    sentinel: { ...model, accounts }, admission, balanceRegistry, accountingSlots, timezones: [...new Set(configured.map(p => p.timezone ?? "UTC"))],
     recordedConsumption: { scope: "PI_LEDGER_ONLY_NOT_ALL_PRODUCTS_OR_PROVIDER_INVOICES", accounts:
       buildSentinelOverview({ ...input, uncoveredProviders: [] }).accounts.map(a => ({ account: a.account, unit: a.unit, consumption: a.consumption })) },
     refreshSeconds: 300, observedAt: new Date(now).toISOString(),
