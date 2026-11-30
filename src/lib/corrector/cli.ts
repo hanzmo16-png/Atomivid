@@ -289,7 +289,19 @@ async function reviewCmd() {
   const before = new Map(changed.map(p => { try { return [p, git("show", `${baseSha}:${p}`) + "\n"] as const; } catch { return [p, ""] as const; } }));
   const v = review({ category: cat, changes: changed.map(p => ({ path: p, before: before.get(p) ?? "", after: readFileSync(p, "utf8") })), tests: t.tests ?? [], reviewer: appIdentity("REVIEWER", slug) });
   out("verdict.json", { ...v, reviewerSlug: slug, dossierId: c.dossier.id, patchSha256: m.patchSha256, baseSha, tests: t.tests });
+  // Salida del JOB (no artefacto): el código no confiable del job verify puede subir artefactos con cualquier nombre aún libre,
+  // pero no puede escribir las salidas de este job. publish y attest solo aceptan un verdict.json con este hash.
+  setOutput("verdict_sha256", sha256(readFileSync("verdict.json", "utf8")));
 }
+
+/** El veredicto solo vale si los jobs verify y review terminaron bien y el archivo es el que review declaró en su salida. */
+export function trustedVerdict(fileText: string | null, e: { verifyResult?: string; reviewResult?: string; verdictSha256?: string }): string | null {
+  if (e.verifyResult !== "success") return `VERIFY_JOB_${e.verifyResult || "UNKNOWN"}`;
+  if (e.reviewResult !== "success") return `REVIEW_JOB_${e.reviewResult || "UNKNOWN"}`;
+  if (!e.verdictSha256 || !/^[a-f0-9]{64}$/.test(e.verdictSha256) || fileText === null || sha256(fileText) !== e.verdictSha256) return "VERDICT_NOT_FROM_REVIEW_JOB";
+  return null;
+}
+const verdictText = () => { try { return readFileSync("verdict.json", "utf8"); } catch { return null; } };
 
 // ─────────────────────────────── publish (concilia SIEMPRE) ───────────────────────────────
 /** ¿Llegó a empezar el paso de la llamada? Se consulta la API de Actions de ESTE run (GITHUB_TOKEN de solo lectura). */
@@ -324,6 +336,8 @@ async function publish() {
   // 2) Publicación solo si todo aprobó.
   const fail = async (code: string) => { await casUpdate(state, s => { if (s.claims.some(x => x.token === c.claim!.token)) releaseClaim(s, c.claim!.token, at(), "BLOCKED", code); }); out("publish.json", { outcome: "BLOCKED", code, cost: settled }); console.log(`publish: BLOCKED ${code}`); };
   if (!m || m.outcome !== "PATCH_READY") return fail(`MODEL:${m?.outcome ?? "NONE"}:${m?.code ?? ""}`);
+  const untrusted = trustedVerdict(verdictText(), { verifyResult: process.env.VERIFY_RESULT, reviewResult: process.env.REVIEW_RESULT, verdictSha256: process.env.VERDICT_SHA256 });
+  if (untrusted) return fail(untrusted);
   if (!v?.approved || v.patchSha256 !== m.patchSha256 || v.dossierId !== c.dossier!.id) return fail(`REVIEW:${(v?.findings ?? ["NO_VERDICT"]).join(",")}`);
   const policy = loadPolicyFromBase(baseSha);
   const s0 = (await state.read()).value; const d = s0.dossiers.find(x => x.id === c.dossier!.id);
@@ -354,6 +368,8 @@ async function publish() {
 async function attest() {
   const token = env("REVIEWER_TOKEN"); const pr = Number(env("PR_NUMBER"));
   await assertAppToken(token, "atomivid-reviewer");
+  const untrusted = trustedVerdict(verdictText(), { verifyResult: "success", reviewResult: process.env.REVIEW_RESULT, verdictSha256: process.env.VERDICT_SHA256 });
+  if (untrusted) throw new StopError(untrusted);
   const v = readJson<{ approved: boolean; findings: string[]; tests: { cmd: string; ok: boolean }[]; patchSha256: string }>("verdict.json")!;
   // COMMENT (no APPROVE): la revisión del corrector nunca cuenta como aprobación de merge; esa es del propietario.
   await gh(`/pulls/${pr}/reviews`, token, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ event: "COMMENT",

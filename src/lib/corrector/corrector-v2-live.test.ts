@@ -234,3 +234,19 @@ test("rulesets finales: las Apps del corrector NO están en bypass; RF2 deja lib
   const ids = new Set(d.rulesets.flatMap(r => r.bypass_actors.map(b => `${b.actor_type}:${b.actor_id}`)));
   rec("bypass-actors", "Integration:1144995,Integration:1236702,Integration:8329,RepositoryRole:5", [...ids].sort().join());
 });
+
+test("veredicto: un verdict.json subido por el código no confiable de verify NO publica (solo vale el hash declarado por el job review)", async () => {
+  const { trustedVerdict } = await import("./cli");
+  const { createHash } = await import("node:crypto");
+  const good = JSON.stringify({ approved: true }); const h = createHash("sha256").update(good).digest("hex");
+  rec("ok", "null", String(trustedVerdict(good, { verifyResult: "success", reviewResult: "success", verdictSha256: h })));
+  rec("forged-file", "VERDICT_NOT_FROM_REVIEW_JOB", String(trustedVerdict(JSON.stringify({ approved: true, x: 1 }), { verifyResult: "success", reviewResult: "success", verdictSha256: h })));
+  rec("review-failed", "REVIEW_JOB_failure", String(trustedVerdict(good, { verifyResult: "success", reviewResult: "failure", verdictSha256: h })));
+  rec("review-skipped", "REVIEW_JOB_skipped", String(trustedVerdict(good, { verifyResult: "success", reviewResult: "skipped", verdictSha256: h })));
+  rec("verify-failed", "VERIFY_JOB_failure", String(trustedVerdict(good, { verifyResult: "failure", reviewResult: "success", verdictSha256: h })));
+  rec("no-hash", "VERDICT_NOT_FROM_REVIEW_JOB", String(trustedVerdict(good, { verifyResult: "success", reviewResult: "success", verdictSha256: "" })));
+  rec("no-file", "VERDICT_NOT_FROM_REVIEW_JOB", String(trustedVerdict(null, { verifyResult: "success", reviewResult: "success", verdictSha256: h })));
+  const wf = readFileSync(".github/workflows/corrector-v2.yml", "utf8");
+  rec("publish-wired", "true", String(/VERIFY_RESULT: \$\{\{ needs\.verify\.result \}\}[\s\S]*REVIEW_RESULT: \$\{\{ needs\.review\.result \}\}[\s\S]*VERDICT_SHA256: \$\{\{ needs\.review\.outputs\.verdict_sha256 \}\}/.test(wf)));
+  rec("gate-same-repo-push-only", "true", String(wf.includes('"$WR_REPO" == "$GITHUB_REPOSITORY"') && wf.includes("^(push|schedule|workflow_dispatch)$")));
+});

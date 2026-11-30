@@ -32,6 +32,13 @@ y el environment `corrector-hold` de #390. No hay otro scheduler, detector, Myst
 - **GREEN suite** (`corrector-green-suite.yml`): corre en cada push a la rama por defecto las pruebas de las categorías GREEN.
   Hoy no había ningún CI que las ejecutara.
 - **Rulesets:** [rulesets.final.json](rulesets.final.json), creados en GitHub **DESACTIVADOS** (ids 28436221/24/26). Los activa Hans.
+- **Revisión adversarial t1051u (propia; Codex respondió «usage limits reached», sin hallazgos entregados; no hay bot @claude):**
+  1. **Corregido.** El código no confiable del job `verify` (el parche del modelo, ejecutado en las pruebas) podía subir un artefacto `verdict` falso antes que `review`.
+     Ahora `publish` y `attest` exigen que `verify` y `review` hayan terminado en `success`, y que el sha256 de `verdict.json` coincida con la **salida del job** `review`, que `verify` no puede escribir.
+  2. **Corregido.** El `gate` de `workflow_run` acepta solo `push`, `schedule` o `workflow_dispatch` de la rama por defecto **de este repo** (`head_repository`). Así no entran forks ni `pull_request_target`.
+  3. **Residual, documentado.** Dentro de `verify`, el código no confiable puede falsear su propio `tests.json`, porque hay sudo y procesos en segundo plano.
+     Las pruebas son evidencia y no el ancla de confianza. El ancla es la revisión estática del job `review` (alcance, archivos permitidos, sin red, sin secretos), y al final la decisión es de Hans.
+  4. **Residual.** Con RF2 activo, la App corrector todavía podría escribir en `automation/quality-loop-state`, porque GitHub no permite poner a Actions en bypass. El código solo escribe en `corrector/state`.
 - **Defecto GREEN auténtico hoy: ninguno.** Se corrieron 454 archivos de prueba y las fallas son todas ambientales; no hay ninguna de lógica pura.
   El primer defecto real entra solo: regresión GREEN en un push → falla la GREEN suite → `workflow_run` → corrector → aprobación → PR en borrador.
 
