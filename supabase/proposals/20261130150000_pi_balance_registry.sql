@@ -57,6 +57,26 @@ create or replace trigger pi_balance_registry_no_update_delete
   before update or delete on public.pi_balance_registry
   for each row execute function public.pi_balance_registry_append_only();
 
+-- created_at lo fija el servidor (no el escritor), y con él se rechaza una observación futura: el CHECK
+-- not_future solo es fiable si created_at no se puede falsear.
+create or replace function public.pi_balance_registry_stamp()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  new.created_at := now();
+  if new.observed_at > new.created_at + interval '5 minutes' then
+    raise exception 'pi_balance_registry: observed_at is in the future';
+  end if;
+  return new;
+end;
+$$;
+
+create or replace trigger pi_balance_registry_stamp_insert
+  before insert on public.pi_balance_registry
+  for each row execute function public.pi_balance_registry_stamp();
+
 -- TRUNCATE no dispara triggers por fila: se bloquea con uno de sentencia (además del revoke anterior).
 create or replace trigger pi_balance_registry_no_truncate
   before truncate on public.pi_balance_registry
