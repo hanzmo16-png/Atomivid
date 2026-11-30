@@ -76,12 +76,24 @@
 | Control | Estado | Evidencia |
 |---|---|---|
 | Lectura de Resource Sentinel | PASS | `sentinel-read` |
-| API de administración y panel a 390 y 1440 px | **BLOCKED** en producción (`manual-46313594457`: HTTP 403 para QA). #376 lo acredita en aislamiento, pendiente de integración. | **Producción solo prueba que la cuenta QA es denegada; un 403 por sí solo no prueba el funcionamiento administrativo.** El camino de administrador se acredita **en aislamiento** para el SHA desplegado: el gate real con sesiones GoTrue reales, y el panel real renderizado en el cliente con su propio fetch, CSS y utilidades generadas, más un control negativo. Lo aprobó un revisor independiente (#376). La configuración de administradores de producción no es observable por QA. |
+| API de administración y panel a 390 y 1440 px | **PASS** (`manual-46353255432`, `d3ad870`). Combina la denegación en producción con la acreditación aislada del mismo SHA. | En producción la cuenta QA recibe la denegación propia de la app (HTTP 403 `Access denied`); **ese 403 por sí solo no prueba el funcionamiento administrativo**. El camino de administrador se acredita **en aislamiento** para el SHA desplegado (run 46329643851): el gate real con sesiones GoTrue reales, el panel real renderizado en el cliente con su propio fetch, CSS y utilidades generadas, y un control negativo. La configuración de administradores de producción no es observable por QA. Los permisos de QA no cambiaron. |
+
+## Estado final en producción `d3ad870` (30-nov-2026)
+
+**Ventana manual única:** `manual-46353255432`, run 46353255432, lanzada por Codex tras coordinarla en #320. Ciclo autenticado; el SHA servido coincide con el del ejecutor (`d3ad870`). Resultado: **77 PASS / 0 FAIL / 4 BLOCKED / 12 SKIP**, sin gasto en proveedores.
+- **PASS** por primera vez: los 3 controles de administración y `auth-recovery-primitives`.
+- **Únicos BLOCKED:** los 4 `provider-readiness`.
+- **Multimedia** (lectura completa, reproducción e integridad): PASS, pero **sin lectura nueva**. En este ciclo se transfirieron 0 bytes: los recibos se revalidaron con ETag fuerte y tamaño exacto, y los SHA-256 coinciden. Las lecturas completas se hicieron en `manual-46313594457` sobre `35ec18f`.
+- La actualización posterior de Sentinel (run 46353460310) no se atribuye a este ciclo.
+
+**Historial de ciclos** (se conserva):
+- `manual-46308442081`: 4 FAIL falsos por `ffprobe`.
+- `manual-46313594457` (`35ec18f`): 7 BLOCKED.
+- `deployment-8153991335-d3ad870`: 16 BLOCKED, de ellos 12 multimedia porque no era franja de transferencia.
 
 ## Controles críticos que impiden el GO
 
-1. Disponibilidad de proveedores de los 4 productos (Resource Sentinel, #381).
-2. Administración: integrar #376 y revalidar en **una** ventana manual coordinada con Codex.
-3. Recuperación de contraseña: acreditar el recorrido real de la app (acciones y callback). `auth-recovery-primitives` solo cubre los primitivos.
+1. Disponibilidad de proveedores de los 4 productos (Resource Sentinel, #381). Es el único control que sigue BLOCKED en `manual-46353255432`.
+2. Recuperación de contraseña: acreditar el recorrido real de la app (acciones y callback). `auth-recovery-primitives` solo cubre los primitivos.
 
 USD 0. Sin cambios en ledger, proveedores, secretos, Premium, datos de producción, permisos reales ni el corrector (HOLD).
