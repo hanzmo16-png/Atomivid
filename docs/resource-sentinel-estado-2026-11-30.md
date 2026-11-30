@@ -17,6 +17,16 @@ tabla aún sin aplicar, los productos bloqueados mostrarán además `REGISTRY_UN
 | Audio Podcast | elevenlabs, openai | ADMISSION_UNVERIFIED_OR_REFUSED, BALANCE_ESTIMATED, BALANCE_STALE, CROSS_PRODUCT_LEDGER_UNVERIFIED, FREE_CAPACITY_UNKNOWN |
 | Podcast audiovisual | elevenlabs, heygen, runpod | ADMISSION_UNVERIFIED_OR_REFUSED, BALANCE_STALE, CROSS_PRODUCT_LEDGER_UNVERIFIED, FREE_CAPACITY_UNKNOWN, OBSERVATION_MISSING |
 
+### Después de desplegar #388 (`e79527a`, 30-nov 18:28 UTC)
+
+- `/api/build-info` sirve `e79527a44ab0bd782551d498ca8bf6bbb13e17e3`. «Grok isolated acceptance» (push) terminó en success.
+- Ciclo `deployment-8174660057-e79527a…`: Sentinel `READ`, 64 PASS / 0 FAIL / 16 BLOCKED / 12 SKIP, USD 0.
+  - 4 BLOCKED son `provider-readiness` con los mismos motivos de arriba.
+  - 12 BLOCKED son lecturas de medios fuera de una ventana de medios.
+  - Es decir, el registro no cambió `ready` ni rompió la lectura del Sentinel.
+- **Transitorio registrado.** El ciclo `deployment-8174647465-054ac632…` evaluó la aplicación ya servida en `e79527a` (#382 y #388 se fusionaron con minutos de diferencia). Dio 1 FAIL en `deployment-sha-match` y `sentinel-read` HTTP 403. Es el mismo patrón ya documentado para dos fusiones seguidas.
+- Los motivos `REGISTRY_*` no aparecen en el detalle del ciclo AQL porque el runner los filtra con una lista cerrada (`scripts/mystery-shopper/quality-loop/browser.ts:334`, archivo de Codex). La decisión no cambia. El panel del Command Center sí los muestra. Ver la coordinación en el punto 3.
+
 ## Causa de cada motivo
 
 | Motivo | Causa verificada | Tipo | Quién lo resuelve |
@@ -39,7 +49,10 @@ tabla aún sin aplicar, los productos bloqueados mostrarán además `REGISTRY_UN
 
 1. **Dueño (A, costo):** autorizar el cron de 5 min con el texto A de APPROVAL.md. Es lo único que elimina `BALANCE_STALE` de forma continua, y cuesta ≈ USD 0,12/mes (peor caso ≈ 0,73).
 2. **Dueño (B, contrato):** aplicar `20261127050646_audio_supply_authorization_contract.sql` y la propuesta `supabase/proposals/20261130150000_pi_balance_registry.sql`, ambas con respaldo restaurable verificado antes. Las reversiones están en el repositorio. La del registro se validó en PostgreSQL 16 desechable durante esta sesión (detalle en #388).
-3. **Codex (coordinación, sin tocar su rama):** corregir `PRODUCT_PROVIDER_IMPACT`, porque Pexels no tiene billetera y RunPod no se usa. Si prefiere no cambiar el workflow AQL, encadenar el observador de saldos antes de `provider-readiness`.
+3. **Codex (coordinación, sin tocar su rama):**
+   - corregir `PRODUCT_PROVIDER_IMPACT`, porque Pexels no tiene billetera y RunPod no se usa;
+   - si prefiere no cambiar el workflow AQL, encadenar el observador de saldos antes de `provider-readiness`;
+   - añadir los códigos `REGISTRY_*` a la lista cerrada de `browser.ts:334`, para que el detalle del ciclo los muestre.
 4. **Dueño (dato):** confirmar en las consolas de OpenAI y Anthropic los saldos que observó y comunicó el 30-nov (USD 16.38 y USD 28.23). Quedan como `manual_observation` y no desbloquean nada.
 
 Hasta que existan esas evidencias, **ninguna línea de producto puede certificarse como disponible en recursos**, y este
