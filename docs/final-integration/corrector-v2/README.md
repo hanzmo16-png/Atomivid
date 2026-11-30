@@ -5,6 +5,36 @@ Reutiliza AQL (`src/lib/mystery-shopper/quality-loop/model.ts`: `fingerprint`, t
 `automation/quality-loop-state` con CAS por SHA de contenido, `sanitize` de Mystery Shopper, el contrato de Resource Sentinel
 y el environment `corrector-hold` de #390. No hay otro scheduler, detector, Mystery Shopper ni cola.
 
+## Actualización t1051u (2026-11-30): presupuesto autorizado, OpenAI, jobs aislados
+- **Sesión del propietario:** [SESION-PROPIETARIO.md](SESION-PROPIETARIO.md). Página de Apps:
+  https://atomivid-git-grok-corrector-v2-atomivid.vercel.app/corrector-setup/index.html
+- **Jobs = unidad de aislamiento.** En los runners alojados hay sudo sin contraseña, así que aislar por *step* no sirve.
+
+  | Job | Environment | Credencial |
+  |---|---|---|
+  | gate | — | ninguna |
+  | detect | corrector-detector | App detector (+ `VERCEL_LOGS_READ_TOKEN` opcional) |
+  | claim | corrector-writer | App corrector; reserva el peor caso |
+  | **model** | **corrector-hold** (aprobación humana) | **solo** `CORRECTOR_MODEL_API_KEY`, `permissions: {}` |
+  | verify | — | sin secretos; aplica el parche y corre las pruebas de la política |
+  | review | corrector-reviewer | App reviewer; análisis estático |
+  | publish | corrector-writer | App corrector; concilia el costo **siempre** y abre el PR en borrador |
+  | attest | corrector-reviewer | App reviewer; revisión tipo COMMENT, nunca APPROVE |
+- **Costo:**
+  - `src/lib/corrector/openai.ts`: Responses API con `max_output_tokens`, `store:false`, `service_tier:"default"`, `truncation:"disabled"`.
+  - Cota de entrada = bytes UTF-8 del cuerpo + 1024.
+  - Peor caso para `openai:gpt-6.2-sol` = USD 0.341 (incluye un 10 % de margen regional).
+  - Conciliación por `usage`. Un modelo sin precio se rechaza. Si el `usage` es dudoso, el gasto queda `UNCERTAIN` y se bloquea.
+- **Estado CAS:** vive en la rama huérfana `corrector/state` (fuera de la cola AQL) y Vercel no la despliega (`vercel.json`).
+- **Vercel:**
+  - Fallos de build de Producción → `deployment_status` (sin secreto).
+  - Errores de runtime → `VERCEL_LOGS_READ_TOKEN`, opcional.
+- **GREEN suite** (`corrector-green-suite.yml`): corre en cada push a la rama por defecto las pruebas de las categorías GREEN.
+  Hoy no había ningún CI que las ejecutara.
+- **Rulesets:** [rulesets.final.json](rulesets.final.json), creados en GitHub **DESACTIVADOS** (ids 28436221/24/26). Los activa Hans.
+- **Defecto GREEN auténtico hoy: ninguno.** Se corrieron 454 archivos de prueba y las fallas son todas ambientales; no hay ninguna de lógica pura.
+  El primer defecto real entra solo: regresión GREEN en un push → falla la GREEN suite → `workflow_run` → corrector → aprobación → PR en borrador.
+
 ## Circuito → código
 
 | Paso | Archivo | Estado |
