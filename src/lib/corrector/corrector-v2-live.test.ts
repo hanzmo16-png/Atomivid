@@ -201,3 +201,36 @@ test("Vercel: solo builds de Producción publicados por vercel[bot]; errores de 
   rec("build-log-foreign-project", "VERCEL_FOREIGN_PROJECT", await vercelBuildLog("atomivid-x.vercel.app", "t", foreign).then(() => "read", e => (e as Error).message));
   rec("build-log-bad-id", "VERCEL_DEPLOYMENT_ID_INVALID", await vercelBuildLog("../../v9/projects/x/env?decrypt=true", "t", foreign).then(() => "read", e => (e as Error).message));
 });
+
+test("estado CAS: la App CORRECTOR escribe SOLO en la rama huérfana corrector/state (nunca en la cola AQL ni en la rama por defecto)", async () => {
+  const { GitHubCasDoc, initialState, CORRECTOR_STATE_BRANCH } = await import("./store");
+  const seen: { method: string; url: string; body?: string }[] = [];
+  const f = (async (u: string, init: RequestInit = {}) => {
+    seen.push({ method: init.method ?? "GET", url: u, body: init.body as string | undefined });
+    if (u.includes("/git/ref/heads/")) return new Response("{}", { status: 404 });
+    if (u.endsWith("/git/trees") || u.endsWith("/git/commits")) return new Response(JSON.stringify({ sha: "e".repeat(40) }), { status: 201 });
+    if (u.endsWith("/git/refs")) return new Response("{}", { status: 201 });
+    if (u.includes("/contents/") && (init.method ?? "GET") === "GET") return new Response("{}", { status: 404 });
+    return new Response("{}", { status: 201 });
+  }) as unknown as typeof fetch;
+  const doc = new GitHubCasDoc("hanzmo16-png/Atomivid", "state", initialState, "t", f);
+  const { value, revision } = await doc.read(); await doc.write(value, revision);
+  rec("state-branch", "corrector/state", CORRECTOR_STATE_BRANCH);
+  const writes = seen.filter(s => s.method !== "GET");
+  rec("orphan-commit-no-parents", "[]", JSON.stringify(JSON.parse(writes.find(w => w.url.endsWith("/git/commits"))!.body!).parents));
+  rec("ref-created", "refs/heads/corrector/state", JSON.parse(writes.find(w => w.url.endsWith("/git/refs"))!.body!).ref);
+  const put = writes.find(w => w.method === "PUT")!;
+  rec("put-path", "/contents/corrector/state.json", put.url.replace(/^.*\/repos\/[^/]+\/[^/]+/, ""));
+  rec("put-branch", "corrector/state", JSON.parse(put.body!).branch);
+  rec("never-aql-or-default", "false", String(seen.some(s => /quality-loop-state|atomivid-mvp-setup/.test(s.url + (s.body ?? "")))));
+});
+
+test("rulesets finales: las Apps del corrector NO están en bypass; RF2 deja libre solo corrector/** (+ AQL/dependabot, que GitHub no deja poner en bypass)", () => {
+  const d = JSON.parse(readFileSync("docs/final-integration/corrector-v2/rulesets.final.json", "utf8")) as { rulesets: { name: string; target: string; conditions: { ref_name: { include: string[]; exclude: string[] } }; rules: { type: string }[]; bypass_actors: { actor_id: number; actor_type: string }[] }[] };
+  const [rf1, rf2, rf3] = d.rulesets;
+  rec("rf1-default-update-blocked", "~DEFAULT_BRANCH:update,deletion,non_fast_forward", `${rf1.conditions.ref_name.include.join()}:${rf1.rules.map(r => r.type).join()}`);
+  rec("rf2-exclusions", "refs/heads/corrector/**,refs/heads/automation/quality-loop-state,refs/heads/dependabot/**", rf2.conditions.ref_name.exclude.join());
+  rec("rf3-tags", "tag:creation,update,deletion", `${rf3.target}:${rf3.rules.map(r => r.type).join()}`);
+  const ids = new Set(d.rulesets.flatMap(r => r.bypass_actors.map(b => `${b.actor_type}:${b.actor_id}`)));
+  rec("bypass-actors", "Integration:1144995,Integration:1236702,Integration:8329,RepositoryRole:5", [...ids].sort().join());
+});

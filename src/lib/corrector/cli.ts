@@ -21,7 +21,7 @@ import { fromAqlDefect, fromCiFailure, upsertDossier } from "./detect";
 import { GitHubQueueStore, STATE_BRANCH } from "../mystery-shopper/quality-loop/github-store";
 import { applyDecision, classify, loadPolicyFromBase, type LoadedPolicy } from "./policy";
 import { parseBudget, reserve, settle, costFromUsage, maxCostUsd, BUDGET_PATH, initialLedger, type CostLedger, type BudgetConfig, type CallRequest, type Reservation } from "./cost-guard";
-import { GitHubCasDoc, casUpdate, claimDossier, initialState, releaseClaim, type Claim, type CorrectorState } from "./store";
+import { GitHubCasDoc, casUpdate, claimDossier, initialState, releaseClaim, CORRECTOR_STATE_BRANCH, type Claim, type CorrectorState } from "./store";
 import { Supervisor } from "./supervisor";
 import { ControlledTools } from "./tools";
 import { buildRepairRequest, callOpenAI, responseModelMatches, OPENAI_HOST, DEFAULT_CAPS, type CallOutcome } from "./openai";
@@ -197,9 +197,9 @@ async function claimCmd() {
 // ─────────────────────────────── model ───────────────────────────────
 /** Lee la rama de estado pública SIN credenciales (git anónimo) para verificar el reclamo y la reserva. */
 function publicStateDoc<T>(name: "state" | "cost"): T | null {
-  try { execFileSync("git", ["fetch", "-q", "--depth=1", `https://github.com/${REPO}.git`, `refs/heads/${STATE_BRANCH}:refs/corrector/state`], { stdio: "ignore" }); }
+  try { execFileSync("git", ["fetch", "-q", "--depth=1", `https://github.com/${REPO}.git`, `refs/heads/${CORRECTOR_STATE_BRANCH}:refs/corrector-state`], { stdio: "ignore" }); }
   catch { return null; }
-  try { return JSON.parse(git("show", `refs/corrector/state:corrector/${name}.json`)) as T; } catch { return null; }
+  try { return JSON.parse(git("show", `refs/corrector-state:corrector/${name}.json`)) as T; } catch { return null; }
 }
 
 export type ModelFile = { outcome: "PATCH_READY" | "NO_EDITS" | "STOPPED" | "MODEL_ERROR"; code?: string; dossierId: string; reservationId: string; requestSha256: string;

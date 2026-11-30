@@ -9,7 +9,8 @@
       "claude/pilot-deploy": false,
       "claude/pilot-budget-total": false,
       "claude/orchestrator-v1": false,
-      "automation/quality-loop-state": false
+      "automation/quality-loop-state": false,
+      "corrector/state": false
     }
   },
   "crons": [

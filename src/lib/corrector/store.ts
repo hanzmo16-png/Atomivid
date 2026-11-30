@@ -1,11 +1,13 @@
 /**
- * Estado del corrector con compare-and-swap. Reutiliza la rama de estado de AQL (`automation/quality-loop-state`,
- * excluida de Vercel) y el mismo mecanismo CAS por SHA de contenido de GitHub; no es una cola paralela:
- * los defectos de Mystery Shopper siguen viviendo en `state.json` de AQL y aquí solo se referencian por id.
+ * Estado del corrector con compare-and-swap (mismo mecanismo CAS por SHA de contenido que la cola AQL; no es una cola
+ * paralela: los defectos de Mystery Shopper siguen viviendo en `state.json` de AQL y aquí solo se referencian por id).
+ * Vive en su PROPIA rama huérfana `corrector/state` (excluida de Vercel) para que el ruleset permita a la App CORRECTOR
+ * escribir solo en `corrector/**`: así nunca puede tocar la cola AQL (`automation/quality-loop-state`).
  */
 import { randomUUID } from "node:crypto";
-import { STATE_BRANCH } from "../mystery-shopper/quality-loop/github-store";
 import type { Dossier } from "./types";
+
+export const CORRECTOR_STATE_BRANCH = "corrector/state";
 
 export class CasConflict extends Error { constructor() { super("CAS_CONFLICT"); } }
 export interface CasDoc<T> { read(): Promise<{ value: T; revision: string | null }>; write(value: T, revision: string | null): Promise<void> }
@@ -51,7 +53,7 @@ export class GitHubCasDoc<T> implements CasDoc<T> {
     return this.fetcher(`https://api.github.com/repos/${this.repo}${p}`, { ...init, headers: { accept: "application/vnd.github+json", "content-type": "application/json", ...(this.token ? { authorization: `Bearer ${this.token}` } : {}) } });
   }
   async read() {
-    const r = await this.api(`/contents/${this.path}?ref=${STATE_BRANCH}`);
+    const r = await this.api(`/contents/${this.path}?ref=${encodeURIComponent(CORRECTOR_STATE_BRANCH)}`);
     if (r.status === 404) return { value: this.initial(), revision: null };
     if (!r.ok) throw new Error(`CORRECTOR_STATE_READ_${r.status}`);
     const j = await r.json() as { content: string; sha: string };
@@ -59,11 +61,23 @@ export class GitHubCasDoc<T> implements CasDoc<T> {
   }
   async write(v: T, revision: string | null) {
     if (!this.token) throw new Error("CORRECTOR_STATE_WRITE_NOT_CONFIGURED");
-    const body: Record<string, string> = { message: `corrector ${this.name}`, branch: STATE_BRANCH, content: Buffer.from(JSON.stringify(v, null, 2) + "\n").toString("base64") };
+    if (!revision) await this.ensureBranch();
+    const body: Record<string, string> = { message: `corrector ${this.name}`, branch: CORRECTOR_STATE_BRANCH, content: Buffer.from(JSON.stringify(v, null, 2) + "\n").toString("base64") };
     if (revision) body.sha = revision;
     const r = await this.api(`/contents/${this.path}`, { method: "PUT", body: JSON.stringify(body) });
     if (r.status === 409 || r.status === 422) throw new CasConflict();
     if (!r.ok) throw new Error(`CORRECTOR_STATE_WRITE_${r.status}`);
+  }
+  /** Crea la rama huérfana de estado (un solo README, sin historia del repo) si aún no existe. */
+  private async ensureBranch() {
+    const ref = await this.api(`/git/ref/heads/${CORRECTOR_STATE_BRANCH}`);
+    if (ref.ok) return; if (ref.status !== 404) throw new Error(`CORRECTOR_STATE_REF_${ref.status}`);
+    const tree = await this.api("/git/trees", { method: "POST", body: JSON.stringify({ tree: [{ path: "README.md", mode: "100644", type: "blob", content: "Estado del Corrector 2.0 (CAS). Rama huérfana: no se fusiona ni se despliega.\n" }] }) });
+    if (!tree.ok) throw new Error(`CORRECTOR_STATE_TREE_${tree.status}`);
+    const commit = await this.api("/git/commits", { method: "POST", body: JSON.stringify({ message: "corrector: rama de estado", tree: (await tree.json() as { sha: string }).sha, parents: [] }) });
+    if (!commit.ok) throw new Error(`CORRECTOR_STATE_COMMIT_${commit.status}`);
+    const created = await this.api("/git/refs", { method: "POST", body: JSON.stringify({ ref: `refs/heads/${CORRECTOR_STATE_BRANCH}`, sha: (await commit.json() as { sha: string }).sha }) });
+    if (!created.ok && created.status !== 422) throw new Error(`CORRECTOR_STATE_REF_CREATE_${created.status}`); // 422 = otra ejecución la creó
   }
 }
 
