@@ -20,6 +20,9 @@ test("panel AQL: origen de cada ejecución, kill switch, próxima nominal honest
   assert.match(html, /Parada de emergencia \(kill switch\)/);
   assert.match(html, /Sin activar/);
   assert.match(html, /HOLD/);
+  assert.match(html, /Certificación funcional y auditoría financiera/);
+  assert.match(html, /Generación nueva: no evaluada en este ciclo/);
+  assert.match(html, /Auditoría financiera pendiente/);
   assert.match(html, /Reels<\/h3><p[^>]*>1 PASS · 0 FAIL · 0 BLOCKED · 0 SKIP/);
   assert.match(html, /Audio Podcast<\/h3><p[^>]*>0 PASS · 0 FAIL · 1 BLOCKED/);
   assert.doesNotMatch(html, />Activo</, "nunca «Activo» a secas");
