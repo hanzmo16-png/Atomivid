@@ -1,4 +1,4 @@
-# Proposed native corrector contract — awaiting express owner approval
+# Native corrector contract — owner-authorized scope, technical HOLD
 
 Status: HOLD. This document does not enable an executor. Keep native task Automation_59f94b8da0488191927ffdc612d86a9b paused. No replacement executor, indirect dispatch or review bypass. Current interactive Codex work is separately authorized and is not autonomous certification.
 
@@ -12,7 +12,7 @@ USD 0 additional. No provider generations, purchases, external paid API calls, n
 
 Execution: one defect claim using existing CAS and module locks, 20-minute maximum attempt, one attempt per approval, no automatic retry or self-expansion of scope. Check kill switch before claim, before every write and before publication. On STOP/review denial, stop mutations, release the claim safely and record sanitized reason. Expired approval or lease ends execution. Never bypass review with another tool or executor.
 
-Mandatory commands: `node --import tsx --test src/lib/mystery-shopper/quality-loop/policy.test.ts src/lib/mystery-shopper/quality-loop/model.test.ts`, `npx next typegen`, `npx tsc --noEmit`, and lint on both allowlisted files. All repository-required CI gates must also succeed.
+Mandatory existing regression commands: `node --import tsx --test src/lib/mystery-shopper/quality-loop/loop.test.ts src/lib/mystery-shopper/quality-loop/admin.test.ts src/lib/mystery-shopper/quality-loop/store.test.ts src/lib/mystery-shopper/quality-loop/schedule.test.ts src/lib/mystery-shopper/quality-loop/readonly-inspection.test.ts`, `npx next typegen`, `npx tsc --noEmit`, and targeted lint. policy.test.ts/model.test.ts are not present in this production baseline; do not claim their execution. A newly authorized policy regression must be added for an eligible defect. All repository-required CI gates must also succeed.
 
 Required evidence: reproduce defect offline, implement bounded correction, run affected adversarial tests plus types and lint, inspect diff for prohibited files, record base/head SHA, SHA-256 backup and successful clean restore. Open/update the existing PR to READY only if every required CI gate passes; record exact check-run URLs. Do not close a production defect until the authorized deployed fix SHA is served and its original check genuinely revalidates. Recurrent findings reopen the same defect lineage.
 

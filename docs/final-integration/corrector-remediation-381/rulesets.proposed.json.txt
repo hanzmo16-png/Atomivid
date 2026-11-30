@@ -1,0 +1,46 @@
+// PROPUESTA — NO APLICAR sin autorización expresa de Hans. Formato: POST /repos/hanzmo16-png/Atomivid/rulesets
+// <APP_ID> = id de la GitHub App atomivid-aql-corrector (identidad e instalación pendientes de acreditación).
+[
+  { "name": "R1-default-branch", "target": "branch", "enforcement": "disabled",
+    "conditions": { "ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] } },
+    "bypass_actors": [ { "actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "pull_request" } ],
+    "rules": [
+      { "type": "deletion" }, { "type": "non_fast_forward" },
+      { "type": "pull_request", "parameters": { "required_approving_review_count": 1, "dismiss_stale_reviews_on_push": true,
+        "require_code_owner_review": false, "require_last_push_approval": true, "required_review_thread_resolution": true } },
+      { "type": "required_status_checks", "parameters": { "strict_required_status_checks_policy": true, "required_status_checks": [
+        { "context": "regression" }, { "context": "typecheck" }, { "context": "pruebas" }, { "context": "e2e" },
+        { "context": "e2e-db" }, { "context": "render" }, { "context": "evidence" }, { "context": "corrector-scope" } ] } }
+    ] },
+  { "name": "R2-corrector-branches", "target": "branch", "enforcement": "disabled",
+    "conditions": { "ref_name": { "include": ["refs/heads/codex/aql-approved-policy-fix"], "exclude": [] } },
+    "bypass_actors": [ { "actor_type": "Integration", "actor_id": "<APP_ID>", "bypass_mode": "always" } ],
+    "rules": [ { "type": "creation" }, { "type": "update" } ] },
+  { "name": "R2-history-no-bypass", "target": "branch", "enforcement": "disabled",
+    "conditions": { "ref_name": { "include": ["refs/heads/codex/aql-approved-policy-fix", "refs/heads/automation/quality-loop-state"], "exclude": [] } },
+    "bypass_actors": [],
+    "rules": [ { "type": "non_fast_forward" }, { "type": "deletion" } ] },
+  { "name": "R3-everything-else-not-for-app", "target": "branch", "enforcement": "disabled",
+    "conditions": { "ref_name": { "include": ["~ALL"], "exclude": ["refs/heads/codex/aql-approved-policy-fix", "refs/heads/automation/quality-loop-state"] } },
+    "bypass_actors": [ { "actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "always" } ],
+    "rules": [ { "type": "creation" }, { "type": "update" }, { "type": "deletion" } ] },
+  { "name": "R4-aql-state-writers", "target": "branch", "enforcement": "disabled",
+    "conditions": { "ref_name": { "include": ["refs/heads/automation/quality-loop-state"], "exclude": [] } },
+    "bypass_actors": [
+      { "actor_type": "Integration", "actor_id": 15368, "bypass_mode": "always" },
+      { "actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "always" }
+    ],
+    "rules": [ { "type": "creation" }, { "type": "update" } ] }
+]
+// Nota R3: el bypass del rol admin (id 5) mantiene a hanzmo16-png operativo; la App (sin rol admin) queda restringida.
+// R3 también restringe a cualquier colaborador sin rol admin. Hoy no hay otros colaboradores; hay que verificarlo antes de aplicar.
+// Revisión 28-nov (Grok): sin bypass, R1 dejaría el repositorio de un solo dueño sin forma de fusionar (nadie más
+// puede aprobar). Por eso el rol admin queda con bypass SOLO en modo pull_request: puede fusionar un PR, pero no hacer push directo.
+// Antes de crear R1, "corrector-scope" tiene que existir como check real (workflow del corrector). Si no, todo merge queda bloqueado.
+// Orden seguro: crear R1/R2/R3 con "enforcement": "disabled" → verificar los checks → "active".
+// Reversión: DELETE /repos/hanzmo16-png/Atomivid/rulesets/<id>.
+
+// R4 preserves AQL GITHUB_TOKEN CAS writes; the corrector App gets NO state-branch bypass.
+// Resolve/verify the Actions App installation identity before applying; placeholders cannot be applied.
+// Excluding automation/** without R4 would grant an unintended corrector write route; do not broaden it.
+// Actions app15368 was read from production commit check-run app metadata on30-Nov; native bypass remains untested.
