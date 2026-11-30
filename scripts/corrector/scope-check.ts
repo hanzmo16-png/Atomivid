@@ -5,18 +5,21 @@
  */
 import { execFileSync } from "node:child_process";
 
+export const DEFAULT_BRANCH = "claude/atomivid-mvp-setup-0079jv";
+export const NATIVE_BRANCH = "codex/aql-approved-policy-fix";
 export const GLOBAL_ALLOW = ["src/lib/mystery-shopper/quality-loop/policy.ts", "src/lib/mystery-shopper/quality-loop/policy.test.ts"] as const;
 export const DENY = [/^\.github\//, /^supabase\/migrations\//, /(^|\/)auth\//, /(^|\/)billing\//, /(^|\/)\.env/, /^package(-lock)?\.json$/, /^vercel\.json$/, /^scripts\/corrector\//, /^docs\/final-integration\/corrector-approvals\//];
 export const MAX_LINES = 300;
 export interface Approval { defectId: string; approver: string; startSha: string; files: string[]; maxLines?: number; expiresAt: string; tests: string[] }
-export interface ScopeInput { headRef: string; mergeBase: string; approval: Approval | null; changed: { path: string; added: number | null; deleted: number | null }[]; now: number }
+export interface ScopeInput { headRef: string; defectId: string; mergeBase: string; approval: Approval | null; changed: { path: string; added: number | null; deleted: number | null }[]; now: number }
 export type ScopeResult = { ok: true; summary: string } | { ok: false; reason: string };
 
 export function checkScope(i: ScopeInput): ScopeResult {
   const no = (reason: string): ScopeResult => ({ ok: false, reason });
-  const m = /^corrector\/([A-Za-z0-9._-]{1,80})$/.exec(i.headRef); if (!m) return no("BRANCH_NOT_CORRECTOR");
+  if (i.headRef !== NATIVE_BRANCH) return no("BRANCH_NOT_CORRECTOR");
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(i.defectId)) return no("INVALID_DEFECT_ID");
   const a = i.approval; if (!a) return no("NO_APPROVAL_ON_BASE");
-  if (a.defectId !== m[1]) return no("APPROVAL_DEFECT_MISMATCH");
+  if (a.defectId !== i.defectId) return no("APPROVAL_DEFECT_MISMATCH");
   if (a.approver !== "hanzmo16-png") return no("APPROVER_NOT_OWNER");
   if (!/^[a-f0-9]{40}$/.test(a.startSha ?? "")) return no("APPROVAL_START_SHA_INVALID");
   if (!(Date.parse(a.expiresAt) > i.now)) return no("APPROVAL_EXPIRED");
@@ -36,25 +39,33 @@ export function checkScope(i: ScopeInput): ScopeResult {
   return { ok: true, summary: `defect=${a.defectId} files=${i.changed.length} lines=${lines}/${max}` };
 }
 
-/** Lee git real. Uso (desde la base): HEAD_SHA, BASE_SHA, HEAD_REF en el entorno. */
+/** Lee git real. Uso (desde la base): HEAD_SHA, BASE_SHA, BASE_REF, HEAD_REF, DEFECT_ID. La referencia origin debe ser del checkout confiable. */
 export function gatherFromGit(env: Record<string, string | undefined>, cwd = process.cwd()): ScopeInput {
   const git = (...a: string[]) => execFileSync("git", a, { cwd, encoding: "utf8" }).trim();
-  const { HEAD_SHA, BASE_SHA, HEAD_REF } = env;
+  const { HEAD_SHA, BASE_SHA, BASE_REF, HEAD_REF, DEFECT_ID } = env;
   if (!HEAD_SHA || !BASE_SHA || !HEAD_REF) throw new Error("MISSING_ENV");
   if (!/^[a-f0-9]{40}$/.test(HEAD_SHA) || !/^[a-f0-9]{40}$/.test(BASE_SHA)) throw new Error("INVALID_COMMIT_SHA");
-  const m = /^corrector\/([A-Za-z0-9._-]{1,80})$/.exec(HEAD_REF);
+  if (BASE_REF !== DEFAULT_BRANCH) throw new Error("BASE_NOT_DEFAULT_BRANCH");
+  if (BASE_SHA !== git("rev-parse", `refs/remotes/origin/${DEFAULT_BRANCH}^{commit}`)) throw new Error("BASE_NOT_TRUSTED_DEFAULT_TIP");
+  if (HEAD_REF !== NATIVE_BRANCH) throw new Error("BRANCH_NOT_CORRECTOR");
+  if (!DEFECT_ID || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(DEFECT_ID)) throw new Error("INVALID_DEFECT_ID");
   let approval: Approval | null = null;
-  if (m) {
-    const path = `docs/final-integration/corrector-approvals/${m[1]}.json`;
+  {
+    const path = `docs/final-integration/corrector-approvals/${DEFECT_ID}.json`;
     // Only an immutable base object can authorize; never consult the checkout.
     try { approval = JSON.parse(git("show", `${BASE_SHA}:${path}`)) as Approval; }
     catch { throw new Error("NO_VALID_APPROVAL_ON_BASE"); }
   }
   const mergeBase = git("merge-base", BASE_SHA, HEAD_SHA);
-  const changed = git("diff", "--numstat", "--no-renames", `${mergeBase}..${HEAD_SHA}`).split("\n").filter(Boolean).map(l => {
+  // File allowlists must not admit symlinks, submodules, executables or deletions.
+  const raw = git("diff", "--raw", "--no-ext-diff", "--no-textconv", "--no-renames", `${mergeBase}..${HEAD_SHA}`);
+  for (const row of raw.split("\n").filter(Boolean)) {
+    if (row.split(" ")[1] !== "100644") throw new Error("CHANGED_FILE_MODE_NOT_ALLOWED");
+  }
+  const changed = git("diff", "--numstat", "--no-ext-diff", "--no-textconv", "--no-renames", `${mergeBase}..${HEAD_SHA}`).split("\n").filter(Boolean).map(l => {
     const [x, y, ...p] = l.split("\t"); return { path: p.join("\t"), added: x === "-" ? null : Number(x), deleted: y === "-" ? null : Number(y) };
   });
-  return { headRef: HEAD_REF, mergeBase, approval, changed, now: Date.now() };
+  return { headRef: HEAD_REF, defectId: DEFECT_ID, mergeBase, approval, changed, now: Date.now() };
 }
 
 if (process.argv[1]?.endsWith("scope-check.ts")) {
