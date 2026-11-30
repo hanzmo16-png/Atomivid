@@ -1,4 +1,5 @@
 import type { SentinelLevel, SentinelProvider, SentinelSnapshot, SentinelUnit } from "./contract";
+import { explainBlocker, PRODUCT_NAMES, providerActions, REGISTRY_NOTES, type BlockerExplanation } from "./actions";
 
 /**
  * Vista PURA de RESOURCE SENTINEL: del contrato a lo que ve el administrador. Sin React para poder probarla.
@@ -34,11 +35,18 @@ export type SentinelCard = {
   limits: string;
   alerts: SentinelAlert[];
   updated: { display: string; iso: string | null };
+  /** Acciones recomendadas, de la más urgente a la menos; vacío = nada que hacer. */
+  actions: string[];
+  /** Origen del último dato del registro de saldos (sin montos); null = el registro no cubre este proveedor. */
+  registryNote: string | null;
 };
+export type ProductRow = { id: string; name: string; ready: boolean; label: string; tone: Tone; reasons: BlockerExplanation[] };
 export type SentinelView = {
   generatedAt: string; generatedDisplay: string; timezone: string; source: string;
   counts: { level: SentinelLevel; label: string; tone: Tone; count: number }[];
   attention: number; cards: SentinelCard[]; errors: string[]; empty: string | null;
+  /** Disponibilidad por producto; vacío si el motor no la publicó. */
+  products: ProductRow[];
 };
 
 const LIGHT: Record<SentinelLevel, { label: string; tone: Tone }> = {
@@ -73,6 +81,7 @@ export const AUDIT: Record<string, string> = {
   SENTINEL_HISTORY_BOUND_EXCEEDED: "Historial de lecturas fuera del límite revisable.",
   SENTINEL_CLOCK_UNVERIFIED: "El reloj del motor no está verificado.",
   INVALID_SENTINEL_CONFIGURATION: "Configuración del motor inválida.",
+  READINESS_UNAVAILABLE: "No se pudo calcular la disponibilidad por producto: todos los productos se muestran bloqueados.",
 };
 export const explainReason = (reason: string) => AUDIT[reason] ?? REASONS.find(([re]) => re.test(reason))?.[1] ?? reason;
 
@@ -143,15 +152,32 @@ export function cardOf(p: SentinelProvider, now: number, tz: string): SentinelCa
     alerts.push({ tone: p.consumptionUsd.month >= lim.monthlyUsd ? "danger" : "warn", text: `Consumo del mes al ${nf(0).format(p.consumptionUsd.month / lim.monthlyUsd * 100)} % del tope mensual.` });
   if (p.recentAlerts) alerts.push({ tone: "info", text: `${p.recentAlerts} aviso${p.recentAlerts === 1 ? "" : "s"} del control de suministro en los últimos 7 días.` });
 
+  const actions = providerActions({ provider: p.provider, name: dir.name, level, balanceStatus: balance.status, reason: p.reason, health: b.health });
+  const registryNote = p.registry == null ? null : REGISTRY_NOTES[p.registry] ?? explainBlocker(p.registry).text;
   return {
-    id: p.provider, name: dir.name, role: dir.role, consoleUrl: dir.consoleUrl, sharedBy, light, balance, committed, free, consumption, autonomy, limits, alerts,
+    id: p.provider, name: dir.name, role: dir.role, consoleUrl: dir.consoleUrl, sharedBy, light, balance, committed, free, consumption, autonomy, limits, alerts, actions, registryNote,
     updated: b.checkedAt ? { display: `${stamp(b.checkedAt, tz)} (${ago(b.checkedAt, now)})`, iso: b.checkedAt } : { display: "Sin lecturas", iso: null },
   };
 }
 
+/** Productos en orden fijo; los desconocidos del motor se añaden al final. Sin datos del motor → vacío. */
+export function productRows(products: SentinelSnapshot["products"]): ProductRow[] {
+  if (!products || typeof products !== "object") return [];
+  const ids = [...Object.keys(PRODUCT_NAMES).filter((k) => k in products), ...Object.keys(products).filter((k) => !(k in PRODUCT_NAMES))];
+  return ids.map((id) => {
+    const raw: unknown = products[id];
+    const r = (raw && typeof raw === "object" ? raw : {}) as { ready?: unknown; blockers?: unknown };
+    // Defensa de la vista: «listo» solo con ready === true y sin motivos; cualquier otra cosa es bloqueado.
+    const ready = r.ready === true && Array.isArray(r.blockers) && r.blockers.length === 0;
+    const codes = Array.isArray(r.blockers) ? r.blockers.filter((c): c is string => typeof c === "string") : [];
+    const reasons = ready ? [] : (codes.length ? codes : ["UNSPECIFIED"]).map(explainBlocker);
+    return { id, name: PRODUCT_NAMES[id] ?? id, ready, label: ready ? "Recursos verificados" : "Bloqueado", tone: (ready ? "ok" : "danger") as Tone, reasons };
+  });
+}
+
 const ORDER: Record<SentinelLevel, number> = { RED: 0, YELLOW: 1, UNKNOWN: 2, GREEN: 3 };
 export function buildSentinelView(s: SentinelSnapshot | null): SentinelView {
-  if (!s) return { generatedAt: "", generatedDisplay: "—", timezone: "America/Cancun", source: "", counts: [], attention: 0, cards: [], errors: ["Sentinel no disponible"], empty: "No se pudo leer el estado de los recursos. No se autoriza gasto con datos desconocidos." };
+  if (!s) return { generatedAt: "", generatedDisplay: "—", timezone: "America/Cancun", source: "", counts: [], attention: 0, cards: [], errors: ["Sentinel no disponible"], empty: "No se pudo leer el estado de los recursos. No se autoriza gasto con datos desconocidos." , products: [] };
   const now = Date.parse(s.generatedAt);
   const cards = s.providers.map((p) => cardOf(p, now, s.timezone)).sort((a, b) => ORDER[a.light.level] - ORDER[b.light.level] || a.name.localeCompare(b.name, "es"));
   const counts = (["RED", "YELLOW", "UNKNOWN", "GREEN"] as SentinelLevel[]).map((level) => ({ level, ...LIGHT[level], count: cards.filter((c) => c.light.level === level).length }));
@@ -159,6 +185,7 @@ export function buildSentinelView(s: SentinelSnapshot | null): SentinelView {
     generatedAt: s.generatedAt, generatedDisplay: stamp(s.generatedAt, s.timezone), timezone: s.timezone,
     source: s.source === "sentinel-engine" ? "Motor Sentinel" : "Control de suministro existente (solo lectura)",
     counts, attention: cards.filter((c) => c.light.level === "RED" || c.light.level === "YELLOW").length,
+    products: productRows(s.products),
     cards, errors: s.errors.map((e) => AUDIT[e] ?? e),
     empty: cards.length ? null : s.errors.length ? "No se pudo leer el estado de los recursos. No se autoriza gasto con datos desconocidos." : "Aún no hay proveedores con política de suministro.",
   };

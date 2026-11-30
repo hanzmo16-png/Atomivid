@@ -38,3 +38,23 @@ test("panel Sentinel sin datos: aviso honesto, sin tarjetas", () => {
   assert.ok(html.includes("No se autoriza gasto con datos desconocidos"));
   assert.ok(!html.includes("sentinel-card-"));
 });
+
+test("panel Sentinel: recursos por producto con motivo, acción y responsable; acción por proveedor", () => {
+  const html = renderToStaticMarkup(<ResourceSentinelPanel view={buildSentinelView({
+    version: SENTINEL_CONTRACT_VERSION, generatedAt: NOW, timezone: "America/Cancun", source: "sentinel-engine", errors: [],
+    products: { "audio-podcast": { ready: false, blockers: ["BALANCE_STALE", "REGISTRY_MANUAL_OBSERVATION_ONLY"] }, reels: { ready: true, blockers: [] } },
+    providers: [{ provider: "openai", aliases: ["openai"], unit: "usd", balance: { status: "ESTIMATED", value: null, estimated: 16.38, staleValue: null, checkedAt: "2026-11-27T14:00:00.000Z", source: "manual_entry", health: null },
+      committedUsd: null, openOperations: null, free: null, consumptionUsd: { day: null, week: null, month: null }, autonomy: { days: null, basis: null }, level: "UNKNOWN",
+      reason: "CROSS_PRODUCT_LEDGER_COVERAGE_UNVERIFIED", limits: null, recentAlerts: null, registry: "REGISTRY_MANUAL_OBSERVATION_ONLY" }],
+  })} />);
+  assert.ok(html.includes('data-testid="sentinel-products"') && html.includes("Recursos por producto"));
+  assert.ok(html.includes('data-testid="sentinel-product-audio-podcast"') && html.includes('data-ready="false"'));
+  assert.ok(html.includes('data-testid="sentinel-product-reels"') && html.includes('data-ready="true"'));
+  assert.ok(html.includes("Audio Podcast: Bloqueado") && html.includes("Reels: Recursos verificados"));
+  assert.ok(html.includes('data-code="BALANCE_STALE"') && html.includes("Debe actuar: dueño"));
+  assert.ok(html.includes("≈ 16.38 USD"), "el estimado se marca con ≈");
+  assert.ok(!html.includes('data-status="REAL"'), "un estimado nunca aparece como saldo real");
+  assert.ok(html.includes('data-testid="sentinel-actions"') && html.includes("Acción recomendada"));
+  assert.ok(html.includes("solo observación manual (no es saldo confirmado)"));
+  assert.ok(html.includes("min-h-11"), "resumen plegable táctil");
+});

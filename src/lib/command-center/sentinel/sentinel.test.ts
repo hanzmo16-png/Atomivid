@@ -196,3 +196,67 @@ test("vista global: orden por urgencia, conteo del semáforo y estado vacío hon
   assert.match(buildSentinelView(null).empty ?? "", /No se autoriza gasto con datos desconocidos/);
   assert.match(buildSentinelView({ version: SENTINEL_CONTRACT_VERSION, generatedAt: NOW.toISOString(), timezone: "America/Cancun", source: "existing-supply-tables", errors: [], providers: [] }).empty ?? "", /Aún no hay proveedores/);
 });
+
+// ── Acción recomendada, registro y disponibilidad por producto ──
+import { explainBlocker, BLOCKERS, providerActions } from "./actions";
+import { productRows } from "./view";
+const bal2 = (patch: Partial<SentinelBalance>): SentinelBalance => ({ status: "UNKNOWN", value: null, estimated: null, staleValue: null, checkedAt: null, source: null, health: null, ...patch });
+const prov2 = (patch: Partial<SentinelProvider>): SentinelProvider => ({ provider: "elevenlabs", aliases: ["elevenlabs"], unit: "usd", balance: bal2({}), committedUsd: null, openOperations: null, free: null,
+  consumptionUsd: { day: null, week: null, month: null }, autonomy: { days: null, basis: null }, level: "UNKNOWN", reason: "BALANCE_UNVERIFIED_OR_STALE", limits: null, recentAlerts: null, ...patch });
+
+test("acción recomendada: cada estado dice qué hacer; verde con saldo real no pide nada", () => {
+  const stale = cardOf(prov2({ balance: bal2({ status: "STALE", staleValue: 10, checkedAt: iso(6 * H), source: "provider_api" }) }), NOW.getTime(), "America/Cancun");
+  assert.ok(stale.actions.some(a => a.includes("cron de 5 min")), "STALE explica la causa real (observador cada 4–9 h) y la autorización");
+  const openai = cardOf(prov2({ provider: "openai", aliases: ["openai"] }), NOW.getTime(), "America/Cancun");
+  assert.ok(openai.actions.some(a => a.includes("no ofrece API de saldo")));
+  const red = cardOf(prov2({ level: "RED", reason: "RED", balance: bal2({ status: "REAL", value: 1, checkedAt: iso(MIN), source: "provider_api", health: "OK" }) }), NOW.getTime(), "America/Cancun");
+  assert.ok(red.actions[0]!.startsWith("Recargar ya en la consola de ElevenLabs"));
+  const ledger = cardOf(prov2({ reason: "CROSS_PRODUCT_LEDGER_COVERAGE_UNVERIFIED" }), NOW.getTime(), "America/Cancun");
+  assert.ok(ledger.actions.some(a => a.includes("migración B")));
+  const green = cardOf(prov2({ level: "GREEN", reason: "VERIFIED_LEDGER_ADJUSTMENT", balance: bal2({ status: "REAL", value: 100, checkedAt: iso(MIN), source: "provider_api", health: "OK" }) }), NOW.getTime(), "America/Cancun");
+  assert.deepEqual(green.actions, []);
+  // Un estimado nunca se presenta como verde y su acción exige confirmación por API.
+  const est = cardOf(prov2({ level: "GREEN", balance: bal2({ status: "ESTIMATED", estimated: 99, checkedAt: iso(MIN), source: "manual_entry" }) }), NOW.getTime(), "America/Cancun");
+  assert.equal(est.light.level, "UNKNOWN");
+  assert.ok(est.actions.some(a => a.includes("nunca autoriza gasto")));
+});
+
+test("registro: nota de origen sin montos; sin registro, sin nota", () => {
+  const manual = cardOf(prov2({ provider: "anthropic", aliases: ["anthropic"], registry: "REGISTRY_MANUAL_OBSERVATION_ONLY" }), NOW.getTime(), "America/Cancun");
+  assert.match(manual.registryNote!, /solo observación manual \(no es saldo confirmado\)/);
+  assert.equal(cardOf(prov2({ provider: "runway", aliases: ["runway"] }), NOW.getTime(), "America/Cancun").registryNote, null);
+  const confirmed = cardOf(prov2({ registry: "CONFIRMED" }), NOW.getTime(), "America/Cancun");
+  assert.match(confirmed.registryNote!, /diagnóstico/, "una confirmación anotada no se presenta como saldo que autoriza gasto");
+});
+
+test("productos: bloqueado nunca se vuelve verde ni se omite; cada motivo trae acción y responsable", () => {
+  const rows = productRows({ "video-podcast": { ready: false, blockers: ["BALANCE_STALE", "CROSS_PRODUCT_LEDGER_UNVERIFIED"] }, reels: { ready: true, blockers: [] },
+    youtube: { ready: true, blockers: ["BALANCE_STALE"] }, "audio-podcast": { ready: false, blockers: [] } });
+  assert.deepEqual(rows.map(r => r.id), ["reels", "youtube", "audio-podcast", "video-podcast"], "orden fijo de producto");
+  assert.deepEqual(rows.map(r => r.ready), [true, false, false, false], "ready con motivos o sin motivos explicados no cuenta como listo");
+  assert.equal(rows[0]!.label, "Recursos verificados");
+  assert.equal(rows[2]!.reasons[0]!.code, "UNSPECIFIED", "bloqueado sin motivo publicado sigue bloqueado y se dice");
+  const vp = rows[3]!;
+  assert.equal(vp.name, "Podcast audiovisual");
+  assert.deepEqual(vp.reasons.map(r => [r.code, r.owner]), [["BALANCE_STALE", "dueño"], ["CROSS_PRODUCT_LEDGER_UNVERIFIED", "dueño"]]);
+  assert.deepEqual(productRows(undefined), []);
+});
+
+test("catálogo de motivos: cubre todos los códigos que emite la readiness del motor", async () => {
+  const src = (await import("node:fs")).readFileSync("src/lib/supply/quality-readiness.ts", "utf8");
+  const reg = (await import("node:fs")).readFileSync("src/lib/supply/balance-registry.ts", "utf8");
+  const codes = new Set([...src.matchAll(/blockers\.add\("([A-Z_]+)"\)/g)].map(m => m[1]!));
+  for (const m of reg.matchAll(/"(REGISTRY_[A-Z_]+)"/g)) codes.add(m[1]!);
+  assert.ok(codes.size >= 15);
+  for (const code of codes) assert.ok(code in BLOCKERS, `falta explicación para ${code}`);
+  assert.equal(explainBlocker("NUEVO_CODIGO").owner, "técnico", "un código nuevo no queda mudo");
+  assert.ok(providerActions({ provider: "heygen", name: "HeyGen", level: "UNKNOWN", balanceStatus: "REAL", reason: "VERIFIED_LEDGER_ADJUSTMENT", health: "DOWN" })[0]!.includes("se recupere"));
+});
+
+test("productos: datos malformados del motor no rompen el panel y quedan bloqueados", () => {
+  const rows = productRows({ reels: null, youtube: { ready: true, blockers: "BALANCE_STALE" }, "audio-podcast": { ready: false, blockers: [1, "BALANCE_STALE"] } } as never);
+  assert.deepEqual(rows.map(r => [r.id, r.ready]), [["reels", false], ["youtube", false], ["audio-podcast", false]]);
+  assert.equal(rows[0]!.reasons[0]!.code, "UNSPECIFIED");
+  assert.deepEqual(rows[2]!.reasons.map(r => r.code), ["BALANCE_STALE"]);
+  assert.equal(explainBlocker("READINESS_UNAVAILABLE").owner, "técnico");
+});

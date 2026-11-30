@@ -63,7 +63,12 @@ export type SentinelProvider = {
   limits: { dailyUsd: number | null; monthlyUsd: number | null; enabled: boolean } | null;
   /** Avisos del motor en los últimos 7 días; null = no se pudieron leer. */
   recentAlerts: number | null;
+  /** Opcional: motivo del registro de saldos con origen (código cerrado, sin montos); null/ausente = sin registro. */
+  registry?: string | null;
 };
+
+/** Opcional: disponibilidad de recursos por producto (códigos cerrados del motor, sin montos ni proveedores). */
+export type SentinelProductReadiness = { ready: boolean; blockers: string[] };
 
 export type SentinelSnapshot = {
   version: typeof SENTINEL_CONTRACT_VERSION;
@@ -73,6 +78,8 @@ export type SentinelSnapshot = {
   providers: SentinelProvider[];
   /** Fuentes que no se pudieron leer (texto técnico corto, sin secretos). */
   errors: string[];
+  /** Opcional: readiness por producto calculada por el motor (la vista solo la explica). */
+  products?: Record<string, SentinelProductReadiness>;
 };
 
 export interface SentinelSource {
