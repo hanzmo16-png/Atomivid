@@ -3,16 +3,16 @@
   "url": "https://github.com/hanzmo16-png/Atomivid",
   "public": false,
   "hook_attributes": {
-    "url": "https://example.invalid/no-webhook",
+    "url": "https://github.com/hanzmo16-png/Atomivid",
     "active": false
   },
-  "redirect_url": "https://github.com/hanzmo16-png/Atomivid",
+  "redirect_url": "https://atomivid-git-grok-corrector-v2-atomivid.vercel.app/corrector-setup/callback.html",
   "default_permissions": {
     "metadata": "read",
     "contents": "read",
-    "pull_requests": "write",
-    "checks": "write"
+    "checks": "read",
+    "pull_requests": "write"
   },
   "default_events": [],
-  "description": "ATOMIVID REVIEWER: identidad técnica del corrector autónomo (permisos mínimos, sin merge ni administración)."
+  "description": "ATOMIVID REVIEWER: revisión independiente (comentario de revisión en el PR). Sin escritura de código, sin push, sin merge."
 }

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>ATOMIVID · Crear las 3 GitHub Apps del Corrector 2.0</title>
+<style>
+ body{font-family:system-ui,sans-serif;max-width:46rem;margin:2rem auto;padding:0 1rem;line-height:1.45;color:#111}
+ button{font-size:1rem;padding:.7rem 1rem;margin:.3rem 0;width:100%;text-align:left;cursor:pointer;border-radius:.5rem;border:1px solid #888;background:#f6f8fa}
+ button.done{background:#dafbe1;border-color:#2da44e}
+ code{background:#f0f0f0;padding:0 .25rem;border-radius:.2rem}
+ .warn{background:#fff8c5;border:1px solid #d4a72c;padding:.6rem .8rem;border-radius:.5rem}
+ table{border-collapse:collapse;width:100%;font-size:.9rem} td,th{border:1px solid #ccc;padding:.3rem .4rem;text-align:left;vertical-align:top}
+</style>
+</head>
+<body>
+<h1>Corrector 2.0 — crear las 3 GitHub Apps</h1>
+<p>Usa este navegador con la sesión de GitHub de <b>hanzmo16-png</b>. Cada botón envía un manifiesto a GitHub; GitHub te muestra
+la pantalla <i>“Create GitHub App for hanzmo16-png”</i> y tú confirmas. Esta página no tiene servidor, no guarda nada y no envía datos a terceros.</p>
+<p class="warn">Crea las Apps <b>una por una</b>. Tras cada una vuelves aquí automáticamente (página de resultado) con el
+<b>Client ID</b> y se descarga la <b>clave privada (.pem)</b> a tu equipo. La clave nunca se muestra en pantalla ni sale de tu navegador.</p>
+
+<form id="f" method="post"><input type="hidden" name="manifest" id="m"></form>
+<button id="b-detector" onclick="go('detector')">1 · atomivid-detector — solo lectura</button>
+<button id="b-corrector" onclick="go('corrector')">2 · atomivid-corrector — ramas corrector/** + PR en borrador</button>
+<button id="b-reviewer" onclick="go('reviewer')">3 · atomivid-reviewer — revisión independiente</button>
+
+<h2>Permisos que pide cada App</h2>
+<table id="perm"><tr><th>App</th><th>Permisos</th><th>Dónde va (environment)</th></tr></table>
+<p>Ninguna App tiene: <code>administration</code>, <code>workflows</code>, <code>secrets</code>, <code>environments</code>,
+<code>actions: write</code>, <code>deployments: write</code> ni webhooks. Todas son privadas (solo tu cuenta puede instalarlas).</p>
+
+<script src="manifests.js"></script>
+<script>
+ const A = window.CORRECTOR_APPS;
+ for (const [k, v] of Object.entries(A)) {
+   const tr = document.createElement('tr');
+   tr.innerHTML = `<td><b>${v.manifest.name}</b></td><td>${Object.entries(v.manifest.default_permissions).map(([p, l]) => `${p}: ${l}`).join('<br>')}</td><td><code>${v.env}</code><br>variable <code>${v.variable}</code><br>secret <code>${v.secret}</code></td>`;
+   document.getElementById('perm').appendChild(tr);
+   if (localStorage.getItem('corrector-app-done-' + k)) document.getElementById('b-' + k).classList.add('done');
+ }
+ function go(k) {
+   const rnd = new Uint8Array(16); crypto.getRandomValues(rnd);
+   const state = k + '.' + Array.from(rnd, b => b.toString(16).padStart(2, '0')).join('');
+   sessionStorage.setItem('corrector-manifest-state', state);
+   const f = document.getElementById('f');
+   f.action = 'https://github.com/settings/apps/new?state=' + encodeURIComponent(state);
+   document.getElementById('m').value = JSON.stringify(A[k].manifest);
+   f.submit();
+ }
+</script>
+</body>
+</html>

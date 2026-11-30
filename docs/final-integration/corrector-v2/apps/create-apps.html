@@ -1,20 +1,5 @@
 <!doctype html>
-<!-- Abrir este archivo en un navegador de escritorio con sesión de hanzmo16-png. Cada botón envía el manifiesto
-     a GitHub (flujo "Registering a GitHub App from a manifest"); GitHub muestra la pantalla de confirmación.
-     No contiene secretos. Después: instalar la App solo en hanzmo16-png/Atomivid y generar la clave privada. -->
-<html lang="es"><meta charset="utf-8"><title>Crear Apps del Corrector ATOMIVID</title>
-<body style="font-family:sans-serif;max-width:40rem;margin:2rem auto">
-<h1>Apps del Corrector 2.0</h1>
-<p>Crea las tres, una por una. Permisos mínimos; ninguna tiene administración, workflows, secretos ni merge.</p>
-<form id="f" method="post" action="https://github.com/settings/apps/new?state=atomivid-corrector-v2"><input type="hidden" name="manifest" id="m"></form>
-<button onclick="go('detector')">1. atomivid-detector (solo lectura)</button>
-<button onclick="go('corrector')">2. atomivid-corrector (contenido + PR borrador)</button>
-<button onclick="go('reviewer')">3. atomivid-reviewer (lectura + revisión)</button>
-<script>
-const M = {
-  detector: {"name": "atomivid-detector", "url": "https://github.com/hanzmo16-png/Atomivid", "public": false, "hook_attributes": {"url": "https://example.invalid/no-webhook", "active": false}, "redirect_url": "https://github.com/hanzmo16-png/Atomivid", "default_permissions": {"metadata": "read", "actions": "read", "checks": "read", "contents": "read", "pull_requests": "read"}, "default_events": [], "description": "ATOMIVID DETECTOR: identidad técnica del corrector autónomo (permisos mínimos, sin merge ni administración)."},
-  corrector: {"name": "atomivid-corrector", "url": "https://github.com/hanzmo16-png/Atomivid", "public": false, "hook_attributes": {"url": "https://example.invalid/no-webhook", "active": false}, "redirect_url": "https://github.com/hanzmo16-png/Atomivid", "default_permissions": {"metadata": "read", "contents": "write", "pull_requests": "write"}, "default_events": [], "description": "ATOMIVID CORRECTOR: identidad técnica del corrector autónomo (permisos mínimos, sin merge ni administración)."},
-  reviewer: {"name": "atomivid-reviewer", "url": "https://github.com/hanzmo16-png/Atomivid", "public": false, "hook_attributes": {"url": "https://example.invalid/no-webhook", "active": false}, "redirect_url": "https://github.com/hanzmo16-png/Atomivid", "default_permissions": {"metadata": "read", "contents": "read", "pull_requests": "write", "checks": "write"}, "default_events": [], "description": "ATOMIVID REVIEWER: identidad técnica del corrector autónomo (permisos mínimos, sin merge ni administración)."}
-};
-function go(k){ document.getElementById('m').value = JSON.stringify(M[k]); document.getElementById('f').submit(); }
-</script></body></html>
+<!-- Reemplazado: la página de alta vive en public/corrector-setup/ y se abre desde el preview de Vercel de este PR:
+     https://atomivid-git-grok-corrector-v2-atomivid.vercel.app/corrector-setup/index.html -->
+<meta charset="utf-8"><meta http-equiv="refresh" content="0; url=https://atomivid-git-grok-corrector-v2-atomivid.vercel.app/corrector-setup/index.html">
+<a href="https://atomivid-git-grok-corrector-v2-atomivid.vercel.app/corrector-setup/index.html">Abrir la página de alta de las Apps</a>

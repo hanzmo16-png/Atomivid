@@ -215,3 +215,29 @@ test("Resource Sentinel: tarjeta del corrector sin inventar saldos; RED sin pres
   assert.equal(p.level, "RED"); assert.equal(p.balance.value, null); assert.match(p.reason, /budget not authorized/);
   assert.equal(floorTier("src/lib/onboarding/steps.ts"), null);
 });
+
+test("página de alta: manifiestos públicos == identities.ts (permisos mínimos, sin webhooks, privadas)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { runInNewContext } = await import("node:vm");
+  const { APP_PERMISSIONS, APP_SLUGS, APP_ENVIRONMENTS, appManifest } = await import("./identities");
+  const ctx: { window: { CORRECTOR_APPS?: Record<string, { env: string; variable: string; secret: string; manifest: Record<string, unknown> }> } } = { window: {} };
+  runInNewContext(readFileSync("public/corrector-setup/manifests.js", "utf8"), ctx);
+  const apps = JSON.parse(JSON.stringify(ctx.window.CORRECTOR_APPS)) as NonNullable<typeof ctx.window.CORRECTOR_APPS>;
+  for (const role of ["DETECTOR", "CORRECTOR", "REVIEWER"] as const) {
+    const a = apps[role.toLowerCase()]; const m = appManifest(role);
+    assert.equal(a.manifest.name, APP_SLUGS[role]);
+    assert.deepEqual(a.manifest.default_permissions, APP_PERMISSIONS[role]);
+    assert.equal(a.manifest.public, false);
+    assert.deepEqual(a.manifest.hook_attributes, m.hook_attributes);
+    assert.equal((a.manifest.hook_attributes as { active: boolean }).active, false);
+    assert.equal(a.manifest.redirect_url, m.redirect_url);
+    assert.deepEqual(a.manifest.default_events, []);
+    assert.equal(a.env, APP_ENVIRONMENTS[role]);
+    const perms = APP_PERMISSIONS[role];
+    for (const forbidden of ["administration", "workflows", "secrets", "environments", "actions:write", "deployments:write", "checks:write", "issues:write"]) {
+      const [k, lvl] = forbidden.split(":"); assert.ok(lvl ? perms[k] !== lvl : !(k in perms), `${role} no debe tener ${forbidden}`);
+    }
+  }
+  assert.deepEqual(Object.keys(APP_PERMISSIONS.REVIEWER).filter(k => APP_PERMISSIONS.REVIEWER[k] === "write"), ["pull_requests"]);
+  assert.deepEqual(Object.keys(APP_PERMISSIONS.DETECTOR).filter(k => APP_PERMISSIONS.DETECTOR[k] === "write"), []);
+});

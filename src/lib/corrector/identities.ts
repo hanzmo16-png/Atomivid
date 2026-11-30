@@ -9,10 +9,14 @@ export const APP_SLUGS: Record<Exclude<Role, "OWNER">, string> = { DETECTOR: "at
 
 /** Permisos mínimos de cada App (manifiesto). El propietario es el único con merge/admin. */
 export const APP_PERMISSIONS: Record<Exclude<Role, "OWNER">, Record<string, "read" | "write">> = {
-  DETECTOR: { metadata: "read", actions: "read", checks: "read", contents: "read", pull_requests: "read" },
+  DETECTOR: { metadata: "read", actions: "read", checks: "read", contents: "read", deployments: "read", issues: "read", pull_requests: "read" },
   CORRECTOR: { metadata: "read", contents: "write", pull_requests: "write" },
-  REVIEWER: { metadata: "read", contents: "read", pull_requests: "write", checks: "write" },
+  REVIEWER: { metadata: "read", contents: "read", checks: "read", pull_requests: "write" },
 };
+/** Environment de GitHub donde vive la clave privada de cada App (un environment por identidad). */
+export const APP_ENVIRONMENTS: Record<Exclude<Role, "OWNER">, string> = { DETECTOR: "corrector-detector", CORRECTOR: "corrector-writer", REVIEWER: "corrector-reviewer" };
+/** Página de alta (flujo de manifiesto) servida desde el preview de Vercel del PR #391. */
+export const SETUP_CALLBACK_URL = "https://atomivid-git-grok-corrector-v2-atomivid.vercel.app/corrector-setup/callback.html";
 
 /** Devuelve el motivo si la identidad no es válida para el rol; null si lo es. */
 export function identityProblem(id: Identity, role: Exclude<Role, "OWNER">): string | null {
@@ -31,8 +35,8 @@ export function independent(corrector: Identity, reviewer: Identity): string | n
 export function appManifest(role: Exclude<Role, "OWNER">) {
   return {
     name: APP_SLUGS[role], url: "https://github.com/hanzmo16-png/Atomivid", public: false,
-    hook_attributes: { url: "https://example.invalid/no-webhook", active: false },
-    redirect_url: "https://github.com/hanzmo16-png/Atomivid", default_permissions: APP_PERMISSIONS[role], default_events: [],
+    hook_attributes: { url: "https://github.com/hanzmo16-png/Atomivid", active: false },
+    redirect_url: SETUP_CALLBACK_URL, default_permissions: APP_PERMISSIONS[role], default_events: [],
     description: `ATOMIVID ${role}: identidad técnica del corrector autónomo (permisos mínimos, sin merge ni administración).`,
   };
 }
