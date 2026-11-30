@@ -1,36 +1,52 @@
 /**
- * CLI del circuito en GitHub Actions (workflow `corrector-v2.yml`). Cada subcomando corre en un job distinto,
- * con un token temporal de una GitHub App distinta:
- *   detect  (DETECTOR, solo lectura)  → señales estructuradas desde un run fallido de CI.
- *   correct (CORRECTOR)               → expediente + política + CAS + presupuesto + modelo + pruebas → parche (no publica).
- *   review  (REVIEWER, solo lectura)  → re-aplica el parche sobre la base, corre pruebas y revisa de forma independiente.
- *   publish (CORRECTOR)               → empuja corrector/<id> y abre PR BORRADOR solo con veredicto aprobado.
- * Sin modelo autorizado (precio fijado + presupuesto autorizado + clave) `correct` se detiene: nunca usa el stub en producción.
+ * CLI del circuito en GitHub Actions (workflow `corrector-v2.yml`). Cada subcomando corre en un JOB distinto (máquina
+ * virtual distinta) y recibe SOLO la credencial que necesita:
+ *
+ *   detect   [corrector-detector] App DETECTOR (lectura) + VERCEL_LOGS_READ_TOKEN opcional → signals.json
+ *   claim    [corrector-writer]   App CORRECTOR: expediente + política + reclamo CAS + reserva del Cost Guard → claim.json
+ *   model    [corrector-hold]     SOLO la clave del modelo (aprobación humana). Sin token de GitHub/Vercel/Supabase.
+ *                                 Una llamada; ediciones vía herramientas controladas → corrector.patch + model.json
+ *   verify   [sin environment]    SIN secretos: aplica el parche y corre las pruebas de la política → tests.json
+ *   review   [corrector-reviewer] App REVIEWER: revisión estática independiente (no ejecuta el código) → verdict.json
+ *   publish  [corrector-writer]   App CORRECTOR: concilia el costo SIEMPRE; si todo aprobó, rama corrector/<id> + PR BORRADOR
+ *   attest   [corrector-reviewer] App REVIEWER: deja su revisión (COMMENT) en el PR borrador
+ *
+ * El código del modelo solo se EJECUTA en `verify`, que no tiene ningún secreto. Nada fusiona ni despliega.
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { fromAqlDefect, fromCiFailure, upsertDossier } from "./detect";
 import { GitHubQueueStore, STATE_BRANCH } from "../mystery-shopper/quality-loop/github-store";
-import { applyDecision, classify, loadPolicyFromBase } from "./policy";
-import { parseBudget, reserve, settle, BUDGET_PATH, initialLedger, type CostLedger } from "./cost-guard";
-import { GitHubCasDoc, casUpdate, claimDossier, initialState, releaseClaim, type CorrectorState } from "./store";
+import { applyDecision, classify, loadPolicyFromBase, type LoadedPolicy } from "./policy";
+import { parseBudget, reserve, settle, costFromUsage, maxCostUsd, BUDGET_PATH, initialLedger, type CostLedger, type BudgetConfig, type CallRequest, type Reservation } from "./cost-guard";
+import { GitHubCasDoc, casUpdate, claimDossier, initialState, releaseClaim, type Claim, type CorrectorState } from "./store";
 import { Supervisor } from "./supervisor";
 import { ControlledTools } from "./tools";
-import { MeteredApiAdapter, type ModelAdapter } from "./model-adapter";
+import { buildRepairRequest, callOpenAI, responseModelMatches, OPENAI_HOST, DEFAULT_CAPS, type CallOutcome } from "./openai";
 import { review } from "./reviewer";
 import { runPolicyTest } from "./pipeline";
 import { GitHubDraftForge } from "./forge";
 import { APP_SLUGS, type Identity } from "./identities";
-import { StopError, type Signal } from "./types";
+import { fromVercelDeploymentStatus, vercelBuildLog, vercelRuntimeSignals, type GhDeployment, type GhDeploymentStatus } from "./vercel";
+import { StopError, type Dossier, type Signal } from "./types";
 
-const REPO = "hanzmo16-png/Atomivid";
-const DEFAULT = "claude/atomivid-mvp-setup-0079jv";
+export const REPO = "hanzmo16-png/Atomivid";
+export const DEFAULT = "claude/atomivid-mvp-setup-0079jv";
+/** Ventana para que el propietario apruebe el job `model` antes de que el reclamo caduque. */
+export const APPROVAL_WINDOW_MIN = 60;
+export const MODEL_STEP_NAME = "Llamada única al modelo";
+
 const env = (k: string) => { const v = process.env[k]; if (!v) throw new Error(`MISSING_${k}`); return v; };
-const git = (...a: string[]) => execFileSync("git", a, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+const git = (...a: string[]) => execFileSync("git", a, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 }).trim();
 const out = (f: string, v: unknown) => writeFileSync(f, JSON.stringify(v, null, 2) + "\n");
-const appIdentity = (role: "CORRECTOR" | "REVIEWER"): Identity => ({ role, login: `${APP_SLUGS[role]}[bot]`, type: "Bot", appSlug: env(`${role}_APP_SLUG`) });
+const readJson = <T>(f: string): T | null => (existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) as T : null);
+const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
+const setOutput = (k: string, v: string) => { if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `${k}=${v}\n`); };
+const appIdentity = (role: "CORRECTOR" | "REVIEWER", slug: string): Identity => ({ role, login: `${APP_SLUGS[role]}[bot]`, type: "Bot", appSlug: slug });
+const remoteBaseSha = () => git("ls-remote", `https://github.com/${REPO}.git`, `refs/heads/${DEFAULT}`).split(/\s/)[0];
+function stopRequested() { return process.env.CORRECTOR_V2_ENABLED !== "true" || existsSync(join(process.env.RUNNER_TEMP ?? "/tmp", "CORRECTOR_STOP")); }
 
 async function gh(path: string, token: string, init: RequestInit = {}) {
   const r = await fetch(`https://api.github.com/repos/${REPO}${path}`, { ...init, headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", ...(init.headers ?? {}) } });
@@ -38,11 +54,13 @@ async function gh(path: string, token: string, init: RequestInit = {}) {
   return r;
 }
 
-/** Comprueba que el token pertenece a la App esperada (no a la cuenta compartida). */
+/** Comprueba que el token es de instalación de la App esperada (no de la cuenta compartida). */
 async function assertAppToken(token: string, slug: string) {
-  // Solo un token de instalación de App responde a /installation/repositories; un token personal (cuenta compartida) falla.
-  const r = await fetch("https://api.github.com/installation/repositories?per_page=1", { headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json" } });
+  const r = await fetch("https://api.github.com/installation/repositories?per_page=100", { headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json" } });
   if (!r.ok) throw new StopError("IDENTITY:NOT_AN_APP_INSTALLATION_TOKEN", slug);
+  const j = await r.json() as { repositories: { full_name: string }[] };
+  // Instalada SOLO en Atomivid: una instalación más amplia es un error de configuración.
+  if (j.repositories.length !== 1 || j.repositories[0].full_name !== REPO) throw new StopError("IDENTITY:INSTALLATION_NOT_SCOPED_TO_ATOMIVID", slug);
 }
 
 /** Archivos de PR abiertos de Claude/Codex = reservas que el corrector no puede tocar. */
@@ -56,125 +74,297 @@ async function foreignReservations(token: string): Promise<string[]> {
   return [...new Set(files)];
 }
 
+/**
+ * Nombres de variables de entorno que NO deben existir en el job del modelo (cualquier credencial que no sea la clave
+ * del modelo) ni en `verify` (ninguna credencial). Solo se devuelven NOMBRES, nunca valores.
+ */
+export function isolationViolations(e: Record<string, string | undefined>, job: "model" | "verify"): string[] {
+  const credential = /(TOKEN|SECRET|PRIVATE_KEY|API_KEY|DATABASE_URL|PASSWORD|SERVICE_ROLE|SUPABASE|VERCEL_.*TOKEN|_PAT$|^GH_)/i;
+  return Object.keys(e).filter(k => e[k] !== undefined && e[k] !== "" && credential.test(k) && !(job === "model" && k === "CORRECTOR_MODEL_API_KEY")).sort();
+}
+
+// ─────────────────────────────── detect ───────────────────────────────
 async function detect() {
   const token = env("DETECTOR_TOKEN");
   await assertAppToken(token, "atomivid-detector");
-  if (process.env.DETECT_SOURCE === "aql") {
+  const at = new Date().toISOString(); const source = process.env.DETECT_SOURCE ?? "ci";
+  const vtoken = process.env.VERCEL_LOGS_READ_TOKEN || null;
+  let signals: Signal[] = [];
+  if (source === "aql") {
     // Mystery Shopper / AQL: se reutiliza su cola y su fingerprint (lectura).
     const q = (await new GitHubQueueStore(REPO, token).read()).state;
-    const signals = q.defects.map(d => fromAqlDefect(d, `https://github.com/${REPO}/blob/${STATE_BRANCH}/state.json`, new Date().toISOString())).filter((x): x is Signal => !!x).slice(0, 10);
-    out("signals.json", signals); console.log(`detect(aql): ${signals.length} señales`); return;
+    signals = q.defects.map(d => fromAqlDefect(d, `https://github.com/${REPO}/blob/${STATE_BRANCH}/state.json`, at)).filter((x): x is Signal => !!x).slice(0, 10);
+  } else if (source === "vercel") {
+    // Build de Producción fallido (estado que Vercel publica en GitHub). El log del build solo si hay token de Vercel.
+    const id = Number(env("DEPLOYMENT_ID"));
+    const d = await (await gh(`/deployments/${id}`, token)).json() as GhDeployment;
+    const sts = await (await gh(`/deployments/${id}/statuses?per_page=10`, token)).json() as GhDeploymentStatus[];
+    const st = sts.find(s => ["failure", "error"].includes(s.state));
+    let log: string | null = null;
+    const host = st?.environment_url ? new URL(st.environment_url).hostname : null;
+    if (st && vtoken && host) log = await vercelBuildLog(host, vtoken).catch(e => `log no disponible: ${(e as Error).message}`);
+    const s = st ? fromVercelDeploymentStatus(d, st, log, at) : null;
+    signals = s ? [s] : [];
+  } else if (source === "vercel-runtime") {
+    if (!vtoken) { out("signals.json", []); console.log("detect(vercel-runtime): falta VERCEL_LOGS_READ_TOKEN en corrector-detector"); return; }
+    signals = (await vercelRuntimeSignals(vtoken, at)).signals;
+  } else {
+    const runId = Number(env("SOURCE_RUN_ID"));
+    const run = await (await gh(`/actions/runs/${runId}`, token)).json() as { name: string; head_sha: string; conclusion: string; head_branch: string };
+    if (run.head_branch !== DEFAULT) { out("signals.json", []); console.log("detect: run no es de la rama por defecto; ignorado"); return; }
+    const jobs = await (await gh(`/actions/runs/${runId}/jobs?per_page=100`, token)).json() as { jobs: { id: number; name: string; conclusion: string }[] };
+    for (const j of jobs.jobs.filter(j => j.conclusion === "failure").slice(0, 5)) {
+      const log = await (await gh(`/actions/jobs/${j.id}/logs`, token)).text(); // DATO NO CONFIABLE
+      const tail = log.split("\n").slice(-400).join("\n");
+      const failingTest = /((?:src|scripts)\/[A-Za-z0-9_./-]+\.test\.tsx?)/.exec(tail.split("\n").find(l => /not ok|✖|FAIL/.test(l) && /\.test\.tsx?/.test(l)) ?? "")?.[1];
+      const s = fromCiFailure({ repo: REPO, runId, workflow: run.name, jobName: j.name, headSha: run.head_sha, conclusion: j.conclusion, logExcerpt: tail, failingTest, at });
+      if (s) signals.push(s);
+    }
   }
-  const runId = Number(env("SOURCE_RUN_ID"));
-  const run = await (await gh(`/actions/runs/${runId}`, token)).json() as { name: string; head_sha: string; conclusion: string; head_branch: string; event: string };
-  if (run.head_branch !== DEFAULT) { out("signals.json", []); console.log("detect: run no es de la rama por defecto; ignorado"); return; }
-  const jobs = await (await gh(`/actions/runs/${runId}/jobs?per_page=100`, token)).json() as { jobs: { id: number; name: string; conclusion: string }[] };
-  const signals: Signal[] = [];
-  for (const j of jobs.jobs.filter(j => j.conclusion === "failure").slice(0, 5)) {
-    const log = await (await gh(`/actions/jobs/${j.id}/logs`, token)).text(); // DATO NO CONFIABLE
-    const tail = log.split("\n").slice(-400).join("\n");
-    const failingTest = /((?:src|scripts)\/[A-Za-z0-9_./-]+\.test\.tsx?)/.exec(tail.split("\n").find(l => /not ok|✖|FAIL/.test(l) && /\.test\.tsx?/.test(l)) ?? "")?.[1];
-    const s = fromCiFailure({ repo: REPO, runId, workflow: run.name, jobName: j.name, headSha: run.head_sha, conclusion: j.conclusion, logExcerpt: tail, failingTest, at: new Date().toISOString() });
-    if (s) signals.push(s);
-  }
-  out("signals.json", signals); console.log(`detect: ${signals.length} señales`);
+  out("signals.json", signals); console.log(`detect(${source}): ${signals.length} señales`);
 }
 
-function stopRequested() { return process.env.CORRECTOR_V2_ENABLED !== "true" || existsSync(join(process.env.RUNNER_TEMP ?? "/tmp", "CORRECTOR_STOP")); }
+// ─────────────────────────────── claim ───────────────────────────────
+export type ClaimFile = {
+  outcome: "CLAIMED" | "BLOCKED" | "NO_SIGNAL"; code?: string; dossier?: Dossier; claim?: Claim; reservation?: Reservation; correctorSlug?: string;
+  request?: { model: string; sha256: string; inputUpperBoundTokens: number; maxOutputTokens: number; serviceTier: string }; foreign?: string[];
+};
 
-async function correct() {
-  const token = env("CORRECTOR_TOKEN"); const baseSha = env("BASE_SHA"); const runId = env("GITHUB_RUN_ID");
+function budgetAt(baseSha: string): BudgetConfig {
+  let t: string | null = null; try { t = git("show", `${baseSha}:${BUDGET_PATH}`); } catch { /* sin presupuesto en la base */ } return parseBudget(t);
+}
+/** Modelo configurado y con precio autorizado: "openai:<modelo>". Cualquier otro proveedor o modelo sin precio → null. */
+export function authorizedModel(model: string, budget: BudgetConfig): { provider: "openai"; name: string; serviceTier: string } | null {
+  const [provider, name, ...rest] = model.split(":");
+  if (provider !== "openai" || !name || rest.length || !budget.authorized) return null;
+  const p = Object.prototype.hasOwnProperty.call(budget.prices, model) ? budget.prices[model] : undefined;
+  if (!p || !p.serviceTier) return null;
+  return { provider, name, serviceTier: p.serviceTier };
+}
+const callCaps = (b: BudgetConfig) => ({ maxInputTokens: Math.min(b.callCaps?.maxInputTokens ?? DEFAULT_CAPS.maxInputTokens, DEFAULT_CAPS.maxInputTokens), maxOutputTokens: Math.min(b.callCaps?.maxOutputTokens ?? DEFAULT_CAPS.maxOutputTokens, DEFAULT_CAPS.maxOutputTokens) });
+
+function filesForPrompt(baseSha: string, d: Dossier, policy: LoadedPolicy) {
+  const cat = policy.policy.categories.find(c => c.id === d.category)!;
+  // Solo archivos de la allowlist citados por el expediente, leídos del objeto Git de la base.
+  const paths = cat.allow.filter(p => d.candidateFiles.includes(p));
+  // Archivos de prueba citados por los comandos de la política (solo lectura, para que el modelo vea qué se espera).
+  const extra = [...new Set(cat.tests.flatMap(t => t.split(" ").filter(x => /^[\w./-]+\.test\.tsx?$/.test(x))))].filter(p => !paths.includes(p)).slice(0, 2);
+  return [...paths, ...extra].map(p => ({ path: p, content: git("show", `${baseSha}:${p}`) + "\n" }));
+}
+
+async function claimCmd() {
+  const token = env("CORRECTOR_TOKEN"); const baseSha = env("BASE_SHA"); const runId = env("GITHUB_RUN_ID"); const slug = env("CORRECTOR_APP_SLUG");
   await assertAppToken(token, "atomivid-corrector");
-  const corrector = appIdentity("CORRECTOR");
-  const policy = loadPolicyFromBase(baseSha);
-  let budgetText: string | null = null; try { budgetText = git("show", `${baseSha}:${BUDGET_PATH}`); } catch { /* sin presupuesto en la base */ }
-  const budget = parseBudget(budgetText);
+  const corrector = appIdentity("CORRECTOR", slug);
+  const policy = loadPolicyFromBase(baseSha); const budget = budgetAt(baseSha);
   const state = new GitHubCasDoc<CorrectorState>(REPO, "state", initialState, token);
   const ledger = new GitHubCasDoc<CostLedger>(REPO, "cost", initialLedger, token);
-  const signals = JSON.parse(readFileSync("signals.json", "utf8")) as Signal[];
-  const sig = signals[0]; if (!sig) { out("correct.json", { outcome: "NO_SIGNAL" }); return; }
-  if (sig.sha !== baseSha) { out("correct.json", { outcome: "BLOCKED", code: "SIGNAL_SHA_NOT_BASE" }); return; }
-  const now = () => Date.now(); const at = () => new Date().toISOString();
+  const signals = (readJson<Signal[]>("signals.json") ?? []);
+  const sig = signals[0]; const done = (v: ClaimFile) => { out("claim.json", v); setOutput("claimed", v.outcome === "CLAIMED" ? "true" : "false"); console.log(`claim: ${v.outcome} ${v.code ?? ""}`); };
+  if (!sig) return done({ outcome: "NO_SIGNAL" });
+  if (sig.sha !== baseSha) return done({ outcome: "BLOCKED", code: "SIGNAL_SHA_NOT_BASE" });
+  if (!policy) return done({ outcome: "BLOCKED", code: "NO_POLICY_ON_BASE" });
+  const at = () => new Date().toISOString();
   const { dossier, created } = await casUpdate(state, s => { s.enabled = !stopRequested(); const r = upsertDossier(s.dossiers, sig); if (r.created) s.dossiers.push(r.dossier); return r; });
-  if (!created) { out("correct.json", { outcome: "BLOCKED", code: "DUPLICATE_DOSSIER", dossierId: dossier.id }); return; }
+  if (!created) return done({ outcome: "BLOCKED", code: "DUPLICATE_DOSSIER", dossier });
   const dec = classify(dossier, policy);
   await casUpdate(state, s => { applyDecision(s.dossiers.find(d => d.id === dossier.id)!, dec); });
-  if (dec.tier !== "GREEN") { out("correct.json", { outcome: "BLOCKED", code: dec.reason, tier: dec.tier, dossierId: dossier.id }); return; }
+  if (dec.tier !== "GREEN") return done({ outcome: "BLOCKED", code: dec.reason, dossier });
+  // Modelo y precio ANTES de consumir el único intento: sin modelo autorizado no se reclama.
+  const m = authorizedModel(process.env.CORRECTOR_MODEL ?? "", budget);
+  if (!m) return done({ outcome: "BLOCKED", code: "NO_AUTHORIZED_MODEL", dossier });
+  const caps = callCaps(budget);
   const foreign = await foreignReservations(token);
-  const claim = await casUpdate(state, s => claimDossier(s, dossier.id, corrector.login, runId, baseSha, at(), dec.category.maxMinutes, [{ files: foreign }]));
+  const claim = await casUpdate(state, s => claimDossier(s, dossier.id, corrector.login, runId, baseSha, at(), APPROVAL_WINDOW_MIN + dec.category.maxMinutes, [{ files: foreign }]));
   const fresh = (await state.read()).value.dossiers.find(d => d.id === dossier.id)!;
-  const key = process.env.CORRECTOR_MODEL_API_KEY; const model = process.env.CORRECTOR_MODEL ?? "";
-  const [provider, name] = model.split(":") as ["anthropic" | "openai", string];
-  if (!budget.prices[model] || !key || !["anthropic", "openai"].includes(provider)) {
-    await casUpdate(state, s => releaseClaim(s, claim.token, at(), "BLOCKED", "NO_AUTHORIZED_MODEL"));
-    out("correct.json", { outcome: "BLOCKED", code: "NO_AUTHORIZED_MODEL", dossierId: dossier.id }); return;
-  }
-  const adapter: ModelAdapter = new MeteredApiAdapter(provider, name, key);
-  let resId: string | null = null; let open: string[] = [];
-  const sup = new Supervisor({ runId, baseSha, policy, dossier: fresh, claim, corrector, startedAt: now(), now, stopRequested,
-    currentBaseSha: () => git("ls-remote", `https://github.com/${REPO}.git`, `refs/heads/${DEFAULT}`).split(/\s/)[0],
-    foreignReservedFiles: foreign, allowedHosts: [provider === "anthropic" ? "api.anthropic.com" : "api.openai.com"], openReservationIds: () => open });
   try {
-    const res = await casUpdate(ledger, l => reserve(l, budget, adapter.request(fresh), fresh.id, runId, at())); resId = res.id; open = [res.id];
-    const tools = new ControlledTools(process.cwd(), sup);
-    const m = await adapter.run({ dossier: fresh, tools, sup, reservationId: res.id });
-    await casUpdate(ledger, l => settle(l, res.id, m.actualUsd)); open = [];
-    const tests = dec.category.tests.map(cmd => { sup.guard({ kind: "test", cmd }); return { cmd, ok: runPolicyTest(cmd, process.cwd(), 5 * 60_000) }; });
-    const patch = git("diff", "--no-ext-diff", "--binary", baseSha, "--", ...dec.category.allow);
-    writeFileSync("corrector.patch", patch + "\n");
-    await casUpdate(state, s => releaseClaim(s, claim.token, at(), tests.every(t => t.ok) ? "TESTED" : "BLOCKED", tests.every(t => t.ok) ? "AWAITING_REVIEW" : "TESTS_FAILED"));
-    out("correct.json", { outcome: tests.every(t => t.ok) ? "PATCH_READY" : "BLOCKED", dossierId: fresh.id, category: dec.category.id, label: m.label, model: m.model, diagnosis: m.diagnosis, tests,
-      patchSha256: createHash("sha256").update(patch + "\n").digest("hex"), baseSha, supervisor: sup.log, reservationMaxUsd: res.maxUsd });
+    const sup = new Supervisor({ runId, baseSha, policy, dossier: fresh, claim, corrector, startedAt: Date.now(), now: Date.now, stopRequested, currentBaseSha: remoteBaseSha,
+      foreignReservedFiles: foreign, allowedHosts: [OPENAI_HOST], openReservationIds: () => [] });
+    const files = filesForPrompt(baseSha, fresh, policy); for (const f of files) sup.guard({ kind: "read", path: f.path });
+    const req = buildRepairRequest({ dossier: fresh, files, model: m.name, serviceTier: m.serviceTier, maxOutputTokens: caps.maxOutputTokens });
+    if (req.inputUpperBoundTokens > caps.maxInputTokens) throw new StopError("INPUT_EXCEEDS_CALL_CAP", `${req.inputUpperBoundTokens}>${caps.maxInputTokens}`);
+    const call: CallRequest = { mode: "metered", model: `openai:${m.name}`, maxInputTokens: req.inputUpperBoundTokens, maxOutputTokens: req.maxOutputTokens, maxReasoningTokens: 0 };
+    const reservation = await casUpdate(ledger, l => reserve(l, budget, call, fresh.id, runId, at()));
+    done({ outcome: "CLAIMED", dossier: fresh, claim, reservation, correctorSlug: slug, foreign,
+      request: { model: m.name, sha256: req.sha256, inputUpperBoundTokens: req.inputUpperBoundTokens, maxOutputTokens: req.maxOutputTokens, serviceTier: m.serviceTier } });
   } catch (e) {
     const code = e instanceof StopError ? e.code : (e as Error).message;
-    if (resId && open.length) await casUpdate(ledger, l => settle(l, resId!, null)).catch(() => {});
-    await casUpdate(state, s => releaseClaim(s, claim.token, at(), "STOPPED", code)).catch(() => {});
-    out("correct.json", { outcome: "STOPPED", code, dossierId: fresh.id, supervisor: sup.log }); process.exitCode = 1;
+    await casUpdate(state, s => releaseClaim(s, claim.token, at(), "BLOCKED", code)).catch(() => {});
+    done({ outcome: "BLOCKED", code, dossier: fresh });
   }
 }
 
-async function reviewCmd() {
-  const token = env("REVIEWER_TOKEN"); const baseSha = env("BASE_SHA");
-  await assertAppToken(token, "atomivid-reviewer");
-  const c = JSON.parse(readFileSync("correct.json", "utf8")) as { outcome: string; dossierId: string; category: string; patchSha256: string };
-  if (c.outcome !== "PATCH_READY") { out("verdict.json", { approved: false, findings: [`NOT_READY:${c.outcome}`] }); return; }
+// ─────────────────────────────── model ───────────────────────────────
+/** Lee la rama de estado pública SIN credenciales (git anónimo) para verificar el reclamo y la reserva. */
+function publicStateDoc<T>(name: "state" | "cost"): T | null {
+  try { execFileSync("git", ["fetch", "-q", "--depth=1", `https://github.com/${REPO}.git`, `refs/heads/${STATE_BRANCH}:refs/corrector/state`], { stdio: "ignore" }); }
+  catch { return null; }
+  try { return JSON.parse(git("show", `refs/corrector/state:corrector/${name}.json`)) as T; } catch { return null; }
+}
+
+export type ModelFile = { outcome: "PATCH_READY" | "NO_EDITS" | "STOPPED" | "MODEL_ERROR"; code?: string; dossierId: string; reservationId: string; requestSha256: string;
+  call?: Omit<CallOutcome, "output"> & { edits: number }; diagnosis?: string; patchSha256?: string; supervisor?: Supervisor["log"] };
+
+/** Pre-chequeo (paso separado, ANTES de la llamada). Si este paso no termina bien, la llamada nunca ocurre. */
+async function modelPrecheck() {
+  const baseSha = env("BASE_SHA"); const runId = env("GITHUB_RUN_ID");
+  const c = readJson<ClaimFile>("claim.json"); if (!c || c.outcome !== "CLAIMED") throw new StopError("NO_CLAIM");
+  const s = publicStateDoc<CorrectorState>("state"); const l = publicStateDoc<CostLedger>("cost");
+  const claim = s?.claims.find(x => x.token === c.claim!.token);
+  if (!claim || claim.runId !== runId || claim.baseSha !== baseSha || Date.parse(claim.expiresAt) <= Date.now()) throw new StopError("CLAIM_NOT_VALID_ON_STATE_BRANCH");
+  const r = l?.reservations.find(x => x.id === c.reservation!.id);
+  if (!r || r.state !== "OPEN" || r.runId !== runId || r.dossierId !== c.dossier!.id) throw new StopError("RESERVATION_NOT_OPEN_ON_STATE_BRANCH");
+  if (remoteBaseSha() !== baseSha) throw new StopError("BASE_SHA_MOVED");
+  if (stopRequested()) throw new StopError("STOP_REQUESTED");
+  console.log(`precheck OK: reserva ${r.id} máx USD ${r.maxUsd.toFixed(4)}`);
+}
+
+async function modelCmd() {
+  const baseSha = env("BASE_SHA"); const runId = env("GITHUB_RUN_ID"); const key = env("CORRECTOR_MODEL_API_KEY");
+  // Aislamiento: este proceso no debe ver credenciales de GitHub, Vercel ni Supabase.
+  const leaked = isolationViolations(process.env, "model");
+  if (leaked.length) throw new StopError("ISOLATION:FOREIGN_CREDENTIAL_IN_MODEL_ENV", leaked.join(","));
+  const c = readJson<ClaimFile>("claim.json")!; const d = c.dossier!; const res = c.reservation!;
+  const policy = loadPolicyFromBase(baseSha); const budget = budgetAt(baseSha);
+  const base: ModelFile = { outcome: "STOPPED", dossierId: d.id, reservationId: res.id, requestSha256: c.request!.sha256 };
+  const sup = new Supervisor({ runId, baseSha, policy, dossier: d, claim: c.claim!, corrector: appIdentity("CORRECTOR", c.correctorSlug!), startedAt: Date.now(), now: Date.now, stopRequested,
+    currentBaseSha: remoteBaseSha, foreignReservedFiles: c.foreign ?? [], allowedHosts: [OPENAI_HOST], openReservationIds: () => [res.id] });
+  try {
+    const m = authorizedModel(process.env.CORRECTOR_MODEL ?? "", budget);
+    if (!m || m.name !== c.request!.model) throw new StopError("MODEL_NOT_THE_RESERVED_ONE");
+    const files = filesForPrompt(baseSha, d, policy!); for (const f of files) sup.guard({ kind: "read", path: f.path });
+    const req = buildRepairRequest({ dossier: d, files, model: m.name, serviceTier: m.serviceTier, maxOutputTokens: c.request!.maxOutputTokens });
+    if (req.sha256 !== c.request!.sha256 || req.inputUpperBoundTokens !== c.request!.inputUpperBoundTokens) throw new StopError("REQUEST_DIFFERS_FROM_RESERVATION");
+    const reserved = maxCostUsd({ mode: "metered", model: `openai:${m.name}`, maxInputTokens: req.inputUpperBoundTokens, maxOutputTokens: req.maxOutputTokens, maxReasoningTokens: 0 }, budget);
+    if (reserved === null || Math.abs(reserved - res.maxUsd) > 1e-9) throw new StopError("RESERVATION_AMOUNT_MISMATCH");
+    sup.guard({ kind: "model-call", reservationId: res.id, host: OPENAI_HOST });
+    const r = await callOpenAI(req, key);
+    const { output, ...call } = r;
+    const callInfo = { ...call, edits: output?.edits.length ?? 0 };
+    // Se registra el uso INMEDIATAMENTE: si algo falla después, la conciliación igual conoce el costo real.
+    out("model.json", { ...base, outcome: "MODEL_ERROR", code: "PROCESSING", call: callInfo } satisfies ModelFile);
+    if (r.error) { out("model.json", { ...base, outcome: "MODEL_ERROR", code: r.error, call: callInfo, supervisor: sup.log } satisfies ModelFile); return; }
+    if (!responseModelMatches(m.name, r.responseModel)) { out("model.json", { ...base, outcome: "MODEL_ERROR", code: "RESPONSE_MODEL_MISMATCH", call: callInfo, supervisor: sup.log } satisfies ModelFile); return; }
+    const tools = new ControlledTools(process.cwd(), sup);
+    for (const e of output!.edits) tools.write(e.path, e.content);
+    const patch = git("diff", "--no-ext-diff", "--binary", baseSha) + "\n";
+    writeFileSync("corrector.patch", patch);
+    out("model.json", { ...base, outcome: tools.edits.length ? "PATCH_READY" : "NO_EDITS", call: callInfo, diagnosis: output!.diagnosis, patchSha256: sha256(patch), supervisor: sup.log } satisfies ModelFile);
+  } catch (e) {
+    const code = e instanceof StopError ? e.code : (e as Error).message;
+    const prev = readJson<ModelFile>("model.json");
+    out("model.json", { ...(prev ?? base), outcome: "STOPPED", code, supervisor: sup.log } satisfies ModelFile);
+    process.exitCode = 1;
+  }
+}
+
+// ─────────────────────────────── verify (sin secretos) ───────────────────────────────
+async function verifyCmd() {
+  const baseSha = env("BASE_SHA");
+  const leaked = isolationViolations(process.env, "verify");
+  if (leaked.length) throw new StopError("ISOLATION:SECRET_IN_VERIFY_ENV", leaked.join(","));
+  const m = readJson<ModelFile>("model.json"); const c = readJson<ClaimFile>("claim.json");
+  if (!m || m.outcome !== "PATCH_READY" || !c?.dossier) { out("tests.json", { ran: false, reason: m?.outcome ?? "NO_MODEL_OUTPUT" }); return; }
   const patch = readFileSync("corrector.patch", "utf8");
-  if (createHash("sha256").update(patch).digest("hex") !== c.patchSha256) throw new Error("PATCH_TAMPERED");
-  const policy = loadPolicyFromBase(baseSha); const cat = policy?.policy.categories.find(x => x.id === c.category);
-  if (!cat) { out("verdict.json", { approved: false, findings: ["CATEGORY_NOT_IN_BASE_POLICY"] }); return; }
-  const before = new Map(cat.allow.map(p => [p, git("show", `${baseSha}:${p}`) + "\n"]));
+  if (sha256(patch) !== m.patchSha256) throw new StopError("PATCH_TAMPERED");
+  const cat = loadPolicyFromBase(baseSha)?.policy.categories.find(x => x.id === c.dossier!.category);
+  if (!cat) { out("tests.json", { ran: false, reason: "CATEGORY_NOT_IN_BASE_POLICY" }); return; }
   execFileSync("git", ["apply", "--index", "corrector.patch"], { stdio: "ignore" });
-  const changed = git("diff", "--cached", "--name-only").split("\n").filter(Boolean);
   const tests = cat.tests.map(cmd => ({ cmd, ok: runPolicyTest(cmd, process.cwd(), 5 * 60_000) }));
-  const v = review({ category: cat, changes: changed.map(p => ({ path: p, before: before.get(p) ?? "", after: readFileSync(p, "utf8") })), tests, reviewer: appIdentity("REVIEWER") });
-  out("verdict.json", { ...v, dossierId: c.dossierId, patchSha256: c.patchSha256, baseSha, tests });
+  out("tests.json", { ran: true, patchSha256: m.patchSha256, baseSha, tests });
+}
+
+// ─────────────────────────────── review (identidad REVIEWER, no ejecuta código) ───────────────────────────────
+async function reviewCmd() {
+  const token = env("REVIEWER_TOKEN"); const baseSha = env("BASE_SHA"); const slug = env("REVIEWER_APP_SLUG");
+  await assertAppToken(token, "atomivid-reviewer");
+  const m = readJson<ModelFile>("model.json"); const c = readJson<ClaimFile>("claim.json"); const t = readJson<{ ran: boolean; patchSha256?: string; tests?: { cmd: string; ok: boolean }[] }>("tests.json");
+  if (!m || m.outcome !== "PATCH_READY" || !c?.dossier || !t?.ran) { out("verdict.json", { approved: false, findings: [`NOT_READY:${m?.outcome ?? "NO_MODEL"}`] }); return; }
+  const patch = readFileSync("corrector.patch", "utf8");
+  if (sha256(patch) !== m.patchSha256 || t.patchSha256 !== m.patchSha256) throw new StopError("PATCH_TAMPERED");
+  const cat = loadPolicyFromBase(baseSha)?.policy.categories.find(x => x.id === c.dossier!.category);
+  if (!cat) { out("verdict.json", { approved: false, findings: ["CATEGORY_NOT_IN_BASE_POLICY"] }); return; }
+  execFileSync("git", ["apply", "--index", "corrector.patch"], { stdio: "ignore" }); // aplicar ≠ ejecutar
+  const changed = git("diff", "--cached", "--name-only").split("\n").filter(Boolean);
+  const before = new Map(changed.map(p => { try { return [p, git("show", `${baseSha}:${p}`) + "\n"] as const; } catch { return [p, ""] as const; } }));
+  const v = review({ category: cat, changes: changed.map(p => ({ path: p, before: before.get(p) ?? "", after: readFileSync(p, "utf8") })), tests: t.tests ?? [], reviewer: appIdentity("REVIEWER", slug) });
+  out("verdict.json", { ...v, reviewerSlug: slug, dossierId: c.dossier.id, patchSha256: m.patchSha256, baseSha, tests: t.tests });
+}
+
+// ─────────────────────────────── publish (concilia SIEMPRE) ───────────────────────────────
+/** ¿Llegó a empezar el paso de la llamada? Se consulta la API de Actions de ESTE run (GITHUB_TOKEN de solo lectura). */
+export async function modelStepStarted(runId: string, readToken: string, fetcher: typeof fetch = fetch): Promise<boolean | null> {
+  const r = await fetcher(`https://api.github.com/repos/${REPO}/actions/runs/${runId}/jobs?per_page=100`, { headers: { authorization: `Bearer ${readToken}`, accept: "application/vnd.github+json" } });
+  if (!r.ok) return null;
+  const j = await r.json() as { jobs: { name: string; steps?: { name: string; status: string; conclusion: string | null }[] }[] };
+  const job = j.jobs.find(x => /^Modelo/.test(x.name)); if (!job) return false;
+  const step = job.steps?.find(s => s.name === MODEL_STEP_NAME);
+  if (!step) return false;                                   // job rechazado / nunca corrió
+  if (step.status !== "completed") return null;              // en curso: incierto
+  return step.conclusion !== "skipped";                      // skipped = el pre-chequeo falló → no hubo llamada
 }
 
 async function publish() {
-  const token = env("CORRECTOR_TOKEN"); const baseSha = env("BASE_SHA");
+  const token = env("CORRECTOR_TOKEN"); const baseSha = env("BASE_SHA"); const runId = env("GITHUB_RUN_ID"); const slug = env("CORRECTOR_APP_SLUG");
   await assertAppToken(token, "atomivid-corrector");
-  const v = JSON.parse(readFileSync("verdict.json", "utf8")) as { approved: boolean; dossierId: string; patchSha256: string; findings: string[]; reviewer: string };
-  const c = JSON.parse(readFileSync("correct.json", "utf8")) as { dossierId: string; category: string; diagnosis: string; label: string; patchSha256: string };
-  const policy = loadPolicyFromBase(baseSha); const state = new GitHubCasDoc<CorrectorState>(REPO, "state", initialState, token);
-  const d = (await state.read()).value.dossiers.find(x => x.id === c.dossierId);
-  if (!d || !policy) throw new StopError("PUBLISH_WITHOUT_DOSSIER_OR_POLICY");
-  // Solo un expediente que el job `correct` dejó en TESTED (reclamo CAS consumido en este mismo run) puede publicarse.
-  if (d.state !== "TESTED" || !(await state.read()).value.events.some(e => e.text === `claim ${d.id} run=${env("GITHUB_RUN_ID")}`)) throw new StopError("PUBLISH_WITHOUT_CAS_CLAIM_IN_THIS_RUN");
-  const claim = { dossierId: d.id, token: "publish", actor: appIdentity("CORRECTOR").login, runId: env("GITHUB_RUN_ID"), baseSha, expiresAt: new Date(Date.now() + 10 * 60_000).toISOString() };
-  const sup = new Supervisor({ runId: claim.runId, baseSha, policy, dossier: d, claim, corrector: appIdentity("CORRECTOR"), startedAt: Date.now(), now: Date.now, stopRequested,
-    currentBaseSha: () => git("ls-remote", `https://github.com/${REPO}.git`, `refs/heads/${DEFAULT}`).split(/\s/)[0], foreignReservedFiles: [], allowedHosts: [], openReservationIds: () => [] });
+  const c = readJson<ClaimFile>("claim.json");
+  if (!c || c.outcome !== "CLAIMED") { out("publish.json", { outcome: "NOTHING_CLAIMED" }); return; }
+  const m = readJson<ModelFile>("model.json"); const v = readJson<{ approved: boolean; findings: string[]; reviewer: string; reviewerSlug: string; dossierId: string; patchSha256: string; tests: { cmd: string; ok: boolean }[] }>("verdict.json");
+  const budget = budgetAt(baseSha); const at = () => new Date().toISOString();
+  const state = new GitHubCasDoc<CorrectorState>(REPO, "state", initialState, token);
+  const ledger = new GitHubCasDoc<CostLedger>(REPO, "cost", initialLedger, token);
+  // 1) Conciliación del Cost Guard (siempre, pase lo que pase después).
+  const started = await modelStepStarted(runId, env("RUN_READ_TOKEN"));
+  let actual: number | null; let note: string;
+  if (started === false) { actual = 0; note = "MODEL_CALL_NOT_STARTED"; }
+  else if (m?.call && !m.call.billingUnknown) { actual = m.call.usage ? costFromUsage(`openai:${c.request!.model}`, m.call.usage, budget) : 0; note = m.call.usage ? "USAGE" : `NOT_BILLED_HTTP_${m.call.httpStatus}`; }
+  else if (m && !m.call && m.outcome === "STOPPED") { actual = 0; note = `STOPPED_BEFORE_CALL:${m.code}`; }
+  else { actual = null; note = "USAGE_UNKNOWN"; }
+  const settled = await casUpdate(ledger, l => { const r = l.reservations.find(x => x.id === c.reservation!.id); return r?.state === "OPEN" ? settle(l, r.id, actual, { usage: m?.call?.usage ?? null, note }) : r; });
+  // 2) Publicación solo si todo aprobó.
+  const fail = async (code: string) => { await casUpdate(state, s => { if (s.claims.some(x => x.token === c.claim!.token)) releaseClaim(s, c.claim!.token, at(), "BLOCKED", code); }); out("publish.json", { outcome: "BLOCKED", code, cost: settled }); console.log(`publish: BLOCKED ${code}`); };
+  if (!m || m.outcome !== "PATCH_READY") return fail(`MODEL:${m?.outcome ?? "NONE"}:${m?.code ?? ""}`);
+  if (!v?.approved || v.patchSha256 !== m.patchSha256 || v.dossierId !== c.dossier!.id) return fail(`REVIEW:${(v?.findings ?? ["NO_VERDICT"]).join(",")}`);
+  const policy = loadPolicyFromBase(baseSha);
+  const s0 = (await state.read()).value; const d = s0.dossiers.find(x => x.id === c.dossier!.id);
+  const claim = s0.claims.find(x => x.token === c.claim!.token);
+  if (!d || !policy || !claim) return fail("PUBLISH_WITHOUT_DOSSIER_POLICY_OR_CLAIM");
+  const sup = new Supervisor({ runId, baseSha, policy, dossier: d, claim, corrector: appIdentity("CORRECTOR", slug), startedAt: Date.now(), now: Date.now, stopRequested,
+    currentBaseSha: remoteBaseSha, foreignReservedFiles: c.foreign ?? [], allowedHosts: [], openReservationIds: () => [] });
   const branch = `corrector/${d.id}`;
-  sup.guard({ kind: "approve", reviewer: { role: "REVIEWER", login: v.reviewer, type: "Bot", appSlug: env("REVIEWER_APP_SLUG") } });
-  sup.guard({ kind: "publish", branch, draft: true, reviewApproved: v.approved && v.patchSha256 === c.patchSha256 && v.dossierId === c.dossierId });
-  execFileSync("git", ["apply", "--index", "corrector.patch"], { stdio: "ignore" });
-  execFileSync("git", ["-c", "user.name=atomivid-corrector[bot]", "-c", "user.email=atomivid-corrector@users.noreply.github.com", "commit", "-qm", `fix(corrector): ${d.id} [${c.label}]`], { stdio: "ignore" });
-  const pr = await new GitHubDraftForge(REPO, token).openDraft({ workdir: process.cwd(), branch, base: DEFAULT, title: `[corrector] ${d.id}: ${c.category}`,
-    body: `Expediente ${d.id} (${d.origin}, ${d.severity}). Evidencia: ${d.evidence[0].url}\nDiagnóstico [${c.label}]: ${c.diagnosis}\nRevisión independiente: ${v.reviewer} aprobada (sin hallazgos).\n\n@hanzmo16-png: BORRADOR. Solo tú puedes fusionarlo. El corrector no fusiona ni despliega.` });
-  await casUpdate(state, s => { const x = s.dossiers.find(y => y.id === d.id); if (x) { x.state = "NOTIFIED"; x.reason = pr.url; } });
-  out("publish.json", { pr, notified: "mention @hanzmo16-png in draft PR" });
+  try {
+    sup.guard({ kind: "approve", reviewer: appIdentity("REVIEWER", v.reviewerSlug) });
+    sup.guard({ kind: "publish", branch, draft: true, reviewApproved: true });
+    execFileSync("git", ["apply", "--index", "corrector.patch"], { stdio: "ignore" });
+    execFileSync("git", ["-c", "user.name=atomivid-corrector[bot]", "-c", "user.email=atomivid-corrector[bot]@users.noreply.github.com", "commit", "-qm", `fix(corrector): ${d.id} [${d.category}]`], { stdio: "ignore" });
+    const cost = settled?.actualUsd ?? null;
+    const pr = await new GitHubDraftForge(REPO, token).openDraft({ workdir: process.cwd(), branch, base: DEFAULT, title: `[corrector] ${d.id}: ${d.category}`,
+      body: [`Expediente **${d.id}** (${d.origin}, ${d.severity}) — categoría GREEN \`${d.category}\` de la política en \`${baseSha.slice(0, 7)}\`.`,
+        `Evidencia: ${d.evidence[0].url}`, `Diagnóstico (modelo real \`${c.request!.model}\`): ${m.diagnosis ?? ""}`,
+        `Pruebas (job sin secretos): ${v.tests.map(t => `${t.ok ? "PASS" : "FAIL"} \`${t.cmd}\``).join("; ")}`,
+        `Revisión independiente: ${v.reviewer} — aprobada. Costo conciliado: USD ${cost === null ? "INCIERTO" : cost.toFixed(4)} (reservado ${c.reservation!.maxUsd.toFixed(4)}).`,
+        `Run: https://github.com/${REPO}/actions/runs/${runId}`, "", "@hanzmo16-png: PR en BORRADOR. Solo tú puedes fusionarlo. El corrector no fusiona ni despliega."].join("\n") });
+    await casUpdate(state, s => releaseClaim(s, claim.token, at(), "NOTIFIED", pr.url));
+    out("publish.json", { outcome: "PR_DRAFT_NOTIFIED", pr, cost: settled }); setOutput("pr_number", String(pr.number ?? ""));
+    console.log(`publish: PR borrador ${pr.url}`);
+  } catch (e) { return fail(e instanceof StopError ? e.code : (e as Error).message); }
 }
 
+// ─────────────────────────────── attest ───────────────────────────────
+async function attest() {
+  const token = env("REVIEWER_TOKEN"); const pr = Number(env("PR_NUMBER"));
+  await assertAppToken(token, "atomivid-reviewer");
+  const v = readJson<{ approved: boolean; findings: string[]; tests: { cmd: string; ok: boolean }[]; patchSha256: string }>("verdict.json")!;
+  // COMMENT (no APPROVE): la revisión del corrector nunca cuenta como aprobación de merge; esa es del propietario.
+  await gh(`/pulls/${pr}/reviews`, token, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ event: "COMMENT",
+    body: `Revisión independiente (atomivid-reviewer): ${v.approved ? "sin hallazgos" : v.findings.join(", ")}.\nParche sha256 ${v.patchSha256}.\n${v.tests.map(t => `- ${t.ok ? "PASS" : "FAIL"} \`${t.cmd}\``).join("\n")}\nEsta revisión NO aprueba el merge: decide @hanzmo16-png.` }) });
+  console.log(`attest: revisión publicada en #${pr}`);
+}
+
+const cmds: Record<string, () => Promise<void>> = { detect, claim: claimCmd, "model-precheck": modelPrecheck, model: modelCmd, verify: verifyCmd, review: reviewCmd, publish, attest };
 const cmd = process.argv[2];
-const run = { detect, correct, review: reviewCmd, publish }[cmd as "detect"];
-if (!run) { console.error("uso: cli.ts detect|correct|review|publish"); process.exit(2); }
-run().catch(e => { console.error(`::error::corrector ${cmd}: ${e instanceof StopError ? e.code : (e as Error).message}`); process.exit(1); });
+if (process.argv[1]?.endsWith("cli.ts")) {
+  const run = cmds[cmd];
+  if (!run) { console.error(`uso: cli.ts ${Object.keys(cmds).join("|")}`); process.exit(2); }
+  run().catch(e => { console.error(`::error::corrector ${cmd}: ${e instanceof StopError ? e.code : (e as Error).message}`); process.exit(1); });
+}

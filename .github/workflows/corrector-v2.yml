@@ -1,29 +1,33 @@
 # ATOMIVID AUTONOMOUS CORRECTOR 2.0 — circuito en HOLD.
-# Detección (DETECTOR, lectura) → corrección (CORRECTOR) → revisión independiente (REVIEWER) → PR borrador (CORRECTOR).
-# HOLD por diseño hasta que el propietario: cree las 3 GitHub Apps, fusione la política (.github/corrector/policy.json),
-# autorice presupuesto/modelo y ponga CORRECTOR_V2_ENABLED=true. Sin merge, sin deploy, sin migraciones.
-# Cada job usa SU environment con SU clave privada: las credenciales no se comparten entre ejecutores.
+# Detección (DETECTOR, lectura) → reclamo + reserva de costo (CORRECTOR) → modelo (SOLO clave del modelo, aprobación humana)
+# → pruebas (SIN secretos) → revisión independiente (REVIEWER) → PR BORRADOR (CORRECTOR) → revisión publicada (REVIEWER).
+# Cada job es una máquina virtual distinta y recibe solo SU credencial. El código propuesto por el modelo se ejecuta
+# únicamente en `verify`, que no tiene ningún secreto. Sin merge, sin deploy, sin migraciones.
+# HOLD hasta que el propietario: cree las 3 Apps, fusione política + presupuesto (#392), guarde la clave del modelo y ponga
+# CORRECTOR_V2_ENABLED=true. Cada ejecución real además espera su aprobación en el environment `corrector-hold`.
 name: Corrector 2.0 (HOLD)
-run-name: corrector-v2 ${{ github.event_name }} ${{ inputs.source || 'ci' }} ${{ inputs.source_run_id || github.event.workflow_run.id }}
+run-name: corrector-v2 ${{ github.event_name }} ${{ inputs.source || '' }} ${{ inputs.source_run_id || github.event.workflow_run.id || github.event.deployment.id }}
 on:
   workflow_dispatch:
     inputs:
       source:
-        description: "ci = run fallido de GitHub Actions; aql = defectos de Mystery Shopper/AQL"
+        description: "ci = run fallido de Actions; aql = defectos de Mystery Shopper/AQL; vercel = despliegue fallido; vercel-runtime = errores de ejecución en Producción"
         type: choice
-        options: [ci, aql]
+        options: [ci, aql, vercel, vercel-runtime]
         default: ci
       source_run_id:
         description: "ID del run fallido (solo source=ci)"
         type: string
         default: "0"
+      deployment_id:
+        description: "ID del deployment de GitHub (solo source=vercel)"
+        type: string
+        default: "0"
   workflow_run:
-    workflows: [podcast-3-0-e2e, podcast-2-1-e2e]
+    workflows: [podcast-3-0-e2e, podcast-2-1-e2e, Corrector GREEN suite]
     types: [completed]
+  deployment_status:
 permissions: {}
-concurrency:
-  group: corrector-v2
-  cancel-in-progress: false
 env:
   DEFAULT_BRANCH: claude/atomivid-mvp-setup-0079jv
 
@@ -35,7 +39,9 @@ jobs:
     permissions: {}
     outputs:
       armed: ${{ steps.g.outputs.armed }}
+      source: ${{ steps.g.outputs.source }}
       source_run_id: ${{ steps.g.outputs.source_run_id }}
+      deployment_id: ${{ steps.g.outputs.deployment_id }}
       base_sha: ${{ steps.g.outputs.base_sha }}
     steps:
       - id: g
@@ -50,30 +56,47 @@ jobs:
           WR_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
           WR_BRANCH: ${{ github.event.workflow_run.head_branch }}
           WR_SHA: ${{ github.event.workflow_run.head_sha }}
+          WR_EVENT: ${{ github.event.workflow_run.event }}
+          DS_STATE: ${{ github.event.deployment_status.state }}
+          DS_CREATOR: ${{ github.event.deployment_status.creator.login }}
+          D_ID: ${{ github.event.deployment.id }}
+          D_ENV: ${{ github.event.deployment.environment }}
+          D_REF: ${{ github.event.deployment.ref }}
+          D_SHA: ${{ github.event.deployment.sha }}
+          IN_SOURCE: ${{ inputs.source }}
           IN_RUN: ${{ inputs.source_run_id }}
+          IN_DEP: ${{ inputs.deployment_id }}
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           hold() { echo "armed=false" >> "$GITHUB_OUTPUT"; echo "### HOLD: $1" >> "$GITHUB_STEP_SUMMARY"; echo "HOLD: $1"; exit 0; }
           [[ "$ATTEMPT" == "1" ]] || { echo "::error::RERUN_FORBIDDEN_SINGLE_ATTEMPT"; exit 1; }
+          run_id=0; dep_id=0
+          case "$EVENT" in
+            workflow_run)
+              [[ "$WR_CONCLUSION" == "failure" ]] || hold "source run not failed ($WR_CONCLUSION)"
+              [[ "$WR_BRANCH" == "$DEFAULT_BRANCH" && "$WR_EVENT" != "pull_request" ]] || hold "source run not on default branch"
+              source=ci; run_id="$WR_ID"; base="$WR_SHA" ;;
+            deployment_status)
+              [[ "$DS_STATE" == "failure" || "$DS_STATE" == "error" ]] || hold "deployment status $DS_STATE"
+              [[ "$DS_CREATOR" == "vercel[bot]" && "$D_ENV" == "Production" && "$D_REF" == "$DEFAULT_BRANCH" ]] || hold "not a Vercel Production deployment of the default branch"
+              source=vercel; dep_id="$D_ID"; base="$D_SHA" ;;
+            workflow_dispatch)
+              [[ "$REF" == "refs/heads/$DEFAULT_BRANCH" ]] || { echo "::error::NOT_DEFAULT_BRANCH"; exit 1; }
+              source="$IN_SOURCE"; run_id="$IN_RUN"; dep_id="$IN_DEP"; base="$SHA" ;;
+            *) hold "event $EVENT" ;;
+          esac
           [[ "$ENABLED" == "true" ]] || hold "CORRECTOR_V2_ENABLED != true"
-          if [[ "$EVENT" == "workflow_run" ]]; then
-            [[ "$WR_CONCLUSION" == "failure" ]] || hold "source run not failed ($WR_CONCLUSION)"
-            [[ "$WR_BRANCH" == "$DEFAULT_BRANCH" ]] || hold "source run not on default branch"
-            run_id="$WR_ID"; base="$WR_SHA"
-          else
-            [[ "$REF" == "refs/heads/$DEFAULT_BRANCH" ]] || { echo "::error::NOT_DEFAULT_BRANCH"; exit 1; }
-            run_id="$IN_RUN"; base="$SHA"
-          fi
-          [[ "$run_id" =~ ^[0-9]{1,20}$ && "$base" =~ ^[a-f0-9]{40}$ ]] || { echo "::error::INVALID_SOURCE"; exit 1; }
-          { echo "armed=true"; echo "source_run_id=$run_id"; echo "base_sha=$base"; } >> "$GITHUB_OUTPUT"
+          [[ "$source" =~ ^(ci|aql|vercel|vercel-runtime)$ && "$run_id" =~ ^[0-9]{1,20}$ && "$dep_id" =~ ^[0-9]{1,20}$ && "$base" =~ ^[a-f0-9]{40}$ ]] || { echo "::error::INVALID_SOURCE"; exit 1; }
+          { echo "armed=true"; echo "source=$source"; echo "source_run_id=$run_id"; echo "deployment_id=$dep_id"; echo "base_sha=$base"; } >> "$GITHUB_OUTPUT"
 
   detect:
+    name: Detección (DETECTOR, solo lectura)
     needs: gate
     if: needs.gate.outputs.armed == 'true'
     runs-on: ubuntu-latest
     environment: corrector-detector
-    timeout-minutes: 6
+    timeout-minutes: 8
     permissions: {}
     steps:
       - id: app
@@ -83,6 +106,7 @@ jobs:
           private-key: ${{ secrets.CORRECTOR_DETECTOR_PRIVATE_KEY }}
           permission-actions: read
           permission-contents: read
+          permission-deployments: read
           permission-pull-requests: read
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { ref: "${{ needs.gate.outputs.base_sha }}", persist-credentials: false }
@@ -94,17 +118,23 @@ jobs:
         timeout-minutes: 2
         env:
           DETECTOR_TOKEN: ${{ steps.app.outputs.token }}
+          VERCEL_LOGS_READ_TOKEN: ${{ secrets.VERCEL_LOGS_READ_TOKEN }}
           SOURCE_RUN_ID: ${{ needs.gate.outputs.source_run_id }}
-          DETECT_SOURCE: ${{ inputs.source || 'ci' }}
+          DEPLOYMENT_ID: ${{ needs.gate.outputs.deployment_id }}
+          DETECT_SOURCE: ${{ needs.gate.outputs.source }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: signals, path: signals.json, retention-days: 30 }
 
-  correct:
+  claim:
+    name: Reclamo CAS + reserva de costo (CORRECTOR)
     needs: [gate, detect]
     runs-on: ubuntu-latest
-    environment: corrector-hold
-    timeout-minutes: 20
+    environment: corrector-writer
+    timeout-minutes: 8
     permissions: {}
+    concurrency: { group: corrector-v2-claim, cancel-in-progress: false }
+    outputs:
+      claimed: ${{ steps.claim.outputs.claimed }}
     steps:
       - id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -114,31 +144,93 @@ jobs:
           permission-contents: write
           permission-pull-requests: read
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with: { ref: "${{ needs.gate.outputs.base_sha }}", fetch-depth: 0, persist-credentials: false }
+        with: { ref: "${{ needs.gate.outputs.base_sha }}", persist-credentials: false }
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 22 }
       - run: npm ci --ignore-scripts --no-audit --no-fund
         timeout-minutes: 4
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { name: signals }
-      - run: node --import tsx src/lib/corrector/cli.ts correct
-        timeout-minutes: 14
+      - id: claim
+        run: node --import tsx src/lib/corrector/cli.ts claim
+        timeout-minutes: 2
         env:
           CORRECTOR_TOKEN: ${{ steps.app.outputs.token }}
           CORRECTOR_APP_SLUG: ${{ steps.app.outputs.app-slug }}
           BASE_SHA: ${{ needs.gate.outputs.base_sha }}
           CORRECTOR_V2_ENABLED: ${{ vars.CORRECTOR_V2_ENABLED }}
           CORRECTOR_MODEL: ${{ vars.CORRECTOR_MODEL }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with: { name: claim, path: claim.json, retention-days: 30, if-no-files-found: ignore }
+
+  model:
+    # El nombre debe empezar por "Modelo": publish lo busca en la API de Actions para saber si hubo llamada.
+    name: Modelo (aprobación humana, solo clave del modelo)
+    needs: [gate, claim]
+    if: needs.claim.outputs.claimed == 'true'
+    runs-on: ubuntu-latest
+    environment: corrector-hold
+    timeout-minutes: 20
+    permissions: {}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { ref: "${{ needs.gate.outputs.base_sha }}", persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22 }
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        timeout-minutes: 4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: claim }
+      - name: Pre-chequeo (reclamo y reserva vigentes en la rama de estado)
+        run: node --import tsx src/lib/corrector/cli.ts model-precheck
+        timeout-minutes: 2
+        env:
+          BASE_SHA: ${{ needs.gate.outputs.base_sha }}
+          CORRECTOR_V2_ENABLED: ${{ vars.CORRECTOR_V2_ENABLED }}
+      - name: Llamada única al modelo
+        run: node --import tsx src/lib/corrector/cli.ts model
+        timeout-minutes: 12
+        env:
+          BASE_SHA: ${{ needs.gate.outputs.base_sha }}
+          CORRECTOR_V2_ENABLED: ${{ vars.CORRECTOR_V2_ENABLED }}
+          CORRECTOR_MODEL: ${{ vars.CORRECTOR_MODEL }}
           CORRECTOR_MODEL_API_KEY: ${{ secrets.CORRECTOR_MODEL_API_KEY }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
-        with: { name: correct, path: "correct.json\ncorrector.patch", retention-days: 30, if-no-files-found: ignore }
+        with: { name: model, path: "model.json\ncorrector.patch", retention-days: 30, if-no-files-found: ignore }
+
+  verify:
+    name: Pruebas del parche (SIN secretos)
+    needs: [gate, model]
+    if: needs.model.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions: {}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { ref: "${{ needs.gate.outputs.base_sha }}", persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22 }
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        timeout-minutes: 4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: claim }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: model }
+      - run: node --import tsx src/lib/corrector/cli.ts verify
+        timeout-minutes: 6
+        env:
+          BASE_SHA: ${{ needs.gate.outputs.base_sha }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: tests, path: tests.json, retention-days: 30 }
 
   review:
-    needs: [gate, correct]
+    name: Revisión independiente (REVIEWER, no ejecuta código)
+    needs: [gate, verify]
     runs-on: ubuntu-latest
     environment: corrector-reviewer
-    timeout-minutes: 10
+    timeout-minutes: 8
     permissions: {}
     steps:
       - id: app
@@ -154,9 +246,13 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
         timeout-minutes: 4
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with: { name: correct }
+        with: { name: claim }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: model }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: tests }
       - run: node --import tsx src/lib/corrector/cli.ts review
-        timeout-minutes: 5
+        timeout-minutes: 3
         env:
           REVIEWER_TOKEN: ${{ steps.app.outputs.token }}
           REVIEWER_APP_SLUG: ${{ steps.app.outputs.app-slug }}
@@ -165,11 +261,17 @@ jobs:
         with: { name: verdict, path: verdict.json, retention-days: 30 }
 
   publish:
-    needs: [gate, correct, review]
+    name: Conciliación + PR borrador (CORRECTOR)
+    needs: [gate, claim, model, verify, review]
+    # SIEMPRE que hubo reclamo: la reserva de costo se concilia aunque el modelo, las pruebas o la revisión fallen.
+    if: always() && needs.claim.outputs.claimed == 'true'
     runs-on: ubuntu-latest
-    environment: corrector-hold
-    timeout-minutes: 6
-    permissions: {}
+    environment: corrector-writer
+    timeout-minutes: 8
+    permissions:
+      actions: read # GITHUB_TOKEN de solo lectura: ¿empezó la llamada al modelo en este run?
+    outputs:
+      pr_number: ${{ steps.publish.outputs.pr_number }}
     steps:
       - id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -185,14 +287,51 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
         timeout-minutes: 4
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with: { name: correct }
+        with: { name: claim }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        continue-on-error: true
+        with: { name: model }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        continue-on-error: true
         with: { name: verdict }
-      - run: node --import tsx src/lib/corrector/cli.ts publish
-        timeout-minutes: 2
+      - id: publish
+        run: node --import tsx src/lib/corrector/cli.ts publish
+        timeout-minutes: 3
         env:
           CORRECTOR_TOKEN: ${{ steps.app.outputs.token }}
           CORRECTOR_APP_SLUG: ${{ steps.app.outputs.app-slug }}
-          REVIEWER_APP_SLUG: atomivid-reviewer
+          RUN_READ_TOKEN: ${{ github.token }}
           BASE_SHA: ${{ needs.gate.outputs.base_sha }}
           CORRECTOR_V2_ENABLED: ${{ vars.CORRECTOR_V2_ENABLED }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with: { name: publish, path: publish.json, retention-days: 30, if-no-files-found: ignore }
+
+  attest:
+    name: Revisión publicada en el PR (REVIEWER)
+    needs: [publish]
+    if: needs.publish.outputs.pr_number != ''
+    runs-on: ubuntu-latest
+    environment: corrector-reviewer
+    timeout-minutes: 6
+    permissions: {}
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.CORRECTOR_REVIEWER_CLIENT_ID }}
+          private-key: ${{ secrets.CORRECTOR_REVIEWER_PRIVATE_KEY }}
+          permission-pull-requests: write
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22 }
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        timeout-minutes: 4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: verdict }
+      - run: node --import tsx src/lib/corrector/cli.ts attest
+        timeout-minutes: 2
+        env:
+          REVIEWER_TOKEN: ${{ steps.app.outputs.token }}
+          PR_NUMBER: ${{ needs.publish.outputs.pr_number }}

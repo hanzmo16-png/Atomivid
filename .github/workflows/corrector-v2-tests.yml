@@ -9,6 +9,9 @@ on:
       - 'docs/final-integration/corrector-v2/**'
       - '.github/corrector/**'
       - '.github/workflows/corrector-v2*.yml'
+      - '.github/workflows/corrector-green-suite.yml'
+      - 'scripts/corrector/**'
+      - 'public/corrector-setup/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,7 +36,17 @@ jobs:
         timeout-minutes: 5
         env:
           CORRECTOR_EVIDENCE_DIR: ${{ runner.temp }}/corrector-evidence
-        run: node --import tsx --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=tap --test-reporter-destination="$RUNNER_TEMP/corrector-tests.tap" src/lib/corrector/corrector.test.ts src/lib/corrector/phase1.e2e.test.ts
+        run: node --import tsx --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=tap --test-reporter-destination="$RUNNER_TEMP/corrector-tests.tap" src/lib/corrector/corrector.test.ts src/lib/corrector/corrector-v2-live.test.ts src/lib/corrector/phase1.e2e.test.ts
+      - name: Sonda de aislamiento en un runner real (solo NOMBRES de variables, nunca valores)
+        if: always()
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/corrector-evidence"; mkdir -p "$d"
+          names=$(env | cut -d= -f1 | grep -E -i 'TOKEN|SECRET|PRIVATE_KEY|API_KEY|DATABASE_URL|PASSWORD|SUPABASE|VERCEL' | sort | tr '\n' ',' || true)
+          echo "{\"run\":\"$GITHUB_RUN_ID\",\"credentialLikeEnvNames\":\"${names}\"}" | tee "$d/isolation-probe.json"
+          [[ -z "$names" ]] || { echo "::error::credenciales visibles en un job sin secretos: $names"; exit 1; }
       - name: Manifiesto SHA-256 de la evidencia
         if: always()
         timeout-minutes: 1

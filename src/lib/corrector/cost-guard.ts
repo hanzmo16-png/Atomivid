@@ -7,7 +7,34 @@
  */
 import { randomUUID } from "node:crypto";
 
-export type Price = { inputPerMTokUsd: number; outputPerMTokUsd: number; source: string; verifiedAt: string };
+/**
+ * Precio fijado por el propietario (USD por millón de tokens). Para el costo MÁXIMO se toma la tarifa de entrada más
+ * alta que el proveedor pueda aplicar (entrada normal, escritura de caché 30 min / 12 h) y se multiplica por `upliftMultiplier`
+ * (p. ej. 1.1 = recargo de procesamiento regional). Por encima de `shortContextMaxInputTokens` el precio cambia: se rechaza.
+ */
+export type Price = {
+  inputPerMTokUsd: number; outputPerMTokUsd: number;
+  cachedInputPerMTokUsd?: number; cacheWritePerMTokUsd?: number; cacheWrite12hPerMTokUsd?: number;
+  upliftMultiplier?: number; shortContextMaxInputTokens?: number;
+  /** Único nivel de servicio admitido (el precio de "fast"/"priority" es otro). */
+  serviceTier?: string;
+  source: string; verifiedAt: string;
+};
+/** Tarifa de entrada más alta aplicable (cota superior honesta). */
+export function worstInputRate(p: Price): number {
+  return Math.max(p.inputPerMTokUsd, p.cachedInputPerMTokUsd ?? 0, p.cacheWritePerMTokUsd ?? 0, p.cacheWrite12hPerMTokUsd ?? 0);
+}
+const uplift = (p: Price) => (p.upliftMultiplier === undefined ? 1 : p.upliftMultiplier);
+function priceProblem(p: Price | undefined): string | null {
+  if (!p) return "NO_PRICE";
+  const pos = (x: unknown) => typeof x === "number" && Number.isFinite(x) && x > 0;
+  const opt = (x: unknown) => x === undefined || (typeof x === "number" && Number.isFinite(x) && x >= 0);
+  if (!pos(p.inputPerMTokUsd) || !pos(p.outputPerMTokUsd)) return "PRICE_NOT_POSITIVE";
+  if (![p.cachedInputPerMTokUsd, p.cacheWritePerMTokUsd, p.cacheWrite12hPerMTokUsd].every(opt)) return "PRICE_INVALID";
+  if (p.upliftMultiplier !== undefined && !(Number.isFinite(p.upliftMultiplier) && p.upliftMultiplier >= 1)) return "UPLIFT_INVALID";
+  if (!p.source || !/^https:\/\//.test(p.source) || !p.verifiedAt) return "PRICE_SOURCE_MISSING";
+  return null;
+}
 export type BudgetConfig = {
   version: "corrector-budget/1";
   /** Solo el propietario lo pone en true mediante PR fusionado por él. */
@@ -17,6 +44,10 @@ export type BudgetConfig = {
   prices: Record<string, Price>;
   /** Suscripción OAuth: sin precio por llamada. Decisión del propietario; por defecto NO se admite. */
   subscription: { allowed: boolean; maxTurns: number; maxOutputTokens: number };
+  /** Constancia de la autorización (quién, cuándo, referencia). Obligatoria si authorized=true. */
+  authorization?: { by: string; at: string; ref: string };
+  /** Límites por llamada que el adaptador debe respetar (la reserva usa estos topes). */
+  callCaps?: { maxInputTokens: number; maxOutputTokens: number };
 };
 export const PROPOSED_BUDGET: BudgetConfig = {
   version: "corrector-budget/1", authorized: false, perRepairUsd: 0.5, dailyUsd: 2, monthlyUsd: 20, maxConcurrent: 1, timezone: "America/Cancun",
@@ -27,20 +58,39 @@ export type CallRequest =
   | { mode: "stub"; model: "deterministic-stub" }
   | { mode: "metered"; model: string; maxInputTokens: number; maxOutputTokens: number; maxReasoningTokens: number }
   | { mode: "subscription"; model: string; maxTurns: number; maxOutputTokens: number };
-export type Reservation = { id: string; dossierId: string; runId: string; mode: CallRequest["mode"]; model: string; maxUsd: number; at: string; state: "OPEN" | "SETTLED" | "UNCERTAIN"; actualUsd: number | null };
+export type Reservation = { id: string; dossierId: string; runId: string; mode: CallRequest["mode"]; model: string; maxUsd: number; at: string; state: "OPEN" | "SETTLED" | "UNCERTAIN"; actualUsd: number | null; usage?: ProviderUsage | null; note?: string };
 export type CostLedger = { version: "corrector-cost/1"; spendEnabled: boolean; reservations: Reservation[]; violations: string[] };
-export const initialLedger = (): CostLedger => ({ version: "corrector-cost/1", spendEnabled: false, reservations: [], violations: [] });
+/**
+ * Libro nuevo: el gasto queda HABILITADO solo en la medida en que `budget.json` de la base esté autorizado por el propietario.
+ * `spendEnabled=false` es el interruptor manual de gasto (y se apaga solo ante un sobrecosto); `violations` bloquea todo.
+ */
+export const initialLedger = (): CostLedger => ({ version: "corrector-cost/1", spendEnabled: true, reservations: [], violations: [] });
 
 /** Costo máximo verificable o null (no verificable → se rechaza antes de llamar). */
 export function maxCostUsd(req: CallRequest, cfg: BudgetConfig): number | null {
   if (req.mode === "stub") return 0;
   if (req.mode === "subscription") return null; // sin precio por llamada: nunca es verificable en USD
-  const p = cfg.prices[req.model];
+  const p = Object.prototype.hasOwnProperty.call(cfg.prices, req.model) ? cfg.prices[req.model] : undefined;
   const ints = [req.maxInputTokens, req.maxOutputTokens, req.maxReasoningTokens];
-  if (!p || ints.some(n => !Number.isSafeInteger(n) || n < 0) || req.maxOutputTokens <= 0) return null;
-  if (!(p.inputPerMTokUsd > 0) || !(p.outputPerMTokUsd > 0) || !p.source || !p.verifiedAt) return null;
+  if (priceProblem(p) || ints.some(n => !Number.isSafeInteger(n) || n < 0) || req.maxOutputTokens <= 0) return null;
+  if (p!.shortContextMaxInputTokens !== undefined && req.maxInputTokens > p!.shortContextMaxInputTokens) return null;
   // El razonamiento se factura como salida (Anthropic / OpenAI): se reserva aparte del texto visible.
-  return (req.maxInputTokens * p.inputPerMTokUsd + (req.maxOutputTokens + req.maxReasoningTokens) * p.outputPerMTokUsd) / 1_000_000;
+  return (req.maxInputTokens * worstInputRate(p!) + (req.maxOutputTokens + req.maxReasoningTokens) * p!.outputPerMTokUsd) / 1_000_000 * uplift(p!);
+}
+
+/** Uso reportado por el proveedor (campo `usage`). */
+export type ProviderUsage = { inputTokens: number; outputTokens: number; serviceTier?: string | null };
+/**
+ * Costo conciliado a partir del `usage` real. Conservador: toda la entrada a la tarifa de entrada más alta.
+ * Devuelve null (→ UNCERTAIN, bloqueo) si el uso falta, no es entero, o el nivel de servicio no es el del precio.
+ */
+export function costFromUsage(model: string, usage: ProviderUsage | null | undefined, cfg: BudgetConfig): number | null {
+  const p = Object.prototype.hasOwnProperty.call(cfg.prices, model) ? cfg.prices[model] : undefined;
+  if (!usage || priceProblem(p)) return null;
+  if (![usage.inputTokens, usage.outputTokens].every(n => Number.isSafeInteger(n) && n >= 0)) return null;
+  if (p!.serviceTier && usage.serviceTier !== p!.serviceTier) return null;
+  if (p!.shortContextMaxInputTokens !== undefined && usage.inputTokens > p!.shortContextMaxInputTokens) return null;
+  return (usage.inputTokens * worstInputRate(p!) + usage.outputTokens * p!.outputPerMTokUsd) / 1_000_000 * uplift(p!);
 }
 
 function periodKeys(iso: string, tz: string) {
@@ -78,8 +128,9 @@ export function reserve(l: CostLedger, cfg: BudgetConfig, req: CallRequest, doss
 }
 
 /** Conciliación: costo real desconocido → UNCERTAIN (bloquea todo); real > reservado → violación y spend off. */
-export function settle(l: CostLedger, id: string, actualUsd: number | null): Reservation {
+export function settle(l: CostLedger, id: string, actualUsd: number | null, meta: { usage?: ProviderUsage | null; note?: string } = {}): Reservation {
   const r = l.reservations.find(x => x.id === id); if (!r || r.state !== "OPEN") throw new Error("COST_GUARD:RESERVATION_NOT_OPEN");
+  if (meta.usage !== undefined) r.usage = meta.usage; if (meta.note) r.note = meta.note.slice(0, 200);
   if (actualUsd === null || !Number.isFinite(actualUsd) || actualUsd < 0) { r.state = "UNCERTAIN"; return r; }
   r.actualUsd = actualUsd; r.state = "SETTLED";
   if (actualUsd > r.maxUsd + 1e-9) { l.violations.push(`OVERSPEND:${id}`); l.spendEnabled = false; }
@@ -93,6 +144,10 @@ export function parseBudget(text: string | null): BudgetConfig {
   let b: BudgetConfig; try { b = JSON.parse(text); } catch { return PROPOSED_BUDGET; }
   const n = (x: unknown) => typeof x === "number" && Number.isFinite(x) && x >= 0;
   if (b?.version !== "corrector-budget/1" || typeof b.authorized !== "boolean" || ![b.perRepairUsd, b.dailyUsd, b.monthlyUsd].every(n)
-    || b.perRepairUsd > b.dailyUsd || b.dailyUsd > b.monthlyUsd || b.maxConcurrent !== 1 || typeof b.prices !== "object" || !b.subscription) return PROPOSED_BUDGET;
+    || b.perRepairUsd > b.dailyUsd || b.dailyUsd > b.monthlyUsd || b.maxConcurrent !== 1 || typeof b.prices !== "object" || b.prices === null || !b.subscription) return PROPOSED_BUDGET;
+  const capInt = (x: unknown) => Number.isSafeInteger(x) && (x as number) > 0;
+  if (b.callCaps !== undefined && !(capInt(b.callCaps?.maxInputTokens) && capInt(b.callCaps?.maxOutputTokens))) return PROPOSED_BUDGET;
+  // Una autorización sin constancia del propietario no vale: se degrada a no autorizado (tope USD 0).
+  if (b.authorized && !(b.authorization?.by === "hanzmo16-png" && b.authorization.at && b.authorization.ref)) b = { ...b, authorized: false };
   return Object.freeze({ ...b, prices: Object.freeze({ ...b.prices }), subscription: Object.freeze({ ...b.subscription }) });
 }

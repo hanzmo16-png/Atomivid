@@ -165,7 +165,7 @@ test("ADV STOP persistente y conflicto AQL: sin reclamo con kill switch o defect
 });
 
 // ───── Cost Guard ─────
-const PRICED: BudgetConfig = { ...PROPOSED_BUDGET, authorized: true, prices: { "openai:test-model": { inputPerMTokUsd: 1, outputPerMTokUsd: 4, source: "owner-pinned-test", verifiedAt: "2026-11-30" } } };
+const PRICED: BudgetConfig = { ...PROPOSED_BUDGET, authorized: true, prices: { "openai:test-model": { inputPerMTokUsd: 1, outputPerMTokUsd: 4, source: "https://developers.openai.com/api/docs/pricing", verifiedAt: "2026-11-30" } } };
 test("ADV presupuesto: no autorizado, costo no verificable, suscripción, límites, concurrencia e incertidumbre", () => {
   const l = initialLedger();
   const metered = { mode: "metered" as const, model: "openai:test-model", maxInputTokens: 12_000, maxOutputTokens: 4_000, maxReasoningTokens: 0 };
@@ -174,6 +174,7 @@ test("ADV presupuesto: no autorizado, costo no verificable, suscripción, límit
   expectStop("budget-unverifiable-model", "COST_GUARD:UNVERIFIABLE_MAX_COST", () => reserve(l, PRICED, { ...metered, model: "unknown" }, "d", "r", "2026-11-30T20:00:00Z"));
   expectStop("budget-subscription", "COST_GUARD:UNVERIFIABLE_MAX_COST_SUBSCRIPTION", () => reserve(l, PRICED, { mode: "subscription", model: "claude-code-oauth", maxTurns: 5, maxOutputTokens: 1000 }, "d", "r", "2026-11-30T20:00:00Z"));
   assert.equal(maxCostUsd(metered, PRICED), 0.028);
+  l.spendEnabled = false; // interruptor manual de gasto apagado
   expectStop("budget-spend-switch-off", "COST_GUARD:SPEND_NOT_AUTHORIZED", () => reserve(l, PRICED, metered, "d", "r", "2026-11-30T20:00:00Z"));
   l.spendEnabled = true;
   expectStop("budget-per-repair", "COST_GUARD:PER_REPAIR_LIMIT", () => reserve(l, PRICED, { ...metered, maxOutputTokens: 200_000 }, "d", "r", "2026-11-30T20:00:00Z"));
