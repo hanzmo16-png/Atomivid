@@ -303,7 +303,7 @@ for(const scenario of ['stable','changed-build','late-stop'] as const)test(scena
    assert.equal(state.defects.find(d=>d.id===defect.id)?.state,matchingSha&&!changedAfterSignOut?'REVALIDATED':'INTEGRATED','exact runner/application/fix SHA and stability through final logout are both required');
   }
   assert.match(cycle.checks.find(c=>c.id==='read-only-boundary')?.detail||'',/1 pinned QA sign-out/);
-  for(const id of ['registration-confirmation','auth-recovery-primitives','checkout-test','subscription-mutation','job-recovery'])assert.equal(cycle.checks.find(c=>c.id===id)?.state,'BLOCKED');
+  for(const id of ['registration-confirmation','auth-recovery-primitives','auth-recovery-app','auth-recovery-app-fallback','checkout-test','subscription-mutation','job-recovery'])assert.equal(cycle.checks.find(c=>c.id===id)?.state,'BLOCKED');
   assert.equal(cycle.spendUsd,0);
   // Automatic cycles never end the shared QA session: no write, gate stays BLOCKED, session survives.
   for(const trigger of ['schedule','deployment_status'] as const){
@@ -320,7 +320,7 @@ for(const scenario of ['stable','changed-build','late-stop'] as const)test(scena
   if(!changedAfterSignOut&&!stopDuringPinning){
    declareLocalSignOut=true;
    const dir=mkdtempSync(join(tmpdir(),'aql-iso-')),file=join(dir,'evidence.jsonl');
-   const ids=['registration-confirmation','auth-recovery-primitives','checkout-test','subscription-mutation','job-recovery'] as const;
+   const ids=['registration-confirmation','auth-recovery-primitives','auth-recovery-app','auth-recovery-app-fallback','checkout-test','subscription-mutation','job-recovery'] as const;
    writeFileSync(file,ids.map(id=>JSON.stringify({checkId:id,state:'PASS',environment:'isolated-local',sourceSha:sha,at:new Date().toISOString(),facts:Object.fromEntries(ISOLATED_CHECKS[id].map(k=>[k,true]))})).join('\n')+'\n');
    const before:number=posts.length;
    const auto=await observe({...env,AQL_ISOLATED_EVIDENCE:file},{id:'fixture-signout-local',trigger:'schedule',runnerSha:sha,url:'http://local/fixture-signout-local'});

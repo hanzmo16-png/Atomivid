@@ -246,7 +246,7 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
     // deployed SHA (#363); missing, stale, foreign-SHA or incomplete evidence stays BLOCKED, never SKIP.
     let isolatedEvidence='';
     try{ if(env.AQL_ISOLATED_EVIDENCE) isolatedEvidence=readFileSync(env.AQL_ISOLATED_EVIDENCE,'utf8').slice(0,1_000_000); }catch{ /* unreadable evidence accredits nothing */ }
-    for(const r of accreditIsolated(isolatedEvidence,{deployedSha:sha??'',now:Date.now(),checks:['registration-confirmation','auth-recovery-primitives','checkout-test','subscription-mutation','job-recovery']}))
+    for(const r of accreditIsolated(isolatedEvidence,{deployedSha:sha??'',now:Date.now(),checks:['registration-confirmation','auth-recovery-primitives','auth-recovery-app','auth-recovery-app-fallback','checkout-test','subscription-mutation','job-recovery']}))
       add({id:r.id,product:r.id==='checkout-test'||r.id==='subscription-mutation'?'commercial':'account-nav',state:r.state,severity:'P1',owner:'codex',module:'isolated-fixture',detail:r.state==='PASS'?`Isolated acceptance for the deployed SHA (no production mutation): ${r.detail}`:`Mutating flow restricted to isolated environment; production run does not execute it; isolated accreditation: ${r.detail}`});
     // Last authenticated step: end this QA session through the real «Cerrar sesión» control
     // and prove the session is gone. The final public build fence follows this observation.
