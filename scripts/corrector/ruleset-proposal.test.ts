@@ -37,3 +37,16 @@ test("hypothetical activation preserves AQL CAS but grants no corrector escape r
   assert.equal(permitted("refs/heads/corrector/unapproved","creation","<APP_ID>"),false);
   assert.equal(permitted("refs/heads/claude/atomivid-mvp-setup-0079jv","update","<APP_ID>"),false);
 });
+
+test("disabled workflow example passes base/defect inputs and never executes PR head", () => {
+  const text=readFileSync(new URL("../../docs/final-integration/corrector-remediation-381/corrector-scope.yml.txt",import.meta.url),"utf8");
+  for(const binding of ["BASE_REF:","BASE_SHA:","HEAD_REF:","HEAD_SHA:","DEFECT_ID="])assert.ok(text.includes(binding),binding);
+  assert.ok(text.includes("ref: ${{ github.event.pull_request.base.sha }}"));
+  assert.ok(text.includes('"$DEFAULT_REF" == "$BASE_REF"'));
+  assert.ok(text.includes("codex/aql-approved-policy-fix"));
+  assert.ok(text.includes("persist-credentials: false"));
+  assert.ok(text.includes("contents: read"));
+  assert.ok(text.includes("npm ci --ignore-scripts"));
+  assert.ok(!text.includes("secrets."));
+  assert.ok(!text.includes("checkout@v4\n        with:\n          ref: ${{ github.event.pull_request.head.sha }}"));
+});
