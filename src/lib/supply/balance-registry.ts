@@ -8,9 +8,9 @@
  *  - Vencido o solo estimado ⇒ BLOQUEADO con un motivo explícito; nunca PASS ni SKIP.
  *
  * Funciones puras: no leen credenciales, no escriben datos y no inventan montos.
- * La integración con el Resource Sentinel se hace por `registrySentinelSnapshots`:
- * una entrada confirmada entra como evidencia `provider_api` y sigue sujeta a TODOS los
- * controles existentes (frescura de 5 min, ledger, guardas de admisión, nivel operativo).
+ * El registro es diagnóstico: explica el origen de cada dato con un motivo cerrado y aporta al Sentinel
+ * solo estimaciones (`manual_entry`) para proveedores sin ninguna lectura. Nunca crea evidencia REAL:
+ * el saldo confirmado que autoriza gasto sigue siendo la lectura del observador con credenciales.
  */
 import type { SentinelSnapshot } from "./sentinel";
 
@@ -72,6 +72,7 @@ export function validateRegistryEntry(e: BalanceRegistryEntry): string | null {
   if (!PROVIDERS.has(e.provider)) return "INVALID_PROVIDER";
   if (typeof e.amount !== "number" || !Number.isFinite(e.amount) || e.amount < 0 || e.amount > 1e9) return "INVALID_AMOUNT";
   if (!CURRENCIES.has(e.currency)) return "INVALID_CURRENCY";
+  if ((e.provider === "openai" || e.provider === "anthropic") && e.currency !== "USD") return "INVALID_CURRENCY";
   if (!ORIGINS.has(e.origin)) return "INVALID_ORIGIN";
   if (typeof e.recordedBy !== "string" || e.recordedBy.trim() === "" || e.recordedBy.length > 120) return "INVALID_RECORDED_BY";
   const observed = instant(e.observedAt), expires = instant(e.expiresAt);
@@ -123,22 +124,19 @@ export function registrySummary(entries: readonly BalanceRegistryEntry[], nowMs:
 const UNIT: Record<BalanceCurrency, SentinelSnapshot["unit"]> = { USD: "usd", CREDITS: "credit", CHARACTERS: "character" };
 
 /**
- * Evidencia para el Sentinel. Solo api_confirmed vigente entra como `provider_api`;
- * observaciones manuales y estimaciones vigentes de prepago entran como `manual_entry`
- * (el Sentinel las clasifica ESTIMATED, nunca REAL). Suscripciones no confirmadas,
- * entradas vencidas, futuras o inválidas no entran.
+ * Evidencia para el Sentinel: SOLO estimaciones. Una observación manual o estimada, vigente y de prepago,
+ * entra como `manual_entry` (el Sentinel la clasifica ESTIMATED, con `available: null`: nunca REAL ni GREEN).
+ *
+ * Las filas `api_confirmed` del registro NO se inyectan: la tabla admite escritura humana con service_role y
+ * `evidence_ref` es texto libre, así que no puede fabricar evidencia `provider_api`. El saldo REAL sigue
+ * viniendo únicamente del observador con credenciales (pi_capacity_snapshots, reliability provider_api).
+ * Suscripciones no confirmadas, entradas vencidas, futuras o inválidas tampoco entran.
  */
 export function registrySentinelSnapshots(entries: readonly BalanceRegistryEntry[], nowMs: number): SentinelSnapshot[] {
   const out: SentinelSnapshot[] = [];
   for (const provider of BALANCE_REGISTRY_PROVIDERS) {
-    const rows = usableRows(entries, provider, nowMs).filter((e) => live(e, nowMs));
-    const api = rows.find((e) => e.origin === "api_confirmed");
-    if (api) {
-      out.push({ provider, unit: UNIT[api.currency], available: api.amount, checked_at: new Date(instant(api.observedAt)).toISOString(),
-        reliability: "provider_api", health: api.providerHealth ?? "UNCHECKED" });
-      continue;
-    }
-    const ref = rows.find((e) => (e.creditKind ?? "prepaid") === "prepaid");
+    const ref = usableRows(entries, provider, nowMs)
+      .find((e) => live(e, nowMs) && e.origin !== "api_confirmed" && (e.creditKind ?? "prepaid") === "prepaid");
     if (ref) out.push({ provider, unit: UNIT[ref.currency], available: null, derived_estimate: ref.amount,
       checked_at: new Date(instant(ref.observedAt)).toISOString(), reliability: "manual_entry", health: "UNCHECKED" });
   }
@@ -146,21 +144,13 @@ export function registrySentinelSnapshots(entries: readonly BalanceRegistryEntry
 }
 
 /**
- * Une la evidencia del registro con la de pi_capacity_snapshots sin degradar evidencia real:
- * por proveedor gana la evidencia `provider_api` más reciente; una entrada manual solo se usa
- * cuando no existe ninguna evidencia `provider_api` para ese proveedor.
+ * Une el registro con pi_capacity_snapshots SIN tocar la evidencia existente: si el proveedor tiene cualquier
+ * lectura en la base (API, fallida, derivada o manual), se usa exactamente esa, como antes. La estimación del
+ * registro solo aparece para proveedores que no tienen ninguna lectura (de UNKNOWN pasa a ESTIMATED).
  */
 export function mergeRegistrySnapshots(existing: readonly SentinelSnapshot[], registry: readonly SentinelSnapshot[]): SentinelSnapshot[] {
-  const providers = new Set([...existing, ...registry].map((s) => s.provider));
-  const out: SentinelSnapshot[] = [];
-  for (const provider of providers) {
-    const all = [...existing, ...registry].filter((s) => s.provider === provider);
-    const api = all.filter((s) => s.reliability === "provider_api").sort((a, b) => Date.parse(b.checked_at) - Date.parse(a.checked_at));
-    if (api.length) { out.push(api[0]!); continue; }
-    const fromDb = existing.filter((s) => s.provider === provider);
-    out.push(...(fromDb.length ? fromDb : registry.filter((s) => s.provider === provider)));
-  }
-  return out;
+  const withEvidence = new Set(existing.map((s) => s.provider));
+  return [...existing, ...registry.filter((s) => !withEvidence.has(s.provider) && s.reliability === "manual_entry" && s.available === null)];
 }
 
 /** Fila de pi_balance_registry → entrada. Lo que no cuadra se descarta, no se corrige. */

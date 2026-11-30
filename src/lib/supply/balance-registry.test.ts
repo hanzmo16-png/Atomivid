@@ -61,14 +61,16 @@ test("confirmado vigente desbloquea el registro; cero, futuro o sin evidencia no
 });
 
 test("crédito de suscripción no confirmado no cuenta; confirmado por API sí", () => {
-  const sub = manual({ creditKind: "subscription", amount: 100 });
-  const r = evaluateProviderBalance([sub], "heygen", NOW);
-  assert.equal(r.reason, "REGISTRY_MISSING", "otro proveedor");
-  const h = evaluateProviderBalance([{ ...sub, provider: "heygen" }], "heygen", NOW);
+  const sub = manual({ provider: "heygen", creditKind: "subscription", amount: 100, currency: "CREDITS" });
+  const h = evaluateProviderBalance([sub], "heygen", NOW);
   assert.deepEqual([h.status, h.reason, h.confirmed, h.unconfirmedReference], ["BLOCKED", "REGISTRY_SUBSCRIPTION_UNCONFIRMED", null, null]);
-  assert.equal(registrySentinelSnapshots([{ ...sub, provider: "heygen" }], NOW).length, 0, "ni siquiera como estimado");
+  assert.equal(registrySentinelSnapshots([sub], NOW).length, 0, "ni siquiera como estimado");
+  // Junto a un prepago manual, el crédito de suscripción no se suma ni se usa como referencia.
+  const mixed = evaluateProviderBalance([sub, manual({ provider: "heygen", amount: 7, currency: "CREDITS", observedAt: iso(-2 * MIN) })], "heygen", NOW);
+  assert.equal(mixed.unconfirmedReference?.amount, 7);
   const confirmed = evaluateProviderBalance([entry({ provider: "heygen", creditKind: "subscription", currency: "CREDITS" })], "heygen", NOW);
   assert.equal(confirmed.status, "CONFIRMED");
+  assert.equal(validateRegistryEntry(manual({ provider: "openai", currency: "CREDITS" })), "INVALID_CURRENCY", "OpenAI/Anthropic solo en USD");
 });
 
 test("semilla de ejemplo: OpenAI 16.38 y Anthropic 28.23 son observaciones manuales que no desbloquean", () => {
@@ -95,26 +97,32 @@ const sentinelInput = (snapshots: SentinelInput["snapshots"]): SentinelInput => 
   now: NOW, ledgerComplete: true, historySince: new Date(NOW - 20 * 86_400_000).toISOString(), operations: [], reservations: [],
   policies: [{ provider: "elevenlabs", unit: "usd", unit_cost_usd: 1, enabled: true, timezone: "UTC" }], snapshots,
 });
-test("Sentinel: el estimado del registro es ESTIMATED y nunca REAL; solo api_confirmed fresco es REAL", () => {
+test("Sentinel: el registro nunca crea saldo REAL; el estimado es ESTIMATED con available vacío", () => {
   const est = buildSentinelOverview(sentinelInput(registrySentinelSnapshots([manual({ amount: 999 })], NOW))).accounts[0]!;
   assert.equal(est.balanceStatus, "ESTIMATED");
   assert.equal(est.available, null, "el valor confirmado queda vacío");
+  assert.equal(est.free, null);
   assert.notEqual(est.level, "GREEN");
-  const real = buildSentinelOverview(sentinelInput(registrySentinelSnapshots([entry()], NOW))).accounts[0]!;
-  assert.equal(real.balanceStatus, "REAL");
-  assert.equal(real.available, 40);
-  // Confirmado aún vigente en el registro pero con más de 5 min: el control de frescura existente lo deja STALE.
-  const old = buildSentinelOverview(sentinelInput(registrySentinelSnapshots([entry({ observedAt: iso(-10 * MIN) })], NOW))).accounts[0]!;
-  assert.equal(old.balanceStatus, "STALE");
+  // Una fila api_confirmed escrita en el registro (escritura humana posible) NO se inyecta como provider_api.
+  assert.deepEqual(registrySentinelSnapshots([entry({ evidenceRef: "trust me" })], NOW), []);
+  const forged = buildSentinelOverview(sentinelInput(mergeRegistrySnapshots([], registrySentinelSnapshots([entry()], NOW)))).accounts[0]!;
+  assert.equal(forged.balanceStatus, "UNKNOWN");
+  assert.equal(forged.available, null);
 });
 
-test("merge: una entrada manual nunca degrada evidencia provider_api existente", () => {
-  const db = [{ provider: "elevenlabs", unit: "usd" as const, available: 30, checked_at: iso(-2 * MIN), reliability: "provider_api" as const, health: "OK" as const }];
-  const merged = mergeRegistrySnapshots(db, registrySentinelSnapshots([manual({ observedAt: iso(-MIN) })], NOW));
-  assert.deepEqual(merged, db);
-  const newer = mergeRegistrySnapshots(db, registrySentinelSnapshots([entry()], NOW));
-  assert.equal(newer[0]!.available, 40, "la confirmación más reciente gana");
-  assert.equal(mergeRegistrySnapshots([], registrySentinelSnapshots([manual()], NOW))[0]!.reliability, "manual_entry");
+test("merge: la evidencia de pi_capacity_snapshots nunca se sustituye ni se degrada", () => {
+  const api = { provider: "elevenlabs", unit: "usd" as const, available: 30, checked_at: iso(-2 * MIN), reliability: "provider_api" as const, health: "OK" as const };
+  const failed = { provider: "elevenlabs", unit: "usd" as const, available: null, checked_at: iso(-30_000), reliability: "none" as const, health: "DOWN" as const };
+  const reg = registrySentinelSnapshots([manual({ observedAt: iso(-1000) }), entry({ observedAt: iso(-1000) })], NOW);
+  assert.deepEqual(mergeRegistrySnapshots([api], reg), [api], "una lectura real de la base se conserva intacta");
+  assert.deepEqual(mergeRegistrySnapshots([failed], reg), [failed], "una lectura fallida más reciente sigue mandando (no la tapa el registro)");
+  const failedView = buildSentinelOverview(sentinelInput(mergeRegistrySnapshots([failed], reg))).accounts[0]!;
+  assert.notEqual(failedView.balanceStatus, "REAL");
+  // Sin ninguna lectura en la base, el registro aporta solo un estimado.
+  const onlyRegistry = mergeRegistrySnapshots([], reg);
+  assert.equal(onlyRegistry.length, 1);
+  assert.equal(onlyRegistry[0]!.reliability, "manual_entry");
+  assert.equal(onlyRegistry[0]!.available, null);
 });
 
 test("readiness: estimado o vencido siguen BLOCKED con motivo; el registro nunca cambia ready", () => {
