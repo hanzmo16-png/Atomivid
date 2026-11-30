@@ -9,6 +9,8 @@ export const ISOLATED_CHECKS = {
   "checkout-test": ["sessionUrlReturned", "invalidParamsRejected", "noRowBeforePayment"],
   "subscription-mutation": ["invalidSignatureRejected", "activated", "cancelAtPeriodEnd", "canceled", "lateActiveReplayIgnored", "replacementSurvivesLateCancel", "rlsOwnOnly"],
   "job-recovery": ["interruptionInjected", "slotHeldAfterInterruption", "noSteal", "foreignTokenRejected", "liveJobNotResumable", "tokenMustBeCleared", "casRequeueOnce", "newWorkerClaims", "staleWorkerFinishRejected", "singleResult", "slotReleased"],
+  // GoTrue + recovery.ts primitives only; the app's forgot/reset actions and /auth/callback are NOT exercised.
+  "auth-recovery-primitives": ["mailDelivered", "recoveryLinkType", "proofBoundToRecoverySession", "plainSessionRejected", "tamperedProofRejected", "expiredProofRejected", "passwordPolicyEnforced", "passwordChanged", "linkSingleUse", "codeReplayRejected", "otherSessionsRevoked", "oldPasswordRejected", "newPasswordAccepted", "noAccountEnumeration"],
   "logout-action": ["revokedCurrent", "otherSessionRefreshed", "otherSessionUserVerified", "negativeControlGlobalRevokedOthers"],
   // The QA account is not an admin: production can only show the gate denies it; the admin path is proven in isolation.
   "admin-api-readback": ["adminReadable", "noStore", "nonAdminDenied", "controlDeniedForNonAdmin", "queueUntouchedOnDenial", "unconfirmedDenied", "anonymousDenied", "deniedBodyExact", "pageGate"],
