@@ -88,6 +88,16 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
     if(adminReadback){
       const admin=await getJSON('/api/command-center/quality-loop');
       const readable=admin.status===200&&admin.data?.version==='quality-loop/1'&&typeof admin.data.operational==='string';
+      // The QA account is deliberately not an admin. A production 403 proves the deployed gate denies it; the admin path
+      // itself is then accredited only by isolated evidence for THIS deployed SHA (real gate, real local GoTrue users,
+      // real panel in real Chromium). Any other status (401, 404, 5xx, unknown SHA) accredits nothing.
+      // Only the app's own denial body counts: a WAF, deployment-protection or proxy 403 proves nothing about the gate.
+      if(!readable&&admin.status===403&&admin.data?.error==='Access denied'){
+        let evidence='';
+        try{ if(env.AQL_ISOLATED_EVIDENCE) evidence=readFileSync(env.AQL_ISOLATED_EVIDENCE,'utf8').slice(0,1_000_000); }catch{ /* unreadable evidence accredits nothing */ }
+        for(const r of accreditIsolated(evidence,{deployedSha:sha??'',now:Date.now(),checks:['admin-api-readback','admin-panel-390','admin-panel-1440']}))
+          add({id:r.id,product:'command-center',state:r.state,severity:'P1',owner:'codex',module:r.id==='admin-api-readback'?'permissions':'admin-ui',detail:r.state==='PASS'?`Production gate denies the non-admin QA account (HTTP 403 Access denied); admin path accredited in isolation for the deployed SHA (production admin configuration itself is not observable by QA): ${r.detail}`:`Production gate denies the non-admin QA account (HTTP 403); QA privileges unchanged; isolated accreditation: ${r.detail}`});
+      } else {
       add({id:'admin-api-readback',product:'command-center',state:readable?'PASS':'BLOCKED',severity:'P1',owner:'codex',module:'permissions',detail:`Manual admin GET HTTP ${admin.status}; existing QA authorization only; no roles, claims or control mutations`});
       for(const width of [390,1440]){
         let good=false;
@@ -101,6 +111,7 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
           }catch{/* Never emit authenticated DOM, identities, queue bodies or claim tokens. */}
         }
         add({id:`admin-panel-${width}`,product:'command-center',state:!readable?'BLOCKED':good?'PASS':'FAIL',severity:'P1',owner:'codex',module:'admin-ui',detail:!readable?'Admin API unavailable/forbidden; QA privileges unchanged':`Manual ${width}px panel and hydrated operational state ${good?'verified':'not verified'}; no control clicks`});
+      }
       }
     }
     // Only operational statuses leave this process; never provider balances or private financial rows.
@@ -235,7 +246,7 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
     // deployed SHA (#363); missing, stale, foreign-SHA or incomplete evidence stays BLOCKED, never SKIP.
     let isolatedEvidence='';
     try{ if(env.AQL_ISOLATED_EVIDENCE) isolatedEvidence=readFileSync(env.AQL_ISOLATED_EVIDENCE,'utf8').slice(0,1_000_000); }catch{ /* unreadable evidence accredits nothing */ }
-    for(const r of accreditIsolated(isolatedEvidence,{deployedSha:sha??'',now:Date.now(),checks:['registration-confirmation','checkout-test','subscription-mutation','job-recovery']}))
+    for(const r of accreditIsolated(isolatedEvidence,{deployedSha:sha??'',now:Date.now(),checks:['registration-confirmation','auth-recovery-primitives','auth-recovery-app','auth-recovery-app-fallback','checkout-test','subscription-mutation','job-recovery']}))
       add({id:r.id,product:r.id==='checkout-test'||r.id==='subscription-mutation'?'commercial':'account-nav',state:r.state,severity:'P1',owner:'codex',module:'isolated-fixture',detail:r.state==='PASS'?`Isolated acceptance for the deployed SHA (no production mutation): ${r.detail}`:`Mutating flow restricted to isolated environment; production run does not execute it; isolated accreditation: ${r.detail}`});
     // Last authenticated step: end this QA session through the real «Cerrar sesión» control
     // and prove the session is gone. The final public build fence follows this observation.
