@@ -25,7 +25,7 @@
 | Registro → correo → confirmación | PASS (aislado) | `registration-confirmation` |
 | Cierre de sesión local | PASS (aislado + producción) | `logout-action` |
 | Recuperación de trabajos interrumpidos | PASS (aislado) | `job-recovery` |
-| **Recuperación de contraseña: recorrido de la app** (acciones `/forgot-password` y `/reset-password`, ruta `/auth/callback`, cookies, cooldown) | **NO ACREDITADO** | No lo ejecuta ningún control. Las páginas públicas renderizan bien (auditoría pública), pero eso no acredita el recorrido. |
+| **Recuperación de contraseña: recorrido de la app** (acciones `/forgot-password` y `/reset-password`, ruta `/auth/callback`, cookies, cooldown) | **PASS (aislado)** en `733a5c8` (`cron-2026-11-30T12:30`) | Controles `auth-recovery-app` y `auth-recovery-app-fallback` (#383 + #385; isolated run 46420157112). La app Next **real** se ejecuta en Chromium contra GoTrue, Mailpit y PostgreSQL locales. Cubre: formulario y Server Actions; cooldown sin segunda petición al proveedor; callback PKCE; cookie de prueba HMAC `httpOnly`/`Lax`; prueba manipulada rechazada en la página **y en la acción**; confirmación obligatoria; cookies borradas; cierre global; contraseña anterior rechazada; refresh del otro dispositivo rechazado; enlace reutilizado denegado; aviso veraz si falla el cierre global. **Límites:** usa el servidor de desarrollo de Next, no el build de producción; no acredita cookies `Secure` bajo HTTPS ni entrega a buzones externos. |
 | Primitivos de recuperación (GoTrue + `src/lib/auth/recovery.ts` reales) | Pendiente de integración | Control aislado `auth-recovery-primitives` (#379): enlace `recovery` de un solo uso, replay del código rechazado por el servidor (404 `flow_state_not_found`), prueba HMAC atada a la sesión, otras sesiones revocadas (400 `refresh_token_not_found`) y sin enumeración. La re-revisión independiente sigue pendiente. **No sustituye** al recorrido de la app. |
 | Tamaño de enlaces sueltos («¿Olvidaste tu contraseña?», «Regístrate», términos y privacidad) | Observación menor | Miden 16–20 px de alto, por debajo de los 24 px de WCAG 2.5.8. No bloquea. |
 | Progreso de trabajos en curso | SKIP | `progress-*`: el ciclo no genera trabajos (USD 0), así que no hay progreso que observar. |
@@ -91,9 +91,15 @@
 - `manual-46313594457` (`35ec18f`): 7 BLOCKED.
 - `deployment-8153991335-d3ad870`: 16 BLOCKED, de ellos 12 multimedia porque no era franja de transferencia.
 
+## Actualización `733a5c8` (30-nov-2026, #383 y #385)
+
+- `cron-2026-11-30T12:30` (`733a5c8`): **76 PASS / 0 FAIL / 4 BLOCKED / 12 SKIP**. Los 4 BLOCKED son `provider-readiness`. Pasan además `auth-recovery-app` y `auth-recovery-app-fallback` (aislados, SHA desplegado).
+- **Transitorio registrado.** `deployment-8165983120` (evento de despliegue de `c965f89`) dio 1 FAIL en `deployment-sha-match`: el sitio ya servía `733a5c8`, desplegado 25 s después. El control detectó correctamente la discrepancia. En el mismo ciclo, `sentinel-read` dio HTTP 403 durante el cambio. El ciclo de `733a5c8` y el cron siguiente están limpios.
+- Los controles de administración solo se evalúan en un ciclo manual. Su último PASS es `manual-46353255432` sobre `d3ad870`. El código del gate no cambió desde entonces.
+
 ## Controles críticos que impiden el GO
 
 1. Disponibilidad de proveedores de los 4 productos (Resource Sentinel, #381). Es el único control que sigue BLOCKED en `manual-46353255432`.
-2. Recuperación de contraseña: acreditar el recorrido real de la app (acciones y callback). `auth-recovery-primitives` solo cubre los primitivos.
+Límite residual, no bloqueante en esta matriz: la recuperación de contraseña se acredita en aislamiento con el servidor de desarrollo de Next. Faltan el build de producción, las cookies `Secure` y la entrega real del correo.
 
 USD 0. Sin cambios en ledger, proveedores, secretos, Premium, datos de producción, permisos reales ni el corrector (HOLD).
