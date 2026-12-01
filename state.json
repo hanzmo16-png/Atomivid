@@ -1,8 +1,12 @@
 {
   "version": "quality-loop/1",
   "enabled": true,
-  "updatedAt": "2026-12-01T05:56:14.666Z",
-  "lease": null,
+  "updatedAt": "2026-12-01T06:24:53.949Z",
+  "lease": {
+    "cycleId": "cron-2026-12-01T06:00:00.000Z",
+    "token": "93081e70-838c-4cc0-9b67-d5b5ebc6d0b9",
+    "expiresAt": "2026-12-01T06:44:53.949Z"
+  },
   "cycles": [
     {
       "id": "cron-2026-11-29T14:30:00.000Z",
@@ -79958,10 +79962,6 @@
   ],
   "activity": [
     {
-      "at": "2026-11-29T13:12:16.563Z",
-      "text": "Cycle manual-46266116002 claimed"
-    },
-    {
       "at": "2026-11-29T13:13:36.781Z",
       "text": "Completed manual-46266116002"
     },
@@ -80756,12 +80756,16 @@
     {
       "at": "2026-12-01T05:56:14.666Z",
       "text": "Completed cron-2026-12-01T05:30:00.000Z"
+    },
+    {
+      "at": "2026-12-01T06:24:53.949Z",
+      "text": "Cycle cron-2026-12-01T06:00:00.000Z claimed"
     }
   ],
   "lastAlert": "0d34c9bc712628e4da56e8f1d9020c47507b8f4c4c1d1b1f4600b556b1381e0f",
   "mirror": {
     "at": "2026-12-01T05:57:01.840Z",
-    "state": "VERIFIED"
+    "state": "PENDING"
   },
   "mediaCertification": {
     "version": 1,
