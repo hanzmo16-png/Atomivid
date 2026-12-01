@@ -5,7 +5,7 @@ import { InterestForm } from "@/components/marketing/InterestForm";
 import { joinDocumentariesEarlyAccess } from "./actions";
 
 export const metadata: Metadata = {
-  title: "Documentales para YouTube — acceso anticipado · Atomicvid",
+  title: "Documentales para YouTube — acceso anticipado",
   description: "Apúntate a la lista de acceso anticipado de documentales 16:9 para YouTube. Sin cobro y sin compromiso.",
 };
 

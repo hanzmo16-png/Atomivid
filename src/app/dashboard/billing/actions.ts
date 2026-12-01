@@ -54,6 +54,22 @@ async function getExistingCustomerId(
   return (data as { stripe_customer_id: string | null } | null)?.stripe_customer_id ?? null;
 }
 
+/** Estados de Stripe en los que la cuenta ya tiene (o está pagando) una suscripción: no se abre otro Checkout. */
+const LIVE_SUBSCRIPTION_STATUSES = new Set(["active", "trialing", "past_due", "incomplete", "unpaid"]);
+
+async function getExistingSubscriptionStatus(
+  service: ReturnType<typeof createServiceClient>,
+  userId: string,
+): Promise<string | null> {
+  const { data, error } = await service
+    .from("subscriptions")
+    .select("status")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error) throw new SupabaseQueryError(error.code);
+  return (data as { status: string | null } | null)?.status ?? null;
+}
+
 export async function createCheckoutSession(planId: PlanId) {
   const supabase = await createClient();
   const {
@@ -67,6 +83,19 @@ export async function createCheckoutSession(planId: PlanId) {
   if (isInternalProductionOwner(user)) redirect("/dashboard/billing");
   // Same gate as the page, enforced on the server: no checkout while this deployment cannot sell the plan.
   if (!isPlanPurchasable(planId)) redirect(`/dashboard/billing?error=${encodeURIComponent("Todavía no aceptamos pagos para este plan. No se te cobró nada.")}`);
+
+  // Una sola suscripción por cuenta: si ya hay una viva (o un pago en curso), un segundo Checkout crearía
+  // un segundo cobro recurrente que el portal no muestra. Se gestiona desde «Administrar suscripción».
+  let existingStatus: string | null;
+  try {
+    existingStatus = await getExistingSubscriptionStatus(createServiceClient(), user.id);
+  } catch (err) {
+    logBillingError("createCheckoutSession", err);
+    redirect(`/dashboard/billing?error=${encodeURIComponent(classifyBillingError(err))}`);
+  }
+  if (existingStatus && LIVE_SUBSCRIPTION_STATUSES.has(existingStatus)) {
+    redirect(`/dashboard/billing?error=${encodeURIComponent("Ya tienes una suscripción en curso. Para cambiar de plan usa «Administrar suscripción». No se te cobró nada.")}`);
+  }
 
   let checkoutUrl: string;
   try {

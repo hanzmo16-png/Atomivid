@@ -1,9 +1,18 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { signIn } from "./actions";
 import { Alert } from "@/components/ui/Alert";
 import { Field, INPUT_CLASS } from "@/components/ui/Field";
 import { Button } from "@/components/ui/Button";
 import { AuthCard } from "@/components/ui/AuthCard";
+
+export const metadata: Metadata = {
+  title: "Entrar",
+  description: "Entra a tu cuenta de Atomicvid.",
+  alternates: { canonical: "/login" },
+  openGraph: { title: "Entrar · Atomicvid", description: "Entra a tu cuenta de Atomicvid.", url: "/login" },
+};
+
 
 export default async function LoginPage({
   searchParams,

@@ -132,7 +132,18 @@ export default async function BillingPage({
         </Card>
       )}
 
-      {!active && (
+      {!active && checkout === "success" && (
+        <Card className="mt-6 p-6">
+          <p className="text-sm text-ink">
+            Estamos confirmando tu pago con Stripe. Suele tardar unos segundos; no vuelvas a pagar.
+          </p>
+          <Link href="/dashboard/billing" className="mt-3 inline-block text-sm font-semibold text-accent underline">
+            Actualizar estado
+          </Link>
+        </Card>
+      )}
+
+      {!active && checkout !== "success" && (
         <div className="mt-6 grid gap-4 sm:grid-cols-3">
           {PLAN_ORDER.map((id) => (
             <PlanCard key={id} plan={PLAN_CONFIGS[id]} />
