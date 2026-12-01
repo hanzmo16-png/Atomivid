@@ -54,8 +54,8 @@ async function getExistingCustomerId(
   return (data as { stripe_customer_id: string | null } | null)?.stripe_customer_id ?? null;
 }
 
-/** Estados de Stripe en los que la cuenta ya tiene (o está pagando) una suscripción: no se abre otro Checkout. */
-const LIVE_SUBSCRIPTION_STATUSES = new Set(["active", "trialing", "past_due", "incomplete", "unpaid"]);
+/** Estados de Stripe con una suscripción viva: no se abre otro Checkout. "incomplete" (primer pago fallido) sí puede reintentar. */
+const LIVE_SUBSCRIPTION_STATUSES = new Set(["active", "trialing", "past_due", "unpaid"]);
 
 async function getExistingSubscriptionStatus(
   service: ReturnType<typeof createServiceClient>,
