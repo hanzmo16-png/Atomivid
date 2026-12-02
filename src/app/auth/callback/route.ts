@@ -42,7 +42,7 @@ export async function GET(request: Request) {
     `${origin}${
       next === "/reset-password"
         ? "/forgot-password?error=El+enlace+caducó,+ya+se+usó+o+se+abrió+en+otro+navegador.+Solicita+otro."
-        : "/login?error=No+se+pudo+confirmar+la+cuenta"
+        : "/login?error=No+pudimos+abrir+tu+sesi%C3%B3n+con+este+enlace.+Si+ya+confirmaste+tu+correo,+inicia+sesi%C3%B3n+con+tu+contrase%C3%B1a."
     }`,
   );
 }

@@ -73,6 +73,11 @@ test('real Chromium: four products, controlled defect detected then corrected/re
   broken=false;
   const second=await observe(env,{id:'fixture-2',trigger:'fixture',runnerSha:sha,url:'http://local/fixture-2'});
   assert.equal(second.checks.find(c=>c.id==='controls-reels-412')?.state,'PASS');
+  for(const product of ['youtube','reels','audio-podcast','video-podcast']){
+   const check=second.checks.find(c=>c.id==='provider-readiness'&&c.product===product);
+   assert.equal(check?.state,'BLOCKED','a catalog with no selected plan cannot grant resource admission');
+   assert.match(check?.detail??'',/PRODUCTION_PLAN_UNVERIFIED/);
+  }
   for(const p of ['youtube','reels','audio-podcast','video-podcast'])assert.ok(second.checks.some(c=>c.product===p&&c.id.startsWith('route-')));
   assert.equal(otherWrites,0);assert.equal(logins,2);assert.equal(housekeeping,0,'no authenticated housekeeping GET reached the controlled server');assert.ok(optOuts>0,'login redirect/dashboard GETs were rewritten before the server');assert.deepEqual(loginTargets,['/dashboard?inspection=read-only','/dashboard?inspection=read-only'],'Server Action target already carries the opt-out');assert.equal(second.spendUsd,0);
   assert.equal(second.checks.find(c=>c.id==='checkout-test')?.state,'BLOCKED');

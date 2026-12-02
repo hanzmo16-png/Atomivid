@@ -97,3 +97,28 @@ test("recordVideoGeneration con voiceProvider/voiceCharacters EXPLÍCITOS sigue 
   assert.equal(row?.voice_provider, "uploaded");
   assert.equal(row?.voice_characters, 0);
 });
+
+// --- Tope de regeneraciones de escena (llamadas de pago) ---
+import { readFileSync as readSrc } from "node:fs";
+import { DEFAULT_SCENE_REGENERATIONS_MAX, sceneRegenerationsMax, sceneRegenerationsUsed } from "./usage";
+
+test("sceneRegenerationsMax: 20 por defecto; solo acepta enteros ≥ 1", () => {
+  assert.equal(sceneRegenerationsMax({}), DEFAULT_SCENE_REGENERATIONS_MAX);
+  assert.equal(sceneRegenerationsMax({ SCENE_REGENERATIONS_MAX: "5" }), 5);
+  for (const bad of ["0", "-3", "2.5", "abc", ""]) assert.equal(sceneRegenerationsMax({ SCENE_REGENERATIONS_MAX: bad }), DEFAULT_SCENE_REGENERATIONS_MAX);
+});
+
+test("sceneRegenerationsUsed: cuenta registrada, 0 sin fila y null si la lectura falla", async () => {
+  const svc = (result: { data: unknown; error: unknown }) => ({ from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => result }) }) }) }) as never;
+  assert.equal(await sceneRegenerationsUsed(svc({ data: { regenerations: 7 }, error: null }), "r1"), 7);
+  assert.equal(await sceneRegenerationsUsed(svc({ data: null, error: null }), "r1"), 0);
+  assert.equal(await sceneRegenerationsUsed(svc({ data: null, error: { code: "x" } }), "r1"), null);
+});
+
+test("regenerate-scene comprueba el tope ANTES de la llamada de pago al modelo", () => {
+  const src = readSrc("src/app/api/generate/[id]/script/regenerate-scene/route.ts", "utf8");
+  const cap = src.indexOf("sceneRegenerationsMax()");
+  const paid = src.indexOf("scriptProvider.regenerateScene(");
+  assert.ok(cap > 0 && paid > 0 && cap < paid, "el tope se evalúa antes de regenerateScene");
+  assert.match(src, /status: 429/);
+});

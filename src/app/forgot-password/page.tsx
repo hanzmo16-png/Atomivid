@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { Alert } from "@/components/ui/Alert";
 import { Field, INPUT_CLASS } from "@/components/ui/Field";
@@ -5,6 +6,15 @@ import { Button } from "@/components/ui/Button";
 import { AuthCard } from "@/components/ui/AuthCard";
 import { RECOVERY_MESSAGE } from "@/lib/auth/recovery";
 import { requestPasswordReset } from "./actions";
+
+export const metadata: Metadata = {
+  title: "Recuperar contraseña",
+  description: "Recupera el acceso a tu cuenta de Atomicvid.",
+  alternates: { canonical: "/forgot-password" },
+  openGraph: { title: "Recuperar contraseña · Atomicvid", description: "Recupera el acceso a tu cuenta de Atomicvid.", url: "/forgot-password" },
+  robots: { index: false, follow: false },
+};
+
 
 export default async function ForgotPasswordPage({
   searchParams,

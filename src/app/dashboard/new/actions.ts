@@ -181,7 +181,7 @@ export async function createVideoRequest(formData: FormData) {
       // A concurrent identical submit lost the insert race: the request exists, nothing was paid.
       if (error.code === "23505") redirect(created);
       if (error.code === "42703" || error.code === "PGRST204") redirect("/dashboard/new?error=El+control+de+presupuesto+necesita+una+actualizaci%C3%B3n.+No+se+ha+creado+ni+cobrado+nada.+Contacta+al+soporte.");
-      redirect(`/dashboard/new?error=${encodeURIComponent(error.message)}`);
+      redirect(insertFailedRedirect("visual", error));
     }
 
     redirect(created);
@@ -497,8 +497,18 @@ export async function createVideoRequest(formData: FormData) {
     // Lost the insert race to an identical submit: that request owns the audio at this path; never remove it.
     if (error.code === "23505") redirect(created);
     if (audioPath) await createServiceClient().storage.from(RECORDING_BUCKET).remove([audioPath]).catch(() => {});
-    redirect(`/dashboard/new?error=${encodeURIComponent(error.message)}`);
+    redirect(insertFailedRedirect("avatar", error));
   }
 
   redirect(created);
+}
+
+/**
+ * Un fallo inesperado al crear la solicitud nunca muestra el texto crudo de la base de datos (inglés, nombres
+ * de tablas y restricciones). Se registra en el servidor con un código corto que el cliente puede citar.
+ */
+function insertFailedRedirect(mode: "visual" | "avatar", error: { code?: string | null; message?: string | null }): string {
+  const ref = randomUUID().slice(0, 8);
+  console.error("[dashboard/new] insert failed", { ref, mode, code: error.code ?? null, message: error.message ?? null });
+  return `/dashboard/new?error=${encodeURIComponent(`No se pudo crear la solicitud. No se ha creado ni cobrado nada. Intenta de nuevo en un momento. (Código: ${ref})`)}`;
 }

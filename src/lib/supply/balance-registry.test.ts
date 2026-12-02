@@ -142,5 +142,8 @@ test("readiness: estimado o vencido siguen BLOCKED con motivo; el registro nunca
   const conf = obs({}, registrySummary([entry()], NOW));
   assert.equal(qualityReadiness(conf as never).products["audio-podcast"].ready, false);
   assert.equal(qualityReadiness(conf as never).products["audio-podcast"].ready, providerReadiness("audio-podcast", conf));
-  assert.doesNotMatch(JSON.stringify(qualityReadiness(conf as never)), /elevenlabs|openai|\b40\b|16\.38|28\.23/);
+  // Sin nombres de proveedor ni importes. observedAt (hora de la lectura) se excluye: «…:40:…» no es un importe.
+  const { observedAt, ...projection } = qualityReadiness(conf as never);
+  assert.match(String(observedAt), /^\d{4}-\d{2}-\d{2}T/);
+  assert.doesNotMatch(JSON.stringify(projection), /elevenlabs|openai|\b40\b|16\.38|28\.23/);
 });

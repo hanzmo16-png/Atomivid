@@ -13,7 +13,7 @@ import { AutoRefresh } from "./AutoRefresh";
 import { RequestCard } from "@/components/video/RequestCard";
 import { createServiceClient } from "@/lib/supabase/service";
 import { isExhaustedStaleAttempt, isRenderStale } from "@/lib/video/render-guard";
-import { closeStaleAttempt, isStaleLongFormAttempt } from "@/lib/video/exhausted-attempt";
+import { closeStaleAttempt, isExpiredSupplyWait, isStaleLongFormAttempt } from "@/lib/video/exhausted-attempt";
 import { loadAvatarRecoveries } from "@/lib/video/avatar/recovery";
 import { Alert } from "@/components/ui/Alert";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -63,7 +63,7 @@ export default async function DashboardPage({
     // Intentos colgados: estado final aquí mismo (antes quedaban «processing» para siempre). Sin intentos restantes,
     // fallo terminal; Long Form con intentos, fallo recuperable con «Reintentar» (reutiliza lo ya pagado).
     for (const r of requests ?? []) {
-      if (!isExhaustedStaleAttempt(r) && !isStaleLongFormAttempt(r)) continue;
+      if (!isExhaustedStaleAttempt(r) && !isStaleLongFormAttempt(r) && !isExpiredSupplyWait(r)) continue;
       const { outcome, errorMessage } = await closeStaleAttempt(createServiceClient(), r).catch(() => ({ outcome: "changed" as const, errorMessage: null }));
       if (outcome === "closed") Object.assign(r, { status: "failed", progress_stage: null, long_form_stage: null, long_form_progress: null, error_message: errorMessage });
     }

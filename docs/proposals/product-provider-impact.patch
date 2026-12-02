@@ -1,0 +1,21 @@
+diff --git a/src/lib/mystery-shopper/quality-loop/policy.ts b/src/lib/mystery-shopper/quality-loop/policy.ts
+index ba646788..f9589a14 100644
+--- a/src/lib/mystery-shopper/quality-loop/policy.ts
++++ b/src/lib/mystery-shopper/quality-loop/policy.ts
+@@ -42,10 +42,14 @@ export function sentinelStatus(status: number, data: unknown): 'READ' | 'BLOCKED
+   return sentinel?.accountingScope === 'READ_ONLY_NOT_ATOMIC_ADMISSION' && Array.isArray(sentinel.accounts) && Array.isArray(d.admission) && typeof d.observedAt === 'string' && Number.isFinite(Date.parse(d.observedAt)) && Date.now()-Date.parse(d.observedAt)<600000 && Date.parse(d.observedAt)<=Date.now()+60000 ? 'READ' : 'BLOCKED';
+ }
+ export const PRODUCT_PROVIDER_IMPACT = {
+-  youtube:['openai','pexels','elevenlabs','recraft','flux'], reels:['openai','pexels','elevenlabs','recraft','flux'],
++  // Wallets the production code actually calls. Anthropic writes every script (ai/script.ts,
++  // long-form/documentary-script.ts, audio-studio/script-llm.ts, podcast/v3/adapters.ts).
++  // Pexels is a free API without a wallet: its availability is not a balance question.
++  // RunPod is not called by any production flow. OpenAI is only used by Reels when IMAGE_PROVIDER=openai.
++  youtube:['anthropic','openai','elevenlabs','recraft','flux'], reels:['anthropic','elevenlabs','recraft','flux'],
+   // ffmpeg is compute, not a billing wallet. The mandatory worker-capacity and
+   // separate Audio worker-coverage checks below remain its admission evidence.
+-  'audio-podcast':['elevenlabs','openai'], 'video-podcast':['elevenlabs','heygen','runpod'],
++  'audio-podcast':['anthropic','elevenlabs'], 'video-podcast':['anthropic','elevenlabs','heygen'],
+ } as const;
+ 
+ /** Conservative base dependencies plus the configured Long Form clip provider.

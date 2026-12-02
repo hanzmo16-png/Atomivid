@@ -6,7 +6,7 @@ import { PLAN_CONFIGS } from "@/lib/billing/plans";
 import { joinReelsLaunchList } from "./actions";
 
 export const metadata: Metadata = {
-  title: "Reels/Shorts — avísame cuando abran los pagos · Atomicvid",
+  title: "Reels/Shorts — avísame cuando abran los pagos",
   description: "Apúntate para saber cuándo puedes contratar Atomicvid para Reels y Shorts verticales. Sin cobro y sin compromiso.",
 };
 

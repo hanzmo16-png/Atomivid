@@ -49,3 +49,11 @@ test("safeRedirectTarget rechaza valores que no son string o vacíos", () => {
   assert.equal(safeRedirectTarget(null), null);
   assert.equal(safeRedirectTarget(""), null);
 });
+
+test("safeRedirectTarget rechaza barras invertidas y caracteres de control (open redirect)", () => {
+  assert.equal(safeRedirectTarget("/\\evil.example/phish"), null);
+  assert.equal(safeRedirectTarget("/\\/evil.example"), null);
+  assert.equal(safeRedirectTarget("/\t/evil.example"), null);
+  assert.equal(safeRedirectTarget("/\n/evil.example"), null);
+  assert.equal(safeRedirectTarget("/dashboard?next=ok"), "/dashboard?next=ok");
+});

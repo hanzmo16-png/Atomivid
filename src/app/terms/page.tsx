@@ -89,9 +89,7 @@ export default function TermsPage() {
         (actualmente HeyGen) exija por su cuenta — un avatar personalizado creado a
         partir de una fotografía cargada por ti no sustituye ni satisface, por sí solo,
         los requisitos de verificación de identidad que ese proveedor pueda exigir para
-        ciertos tipos de avatar antes de permitir su uso en producción. Consulta
-        <code>docs/AVATAR_MODE.md</code> en el repositorio para el detalle técnico
-        actualizado sobre qué está confirmado y qué no.
+        ciertos tipos de avatar antes de permitir su uso en producción.
       </p>
       <p>
         Puedes solicitar la eliminación de la fotografía fuente y del avatar creado a
