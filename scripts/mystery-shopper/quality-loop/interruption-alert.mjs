@@ -5,11 +5,16 @@ import { pathToFileURL } from 'node:url';
 
 export function expectedCycleId(env) {
   if (!/^\d+$/.test(env.GITHUB_RUN_ID || '')) return null;
-  if (env.AQL_TRIGGER === 'schedule') return `schedule-${env.GITHUB_RUN_ID}`;
-  // Vercel Cron tick (#366): same completed-observation rule as schedule, id cron-<slot>.
-  if (env.AQL_TRIGGER === 'repository_dispatch' && env.AQL_DISPATCH_ACTION === 'aql-tick'
-    && /^\d{4}-\d{2}-\d{2}T\d{2}:(00|30):00\.000Z$/.test(env.AQL_DISPATCH_SLOT || ''))
-    return `cron-${env.AQL_DISPATCH_SLOT}`;
+  if (env.AQL_TRIGGER === 'schedule') {
+    // Written only after run.ts verifies the exact Actions API event and timestamp.
+    if (env.AQL_VERIFIED_RUN_ID !== env.GITHUB_RUN_ID || env.AQL_VERIFIED_SOURCE_EVENT !== 'schedule') return null;
+    const raw=env.AQL_VERIFIED_RUN_CREATED_AT, parsed=Date.parse(raw||'');
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(raw||'') || !Number.isFinite(parsed) || new Date(parsed).toISOString()!==raw) return null;
+    const slot=new Date(Math.floor((parsed-23*60000)/1800000)*1800000).toISOString();
+    const actual=env.AQL_VERIFIED_CYCLE_ID;
+    return actual===`cron-${slot}` || actual===`schedule-${env.GITHUB_RUN_ID}` ? actual : null;
+  }
+  // The retired repository_dispatch clock cannot explain a native failure.
   if (env.AQL_TRIGGER === 'workflow_dispatch') return `manual-${env.GITHUB_RUN_ID}`;
   if (env.AQL_TRIGGER === 'deployment_status' && /^\d+$/.test(env.AQL_DEPLOYMENT_ID || '')
     && /^[a-f0-9]{40}$/.test(env.AQL_EXPECTED_SHA || ''))
