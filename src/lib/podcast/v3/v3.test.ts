@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { StudioSpec, STUDIO_VERSION, validateSpec, voiceAvailability, EL_DURO_VOICE_ID } from "./spec";
 import { parseLabeledScript, narrationTurns, narrationSegments, NARRATION_SEGMENT_WORDS, generateConversation, templateConversation, coherenceIssues } from "./script";
 import { planEpisode, planIssues, pickAsset, type VisualAsset } from "./editorial";
-import { estimateEpisodeCost, MemoryLedger, paidOnce, opKey, committedUsd, releaseUndelivered, ProviderRejectedError, BudgetExceededError, UnauthorizedChargeError, UncertainChargeError } from "./cost";
+import { estimateEpisodeCost, MemoryLedger, paidOnce, opKey, committedUsd, markUndeliveredUncertain, ProviderRejectedError, BudgetExceededError, UnauthorizedChargeError, UncertainChargeError } from "./cost";
 import { mixGraph, transitionTimes } from "./audio";
 import { shotFrames, wrap, subtitlePages, textLines, FPS } from "./compose";
 import { autoMood, trackExpression, BUNDLED_TRACKS, licenseManifest, V2_MOOD_MAP } from "./music-library";
@@ -193,8 +193,10 @@ test("costos: una llamada por clave; reintento reutiliza; rechazo libera; incier
   await assert.rejects(paidOnce(L, { ...base, key: "k4", usd: 0.1 }, call), UncertainChargeError);
   assert.equal(await committedUsd(L, "e1"), 0.7);
   await L.put({ key: "k5", owner: "u1", episode: "e1", provider: "p", op: "x", state: "reserved", reserved_usd: 0.2, actual_usd: null });
-  assert.equal(await releaseUndelivered(L, "e1"), 1);
-  assert.equal(await committedUsd(L, "e1"), 0.7, "reserva sin liquidar liberada al no entregar");
+  assert.equal(await markUndeliveredUncertain(L, "e1"), 1);
+  assert.equal((await L.get("k5"))?.state, "uncertain");
+  assert.equal(await committedUsd(L, "e1"), 0.9, "una reserva sin liquidar al no entregar es un cobro dudoso: sigue contando");
+  await assert.rejects(paidOnce(L, { ...base, key: "k5", usd: 0.2 }, call), UncertainChargeError, "y no se vuelve a pagar sin conciliar");
   await assert.rejects(paidOnce(L, { ...base, owner: "intruso", key: k1 }, call), /ACCESO_DENEGADO/);
 });
 

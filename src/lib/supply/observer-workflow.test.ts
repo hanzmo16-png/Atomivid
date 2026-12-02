@@ -65,3 +65,11 @@ test("los workflows del Sentinel son YAML válido para GitHub (sin claves duplic
   assert.match(step, /GH_TOKEN: \$\{\{ github\.token \}\}/);
   assert.match(step, /SUPABASE_SERVICE_ROLE_KEY: \$\{\{ secrets\.SUPABASE_SERVICE_ROLE_KEY \}\}/);
 });
+
+test("decisión C: el observador ejecuta la verificación de costos con claves de solo lectura y límites declarados", () => {
+  assert.match(yml, /timeout 60 node --import tsx scripts\/supply\/cost-verification\.ts \|\| true/);
+  assert.match(yml, /OPENAI_ADMIN_KEY: \$\{\{ secrets\.OPENAI_ADMIN_KEY \}\}/);
+  assert.match(yml, /ANTHROPIC_ADMIN_KEY: \$\{\{ secrets\.ANTHROPIC_ADMIN_KEY \}\}/);
+  assert.match(yml, /OPENAI_MONTHLY_LIMIT_USD: \$\{\{ vars\.OPENAI_MONTHLY_LIMIT_USD \}\}/);
+  assert.doesNotMatch(yml, /OPENAI_API_KEY|ANTHROPIC_API_KEY/, "nunca claves de generación");
+});

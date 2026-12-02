@@ -63,6 +63,9 @@ jobs:
           read_balances
           # Evidencia de producción de solo lectura (contrato de Audio, políticas con fondos, tablas pendientes); sin importes.
           timeout 45 node --import tsx scripts/supply/evidence.ts || true
+          # Decisión C: límite declarado − consumo confirmado (API de costos, clave de administración de solo lectura) −
+          # ledger del mes. Sin clave o sin límite declarado → UNVERIFIED. Vocabulario cerrado, sin importes.
+          timeout 60 node --import tsx scripts/supply/cost-verification.ts || true
           # ¿A qué ciclo AQL acompaña? workflow_run lo trae; tick/despliegue/reloj nativo lo buscan (mismo evento y
           # SHA). Ventana: 90 s para tick y despliegue (nacen a la vez); 8 min hacia atrás y hacia delante para el
           # reloj nativo, cuyos dos schedules GitHub puede entregar con minutos de diferencia.
@@ -148,3 +151,9 @@ jobs:
           HEYGEN_API_KEY: ${{ secrets.HEYGEN_API_KEY }}
           # fal.ai balance for Recraft images (Admin-scoped key, GET /v1/account/billing only).
           FAL_ADMIN_KEY: ${{ secrets.FAL_ADMIN_KEY }}
+          # Decisión C: claves de administración de SOLO LECTURA de costos (las crea el propietario) y el tope mensual
+          # que el propietario fijó en cada consola (variables no secretas). Vacías → UNVERIFIED, nunca un saldo.
+          OPENAI_ADMIN_KEY: ${{ secrets.OPENAI_ADMIN_KEY }}
+          ANTHROPIC_ADMIN_KEY: ${{ secrets.ANTHROPIC_ADMIN_KEY }}
+          OPENAI_MONTHLY_LIMIT_USD: ${{ vars.OPENAI_MONTHLY_LIMIT_USD }}
+          ANTHROPIC_MONTHLY_LIMIT_USD: ${{ vars.ANTHROPIC_MONTHLY_LIMIT_USD }}
