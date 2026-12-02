@@ -4,12 +4,22 @@ import { CROSS_PRODUCT_UNCOVERED_PROVIDERS, PROVIDER_LEDGER_COVERAGE, uncoveredP
 
 const REQUIRED = ["elevenlabs", "heygen", "anthropic", "openai", "recraft", "flux"] as const;
 
-test("all six certification providers are registered and currently uncovered", () => {
+test("all six certification providers are registered; only HeyGen is covered (paid-paths test + production contract)", () => {
   const names = PROVIDER_LEDGER_COVERAGE.map((row) => row.provider);
   assert.deepEqual(names, [...REQUIRED]);
-  assert.deepEqual([...CROSS_PRODUCT_UNCOVERED_PROVIDERS], [...REQUIRED]);
-  assert.deepEqual(uncoveredProviders(), [...REQUIRED]);
-  assert.ok(PROVIDER_LEDGER_COVERAGE.every((row) => row.status === "gap"));
+  const gaps = REQUIRED.filter((p) => p !== "heygen");
+  assert.deepEqual([...CROSS_PRODUCT_UNCOVERED_PROVIDERS], gaps);
+  assert.deepEqual(uncoveredProviders(), gaps);
+  assert.equal(PROVIDER_LEDGER_COVERAGE.find((row) => row.provider === "heygen")?.status, "covered");
+});
+
+test("HeyGen covered only with its evidence in the repository: the paid-path enumeration and no unguarded HeyGen script", async () => {
+  const { readFileSync } = await import("node:fs");
+  const paths = readFileSync("src/lib/supply/paid-paths.test.ts", "utf8");
+  assert.match(paths, /"src\/lib\/video\/avatar\/pipeline\.ts": \{ cls: "pi_ledger"/);
+  assert.match(paths, /"scripts\/podcast-3-0\/studio-worker\.ts": \{ cls: "studio_ledger"/);
+  const unguarded = [...paths.matchAll(/"([^"]+)": \{ cls: "owner_unguarded"/g)].map((m) => m[1]);
+  assert.ok(unguarded.every((f) => !/heygen|avatar/i.test(f)), "ningún script sin ledger paga a HeyGen");
 });
 
 test("providers without a balance API are marked as such and never implied to be live wallets", () => {
