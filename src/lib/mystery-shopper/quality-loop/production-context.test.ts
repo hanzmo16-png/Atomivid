@@ -85,3 +85,87 @@ test('readback fences a changed or interrupted attempt after resource observatio
  const r=await productionContextResponse({user:async()=>user,rows:async()=>++reads===1?[first]:[{...first,render_attempts:2}],resources:async()=>snapshot(['elevenlabs','openai']),sha,now,env});
  const data=await r.json();assert.equal(reads,2);assert.equal(data.products.youtube.state,'UNKNOWN');assert.equal(data.products.youtube.reason,'ATTEMPT_CHANGED_DURING_OBSERVATION');
 });
+
+// New readers use existing persisted contracts, never current worker flags or a fabricated snapshot.
+import { audioContract, audioDemand } from '../../audio-studio/paid-supply-port';
+import { newProject } from '../../audio-studio/model';
+import { StudioSpec, STUDIO_VERSION } from '../../podcast/v3/spec';
+import { reelSelection, audioSelection, studioSelection, selectedContexts } from './selected-context';
+function audioRow(){
+ let p=newProject({id,ownerId:owner,now:new Date(now-120_000).toISOString()});
+ p={...p,script:'Guion sintético para validar el contrato, sin proveedor.',generation:{...p.generation,authorization:{usd:1,revision:p.revision,model:p.ttsModel,at:new Date(now-60_000).toISOString(),spentBefore:0}}};
+ const c=audioContract(p),d=audioDemand(p,'d'.repeat(64),30,.01);
+ return {auth_ref:c.ref,project_key:c.root,attempt:1,facts:c.facts,manifest:[d],status:'ACTIVE',created_at:new Date(now-60_000).toISOString()};
+}
+function reelRow(){return {...row(),mode:'visual',script_json:{segments:[{text:'Guion sintético',visualQuery:'mountain'}]},reel_image_source:'flux'};}
+function studioRow(){return {id,user_id:owner,mode:'narracion',status:'generating',authorized_at:new Date(now-120_000).toISOString(),run_started_at:new Date(now-60_000).toISOString(),spec:StudioSpec.parse({version:STUDIO_VERSION,mode:'narracion',title:'Synthetic title',script:'Narración sintética suficientemente larga para el contrato.',target_minutes:1,participants:[{id:'A',name:'Synthetic host',voice_id:'syntheticvoice'}],visual:{provider:'recraft'},music:{},budget_usd:1})};}
+test('three real persisted contract adapters distinguish selection from execution with no mutations',()=>{
+ const rows={reels:[reelRow()],audio:[audioRow()],studio:[studioRow()]},before=structuredClone(rows);
+ const c=selectedContexts(rows,owner,now);
+ for(const s of Object.values(c)){assert.equal(s.state,'RECORDED_SELECTION');assert.match(JSON.stringify(s),/[a-f0-9]{64}/);assert.doesNotMatch(JSON.stringify(s),/usd|manifest|ownerId|voice_id|Guion|READY|00000000/);}
+ assert.deepEqual(rows,before);
+ assert.equal(c.reels.state==='RECORDED_SELECTION'&&c.reels.selectedProviders[0],'flux');
+ assert.equal(c['audio-podcast'].state==='RECORDED_SELECTION'&&c['audio-podcast'].selectedProviders[0],'elevenlabs');
+ assert.equal(c['video-podcast'].state==='RECORDED_SELECTION'&&c['video-podcast'].selectedProviders[0],'recraft');
+});
+test('Postgres jsonb property reordering does not invalidate an authentic immutable audio reference',()=>{
+ const r=audioRow();r.facts=Object.fromEntries(Object.entries(r.facts).reverse()) as typeof r.facts;
+ assert.equal(audioSelection([r],owner,now).state,'RECORDED_SELECTION');
+});
+test('audio reader rejects foreign ownership, tampering, duplicates, invalid manifest, stale and future authorization',()=>{
+ const r=audioRow();
+ for(const patch of [{auth_ref:'0'.repeat(64)},{project_key:`audio:${id}:${id}`},{status:'CLOSED'},{attempt:0},{created_at:new Date(now+1).toISOString()},{manifest:[]},{manifest:[...r.manifest,...r.manifest]},{manifest:[{...r.manifest[0],provider:'openai'}]},{manifest:[{...r.manifest[0],characters:0}]},{manifest:[{...r.manifest[0],key:'audio_'+'0'.repeat(64)}]},{manifest:[{...r.manifest[0],usd:2}]},{facts:{...r.facts,fingerprint:'x'}},{facts:{...r.facts,ownerId:id}},{facts:{...r.facts,at:new Date(now-13*3600_000).toISOString()}}])assert.equal(audioSelection([{...r,...patch}],owner,now).state,'UNKNOWN');
+ for(const rows of [null,{},[],[r,r],[r,r,r,r]])assert.equal(audioSelection(rows,owner,now).state,'UNKNOWN');
+});
+test('reel adapter accepts actual null/default schema values without inventing providers',()=>{
+ for(const choice of [null,'default','recraft','flux']){
+  const c=reelSelection([{...reelRow(),reel_image_source:choice}],owner,now);assert.equal(c.state,'RECORDED_SELECTION');
+  if(c.state==='RECORDED_SELECTION')assert.deepEqual(c.selectedProviders,['recraft','flux'].includes(String(choice))?[choice]:[]);
+ }
+ for(const patch of [{reel_image_source:'stock'},{reel_image_source:undefined},{script_json:{segments:[]}},{status:'completed'},{render_attempts:0},{user_id:id},{render_started_at:new Date(now+1).toISOString()}])assert.equal(reelSelection([{...reelRow(),...patch}],owner,now).state,'UNKNOWN');
+});
+test('studio adapter validates explicit selected source, owner, authorization and clock; excludes audio-only output',()=>{
+ const r=studioRow();
+ for(const patch of [{user_id:id},{status:'ready'},{run_started_at:new Date(now-180_000).toISOString()},{authorized_at:new Date(now+1).toISOString()},{spec:{...r.spec,visual:{}}},{spec:{...r.spec,output:'audio'}},{spec:{...r.spec,version:'unknown'}},{spec:{...r.spec,participants:[]}}])assert.equal(studioSelection([{...r,...patch}],owner,now).state,'UNKNOWN');
+});
+test('selected contexts are served with provenance and cannot promote paid envelopes or execution to READY',async()=>{
+ let calls=0,resources=0;const selections={reels:[reelRow()],audio:[audioRow()],studio:[studioRow()]};
+ const r=await productionContextResponse({user:async()=>user,rows:async()=>[],selectionRows:async uid=>{assert.equal(uid,owner);calls++;return selections;},resources:async()=>{resources++;return {};},sha,now,env});
+ const data=await r.json();assert.equal(calls,2);assert.equal(resources,0);
+ for(const product of ['reels','audio-podcast','video-podcast'] as const){
+  assert.equal(data.products[product].state,'UNKNOWN');assert.equal(data.products[product].reason,'SELECTED_PLAN_EXECUTION_UNVERIFIED');
+  assert.deepEqual(contextResourceObservation(data,product,sha,now),{state:'UNKNOWN',reason:'SELECTED_PLAN_EXECUTION_UNVERIFIED',planState:'RECORDED_SELECTION'});
+ }
+ assert.doesNotMatch(JSON.stringify(data),/usd|manifest|script_json|ownerId|00000000|Guion|voice_id/);
+});
+test('selected context readback rejects a changed authorization, specification, choice or disappeared row',async()=>{
+ for(const replacement of [{reels:[],audio:[],studio:[]},{reels:[{...reelRow(),reel_image_source:'recraft'}],audio:[{...audioRow(),attempt:2}],studio:[{...studioRow(),spec:{...studioRow().spec,title:'Changed'}}]}]){
+  let n=0;const r=await productionContextResponse({user:async()=>user,rows:async()=>[],selectionRows:async()=>++n===1?{reels:[reelRow()],audio:[audioRow()],studio:[studioRow()]}:replacement,resources:async()=>assert.fail(),sha,now,env});
+  const d=await r.json();for(const p of ['reels','audio-podcast','video-podcast'] as const){assert.equal(d.products[p].selection,undefined);assert.equal(d.products[p].reason,'SELECTED_PLAN_CHANGED_DURING_OBSERVATION');}
+ }
+});
+test('new readers cannot run for anonymous, non-QA or malformed owner identifiers',async()=>{
+ for(const u of [null,{...user,id},{...user,id:'%'}]){
+  const r=await productionContextResponse({user:async()=>u,rows:async()=>assert.fail(),selectionRows:async()=>assert.fail(),resources:async()=>assert.fail(),sha,now,env:{BETA_QA_USER_IDS:'%'}});assert.ok([401,403].includes(r.status));
+ }
+});
+test('consumer refuses a source from a different product, missing hash, stale SHA and forged readiness',()=>{
+ const selection=reelSelection([reelRow()],owner,now);
+ const base={version:'production-plan-context/1',scope:'READ_ONLY_NOT_ATOMIC_ADMISSION',sha,observedAt:new Date(now).toISOString(),products:{reels:{state:'UNKNOWN',reason:'SELECTED_PLAN_EXECUTION_UNVERIFIED',selection}}};
+ for(const patch of [{source:'AUDIO_IMMUTABLE_AUTHORIZATION'},{fingerprint:'x'},{selectedProviders:['runpod']},{state:'READY'}]){
+  const d={...base,products:{reels:{...base.products.reels,selection:{...selection,...patch}}}};assert.equal(contextResourceObservation(d,'reels',sha,now).reason,'PRODUCTION_PLAN_UNVERIFIED');
+ }
+ assert.equal(contextResourceObservation(base,'reels','b'.repeat(40),now).reason,'PRODUCTION_PLAN_UNVERIFIED');
+});
+test('new route confines all additional SELECTs to the owner and never invokes payment or mutation APIs',()=>{
+ const s=readFileSync('src/app/api/mystery-shopper/production-context/route.ts','utf8');
+ assert.match(s,/\.like\('project_key',`audio:\$\{userId\}:%`\)/);assert.match(s,/\.from\('podcast_studio_episodes'\)/);assert.match(s,/Promise\.allSettled/);
+ assert.doesNotMatch(s,/\.(insert|update|upsert|delete|rpc|download|upload|createSignedUrl)\(/);
+ assert.equal((s.match(/\.limit\(4\)/g)??[]).length,4);
+});
+
+test('an audio source cannot claim image providers, even as selection-only context',()=>{
+ const selection=audioSelection([audioRow()],owner,now);
+ const d={version:'production-plan-context/1',scope:'READ_ONLY_NOT_ATOMIC_ADMISSION',sha,observedAt:new Date(now).toISOString(),products:{'audio-podcast':{state:'UNKNOWN',reason:'SELECTED_PLAN_EXECUTION_UNVERIFIED',selection:{...selection,selectedProviders:['flux']}}}};
+ assert.equal(contextResourceObservation(d,'audio-podcast',sha,now).reason,'PRODUCTION_PLAN_UNVERIFIED');
+});
