@@ -15,7 +15,7 @@ test("panel AQL: origen de cada ejecución, kill switch, próxima nominal honest
   assert.match(html, /Última ejecución auténtica/);
   assert.match(html, /· Manual/);
   assert.match(html, /Posterior a despliegue/);
-  assert.match(html, /Programada \(cron\)<\/p><p[^>]*>0</);
+  assert.match(html, /GitHub schedule \(nativo\)<\/p><p[^>]*>0</);
   assert.match(html, /aún no hay ninguna ejecución programada acreditada/);
   assert.match(html, /Parada de emergencia \(kill switch\)/);
   assert.match(html, /Sin activar/);

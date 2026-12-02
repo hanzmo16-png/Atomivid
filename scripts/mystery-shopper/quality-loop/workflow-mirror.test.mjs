@@ -66,19 +66,20 @@ for (const ref of ['refs/heads/feature/untrusted', `refs/heads/${sha}`, 'refs/ta
 }
 
 for (const result of ['success', 'failure']) {
-  test(`a genuine default-branch aql-tick still mirrors after ${result}`, () => {
-    assert.equal(selected('quality-loop', 'repository_dispatch', 'aql-tick', `refs/heads/${defaultBranch}`), true);
-    assert.equal(selected('quality-loop-drive', 'repository_dispatch', 'aql-tick', `refs/heads/${defaultBranch}`, result), true);
+  test(`a genuine default-branch schedule still mirrors after ${result}`, () => {
+    assert.equal(selected('quality-loop', 'schedule', '', `refs/heads/${defaultBranch}`), true);
+    assert.equal(selected('quality-loop-drive', 'schedule', '', `refs/heads/${defaultBranch}`, result), true);
   });
 }
 
-test('aql-tick never starts the panel evaluator; mystery-shopper-run never starts quality-loop; GitHub schedule is gone', () => {
+test('retired aql-tick starts no jobs; panel dispatch remains distinct; native schedule is registered', () => {
   const ref = `refs/heads/${defaultBranch}`;
   assert.equal(selected('evaluar', 'repository_dispatch', 'aql-tick', ref), false);
   assert.equal(selected('quality-loop', 'repository_dispatch', 'mystery-shopper-run', ref), false);
   assert.equal(selected('evaluar', 'repository_dispatch', 'mystery-shopper-run', ref), true);
-  assert.equal(selected('quality-loop', 'schedule', '', ref), false);
-  assert.ok(!('schedule' in (workflow.on || {})));
+  assert.equal(selected('quality-loop', 'schedule', '', ref), true);
+  assert.deepEqual(workflow.on.schedule, [{ cron: '23,53 * * * *' }]);
+  for (const job of Object.keys(workflow.jobs)) assert.equal(selected(job, 'repository_dispatch', 'aql-tick', ref), false);
 });
 
 
@@ -94,7 +95,7 @@ test('normal manual inspection and paid campaign selectors retain their distinct
   assert.equal(selected('evaluar', 'workflow_dispatch', 'quality-loop', ref), false);
   assert.equal(selected('evaluar', 'workflow_dispatch', 'campaign-real', ref), true);
   assert.equal(selected('quality-loop-drive', 'workflow_dispatch', 'campaign-real', ref), false);
-  assert.equal(selected('quality-loop-drive', 'schedule', '', ref), false);
+  assert.equal(selected('quality-loop-drive', 'schedule', '', ref, 'success'), true);
 });
 
 test('native authenticated inspection never uploads its output directory as an Actions artifact', () => {
@@ -110,7 +111,8 @@ test('runner emits its current cycle without serializing the complete persistent
   const privateMarker = 'PRIVATE_PRIOR_QUEUE_HISTORY_NOT_FOR_ARTIFACTS';
   const state = { enabled: true, cycles: [{ detail: privateMarker }], lastAlert: null };
   const cycle = { id: 'manual-1', trigger: 'workflow_dispatch', authenticated: true, sha, checks: [{ state: 'PASS' }], spendUsd: 0 };
-  const env = { GITHUB_TOKEN: 'synthetic-only', GITHUB_SHA: sha, GITHUB_RUN_ID: '1', MYSTERY_SHOPPER_AUTO: '1', AQL_PUBLIC_REPO: 'true', RUNNER_OS: 'Linux', MS_OUT_DIR: '/synthetic-output', GITHUB_STEP_SUMMARY: '/synthetic-step-summary' };
+  const provenance = { proof: 'GITHUB_ACTIONS_API', event: 'workflow_dispatch', repository: 'hanzmo16-png/Atomivid', workflowPath: '.github/workflows/mystery-shopper.yml', runId: '1', runAttempt: 1, createdAt: '2026-12-02T00:00:00.000Z', sha };
+  const env = { AQL_TRIGGER: 'workflow_dispatch', GITHUB_TOKEN: 'synthetic-only', GITHUB_SHA: sha, GITHUB_RUN_ID: '1', MYSTERY_SHOPPER_AUTO: '1', AQL_PUBLIC_REPO: 'true', RUNNER_OS: 'Linux', MS_OUT_DIR: '/synthetic-output', GITHUB_STEP_SUMMARY: '/synthetic-step-summary' };
   const model = { claimCycle: () => 'fixture-lease', finishCycle: () => {}, event: () => {}, publicView: value => value, PRODUCTS: [] };
   // Execute the real pure projection: this privacy test must cover every emitted field.
   const certification = { exports: {} };
@@ -124,13 +126,14 @@ test('runner emits its current cycle without serializing the complete persistent
     '../../../src/lib/mystery-shopper/quality-loop/replay-outcome': { completedReplayOutcome: () => { throw new Error('unexpected replay'); } },
     '../../../src/lib/mystery-shopper/quality-loop/media-budget': { priorOperatorCyclesToday: () => 0 },
     '../../../src/lib/mystery-shopper/quality-loop/full-media-budget': { reserveFullTransfer: () => assert.fail('unexpected payload admission in privacy fixture'), certificateFor: () => null, rememberCertificate: () => assert.fail('unexpected certificate write in privacy fixture') },
+    '../../../src/lib/mystery-shopper/quality-loop/native-scheduler': { readRunIdentity: async () => ({ id: cycle.id, trigger: cycle.trigger, provenance }), replayIdentity: () => cycle.id, assertAutomaticDailyCap: () => assert.fail('manual fixture must not use automatic allowance') },
     './browser': { observe: async () => cycle },
   };
   const compiled = ts.transpileModule(source.replace('main().catch', 'globalThis.runnerDone=main().catch'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
   const context = { exports: {}, process: { env }, console: { log() {}, error(message) { throw new Error(message); } }, require: name => { assert.ok(name in modules, `unexpected dependency: ${name}`); return modules[name]; } };
   runInNewContext(compiled, context, { timeout: 1000 });
   await context.runnerDone;
-  assert.deepEqual(writes.map(write => write.file).sort(), ['/synthetic-output/certification.json', '/synthetic-output/cycle.json', '/synthetic-step-summary', '/synthetic-step-summary']);
+  assert.deepEqual(writes.map(write => write.file).sort(), ['/synthetic-output/certification.json', '/synthetic-output/cycle.json', '/synthetic-output/identity.json', '/synthetic-step-summary', '/synthetic-step-summary']);
   assert.ok(writes.every(write => !write.body.includes(privateMarker)), 'prior queue history must never be emitted');
   assert.deepEqual(JSON.parse(writes.find(write => write.file.endsWith('/cycle.json')).body), cycle);
   const report = JSON.parse(writes.find(write => write.file.endsWith('/certification.json')).body);
@@ -167,3 +170,11 @@ test('native worker prepares pinned binaries after ignore-scripts install and be
   assert.ok(install >= 0 && prepare > install && observe > prepare);
   assert.ok(workflow.jobs.pruebas.steps.some(s => s.run?.includes('node --test scripts/mystery-shopper/quality-loop/prepare-media-tools.test.mjs')));
 });
+
+ test('isolated source discovery verifies exact run and artifact manifest without the degraded server filters', () => {
+ const step = workflow.jobs['quality-loop'].steps.find(value => /isolated-source\.mjs/.test(value.run || ''));
+ assert.ok(step);
+ assert.match(step.run, /isolated-evidence-\$run_id/);
+ assert.match(step.run, /sha256sum --check --status SHA256SUMS/);
+ assert.doesNotMatch(step.run, /gh run list|--commit|--status success/);
+ });

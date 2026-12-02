@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { publicView, type Queue } from './model';
 import { sanitize } from '../v3/detect';
+import { validRunProvenance } from './native-scheduler';
 
 /** Bind a mirror receipt to the completed source, never to a newer CAS revision.
  * Handoff driveId receipts may change without changing this source. Private
@@ -68,7 +69,12 @@ export function mirrorReport(q: Queue, revision: string | null, at: string): str
     pending: view.pending, critical: view.critical, fixed: view.fixed, stale: view.stale,
     cycles: q.cycles.map(c => {
       if (c.spendUsd !== 0 || typeof c.authenticated !== 'boolean') throw new Error('MIRROR_EXPORT_INVALID');
+      if (c.provenance && !validRunProvenance(c.provenance)) throw new Error('MIRROR_EXPORT_INVALID');
+      const p=c.provenance;
       return { id: text(c.id), trigger: text(c.trigger), scope: text(c.scope),
+        ...(p ? { provenance: { proof: text(p.proof), event: text(p.event), repository: text(p.repository),
+          workflowPath: text(p.workflowPath), runId: text(p.runId), runAttempt: count(p.runAttempt),
+          createdAt: text(p.createdAt), sha: text(p.sha) } } : {}),
         startedAt: text(c.startedAt), finishedAt: text(c.finishedAt), sha: nullable(c.sha),
         runnerSha: text(c.runnerSha), url: text(c.url), authenticated: c.authenticated,
         sentinel: text(c.sentinel), spendUsd: 0,
