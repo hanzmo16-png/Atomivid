@@ -1,838 +1,9 @@
 {
   "version": "quality-loop/1",
   "enabled": true,
-  "updatedAt": "2026-12-02T03:11:40.342Z",
-  "lease": {
-    "cycleId": "deployment-8215320122-25e99186f88f180735ac08aae9f1270b0e776a90",
-    "token": "94b2f85e-8d8e-4755-9221-57239c63b8c6",
-    "expiresAt": "2026-12-02T03:31:40.342Z"
-  },
+  "updatedAt": "2026-12-02T03:12:56.718Z",
+  "lease": null,
   "cycles": [
-    {
-      "id": "cron-2026-11-30T06:00:00.000Z",
-      "trigger": "schedule",
-      "runnerSha": "d3ad8702ba2788654443375a974a35bdf851520b",
-      "url": "https://github.com/hanzmo16-png/Atomivid/actions/runs/46366029448",
-      "scope": "authenticated-readonly",
-      "startedAt": "2026-11-30T06:24:57.687Z",
-      "finishedAt": "2026-11-30T06:26:26.770Z",
-      "sha": "d3ad8702ba2788654443375a974a35bdf851520b",
-      "authenticated": true,
-      "sentinel": "READ",
-      "checks": [
-        {
-          "id": "inspection-readonly-capability",
-          "product": "account-nav",
-          "state": "PASS",
-          "severity": "P0",
-          "owner": "codex",
-          "module": "safety",
-          "detail": "Backend advertises audited housekeeping opt-out; existing authentication and ownership remain required"
-        },
-        {
-          "id": "anonymous-Portada",
-          "product": "account-nav",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "permissions",
-          "detail": "Portada: HTTP 200"
-        },
-        {
-          "id": "anonymous-Login",
-          "product": "account-nav",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "permissions",
-          "detail": "Login: HTTP 200"
-        },
-        {
-          "id": "anonymous-Registro",
-          "product": "account-nav",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "permissions",
-          "detail": "Registro: HTTP 200"
-        },
-        {
-          "id": "anonymous-Panel sin sesión pide login",
-          "product": "account-nav",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "permissions",
-          "detail": "Panel sin sesión pide login: HTTP 307"
-        },
-        {
-          "id": "anonymous-Audio Studio sin sesión pide login",
-          "product": "account-nav",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "permissions",
-          "detail": "Audio Studio sin sesión pide login: HTTP 307"
-        },
-        {
-          "id": "anonymous-Podcast sin sesión pide login",
-          "product": "account-nav",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "permissions",
-          "detail": "Podcast sin sesión pide login: HTTP 307"
-        },
-        {
-          "id": "anonymous-Reels sin sesión pide login",
-          "product": "account-nav",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "permissions",
-          "detail": "Reels sin sesión pide login: HTTP 307"
-        },
-        {
-          "id": "anonymous-Long Form sin sesión pide login",
-          "product": "account-nav",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "permissions",
-          "detail": "Long Form sin sesión pide login: HTTP 307"
-        },
-        {
-          "id": "anonymous-Command Center sin sesión pide login",
-          "product": "account-nav",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "permissions",
-          "detail": "Command Center sin sesión pide login: HTTP 307"
-        },
-        {
-          "id": "anonymous-API admin cerrada sin sesión",
-          "product": "account-nav",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "permissions",
-          "detail": "API admin cerrada sin sesión: HTTP 401"
-        },
-        {
-          "id": "qa-auth",
-          "product": "account-nav",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "auth",
-          "detail": "Fresh QA browser login confirmed"
-        },
-        {
-          "id": "deployed-sha",
-          "product": "account-nav",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "deployment",
-          "detail": "SHA returned by the evaluated application"
-        },
-        {
-          "id": "sentinel-read",
-          "product": "command-center",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "sentinel",
-          "detail": "Existing Resource Sentinel read successfully; private balances omitted"
-        },
-        {
-          "id": "provider-readiness",
-          "product": "youtube",
-          "state": "BLOCKED",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "sentinel",
-          "detail": "Resource evidence unverified: ADMISSION_UNVERIFIED_OR_REFUSED, BALANCE_ESTIMATED, BALANCE_STALE, CROSS_PRODUCT_LEDGER_UNVERIFIED, FREE_CAPACITY_UNKNOWN, OBSERVATION_MISSING; no provider calls made"
-        },
-        {
-          "id": "provider-readiness",
-          "product": "reels",
-          "state": "BLOCKED",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "sentinel",
-          "detail": "Resource evidence unverified: ADMISSION_UNVERIFIED_OR_REFUSED, BALANCE_ESTIMATED, BALANCE_STALE, CROSS_PRODUCT_LEDGER_UNVERIFIED, FREE_CAPACITY_UNKNOWN, OBSERVATION_MISSING; no provider calls made"
-        },
-        {
-          "id": "provider-readiness",
-          "product": "audio-podcast",
-          "state": "BLOCKED",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "sentinel",
-          "detail": "Resource evidence unverified: ADMISSION_UNVERIFIED_OR_REFUSED, BALANCE_ESTIMATED, BALANCE_STALE, CROSS_PRODUCT_LEDGER_UNVERIFIED, FREE_CAPACITY_UNKNOWN; no provider calls made"
-        },
-        {
-          "id": "provider-readiness",
-          "product": "video-podcast",
-          "state": "BLOCKED",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "sentinel",
-          "detail": "Resource evidence unverified: ADMISSION_UNVERIFIED_OR_REFUSED, BALANCE_STALE, CROSS_PRODUCT_LEDGER_UNVERIFIED, FREE_CAPACITY_UNKNOWN, OBSERVATION_MISSING; no provider calls made"
-        },
-        {
-          "id": "route-youtube-412",
-          "product": "youtube",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "navigation",
-          "detail": "Route /dashboard/long-form/new: HTTP 200; authenticated=true"
-        },
-        {
-          "id": "layout-youtube-412",
-          "product": "youtube",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "claude",
-          "module": "ui",
-          "detail": "overflow=0px; unlabeled=0; targets<44=0"
-        },
-        {
-          "id": "progress-youtube-412",
-          "product": "youtube",
-          "state": "SKIP",
-          "severity": "P2",
-          "owner": "codex",
-          "module": "progress",
-          "detail": "No active job shown; no generation or recovery started"
-        },
-        {
-          "id": "configuration-youtube-412",
-          "product": "youtube",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "claude",
-          "module": "ui",
-          "detail": "Configuration controls visible; language/voice changes that persist are reserved for isolated tests"
-        },
-        {
-          "id": "route-reels-412",
-          "product": "reels",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "navigation",
-          "detail": "Route /dashboard/new: HTTP 200; authenticated=true"
-        },
-        {
-          "id": "layout-reels-412",
-          "product": "reels",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "claude",
-          "module": "ui",
-          "detail": "overflow=0px; unlabeled=0; targets<44=2"
-        },
-        {
-          "id": "progress-reels-412",
-          "product": "reels",
-          "state": "SKIP",
-          "severity": "P2",
-          "owner": "codex",
-          "module": "progress",
-          "detail": "No active job shown; no generation or recovery started"
-        },
-        {
-          "id": "controls-reels-412",
-          "product": "reels",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "claude",
-          "module": "ui",
-          "detail": "Readonly controls: Generar nuevo video=present; Reel=present; Tema o instrucciones=present; Duración deseada=present"
-        },
-        {
-          "id": "route-audio-podcast-412",
-          "product": "audio-podcast",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "navigation",
-          "detail": "Route /dashboard/audio-studio: HTTP 200; authenticated=true"
-        },
-        {
-          "id": "layout-audio-podcast-412",
-          "product": "audio-podcast",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "claude",
-          "module": "ui",
-          "detail": "overflow=0px; unlabeled=0; targets<44=2"
-        },
-        {
-          "id": "progress-audio-podcast-412",
-          "product": "audio-podcast",
-          "state": "SKIP",
-          "severity": "P2",
-          "owner": "codex",
-          "module": "progress",
-          "detail": "No active job shown; no generation or recovery started"
-        },
-        {
-          "id": "configuration-audio-podcast-412",
-          "product": "audio-podcast",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "claude",
-          "module": "ui",
-          "detail": "Configuration controls visible; language/voice changes that persist are reserved for isolated tests"
-        },
-        {
-          "id": "player-visible-audio-podcast-412",
-          "product": "audio-podcast",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "delivery",
-          "detail": "Existing media element observed; no new production"
-        },
-        {
-          "id": "route-video-podcast-412",
-          "product": "video-podcast",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "navigation",
-          "detail": "Route /dashboard/podcast: HTTP 200; authenticated=true"
-        },
-        {
-          "id": "layout-video-podcast-412",
-          "product": "video-podcast",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "claude",
-          "module": "ui",
-          "detail": "overflow=0px; unlabeled=0; targets<44=16"
-        },
-        {
-          "id": "progress-video-podcast-412",
-          "product": "video-podcast",
-          "state": "SKIP",
-          "severity": "P2",
-          "owner": "codex",
-          "module": "progress",
-          "detail": "No active job shown; no generation or recovery started"
-        },
-        {
-          "id": "controls-video-podcast-412",
-          "product": "video-podcast",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "claude",
-          "module": "ui",
-          "detail": "Readonly controls: Podcast Studio=present; Asistente hidratado=present; Narración con imágenes=present; Presentador con avatar=present; Conversación con avatares=present; Pasos=present"
-        },
-        {
-          "id": "player-visible-video-podcast-412",
-          "product": "video-podcast",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "delivery",
-          "detail": "Existing media element observed; no new production"
-        },
-        {
-          "id": "route-library-412",
-          "product": "account-nav",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "navigation",
-          "detail": "Route /dashboard: HTTP 200; authenticated=true"
-        },
-        {
-          "id": "layout-library-412",
-          "product": "account-nav",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "claude",
-          "module": "ui",
-          "detail": "overflow=0px; unlabeled=0; targets<44=5"
-        },
-        {
-          "id": "progress-library-412",
-          "product": "account-nav",
-          "state": "SKIP",
-          "severity": "P2",
-          "owner": "codex",
-          "module": "progress",
-          "detail": "No active job shown; no generation or recovery started"
-        },
-        {
-          "id": "route-commercial-412",
-          "product": "commercial",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "navigation",
-          "detail": "Route /dashboard/billing: HTTP 200; authenticated=true"
-        },
-        {
-          "id": "layout-commercial-412",
-          "product": "commercial",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "claude",
-          "module": "ui",
-          "detail": "overflow=0px; unlabeled=0; targets<44=1"
-        },
-        {
-          "id": "progress-commercial-412",
-          "product": "commercial",
-          "state": "SKIP",
-          "severity": "P2",
-          "owner": "codex",
-          "module": "progress",
-          "detail": "No active job shown; no generation or recovery started"
-        },
-        {
-          "id": "route-youtube-1440",
-          "product": "youtube",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "navigation",
-          "detail": "Route /dashboard/long-form/new: HTTP 200; authenticated=true"
-        },
-        {
-          "id": "layout-youtube-1440",
-          "product": "youtube",
-          "state": "PASS",
-          "severity": "P2",
-          "owner": "claude",
-          "module": "ui",
-          "detail": "overflow=0px; unlabeled=0; targets<44=7"
-        },
-        {
-          "id": "progress-youtube-1440",
-          "product": "youtube",
-          "state": "SKIP",
-          "severity": "P2",
-          "owner": "codex",
-          "module": "progress",
-          "detail": "No active job shown; no generation or recovery started"
-        },
-        {
-          "id": "configuration-youtube-1440",
-          "product": "youtube",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "claude",
-          "module": "ui",
-          "detail": "Configuration controls visible; language/voice changes that persist are reserved for isolated tests"
-        },
-        {
-          "id": "route-reels-1440",
-          "product": "reels",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "navigation",
-          "detail": "Route /dashboard/new: HTTP 200; authenticated=true"
-        },
-        {
-          "id": "layout-reels-1440",
-          "product": "reels",
-          "state": "PASS",
-          "severity": "P2",
-          "owner": "claude",
-          "module": "ui",
-          "detail": "overflow=0px; unlabeled=0; targets<44=9"
-        },
-        {
-          "id": "progress-reels-1440",
-          "product": "reels",
-          "state": "SKIP",
-          "severity": "P2",
-          "owner": "codex",
-          "module": "progress",
-          "detail": "No active job shown; no generation or recovery started"
-        },
-        {
-          "id": "controls-reels-1440",
-          "product": "reels",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "claude",
-          "module": "ui",
-          "detail": "Readonly controls: Generar nuevo video=present; Reel=present; Tema o instrucciones=present; Duración deseada=present"
-        },
-        {
-          "id": "route-audio-podcast-1440",
-          "product": "audio-podcast",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "navigation",
-          "detail": "Route /dashboard/audio-studio: HTTP 200; authenticated=true"
-        },
-        {
-          "id": "layout-audio-podcast-1440",
-          "product": "audio-podcast",
-          "state": "PASS",
-          "severity": "P2",
-          "owner": "claude",
-          "module": "ui",
-          "detail": "overflow=0px; unlabeled=0; targets<44=8"
-        },
-        {
-          "id": "progress-audio-podcast-1440",
-          "product": "audio-podcast",
-          "state": "SKIP",
-          "severity": "P2",
-          "owner": "codex",
-          "module": "progress",
-          "detail": "No active job shown; no generation or recovery started"
-        },
-        {
-          "id": "configuration-audio-podcast-1440",
-          "product": "audio-podcast",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "claude",
-          "module": "ui",
-          "detail": "Configuration controls visible; language/voice changes that persist are reserved for isolated tests"
-        },
-        {
-          "id": "player-visible-audio-podcast-1440",
-          "product": "audio-podcast",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "delivery",
-          "detail": "Existing media element observed; no new production"
-        },
-        {
-          "id": "route-video-podcast-1440",
-          "product": "video-podcast",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "navigation",
-          "detail": "Route /dashboard/podcast: HTTP 200; authenticated=true"
-        },
-        {
-          "id": "layout-video-podcast-1440",
-          "product": "video-podcast",
-          "state": "PASS",
-          "severity": "P2",
-          "owner": "claude",
-          "module": "ui",
-          "detail": "overflow=0px; unlabeled=0; targets<44=20"
-        },
-        {
-          "id": "progress-video-podcast-1440",
-          "product": "video-podcast",
-          "state": "SKIP",
-          "severity": "P2",
-          "owner": "codex",
-          "module": "progress",
-          "detail": "No active job shown; no generation or recovery started"
-        },
-        {
-          "id": "controls-video-podcast-1440",
-          "product": "video-podcast",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "claude",
-          "module": "ui",
-          "detail": "Readonly controls: Podcast Studio=present; Asistente hidratado=present; Narración con imágenes=present; Presentador con avatar=present; Conversación con avatares=present; Pasos=present"
-        },
-        {
-          "id": "player-visible-video-podcast-1440",
-          "product": "video-podcast",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "delivery",
-          "detail": "Existing media element observed; no new production"
-        },
-        {
-          "id": "route-library-1440",
-          "product": "account-nav",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "navigation",
-          "detail": "Route /dashboard: HTTP 200; authenticated=true"
-        },
-        {
-          "id": "layout-library-1440",
-          "product": "account-nav",
-          "state": "PASS",
-          "severity": "P2",
-          "owner": "claude",
-          "module": "ui",
-          "detail": "overflow=0px; unlabeled=0; targets<44=10"
-        },
-        {
-          "id": "progress-library-1440",
-          "product": "account-nav",
-          "state": "SKIP",
-          "severity": "P2",
-          "owner": "codex",
-          "module": "progress",
-          "detail": "No active job shown; no generation or recovery started"
-        },
-        {
-          "id": "route-commercial-1440",
-          "product": "commercial",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "navigation",
-          "detail": "Route /dashboard/billing: HTTP 200; authenticated=true"
-        },
-        {
-          "id": "layout-commercial-1440",
-          "product": "commercial",
-          "state": "PASS",
-          "severity": "P2",
-          "owner": "claude",
-          "module": "ui",
-          "detail": "overflow=0px; unlabeled=0; targets<44=5"
-        },
-        {
-          "id": "progress-commercial-1440",
-          "product": "commercial",
-          "state": "SKIP",
-          "severity": "P2",
-          "owner": "codex",
-          "module": "progress",
-          "detail": "No active job shown; no generation or recovery started"
-        },
-        {
-          "id": "player-visible-youtube-412",
-          "product": "youtube",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "delivery",
-          "detail": "Visible delivered player on existing owner result page; no media payload read"
-        },
-        {
-          "id": "player-visible-youtube-1440",
-          "product": "youtube",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "delivery",
-          "detail": "Visible delivered player on existing owner result page; no media payload read"
-        },
-        {
-          "id": "download-sample",
-          "product": "youtube",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "delivery",
-          "detail": "Complete object receipt revalidated by strong ETag + exact length; bytes=53994214; cycle transferred=0; private source omitted"
-        },
-        {
-          "id": "playback-sample",
-          "product": "youtube",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "delivery",
-          "detail": "Browser playback of COMPLETE bytes confirmed by prior receipt bound to unchanged object version"
-        },
-        {
-          "id": "full-file-integrity",
-          "product": "youtube",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "delivery",
-          "detail": "complete-media/1; SHA256=30da802a300c0dd46f06f8deb01fe4131b948a4d04e9a40a449b7b415ed38600; bytes=53994214; object=74cf6e933e743fcedaa92428e7eebcf09df5ee48a924f59352384a8c4bfd9014; verifiedAt=2026-11-29T21:44:55.097Z; sourceSha=35ec18fa0712b7a68e105cf36a2c5a2cbd09f63d; full audio/video decode; duration=180s; cached proof bound to same strong ETag and size; no original-render hash attested; narrative/lip-sync not certified"
-        },
-        {
-          "id": "player-visible-reels-412",
-          "product": "reels",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "delivery",
-          "detail": "Visible delivered player on existing owner result page; no media payload read"
-        },
-        {
-          "id": "player-visible-reels-1440",
-          "product": "reels",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "delivery",
-          "detail": "Visible delivered player on existing owner result page; no media payload read"
-        },
-        {
-          "id": "download-sample",
-          "product": "reels",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "delivery",
-          "detail": "Complete object receipt revalidated by strong ETag + exact length; bytes=11932588; cycle transferred=0; private source omitted"
-        },
-        {
-          "id": "playback-sample",
-          "product": "reels",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "delivery",
-          "detail": "Browser playback of COMPLETE bytes confirmed by prior receipt bound to unchanged object version"
-        },
-        {
-          "id": "full-file-integrity",
-          "product": "reels",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "delivery",
-          "detail": "complete-media/1; SHA256=b558a867c6094ecfd0e5f6083a90f146a30884dc7a83237261bb5888ec3f994b; bytes=11932588; object=aaad2298ac7dbf73409728686e86036ab846afb4759c379bca4ab5004b44df14; verifiedAt=2026-11-29T21:45:16.063Z; sourceSha=35ec18fa0712b7a68e105cf36a2c5a2cbd09f63d; full audio/video decode; duration=31.893s; cached proof bound to same strong ETag and size; no original-render hash attested; narrative/lip-sync not certified"
-        },
-        {
-          "id": "download-sample",
-          "product": "audio-podcast",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "delivery",
-          "detail": "Complete object receipt revalidated by strong ETag + exact length; bytes=4496877; cycle transferred=0; private source omitted"
-        },
-        {
-          "id": "playback-sample",
-          "product": "audio-podcast",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "delivery",
-          "detail": "Browser playback of COMPLETE bytes confirmed by prior receipt bound to unchanged object version"
-        },
-        {
-          "id": "full-file-integrity",
-          "product": "audio-podcast",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "delivery",
-          "detail": "complete-media/1; SHA256=bde3a69d88f7980c0b319206f379ffd44fa91c179c123ea1d4faad79217d7c0e; bytes=4496877; object=d6d190566c7a133b0ae9033b3a98149d3d3449e37920bf82749dfb285459e71f; verifiedAt=2026-11-29T21:45:27.859Z; sourceSha=35ec18fa0712b7a68e105cf36a2c5a2cbd09f63d; full audio/video decode; duration=187.344s; cached proof bound to same strong ETag and size; no original-render hash attested; narrative/lip-sync not certified"
-        },
-        {
-          "id": "download-sample",
-          "product": "video-podcast",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "delivery",
-          "detail": "Complete object receipt revalidated by strong ETag + exact length; bytes=4749264; cycle transferred=0; private source omitted"
-        },
-        {
-          "id": "playback-sample",
-          "product": "video-podcast",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "delivery",
-          "detail": "Browser playback of COMPLETE bytes confirmed by prior receipt bound to unchanged object version"
-        },
-        {
-          "id": "full-file-integrity",
-          "product": "video-podcast",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "delivery",
-          "detail": "complete-media/1; SHA256=8e2499e66cb40af41f3a35084b9880462cfdacde23ab7c3ed8e251cb678f379c; bytes=4749264; object=95613544e54fca4c6d9f6194e65b1dd2d195f812d00ab7bd80c58b61c524e6b9; verifiedAt=2026-11-29T21:45:56.171Z; sourceSha=35ec18fa0712b7a68e105cf36a2c5a2cbd09f63d; full audio/video decode; duration=57.759s; cached proof bound to same strong ETag and size; no original-render hash attested; narrative/lip-sync not certified"
-        },
-        {
-          "id": "registration-confirmation",
-          "product": "account-nav",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "isolated-fixture",
-          "detail": "Isolated acceptance for the deployed SHA (no production mutation): ISOLATED_ACCEPTANCE sha=d3ad8702ba27 at=2026-11-30T00:35:08.371Z"
-        },
-        {
-          "id": "auth-recovery-primitives",
-          "product": "account-nav",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "isolated-fixture",
-          "detail": "Isolated acceptance for the deployed SHA (no production mutation): ISOLATED_ACCEPTANCE sha=d3ad8702ba27 at=2026-11-30T00:35:04.070Z"
-        },
-        {
-          "id": "checkout-test",
-          "product": "commercial",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "isolated-fixture",
-          "detail": "Isolated acceptance for the deployed SHA (no production mutation): ISOLATED_ACCEPTANCE sha=d3ad8702ba27 at=2026-11-30T00:35:06.627Z"
-        },
-        {
-          "id": "subscription-mutation",
-          "product": "commercial",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "isolated-fixture",
-          "detail": "Isolated acceptance for the deployed SHA (no production mutation): ISOLATED_ACCEPTANCE sha=d3ad8702ba27 at=2026-11-30T00:35:06.839Z"
-        },
-        {
-          "id": "job-recovery",
-          "product": "account-nav",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "isolated-fixture",
-          "detail": "Isolated acceptance for the deployed SHA (no production mutation): ISOLATED_ACCEPTANCE sha=d3ad8702ba27 at=2026-11-30T00:35:07.107Z"
-        },
-        {
-          "id": "logout-action",
-          "product": "account-nav",
-          "severity": "P1",
-          "owner": "claude",
-          "module": "auth",
-          "state": "PASS",
-          "detail": "Real sign-out control ended this QA session (local scope declared by the build): redirected to /login, protected route denied afterwards, no auth cookie left"
-        },
-        {
-          "id": "deployment-sha-stability",
-          "product": "account-nav",
-          "state": "PASS",
-          "severity": "P1",
-          "owner": "codex",
-          "module": "deployment",
-          "detail": "Application SHA stable before and after the traversal"
-        },
-        {
-          "id": "read-only-boundary",
-          "product": "account-nav",
-          "state": "PASS",
-          "severity": "P0",
-          "owner": "codex",
-          "module": "safety",
-          "detail": "Default-deny request guard active; 94 requests blocked; zero generation/checkout dispatches; 1 pinned QA sign-out; audited dashboard/result housekeeping opt-out requested"
-        }
-      ],
-      "spendUsd": 0
-    },
     {
       "id": "cron-2026-11-30T06:30:00.000Z",
       "trigger": "schedule",
@@ -80683,6 +79854,849 @@
         }
       ],
       "spendUsd": 0
+    },
+    {
+      "id": "deployment-8215320122-25e99186f88f180735ac08aae9f1270b0e776a90",
+      "trigger": "deployment_status",
+      "runnerSha": "25e99186f88f180735ac08aae9f1270b0e776a90",
+      "url": "https://github.com/hanzmo16-png/Atomivid/actions/runs/46800133847",
+      "scope": "authenticated-readonly",
+      "startedAt": "2026-12-02T03:11:43.239Z",
+      "finishedAt": "2026-12-02T03:12:56.718Z",
+      "sha": "25e99186f88f180735ac08aae9f1270b0e776a90",
+      "authenticated": true,
+      "sentinel": "READ",
+      "checks": [
+        {
+          "id": "inspection-readonly-capability",
+          "product": "account-nav",
+          "state": "PASS",
+          "severity": "P0",
+          "owner": "codex",
+          "module": "safety",
+          "detail": "Backend advertises audited housekeeping opt-out; existing authentication and ownership remain required"
+        },
+        {
+          "id": "anonymous-Portada",
+          "product": "account-nav",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "permissions",
+          "detail": "Portada: HTTP 200"
+        },
+        {
+          "id": "anonymous-Login",
+          "product": "account-nav",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "permissions",
+          "detail": "Login: HTTP 200"
+        },
+        {
+          "id": "anonymous-Registro",
+          "product": "account-nav",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "permissions",
+          "detail": "Registro: HTTP 200"
+        },
+        {
+          "id": "anonymous-Panel sin sesión pide login",
+          "product": "account-nav",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "permissions",
+          "detail": "Panel sin sesión pide login: HTTP 307"
+        },
+        {
+          "id": "anonymous-Audio Studio sin sesión pide login",
+          "product": "account-nav",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "permissions",
+          "detail": "Audio Studio sin sesión pide login: HTTP 307"
+        },
+        {
+          "id": "anonymous-Podcast sin sesión pide login",
+          "product": "account-nav",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "permissions",
+          "detail": "Podcast sin sesión pide login: HTTP 307"
+        },
+        {
+          "id": "anonymous-Reels sin sesión pide login",
+          "product": "account-nav",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "permissions",
+          "detail": "Reels sin sesión pide login: HTTP 307"
+        },
+        {
+          "id": "anonymous-Long Form sin sesión pide login",
+          "product": "account-nav",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "permissions",
+          "detail": "Long Form sin sesión pide login: HTTP 307"
+        },
+        {
+          "id": "anonymous-Command Center sin sesión pide login",
+          "product": "account-nav",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "permissions",
+          "detail": "Command Center sin sesión pide login: HTTP 307"
+        },
+        {
+          "id": "anonymous-API admin cerrada sin sesión",
+          "product": "account-nav",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "permissions",
+          "detail": "API admin cerrada sin sesión: HTTP 401"
+        },
+        {
+          "id": "qa-auth",
+          "product": "account-nav",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "auth",
+          "detail": "Fresh QA browser login confirmed"
+        },
+        {
+          "id": "deployed-sha",
+          "product": "account-nav",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "deployment",
+          "detail": "SHA returned by the evaluated application"
+        },
+        {
+          "id": "sentinel-read",
+          "product": "command-center",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "sentinel",
+          "detail": "Existing Resource Sentinel read successfully; private balances omitted"
+        },
+        {
+          "id": "provider-readiness",
+          "product": "youtube",
+          "state": "BLOCKED",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "sentinel",
+          "detail": "Resource evidence unverified: ADMISSION_UNVERIFIED_OR_REFUSED, BALANCE_ESTIMATED, BALANCE_STALE, CROSS_PRODUCT_LEDGER_UNVERIFIED, FREE_CAPACITY_UNKNOWN, OBSERVATION_MISSING; no provider calls made"
+        },
+        {
+          "id": "provider-readiness",
+          "product": "reels",
+          "state": "BLOCKED",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "sentinel",
+          "detail": "Resource evidence unverified: ADMISSION_UNVERIFIED_OR_REFUSED, BALANCE_ESTIMATED, BALANCE_STALE, CROSS_PRODUCT_LEDGER_UNVERIFIED, FREE_CAPACITY_UNKNOWN, OBSERVATION_MISSING; no provider calls made"
+        },
+        {
+          "id": "provider-readiness",
+          "product": "audio-podcast",
+          "state": "BLOCKED",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "sentinel",
+          "detail": "Resource evidence unverified: ADMISSION_UNVERIFIED_OR_REFUSED, BALANCE_ESTIMATED, BALANCE_STALE, CROSS_PRODUCT_LEDGER_UNVERIFIED, FREE_CAPACITY_UNKNOWN; no provider calls made"
+        },
+        {
+          "id": "provider-readiness",
+          "product": "video-podcast",
+          "state": "BLOCKED",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "sentinel",
+          "detail": "Resource evidence unverified: ADMISSION_UNVERIFIED_OR_REFUSED, BALANCE_STALE, CROSS_PRODUCT_LEDGER_UNVERIFIED, FREE_CAPACITY_UNKNOWN, OBSERVATION_MISSING; no provider calls made"
+        },
+        {
+          "id": "route-youtube-412",
+          "product": "youtube",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "navigation",
+          "detail": "Route /dashboard/long-form/new: HTTP 200; authenticated=true"
+        },
+        {
+          "id": "layout-youtube-412",
+          "product": "youtube",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "claude",
+          "module": "ui",
+          "detail": "overflow=0px; unlabeled=0; targets<44=0"
+        },
+        {
+          "id": "progress-youtube-412",
+          "product": "youtube",
+          "state": "SKIP",
+          "severity": "P2",
+          "owner": "codex",
+          "module": "progress",
+          "detail": "No active job shown; no generation or recovery started"
+        },
+        {
+          "id": "configuration-youtube-412",
+          "product": "youtube",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "claude",
+          "module": "ui",
+          "detail": "Configuration controls visible; language/voice changes that persist are reserved for isolated tests"
+        },
+        {
+          "id": "route-reels-412",
+          "product": "reels",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "navigation",
+          "detail": "Route /dashboard/new: HTTP 200; authenticated=true"
+        },
+        {
+          "id": "layout-reels-412",
+          "product": "reels",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "claude",
+          "module": "ui",
+          "detail": "overflow=0px; unlabeled=0; targets<44=2"
+        },
+        {
+          "id": "progress-reels-412",
+          "product": "reels",
+          "state": "SKIP",
+          "severity": "P2",
+          "owner": "codex",
+          "module": "progress",
+          "detail": "No active job shown; no generation or recovery started"
+        },
+        {
+          "id": "controls-reels-412",
+          "product": "reels",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "claude",
+          "module": "ui",
+          "detail": "Readonly controls: Generar nuevo video=present; Reel=present; Tema o instrucciones=present; Duración deseada=present"
+        },
+        {
+          "id": "route-audio-podcast-412",
+          "product": "audio-podcast",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "navigation",
+          "detail": "Route /dashboard/audio-studio: HTTP 200; authenticated=true"
+        },
+        {
+          "id": "layout-audio-podcast-412",
+          "product": "audio-podcast",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "claude",
+          "module": "ui",
+          "detail": "overflow=0px; unlabeled=0; targets<44=2"
+        },
+        {
+          "id": "progress-audio-podcast-412",
+          "product": "audio-podcast",
+          "state": "SKIP",
+          "severity": "P2",
+          "owner": "codex",
+          "module": "progress",
+          "detail": "No active job shown; no generation or recovery started"
+        },
+        {
+          "id": "configuration-audio-podcast-412",
+          "product": "audio-podcast",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "claude",
+          "module": "ui",
+          "detail": "Configuration controls visible; language/voice changes that persist are reserved for isolated tests"
+        },
+        {
+          "id": "player-visible-audio-podcast-412",
+          "product": "audio-podcast",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "delivery",
+          "detail": "Existing media element observed; no new production"
+        },
+        {
+          "id": "route-video-podcast-412",
+          "product": "video-podcast",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "navigation",
+          "detail": "Route /dashboard/podcast: HTTP 200; authenticated=true"
+        },
+        {
+          "id": "layout-video-podcast-412",
+          "product": "video-podcast",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "claude",
+          "module": "ui",
+          "detail": "overflow=0px; unlabeled=0; targets<44=16"
+        },
+        {
+          "id": "progress-video-podcast-412",
+          "product": "video-podcast",
+          "state": "SKIP",
+          "severity": "P2",
+          "owner": "codex",
+          "module": "progress",
+          "detail": "No active job shown; no generation or recovery started"
+        },
+        {
+          "id": "controls-video-podcast-412",
+          "product": "video-podcast",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "claude",
+          "module": "ui",
+          "detail": "Readonly controls: Podcast Studio=present; Asistente hidratado=present; Narración con imágenes=present; Presentador con avatar=present; Conversación con avatares=present; Pasos=present"
+        },
+        {
+          "id": "player-visible-video-podcast-412",
+          "product": "video-podcast",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "delivery",
+          "detail": "Existing media element observed; no new production"
+        },
+        {
+          "id": "route-library-412",
+          "product": "account-nav",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "navigation",
+          "detail": "Route /dashboard: HTTP 200; authenticated=true"
+        },
+        {
+          "id": "layout-library-412",
+          "product": "account-nav",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "claude",
+          "module": "ui",
+          "detail": "overflow=0px; unlabeled=0; targets<44=5"
+        },
+        {
+          "id": "progress-library-412",
+          "product": "account-nav",
+          "state": "SKIP",
+          "severity": "P2",
+          "owner": "codex",
+          "module": "progress",
+          "detail": "No active job shown; no generation or recovery started"
+        },
+        {
+          "id": "route-commercial-412",
+          "product": "commercial",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "navigation",
+          "detail": "Route /dashboard/billing: HTTP 200; authenticated=true"
+        },
+        {
+          "id": "layout-commercial-412",
+          "product": "commercial",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "claude",
+          "module": "ui",
+          "detail": "overflow=0px; unlabeled=0; targets<44=1"
+        },
+        {
+          "id": "progress-commercial-412",
+          "product": "commercial",
+          "state": "SKIP",
+          "severity": "P2",
+          "owner": "codex",
+          "module": "progress",
+          "detail": "No active job shown; no generation or recovery started"
+        },
+        {
+          "id": "route-youtube-1440",
+          "product": "youtube",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "navigation",
+          "detail": "Route /dashboard/long-form/new: HTTP 200; authenticated=true"
+        },
+        {
+          "id": "layout-youtube-1440",
+          "product": "youtube",
+          "state": "PASS",
+          "severity": "P2",
+          "owner": "claude",
+          "module": "ui",
+          "detail": "overflow=0px; unlabeled=0; targets<44=7"
+        },
+        {
+          "id": "progress-youtube-1440",
+          "product": "youtube",
+          "state": "SKIP",
+          "severity": "P2",
+          "owner": "codex",
+          "module": "progress",
+          "detail": "No active job shown; no generation or recovery started"
+        },
+        {
+          "id": "configuration-youtube-1440",
+          "product": "youtube",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "claude",
+          "module": "ui",
+          "detail": "Configuration controls visible; language/voice changes that persist are reserved for isolated tests"
+        },
+        {
+          "id": "route-reels-1440",
+          "product": "reels",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "navigation",
+          "detail": "Route /dashboard/new: HTTP 200; authenticated=true"
+        },
+        {
+          "id": "layout-reels-1440",
+          "product": "reels",
+          "state": "PASS",
+          "severity": "P2",
+          "owner": "claude",
+          "module": "ui",
+          "detail": "overflow=0px; unlabeled=0; targets<44=9"
+        },
+        {
+          "id": "progress-reels-1440",
+          "product": "reels",
+          "state": "SKIP",
+          "severity": "P2",
+          "owner": "codex",
+          "module": "progress",
+          "detail": "No active job shown; no generation or recovery started"
+        },
+        {
+          "id": "controls-reels-1440",
+          "product": "reels",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "claude",
+          "module": "ui",
+          "detail": "Readonly controls: Generar nuevo video=present; Reel=present; Tema o instrucciones=present; Duración deseada=present"
+        },
+        {
+          "id": "route-audio-podcast-1440",
+          "product": "audio-podcast",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "navigation",
+          "detail": "Route /dashboard/audio-studio: HTTP 200; authenticated=true"
+        },
+        {
+          "id": "layout-audio-podcast-1440",
+          "product": "audio-podcast",
+          "state": "PASS",
+          "severity": "P2",
+          "owner": "claude",
+          "module": "ui",
+          "detail": "overflow=0px; unlabeled=0; targets<44=8"
+        },
+        {
+          "id": "progress-audio-podcast-1440",
+          "product": "audio-podcast",
+          "state": "SKIP",
+          "severity": "P2",
+          "owner": "codex",
+          "module": "progress",
+          "detail": "No active job shown; no generation or recovery started"
+        },
+        {
+          "id": "configuration-audio-podcast-1440",
+          "product": "audio-podcast",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "claude",
+          "module": "ui",
+          "detail": "Configuration controls visible; language/voice changes that persist are reserved for isolated tests"
+        },
+        {
+          "id": "player-visible-audio-podcast-1440",
+          "product": "audio-podcast",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "delivery",
+          "detail": "Existing media element observed; no new production"
+        },
+        {
+          "id": "route-video-podcast-1440",
+          "product": "video-podcast",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "navigation",
+          "detail": "Route /dashboard/podcast: HTTP 200; authenticated=true"
+        },
+        {
+          "id": "layout-video-podcast-1440",
+          "product": "video-podcast",
+          "state": "PASS",
+          "severity": "P2",
+          "owner": "claude",
+          "module": "ui",
+          "detail": "overflow=0px; unlabeled=0; targets<44=20"
+        },
+        {
+          "id": "progress-video-podcast-1440",
+          "product": "video-podcast",
+          "state": "SKIP",
+          "severity": "P2",
+          "owner": "codex",
+          "module": "progress",
+          "detail": "No active job shown; no generation or recovery started"
+        },
+        {
+          "id": "controls-video-podcast-1440",
+          "product": "video-podcast",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "claude",
+          "module": "ui",
+          "detail": "Readonly controls: Podcast Studio=present; Asistente hidratado=present; Narración con imágenes=present; Presentador con avatar=present; Conversación con avatares=present; Pasos=present"
+        },
+        {
+          "id": "player-visible-video-podcast-1440",
+          "product": "video-podcast",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "delivery",
+          "detail": "Existing media element observed; no new production"
+        },
+        {
+          "id": "route-library-1440",
+          "product": "account-nav",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "navigation",
+          "detail": "Route /dashboard: HTTP 200; authenticated=true"
+        },
+        {
+          "id": "layout-library-1440",
+          "product": "account-nav",
+          "state": "PASS",
+          "severity": "P2",
+          "owner": "claude",
+          "module": "ui",
+          "detail": "overflow=0px; unlabeled=0; targets<44=10"
+        },
+        {
+          "id": "progress-library-1440",
+          "product": "account-nav",
+          "state": "SKIP",
+          "severity": "P2",
+          "owner": "codex",
+          "module": "progress",
+          "detail": "No active job shown; no generation or recovery started"
+        },
+        {
+          "id": "route-commercial-1440",
+          "product": "commercial",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "navigation",
+          "detail": "Route /dashboard/billing: HTTP 200; authenticated=true"
+        },
+        {
+          "id": "layout-commercial-1440",
+          "product": "commercial",
+          "state": "PASS",
+          "severity": "P2",
+          "owner": "claude",
+          "module": "ui",
+          "detail": "overflow=0px; unlabeled=0; targets<44=5"
+        },
+        {
+          "id": "progress-commercial-1440",
+          "product": "commercial",
+          "state": "SKIP",
+          "severity": "P2",
+          "owner": "codex",
+          "module": "progress",
+          "detail": "No active job shown; no generation or recovery started"
+        },
+        {
+          "id": "download-sample",
+          "product": "youtube",
+          "state": "BLOCKED",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "delivery",
+          "detail": "Production media payload read not executed: transfer admission NOT_A_MEDIA_SLOT_OR_ALLOWANCE_USED; isolated fixtures remain available"
+        },
+        {
+          "id": "playback-sample",
+          "product": "youtube",
+          "state": "BLOCKED",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "delivery",
+          "detail": "Production media payload read not executed: transfer admission NOT_A_MEDIA_SLOT_OR_ALLOWANCE_USED; isolated fixtures remain available"
+        },
+        {
+          "id": "full-file-integrity",
+          "product": "youtube",
+          "state": "BLOCKED",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "delivery",
+          "detail": "Production media payload read not executed: transfer admission NOT_A_MEDIA_SLOT_OR_ALLOWANCE_USED; isolated fixtures remain available"
+        },
+        {
+          "id": "player-visible-youtube-412",
+          "product": "youtube",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "delivery",
+          "detail": "Visible delivered player on existing owner result page; no media payload read"
+        },
+        {
+          "id": "player-visible-youtube-1440",
+          "product": "youtube",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "delivery",
+          "detail": "Visible delivered player on existing owner result page; no media payload read"
+        },
+        {
+          "id": "download-sample",
+          "product": "reels",
+          "state": "BLOCKED",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "delivery",
+          "detail": "Production media payload read not executed: transfer admission NOT_A_MEDIA_SLOT_OR_ALLOWANCE_USED; isolated fixtures remain available"
+        },
+        {
+          "id": "playback-sample",
+          "product": "reels",
+          "state": "BLOCKED",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "delivery",
+          "detail": "Production media payload read not executed: transfer admission NOT_A_MEDIA_SLOT_OR_ALLOWANCE_USED; isolated fixtures remain available"
+        },
+        {
+          "id": "full-file-integrity",
+          "product": "reels",
+          "state": "BLOCKED",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "delivery",
+          "detail": "Production media payload read not executed: transfer admission NOT_A_MEDIA_SLOT_OR_ALLOWANCE_USED; isolated fixtures remain available"
+        },
+        {
+          "id": "player-visible-reels-412",
+          "product": "reels",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "delivery",
+          "detail": "Visible delivered player on existing owner result page; no media payload read"
+        },
+        {
+          "id": "player-visible-reels-1440",
+          "product": "reels",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "delivery",
+          "detail": "Visible delivered player on existing owner result page; no media payload read"
+        },
+        {
+          "id": "download-sample",
+          "product": "audio-podcast",
+          "state": "BLOCKED",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "delivery",
+          "detail": "Production media payload read not executed: transfer admission NOT_A_MEDIA_SLOT_OR_ALLOWANCE_USED; isolated fixtures remain available"
+        },
+        {
+          "id": "playback-sample",
+          "product": "audio-podcast",
+          "state": "BLOCKED",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "delivery",
+          "detail": "Production media payload read not executed: transfer admission NOT_A_MEDIA_SLOT_OR_ALLOWANCE_USED; isolated fixtures remain available"
+        },
+        {
+          "id": "full-file-integrity",
+          "product": "audio-podcast",
+          "state": "BLOCKED",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "delivery",
+          "detail": "Production media payload read not executed: transfer admission NOT_A_MEDIA_SLOT_OR_ALLOWANCE_USED; isolated fixtures remain available"
+        },
+        {
+          "id": "download-sample",
+          "product": "video-podcast",
+          "state": "BLOCKED",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "delivery",
+          "detail": "Production media payload read not executed: transfer admission NOT_A_MEDIA_SLOT_OR_ALLOWANCE_USED; isolated fixtures remain available"
+        },
+        {
+          "id": "playback-sample",
+          "product": "video-podcast",
+          "state": "BLOCKED",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "delivery",
+          "detail": "Production media payload read not executed: transfer admission NOT_A_MEDIA_SLOT_OR_ALLOWANCE_USED; isolated fixtures remain available"
+        },
+        {
+          "id": "full-file-integrity",
+          "product": "video-podcast",
+          "state": "BLOCKED",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "delivery",
+          "detail": "Production media payload read not executed: transfer admission NOT_A_MEDIA_SLOT_OR_ALLOWANCE_USED; isolated fixtures remain available"
+        },
+        {
+          "id": "registration-confirmation",
+          "product": "account-nav",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "isolated-fixture",
+          "detail": "Isolated acceptance for the deployed SHA (no production mutation): ISOLATED_ACCEPTANCE sha=25e99186f88f at=2026-12-02T03:07:22.444Z"
+        },
+        {
+          "id": "auth-recovery-primitives",
+          "product": "account-nav",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "isolated-fixture",
+          "detail": "Isolated acceptance for the deployed SHA (no production mutation): ISOLATED_ACCEPTANCE sha=25e99186f88f at=2026-12-02T03:07:17.085Z"
+        },
+        {
+          "id": "auth-recovery-app",
+          "product": "account-nav",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "isolated-fixture",
+          "detail": "Isolated acceptance for the deployed SHA (no production mutation): ISOLATED_ACCEPTANCE sha=25e99186f88f at=2026-12-02T03:07:10.472Z"
+        },
+        {
+          "id": "auth-recovery-app-fallback",
+          "product": "account-nav",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "isolated-fixture",
+          "detail": "Isolated acceptance for the deployed SHA (no production mutation): ISOLATED_ACCEPTANCE sha=25e99186f88f at=2026-12-02T03:07:15.699Z"
+        },
+        {
+          "id": "checkout-test",
+          "product": "commercial",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "isolated-fixture",
+          "detail": "Isolated acceptance for the deployed SHA (no production mutation): ISOLATED_ACCEPTANCE sha=25e99186f88f at=2026-12-02T03:07:20.302Z"
+        },
+        {
+          "id": "subscription-mutation",
+          "product": "commercial",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "isolated-fixture",
+          "detail": "Isolated acceptance for the deployed SHA (no production mutation): ISOLATED_ACCEPTANCE sha=25e99186f88f at=2026-12-02T03:07:20.559Z"
+        },
+        {
+          "id": "job-recovery",
+          "product": "account-nav",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "isolated-fixture",
+          "detail": "Isolated acceptance for the deployed SHA (no production mutation): ISOLATED_ACCEPTANCE sha=25e99186f88f at=2026-12-02T03:07:20.917Z"
+        },
+        {
+          "id": "logout-action",
+          "product": "account-nav",
+          "severity": "P1",
+          "owner": "claude",
+          "module": "auth",
+          "state": "PASS",
+          "detail": "Real sign-out control ended this QA session (local scope declared by the build): redirected to /login, protected route denied afterwards, no auth cookie left"
+        },
+        {
+          "id": "deployment-sha-stability",
+          "product": "account-nav",
+          "state": "PASS",
+          "severity": "P1",
+          "owner": "codex",
+          "module": "deployment",
+          "detail": "Application SHA stable before and after the traversal"
+        },
+        {
+          "id": "read-only-boundary",
+          "product": "account-nav",
+          "state": "PASS",
+          "severity": "P0",
+          "owner": "codex",
+          "module": "safety",
+          "detail": "Default-deny request guard active; 87 requests blocked; zero generation/checkout dispatches; 1 pinned QA sign-out; audited dashboard/result housekeeping opt-out requested"
+        }
+      ],
+      "spendUsd": 0
     }
   ],
   "defects": [
@@ -80843,10 +80857,6 @@
     }
   ],
   "activity": [
-    {
-      "at": "2026-11-30T04:29:46.882Z",
-      "text": "Completed manual-46353255432"
-    },
     {
       "at": "2026-11-30T04:54:40.512Z",
       "text": "Cycle cron-2026-11-30T04:30:00.000Z claimed"
@@ -81642,6 +81652,10 @@
     {
       "at": "2026-12-02T03:11:40.342Z",
       "text": "Cycle deployment-8215320122-25e99186f88f180735ac08aae9f1270b0e776a90 claimed"
+    },
+    {
+      "at": "2026-12-02T03:12:56.718Z",
+      "text": "Completed deployment-8215320122-25e99186f88f180735ac08aae9f1270b0e776a90"
     }
   ],
   "lastAlert": "0d34c9bc712628e4da56e8f1d9020c47507b8f4c4c1d1b1f4600b556b1381e0f",
