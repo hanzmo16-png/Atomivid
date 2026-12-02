@@ -191,7 +191,7 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Verify pinned multimedia executables without lifecycle scripts
         run: node scripts/mystery-shopper/quality-loop/prepare-media-tools.mjs
-      - name: Evidencia aislada del SHA desplegado (sin evidencia, los 4 controles quedan BLOCKED)
+      - name: Evidencia aislada del SHA desplegado (sin evidencia, los controles aislados quedan BLOCKED)
         env:
           GH_TOKEN: ${{ github.token }}
           SERVED_URL: https://atomivid.vercel.app/api/build-info
@@ -199,9 +199,15 @@ jobs:
           mkdir -p "$RUNNER_TEMP/isolated-evidence"
           sha=$(curl -fsS --max-time 10 "$SERVED_URL" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const v=JSON.parse(s).sha;process.stdout.write(/^[a-f0-9]{40}$/.test(v)?v:"")})' || true)
           run_id=""
-          [ -n "$sha" ] && run_id=$(gh run list -R "$GITHUB_REPOSITORY" -w "Grok isolated acceptance" --commit "$sha" --status success -L 1 --json databaseId -q '.[0].databaseId' || true)
-          if [ -n "$run_id" ]; then gh run download "$run_id" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/isolated-evidence" || true; fi
+          # Avoid the degraded backend head_sha/status index; selection and direct-ID validation stay strict.
+          [ -n "$sha" ] && run_id=$(node scripts/mystery-shopper/quality-loop/isolated-source.mjs "$sha") || run_id=""
+          if [[ "$run_id" =~ ^[1-9][0-9]*$ ]]; then
+            gh run download "$run_id" -R "$GITHUB_REPOSITORY" -n "isolated-evidence-$run_id" -D "$RUNNER_TEMP/isolated-evidence" || true
+          fi
           f=$(find "$RUNNER_TEMP/isolated-evidence" -name evidence.jsonl | head -1)
+          if [ -n "$f" ]; then
+            (cd "$(dirname "$f")" && sha256sum --check --status SHA256SUMS) || f=""
+          fi
           echo "AQL_ISOLATED_EVIDENCE=${f}" >> "$GITHUB_ENV"
           echo "sha=${sha:-none} run=${run_id:-none} evidence=${f:+present}"
       - name: Browser only, no provider SDK or financial credentials
