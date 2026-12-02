@@ -16,3 +16,15 @@ test("el observador nunca corre por pull requests y sigue sin generar ni escribi
   assert.doesNotMatch(yml, /OPENAI_API_KEY|ANTHROPIC_API_KEY|STRIPE/, "solo claves de lectura de saldo");
   assert.match(yml, /cancel-in-progress: false/);
 });
+
+test("ciclos AQL lentos: relee cada 120 s hasta que el ciclo llega a «Recorrido» (tope 8 min) y la concurrencia es por job", () => {
+  assert.match(yml, /startswith\("Recorrido"\)/);
+  assert.match(yml, /-ge 120 \]; then node --import tsx scripts\/supply\/monitor\.ts/);
+  assert.match(yml, /-lt 480 \]/);
+  assert.match(yml, /\n    concurrency:\n      group: atomivid-supply-observation/, "concurrencia dentro del job, no del workflow");
+  assert.doesNotMatch(yml, /^concurrency:/m);
+  assert.match(yml, /actions: read/);
+  const aql = readFileSync(".github/workflows/mystery-shopper.yml", "utf8");
+  assert.match(aql, /^  quality-loop:$/m);
+  assert.match(aql, /- name: Recorrido periódico no mutante/, "el paso que lee provider-readiness conserva su nombre");
+});

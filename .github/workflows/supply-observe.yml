@@ -8,24 +8,30 @@ on:
   schedule:
     - cron: "*/5 * * * *"
   # BALANCE_STALE (2-dic-2026): GitHub ejecuta el schedule */5 cada 4-12 h, así que el saldo leído por el
-  # ciclo AQL siempre tenía más de 5 min. Cada ciclo AQL lo dispara el cron de Vercel (:23/:53) y llega a
-  # provider-readiness ~60-150 s después de crearse; este observador tarda ~25 s. Arrancar con cada ciclo deja
-  # una lectura de API de pocos segundos o minutos justo cuando se evalúa. Coste: Actions de repo público y
-  # endpoints de saldo gratuitos (USD 0). No genera nada ni toca ledger o reservas.
+  # ciclo AQL siempre tenía más de 5 min. Cada ciclo AQL (cron de Vercel :23/:53) lee provider-readiness al
+  # empezar su paso «Recorrido…»: mediana 65 s tras crearse, p90 ~260 s, máximo observado 454 s (instalación
+  # del navegador). Por eso, cuando lo dispara un ciclo AQL, el observador lee al arrancar y vuelve a leer cada
+  # 120 s hasta que ese ciclo entra en «Recorrido» (tope 8 min): la lectura nunca tiene más de ~2,5 min en ese
+  # momento. Coste: Actions de repo público y endpoints de saldo gratuitos (USD 0). Sin generación ni ledger.
   workflow_run:
     workflows: ["Mystery Shopper AI"]
     types: [requested]
 permissions:
   contents: read
-concurrency:
-  group: atomivid-supply-observation
-  cancel-in-progress: false
 jobs:
   observe:
     # Solo ciclos de producción (tick, schedule, despliegue, manual): nunca por ejecuciones de pull requests.
     if: github.event_name != 'workflow_run' || github.event.workflow_run.event != 'pull_request'
+    # Concurrencia a nivel de job: una ejecución de PR (job omitido) no entra en el grupo ni desplaza a una
+    # observación pendiente de producción.
+    concurrency:
+      group: atomivid-supply-observation
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -34,7 +40,24 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - name: Read billing endpoints and persist private monitoring evidence
-        run: node --import tsx scripts/supply/monitor.ts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AQL_RUN_ID: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.id || '' }}
+        run: |
+          node --import tsx scripts/supply/monitor.ts
+          [ -z "$AQL_RUN_ID" ] && exit 0
+          # Releer cada 120 s mientras el ciclo AQL que nos disparó no haya llegado a provider-readiness.
+          last=$(date +%s); start=$last
+          while [ $(( $(date +%s) - start )) -lt 480 ]; do
+            sleep 20
+            state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$AQL_RUN_ID/jobs" --jq '[.jobs[] | select(.name == "quality-loop")] | if length == 0 then "none" else (.[0] | if .status == "completed" then "done" elif ([.steps[]? | select((.name | startswith("Recorrido")) and .status != "queued")] | length) > 0 then "reading" else "waiting" end) end' 2>/dev/null || echo unknown)
+            case "$state" in
+              reading|done) echo "AQL_READINESS_REACHED state=$state"; exit 0;;
+              none) if [ $(( $(date +%s) - start )) -gt 90 ]; then echo "AQL_RUN_WITHOUT_QUALITY_LOOP"; exit 0; fi;;
+            esac
+            if [ $(( $(date +%s) - last )) -ge 120 ]; then node --import tsx scripts/supply/monitor.ts; last=$(date +%s); fi
+          done
+          echo "AQL_WAIT_CAP_REACHED"
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
