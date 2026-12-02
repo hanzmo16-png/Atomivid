@@ -182,12 +182,15 @@ async function claimCmd() {
   const dec = classify(dossier, policy);
   if (created) await casUpdate(state, s => { applyDecision(s.dossiers.find(d => d.id === dossier.id)!, dec); });
   if (dec.tier !== "GREEN" || (!created && dossier.tier !== "GREEN")) return done({ outcome: "BLOCKED", code: dec.reason, dossier });
+  // El CAS modifica la copia leída dentro de casUpdate: se relee el expediente YA clasificado (categoría incluida).
+  const classified = (await state.read()).value.dossiers.find(d => d.id === dossier.id);
+  if (!classified || classified.tier !== "GREEN" || classified.category !== dec.category.id) return done({ outcome: "BLOCKED", code: "CLASSIFICATION_NOT_PERSISTED", dossier });
   const caps = callCaps(budget);
   // Ensayo del Cost Guard ANTES de consumir el único intento: si hoy no cabe (tope diario/mensual, otra reserva abierta,
   // incertidumbre), el expediente queda CLASSIFIED y se retoma en la siguiente detección, sin gasto.
   {
-    const preReq = buildRepairRequest({ dossier, files: filesForPrompt(baseSha, dossier, policy), model: m.name, serviceTier: m.serviceTier, maxOutputTokens: caps.maxOutputTokens });
-    if (preReq.inputUpperBoundTokens > caps.maxInputTokens) return done({ outcome: "BLOCKED", code: "INPUT_EXCEEDS_CALL_CAP", dossier });
+    const preReq = buildRepairRequest({ dossier: classified, files: filesForPrompt(baseSha, classified, policy), model: m.name, serviceTier: m.serviceTier, maxOutputTokens: caps.maxOutputTokens });
+    if (preReq.inputUpperBoundTokens > caps.maxInputTokens) return done({ outcome: "BLOCKED", code: "INPUT_EXCEEDS_CALL_CAP", dossier: classified });
     try { reserve(structuredClone((await ledger.read()).value), budget, { mode: "metered", model: `openai:${m.name}`, maxInputTokens: preReq.inputUpperBoundTokens, maxOutputTokens: preReq.maxOutputTokens, maxReasoningTokens: 0 }, dossier.id, runId, at()); }
     catch (e) { return done({ outcome: "BLOCKED", code: (e as Error).message, dossier }); }
   }

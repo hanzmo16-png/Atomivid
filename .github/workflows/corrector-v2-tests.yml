@@ -36,7 +36,7 @@ jobs:
         timeout-minutes: 5
         env:
           CORRECTOR_EVIDENCE_DIR: ${{ runner.temp }}/corrector-evidence
-        run: node --import tsx --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=tap --test-reporter-destination="$RUNNER_TEMP/corrector-tests.tap" src/lib/corrector/corrector.test.ts src/lib/corrector/corrector-v2-live.test.ts src/lib/corrector/phase1.e2e.test.ts
+        run: node --import tsx --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=tap --test-reporter-destination="$RUNNER_TEMP/corrector-tests.tap" src/lib/corrector/corrector.test.ts src/lib/corrector/corrector-v2-live.test.ts src/lib/corrector/phase1.e2e.test.ts src/lib/corrector/claim.integration.test.ts
       - name: Sonda de aislamiento en un runner real (solo NOMBRES de variables, nunca valores)
         if: always()
         timeout-minutes: 1
