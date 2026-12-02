@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { signUp } from "./actions";
 import { Alert } from "@/components/ui/Alert";
@@ -6,6 +7,14 @@ import { Button } from "@/components/ui/Button";
 import { AuthCard } from "@/components/ui/AuthCard";
 import { PLAN_CONFIGS } from "@/lib/billing/plans";
 import { salesOpen } from "@/lib/billing/sales";
+
+export const metadata: Metadata = {
+  title: "Crear cuenta",
+  description: "Crea tu cuenta de Atomicvid.",
+  alternates: { canonical: "/register" },
+  openGraph: { title: "Crear cuenta · Atomicvid", description: "Crea tu cuenta de Atomicvid.", url: "/register" },
+};
+
 
 export default async function RegisterPage({
   searchParams,

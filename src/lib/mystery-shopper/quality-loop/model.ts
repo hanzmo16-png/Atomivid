@@ -2,10 +2,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { followUpId } from '../../orchestrator/protocol';
 import { sanitize, type Severity } from '../v3/detect';
+import { certificationReport } from './certification';
+import { validRunProvenance, nativeSlot, type RunProvenance } from './native-scheduler';
 export const PRODUCTS = ['youtube', 'reels', 'audio-podcast', 'video-podcast'] as const;
 export type Product = typeof PRODUCTS[number];
 export type Check = { id: string; product: Product | 'account-nav' | 'commercial' | 'command-center'; state: 'PASS' | 'FAIL' | 'BLOCKED' | 'SKIP'; severity: Severity; owner: 'codex' | 'claude'; module: string; detail: string };
-export type Cycle = { id: string; trigger: 'schedule' | 'deployment_status' | 'workflow_dispatch' | 'fixture'; scope: 'authenticated-readonly' | 'fixture'; startedAt: string; finishedAt: string; sha: string | null; runnerSha: string; url: string; authenticated: boolean; sentinel: 'READ' | 'BLOCKED'; checks: Check[]; spendUsd: 0 };
+export type Cycle = { id: string; provenance?: RunProvenance; trigger: 'schedule' | 'deployment_status' | 'workflow_dispatch' | 'fixture'; scope: 'authenticated-readonly' | 'fixture'; startedAt: string; finishedAt: string; sha: string | null; runnerSha: string; url: string; authenticated: boolean; sentinel: 'READ' | 'BLOCKED'; checks: Check[]; spendUsd: 0 };
 export type Defect = { id: string; checkId: string; checkIds: string[]; product: Check['product']; severity: Severity; owner: Check['owner']; module: string; state: 'DETECTED' | 'CLAIMED' | 'FIXED_IN_BRANCH' | 'INTEGRATED' | 'REVALIDATED'; firstSeen: string; lastSeen: string; occurrences: number; sha: string | null; evidence: string; claim: { token: string; actor: string; expiresAt: string } | null; fixSha: string | null; closedAt: string | null; taskId: string; rootTaskId?: string; reopens?: number; driveId: string | null };
 export type Queue = { version: 'quality-loop/1'; enabled: boolean; updatedAt: string; lease: { cycleId: string; token: string; expiresAt: string } | null; cycles: Cycle[]; defects: Defect[]; activity: { at: string; text: string }[]; lastAlert: string | null; mirror: { at: string | null; state: 'PENDING' | 'VERIFIED' | 'BLOCKED' } };
 export const initialQueue = (at: string): Queue => ({ version: 'quality-loop/1', enabled: true, updatedAt: at, lease: null, cycles: [], defects: [], activity: [], lastAlert: null, mirror: { at: null, state: 'PENDING' } });
@@ -23,6 +25,13 @@ export function finishCycle(q: Queue, cycle: Cycle, token: string) {
   if (!q.lease || q.lease.token !== token || q.lease.cycleId !== cycle.id || Date.parse(q.lease.expiresAt) <= Date.parse(cycle.finishedAt)) throw new Error('FENCED_OR_EXPIRED');
   if (cycle.spendUsd !== 0 || !/^[a-f0-9]{40}$/.test(cycle.runnerSha) || (cycle.sha !== null && !/^[a-f0-9]{40}$/.test(cycle.sha))) throw new Error('INVALID_CYCLE');
   if (new Set(cycle.checks.map(c => `${c.product}|${c.id}`)).size !== cycle.checks.length) throw new Error('DUPLICATE_CHECK');
+  if (cycle.provenance) {
+    const p=cycle.provenance;
+    if (!validRunProvenance(p) || p.event!==cycle.trigger || p.sha!==cycle.runnerSha
+      || cycle.url!==`https://github.com/${p.repository}/actions/runs/${p.runId}`
+      || Date.parse(p.createdAt)>Date.parse(cycle.startedAt)
+      || (p.event==='schedule' && cycle.id!==`cron-${nativeSlot(p.createdAt)}`)) throw new Error('INVALID_CYCLE_PROVENANCE');
+  }
   // Fixtures are preserved separately and NEVER close real defects.
   const grouped=new Map<string,Check[]>();
   for(const c of cycle.checks){const key=fingerprint(c);grouped.set(key,[...(grouped.get(key)||[]),c]);}
@@ -61,5 +70,5 @@ export function publicView(q: Queue, now: string) {
   const last = [...q.cycles].reverse().find(c => c.scope !== 'fixture');
   const pending = q.defects.filter(d => d.state !== 'REVALIDATED');
   const operational = !q.enabled ? 'STOPPED' : !last || Date.parse(now)-Date.parse(last.finishedAt)>75*60000 ? 'STALE' : last.checks.some(c=>c.state==='FAIL') ? 'ERROR' : last.checks.some(c=>c.state==='BLOCKED') ? 'BLOCKED' : 'ACTIVE';
-  return { ...q, operational, lease: q.lease ? { cycleId: q.lease.cycleId, expiresAt: q.lease.expiresAt } : null, defects: q.defects.map(d => ({ ...d, claim: d.claim ? { actor: d.claim.actor, expiresAt: d.claim.expiresAt, expired: Date.parse(d.claim.expiresAt)<=Date.parse(now) } : null })), lastEvaluation: last?.finishedAt ?? null, nextEvaluation: q.enabled ? new Date(Math.floor((Date.parse(now)-23*60000)/1800000)*1800000+53*60000).toISOString() : null, schedule: 'GitHub cron best effort; next time is nominal, not guaranteed', pending: pending.length, critical: pending.filter(d => d.severity === 'P0').length, fixed: q.defects.length-pending.length, stale: !last || Date.parse(now)-Date.parse(last.finishedAt)>75*60000 };
+  return { ...q, certification: certificationReport(last, now), operational, lease: q.lease ? { cycleId: q.lease.cycleId, expiresAt: q.lease.expiresAt } : null, defects: q.defects.map(d => ({ ...d, claim: d.claim ? { actor: d.claim.actor, expiresAt: d.claim.expiresAt, expired: Date.parse(d.claim.expiresAt)<=Date.parse(now) } : null })), lastEvaluation: last?.finishedAt ?? null, nextEvaluation: q.enabled ? new Date(Math.floor((Date.parse(now)-23*60000)/1800000)*1800000+53*60000).toISOString() : null, schedule: 'GitHub cron best effort; next time is nominal, not guaranteed', pending: pending.length, critical: pending.filter(d => d.severity === 'P0').length, fixed: q.defects.length-pending.length, stale: !last || Date.parse(now)-Date.parse(last.finishedAt)>75*60000 };
 }

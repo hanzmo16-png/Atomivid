@@ -16,9 +16,14 @@ async function fixture(run) {
 }
 
 test('expected cycle is bound to the original event, not the current queue', () => {
-  assert.equal(expectedCycleId({ AQL_TRIGGER: 'schedule', GITHUB_RUN_ID: '7' }), 'schedule-7');
+  const verified={AQL_TRIGGER:'schedule',GITHUB_RUN_ID:'7',AQL_VERIFIED_RUN_ID:'7',AQL_VERIFIED_SOURCE_EVENT:'schedule',AQL_VERIFIED_RUN_CREATED_AT:'2026-11-29T03:23:55.000Z',AQL_VERIFIED_CYCLE_ID:'cron-2026-11-29T03:00:00.000Z'};
+  assert.equal(expectedCycleId(verified),'cron-2026-11-29T03:00:00.000Z');
+  assert.equal(expectedCycleId({...verified,AQL_VERIFIED_RUN_ID:'8'}),null);
+  assert.equal(expectedCycleId({...verified,AQL_VERIFIED_SOURCE_EVENT:'repository_dispatch'}),null);
+  assert.equal(expectedCycleId({...verified,AQL_VERIFIED_CYCLE_ID:'cron-2026-11-29T04:00:00.000Z'}),null);
+  assert.equal(expectedCycleId({AQL_TRIGGER:'schedule',GITHUB_RUN_ID:'7'}),null);
   assert.equal(expectedCycleId({ AQL_TRIGGER: 'workflow_dispatch', GITHUB_RUN_ID: '7' }), 'manual-7');
-  assert.equal(expectedCycleId({ AQL_TRIGGER: 'repository_dispatch', AQL_DISPATCH_ACTION: 'aql-tick', AQL_DISPATCH_SLOT: '2026-11-29T03:00:00.000Z', GITHUB_RUN_ID: '7' }), 'cron-2026-11-29T03:00:00.000Z');
+  assert.equal(expectedCycleId({ AQL_TRIGGER: 'repository_dispatch', AQL_DISPATCH_ACTION: 'aql-tick', AQL_DISPATCH_SLOT: '2026-11-29T03:00:00.000Z', GITHUB_RUN_ID: '7' }), null);
   // A panel dispatch or a malformed slot is not a cron cycle.
   assert.equal(expectedCycleId({ AQL_TRIGGER: 'repository_dispatch', AQL_DISPATCH_ACTION: 'mystery-shopper-run', GITHUB_RUN_ID: '7' }), null);
   assert.equal(expectedCycleId({ AQL_TRIGGER: 'repository_dispatch', AQL_DISPATCH_ACTION: 'aql-tick', AQL_DISPATCH_SLOT: 'now', GITHUB_RUN_ID: '7' }), null);
@@ -97,8 +102,8 @@ test('workflow executes the classifier inside the failure step and never hides t
   assert.match(workflow, /if: failure\(\)[\s\S]*?node scripts\/mystery-shopper\/quality-loop\/interruption-alert\.mjs \|\| alert_status=\$\?/);
   assert.match(workflow, /if \[\[ "\$alert_status" != 10 \]\]; then/);
   assert.match(workflow, /AQL_TRIGGER: \$\{\{ github\.event_name \}\}/);
-  assert.match(workflow, /Alerta de interrupción[\s\S]*?AQL_DISPATCH_ACTION: \$\{\{ github\.event\.action \}\}/);
-  assert.match(workflow, /Alerta de interrupción[\s\S]*?AQL_DISPATCH_SLOT: \$\{\{ github\.event\.client_payload\.slot \}\}/);
+  assert.match(workflow, /Alerta de interrupción[\s\S]*?AQL_DEFAULT_BRANCH:/);
+  assert.doesNotMatch(workflow, /AQL_DISPATCH_SLOT|AQL_DISPATCH_ACTION/);
   assert.doesNotMatch(workflow, /run\.ts\s*\|\|\s*true/);
   assert.match(workflow, /node --test scripts\/mystery-shopper\/quality-loop\/interruption-alert\.test\.mjs/);
 });

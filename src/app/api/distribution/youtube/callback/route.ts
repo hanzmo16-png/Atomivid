@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { completeConnect } from "@/lib/distribution/youtube/connect-flow";
 import { supabaseYouTubeOAuthStore } from "@/lib/distribution/youtube/oauth-store";
+import { publicOAuthError } from "@/lib/distribution/youtube/public-error";
 
 // Google redirects here with ?code&state. The code is exchanged server side; the refresh
 // token is encrypted before storage and no token ever appears in this response.
@@ -23,6 +24,6 @@ export async function GET(request: Request) {
     );
     return NextResponse.json({ connected: r.channel, scopes: r.scopes }, { headers: noStore });
   } catch (e) {
-    return NextResponse.json({ error: e instanceof Error ? e.message : "connection failed" }, { status: 400, headers: noStore });
+    return NextResponse.json({ error: publicOAuthError(e, "connection failed") }, { status: 400, headers: noStore });
   }
 }

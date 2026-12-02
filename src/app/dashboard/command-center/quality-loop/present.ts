@@ -3,6 +3,7 @@
  * Solo traduce lo que `publicView` del motor ya devuelve: no deduce actividad, no inventa ejecuciones
  * programadas ni presenta la próxima hora nominal como garantía.
  */
+import { isVerifiedNativeCycle } from "@/lib/mystery-shopper/quality-loop/native-scheduler";
 import type { publicView } from "@/lib/mystery-shopper/quality-loop/model";
 
 export type LoopView = ReturnType<typeof publicView>;
@@ -16,8 +17,16 @@ export const when = (iso: string | null | undefined) => {
   return Number.isNaN(d.getTime()) ? "Sin evidencia" : new Intl.DateTimeFormat("es-MX", { timeZone: TZ, dateStyle: "medium", timeStyle: "short" }).format(d);
 };
 
-export const TRIGGER: Record<Cycle["trigger"], string> = {
-  schedule: "Programada (cron)", deployment_status: "Posterior a despliegue", workflow_dispatch: "Manual", fixture: "Simulación local",
+export type DisplayTrigger = Cycle["trigger"] | "legacy_dispatch" | "legacy_schedule";
+/** Legacy records remain immutable; normalized Vercel ticks are never native schedule evidence. */
+export function cycleTrigger(c: Cycle): DisplayTrigger {
+  if (c.trigger !== "schedule") return c.trigger;
+  if (isVerifiedNativeCycle(c)) return "schedule";
+  return c.id.startsWith("cron-") ? "legacy_dispatch" : "legacy_schedule";
+}
+export const TRIGGER: Record<DisplayTrigger, string> = {
+  legacy_dispatch: "Despacho externo histórico (no GitHub schedule)", legacy_schedule: "Programada sin procedencia verificada",
+  schedule: "GitHub schedule (nativo)", deployment_status: "Posterior a despliegue", workflow_dispatch: "Manual", fixture: "Simulación local",
 };
 export const PRODUCT: Record<string, string> = {
   youtube: "YouTube Long Form", reels: "Reels", "audio-podcast": "Audio Podcast", "video-podcast": "Podcast audiovisual",
@@ -32,7 +41,7 @@ export const OPERATIONAL: Record<LoopView["operational"], string> = {
 
 export type LoopSummary = {
   lastReal: Cycle | null;
-  byTrigger: { trigger: Cycle["trigger"]; label: string; count: number; last: string | null }[];
+  byTrigger: { trigger: DisplayTrigger; label: string; count: number; last: string | null }[];
   scheduleProven: boolean;
   next: { display: string; note: string };
   killSwitch: { engaged: boolean; label: string; note: string };
@@ -42,14 +51,15 @@ export type LoopSummary = {
 export function summarize(v: LoopView): LoopSummary {
   const real = v.cycles.filter((c) => c.scope !== "fixture");
   const lastReal = real.at(-1) ?? null;
-  const byTrigger = (["schedule", "deployment_status", "workflow_dispatch"] as const).map((trigger) => {
-    const of = real.filter((c) => c.trigger === trigger);
+  const byTrigger = (["schedule", "legacy_dispatch", "legacy_schedule", "deployment_status", "workflow_dispatch"] as const).map((trigger) => {
+    const of = real.filter((c) => cycleTrigger(c) === trigger);
     return { trigger, label: TRIGGER[trigger], count: of.length, last: of.at(-1)?.finishedAt ?? null };
   });
-  const scheduleProven = byTrigger[0].count > 0;
+  const authenticatedNative = real.filter(c => isVerifiedNativeCycle(c) && c.authenticated && c.sha === c.runnerSha);
+  const scheduleProven = authenticatedNative.length >= 2;
   const next = !v.enabled
     ? { display: "Ninguna", note: "El bucle está detenido." }
-    : { display: when(v.nextEvaluation), note: scheduleProven ? "Nominal: GitHub cron es best effort, no garantizado." : "Nominal: aún no hay ninguna ejecución programada acreditada en el historial." };
+    : { display: when(v.nextEvaluation), note: scheduleProven ? "Dos observaciones nativas acreditadas. Nominal: GitHub cron es best effort; la cadencia estricta no está garantizada." : authenticatedNative.length === 1 ? "Una observación nativa acreditada; falta la segunda. La hora es nominal, no garantizada." : "Nominal: aún no hay ninguna ejecución programada acreditada en el historial." };
   const killSwitch = v.enabled
     ? { engaged: false, label: "Sin activar", note: "El ciclo puede reclamar evaluaciones. Pulsa «Parada de emergencia» para detenerlo." }
     : { engaged: true, label: "ACTIVADA — ciclo detenido", note: "Ninguna evaluación nueva se reclama hasta reactivarlo." };

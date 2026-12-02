@@ -3,7 +3,7 @@
 -- snapshots, or any existing financial rows. New empty table only.
 -- Required before SUPPLY_CRON_ENABLED=true. Do not apply until the matching
 -- code SHA is reviewed (Codex, CI green) and a restorable backup of this
--- project is verified. Rollback: DROP TABLE IF EXISTS public.pi_supply_cron_budget_events;
+-- project is verified. Rollback: supabase/proposals/20261129190000_supply_cron_budget.rollback.sql
 
 create table if not exists public.pi_supply_cron_budget_events (
   id bigint generated always as identity primary key,
