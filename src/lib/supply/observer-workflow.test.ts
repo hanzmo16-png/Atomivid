@@ -21,7 +21,9 @@ test("el observador nace con los mismos eventos que el ciclo AQL (workflow_run l
   assert.match(aql, /types: \[mystery-shopper-run, aql-tick\]/, "el tick de Vercel sigue siendo «aql-tick»");
   assert.match(aql, /github\.event\.deployment\.environment == 'Production'/);
   // Resolución del run AQL hermano: por evento filtrado en jq (el ?event= de la API llega con retraso) y ventana de 2 min.
-  assert.match(yml, /select\(\.event == \\"\$GITHUB_EVENT_NAME\\" and \(\.created_at \| fromdateiso8601\) >= \(\$mine - 120\)\)/);
+  assert.match(yml, /select\(\.event == \\"\$GITHUB_EVENT_NAME\\" and \.head_sha == \\"\$GITHUB_SHA\\" and \(\.created_at \| fromdateiso8601\) >= \(\$mine - 120\)\)/);
+  assert.match(yml, /sort_by\(\(\.created_at \| fromdateiso8601\) - \$mine \| fabs\)/, "el run más cercano, no el más antiguo");
+  assert.match(yml, /if \[ "\$ql" != skipped \]/, "descarta runs cuyo quality-loop quedó omitido (pending, Preview, mystery-shopper-run)");
   assert.doesNotMatch(yml, /runs\?event=/);
 });
 
@@ -30,7 +32,7 @@ test("el observador nunca corre por pull requests y sigue sin generar ni escribi
   assert.doesNotMatch(yml, /pull_request/);
   assert.match(yml, /permissions:\s*\n\s*contents: read/);
   assert.doesNotMatch(yml, /OPENAI_API_KEY|ANTHROPIC_API_KEY|STRIPE/, "solo claves de lectura de saldo");
-  assert.match(yml, /cancel-in-progress: false/);
+  assert.match(yml, /cancel-in-progress: \$\{\{ github\.event_name == 'repository_dispatch' \|\| github\.event_name == 'deployment_status' \}\}/);
 });
 
 test("ciclos AQL lentos: relee cada 120 s hasta que el ciclo llega a «Recorrido» (tope 8 min) y la concurrencia es por job", () => {

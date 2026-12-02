@@ -40,7 +40,9 @@ jobs:
     # observación pendiente de producción.
     concurrency:
       group: atomivid-supply-observation
-      cancel-in-progress: false
+      # Un ciclo AQL nuevo (tick o despliegue) desplaza al observador en curso: su primera lectura ya es fresca
+      # para ambos y no espera en cola mientras su ciclo lee provider-readiness. schedule/manual nunca desplazan.
+      cancel-in-progress: ${{ github.event_name == 'repository_dispatch' || github.event_name == 'deployment_status' }}
     permissions:
       contents: read
       actions: read
@@ -59,13 +61,17 @@ jobs:
           # Evidencia de producción de solo lectura (contrato de Audio, políticas con fondos, tablas pendientes); sin importes.
           timeout 45 node --import tsx scripts/supply/evidence.ts || true
           if [ -z "$AQL_RUN_ID" ] && { [ "$GITHUB_EVENT_NAME" = repository_dispatch ] || [ "$GITHUB_EVENT_NAME" = deployment_status ]; }; then
-            # El ciclo AQL nació con el mismo evento: el run de «Mystery Shopper AI» de ese tipo creado como mucho
-            # 2 min antes que este observador (o después). Se busca durante 90 s. El filtro ?event= de la API llega
-            # con retraso (2-dic: el tick de 16:59 no aparecía), así que se filtra el evento en jq.
+            # El ciclo AQL nació con el mismo evento y el mismo SHA: entre los runs de «Mystery Shopper AI» de ese
+            # evento y SHA creados desde 2 min antes de este observador, el más cercano en el tiempo cuyo job
+            # quality-loop NO quedó omitido (los estados pending/Preview y «mystery-shopper-run» lo omiten). El filtro
+            # ?event= de la API llega con retraso (2-dic: el tick de 16:59 no aparecía), así que se filtra en jq.
             mine=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq '.created_at | fromdateiso8601' 2>/dev/null || date +%s)
             for _ in 1 2 3 4 5 6; do
-              AQL_RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/mystery-shopper.yml/runs?per_page=20" \
-                --jq "[.workflow_runs[] | select(.event == \"$GITHUB_EVENT_NAME\" and (.created_at | fromdateiso8601) >= ($mine - 120))] | sort_by(.created_at) | (.[0].id // empty)" 2>/dev/null || true)
+              for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/mystery-shopper.yml/runs?per_page=30" \
+                --jq "[.workflow_runs[] | select(.event == \"$GITHUB_EVENT_NAME\" and .head_sha == \"$GITHUB_SHA\" and (.created_at | fromdateiso8601) >= ($mine - 120))] | sort_by((.created_at | fromdateiso8601) - $mine | fabs) | .[].id" 2>/dev/null || true); do
+                ql=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" --jq '[.jobs[] | select(.name == "quality-loop")] | if length == 0 then "none" else (.[0].conclusion // "live") end' 2>/dev/null || echo unknown)
+                if [ "$ql" != skipped ] && [ "$ql" != none ] && [ "$ql" != unknown ]; then AQL_RUN_ID=$id; break; fi
+              done
               [ -n "$AQL_RUN_ID" ] && break
               sleep 15
             done
