@@ -19,7 +19,7 @@ import { assembleVoice, exportAudio, mixAndMaster, transitionTimes, type Timelin
 import { FPS, frameFor, muxEpisode, renderShot, shotFrames, type SubtitleWord } from "./compose";
 import type { Matte } from "./studios";
 import { progressRecord, stagesFor, type Stage, type StudioProgress } from "./progress";
-import { estimateEpisodeCost, opKey, paidOnce, releaseUndelivered, committedUsd, BudgetExceededError, UnauthorizedChargeError, type CostEstimate, type SpendTicket, type StudioLedger } from "./cost";
+import { estimateEpisodeCost, opKey, paidOnce, markUndeliveredUncertain, committedUsd, BudgetExceededError, UnauthorizedChargeError, type CostEstimate, type SpendTicket, type StudioLedger } from "./cost";
 import { NEGATIVE_ACTUAL, keywords, salientTerms, planEpisode, planIssues, topicEra, type EditorialPlan, type VisualAsset } from "./editorial";
 import { autoMood, ensureBundledMusic } from "./music-library";
 import { estimateSeconds, narrationTurns, parseLabeledScript, type Turn } from "./script";
@@ -488,8 +488,9 @@ export async function runEpisode(spec: StudioSpec, ctx: { owner: string; episode
     return { ok: true, mp4, audio: audioOut, durationSeconds, lufs: mix.lufs, truePeak: mix.truePeak, clipped: mix.clipped, musicTrack: mix.track?.file ?? null, mood: pf.mood, plan, timeline: voice.timeline,
       spentUsd: await committedUsd(ctx.ledger, ctx.episode), reusedOps: reused, paidOps: paid, charged: true, shotFiles: clips, providers: labels };
   } catch (e) {
-    // No entregado: se liberan reservas sin liquidar; el usuario no consume cuota (charged nunca es true aquí).
-    await releaseUndelivered(ctx.ledger, ctx.episode);
+    // No entregado: el usuario no consume cuota (charged nunca es true aquí). Una reserva sin liquidar es un cobro
+    // dudoso (escritura del libro fallida o intento anterior muerto en plena llamada): queda incierta, nunca liberada.
+    await markUndeliveredUncertain(ctx.ledger, ctx.episode);
     throw e;
   } finally {
     await ctx.guard.release(ctx.episode, token);

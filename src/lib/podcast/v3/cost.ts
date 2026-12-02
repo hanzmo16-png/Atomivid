@@ -123,9 +123,14 @@ export async function paidOnce<T extends { result: string; actualUsd: number }>(
   }
 }
 
-/** Al fallar la entrega del episodio: lo reservado y no liquidado se libera; lo liquidado queda como gasto real del proveedor. */
-export async function releaseUndelivered(ledger: StudioLedger, episode: string): Promise<number> {
+/** Al fallar la entrega del episodio. `paidOnce` es secuencial y siempre deja su fila en settled/released/uncertain,
+ * así que una fila todavía «reserved» aquí significa que el cobro es dudoso: el proveedor pudo cobrar y falló la
+ * escritura del libro, o un intento anterior murió en plena llamada (timeout/OOM) y este reintento la encontró.
+ * Liberarla a 0 permitía volver a pagar (doble cargo) y la sacaba de los topes compartidos (pi_supply_spend). Se marca
+ * «uncertain»: sigue contando y bloquea el reintento de esa operación hasta conciliarla, como mark-failed (api.ts).
+ * Lo liquidado queda como gasto real del proveedor. Devuelve cuántas filas quedaron inciertas. */
+export async function markUndeliveredUncertain(ledger: StudioLedger, episode: string): Promise<number> {
   let n = 0;
-  for (const r of await ledger.byEpisode(episode)) if (r.state === "reserved") { await ledger.put({ ...r, state: "released", actual_usd: 0 }); n++; }
+  for (const r of await ledger.byEpisode(episode)) if (r.state === "reserved") { await ledger.put({ ...r, state: "uncertain", actual_usd: null }); n++; }
   return n;
 }
