@@ -55,8 +55,10 @@ async function gh(path: string, token: string, init: RequestInit = {}) {
 }
 
 /** Comprueba que el token es de instalación de la App esperada (no de la cuenta compartida). */
-async function assertAppToken(token: string, slug: string) {
-  const r = await fetch("https://api.github.com/installation/repositories?per_page=100", { headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json" } });
+export async function assertAppToken(token: string, slug: string, actualSlug: string | undefined, fetcher: typeof fetch = fetch) {
+  // El slug lo entrega actions/create-github-app-token (salida del paso, no editable por el código): un Client ID cruzado entre environments se detecta aquí.
+  if (actualSlug !== slug) throw new StopError("IDENTITY:APP_SLUG_MISMATCH", `${actualSlug ?? "none"}!=${slug}`);
+  const r = await fetcher("https://api.github.com/installation/repositories?per_page=100", { headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json" } });
   if (!r.ok) throw new StopError("IDENTITY:NOT_AN_APP_INSTALLATION_TOKEN", slug);
   const j = await r.json() as { repositories: { full_name: string }[] };
   // Instalada SOLO en Atomivid: una instalación más amplia es un error de configuración.
@@ -86,7 +88,7 @@ export function isolationViolations(e: Record<string, string | undefined>, job: 
 // ─────────────────────────────── detect ───────────────────────────────
 async function detect() {
   const token = env("DETECTOR_TOKEN");
-  await assertAppToken(token, "atomivid-detector");
+  await assertAppToken(token, "atomivid-detector", process.env.DETECTOR_APP_SLUG);
   const at = new Date().toISOString(); const source = process.env.DETECT_SOURCE ?? "ci";
   const vtoken = process.env.VERCEL_LOGS_READ_TOKEN || null;
   let signals: Signal[] = [];
@@ -154,7 +156,7 @@ function filesForPrompt(baseSha: string, d: Dossier, policy: LoadedPolicy) {
 
 async function claimCmd() {
   const token = env("CORRECTOR_TOKEN"); const baseSha = env("BASE_SHA"); const runId = env("GITHUB_RUN_ID"); const slug = env("CORRECTOR_APP_SLUG");
-  await assertAppToken(token, "atomivid-corrector");
+  await assertAppToken(token, "atomivid-corrector", process.env.CORRECTOR_APP_SLUG);
   const corrector = appIdentity("CORRECTOR", slug);
   const policy = loadPolicyFromBase(baseSha); const budget = budgetAt(baseSha);
   const state = new GitHubCasDoc<CorrectorState>(REPO, "state", initialState, token);
@@ -277,7 +279,7 @@ async function verifyCmd() {
 // ─────────────────────────────── review (identidad REVIEWER, no ejecuta código) ───────────────────────────────
 async function reviewCmd() {
   const token = env("REVIEWER_TOKEN"); const baseSha = env("BASE_SHA"); const slug = env("REVIEWER_APP_SLUG");
-  await assertAppToken(token, "atomivid-reviewer");
+  await assertAppToken(token, "atomivid-reviewer", process.env.REVIEWER_APP_SLUG);
   const m = readJson<ModelFile>("model.json"); const c = readJson<ClaimFile>("claim.json"); const t = readJson<{ ran: boolean; patchSha256?: string; tests?: { cmd: string; ok: boolean }[] }>("tests.json");
   if (!m || m.outcome !== "PATCH_READY" || !c?.dossier || !t?.ran) { out("verdict.json", { approved: false, findings: [`NOT_READY:${m?.outcome ?? "NO_MODEL"}`] }); return; }
   const patch = readFileSync("corrector.patch", "utf8");
@@ -318,7 +320,7 @@ export async function modelStepStarted(runId: string, readToken: string, fetcher
 
 async function publish() {
   const token = env("CORRECTOR_TOKEN"); const baseSha = env("BASE_SHA"); const runId = env("GITHUB_RUN_ID"); const slug = env("CORRECTOR_APP_SLUG");
-  await assertAppToken(token, "atomivid-corrector");
+  await assertAppToken(token, "atomivid-corrector", process.env.CORRECTOR_APP_SLUG);
   const c = readJson<ClaimFile>("claim.json");
   if (!c || c.outcome !== "CLAIMED") { out("publish.json", { outcome: "NOTHING_CLAIMED" }); return; }
   const m = readJson<ModelFile>("model.json"); const v = readJson<{ approved: boolean; findings: string[]; reviewer: string; reviewerSlug: string; dossierId: string; patchSha256: string; tests: { cmd: string; ok: boolean }[] }>("verdict.json");
@@ -367,7 +369,7 @@ async function publish() {
 // ─────────────────────────────── attest ───────────────────────────────
 async function attest() {
   const token = env("REVIEWER_TOKEN"); const pr = Number(env("PR_NUMBER"));
-  await assertAppToken(token, "atomivid-reviewer");
+  await assertAppToken(token, "atomivid-reviewer", process.env.REVIEWER_APP_SLUG);
   const untrusted = trustedVerdict(verdictText(), { verifyResult: "success", reviewResult: process.env.REVIEW_RESULT, verdictSha256: process.env.VERDICT_SHA256 });
   if (untrusted) throw new StopError(untrusted);
   const v = readJson<{ approved: boolean; findings: string[]; tests: { cmd: string; ok: boolean }[]; patchSha256: string }>("verdict.json")!;

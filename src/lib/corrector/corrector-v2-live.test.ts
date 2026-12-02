@@ -293,3 +293,18 @@ test("límites APLICADOS (no solo configurados): presupuesto real de #392, 2º i
   rec("kill-switch-runtime", "true", String(/function stopRequested\(\) \{ return process\.env\.CORRECTOR_V2_ENABLED !== "true"/.test(cli)));
   rec("precheck-before-call-step", "true", String(wf.indexOf("cli.ts model-precheck") > 0 && wf.indexOf("cli.ts model-precheck") < wf.indexOf("name: Llamada única al modelo")));
 });
+
+test("identidades: cada job exige el slug de SU App y una instalación limitada a Atomivid (un Client ID cruzado se detiene)", async () => {
+  const { assertAppToken } = await import("./cli");
+  const okInstall = (async () => new Response(JSON.stringify({ repositories: [{ full_name: "hanzmo16-png/Atomivid" }] }), { status: 200 })) as unknown as typeof fetch;
+  const wide = (async () => new Response(JSON.stringify({ repositories: [{ full_name: "hanzmo16-png/Atomivid" }, { full_name: "hanzmo16-png/otro" }] }), { status: 200 })) as unknown as typeof fetch;
+  const pat = (async () => new Response("{}", { status: 403 })) as unknown as typeof fetch;
+  const code = async (p: Promise<unknown>) => { try { await p; return "ok"; } catch (e) { return (e as { code?: string }).code ?? (e as Error).message; } };
+  rec("right-app", "ok", await code(assertAppToken("t", "atomivid-reviewer", "atomivid-reviewer", okInstall)));
+  rec("swapped-client-id", "IDENTITY:APP_SLUG_MISMATCH", await code(assertAppToken("t", "atomivid-reviewer", "atomivid-corrector", okInstall)));
+  rec("missing-slug", "IDENTITY:APP_SLUG_MISMATCH", await code(assertAppToken("t", "atomivid-detector", undefined, okInstall)));
+  rec("installed-on-more-repos", "IDENTITY:INSTALLATION_NOT_SCOPED_TO_ATOMIVID", await code(assertAppToken("t", "atomivid-corrector", "atomivid-corrector", wide)));
+  rec("personal-token-not-app", "IDENTITY:NOT_AN_APP_INSTALLATION_TOKEN", await code(assertAppToken("t", "atomivid-corrector", "atomivid-corrector", pat)));
+  const wf = readFileSync(".github/workflows/corrector-v2.yml", "utf8");
+  rec("every-app-job-passes-slug", "5", String((wf.match(/_APP_SLUG: \$\{\{ steps\.app\.outputs\.app-slug \}\}/g) ?? []).length));
+});

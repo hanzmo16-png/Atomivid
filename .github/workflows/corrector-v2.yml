@@ -119,6 +119,7 @@ jobs:
         timeout-minutes: 2
         env:
           DETECTOR_TOKEN: ${{ steps.app.outputs.token }}
+          DETECTOR_APP_SLUG: ${{ steps.app.outputs.app-slug }}
           VERCEL_LOGS_READ_TOKEN: ${{ secrets.VERCEL_LOGS_READ_TOKEN }}
           SOURCE_RUN_ID: ${{ needs.gate.outputs.source_run_id }}
           DEPLOYMENT_ID: ${{ needs.gate.outputs.deployment_id }}
@@ -341,6 +342,7 @@ jobs:
         timeout-minutes: 2
         env:
           REVIEWER_TOKEN: ${{ steps.app.outputs.token }}
+          REVIEWER_APP_SLUG: ${{ steps.app.outputs.app-slug }}
           PR_NUMBER: ${{ needs.publish.outputs.pr_number }}
           REVIEW_RESULT: ${{ needs.review.result }}
           VERDICT_SHA256: ${{ needs.review.outputs.verdict_sha256 }}
