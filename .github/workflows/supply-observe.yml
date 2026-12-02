@@ -7,6 +7,14 @@ on:
   # schedule (same sequence as AQL #369 → #370). Activates only on the default branch.
   schedule:
     - cron: "*/5 * * * *"
+  # BALANCE_STALE (2-dic-2026): GitHub ejecuta el schedule */5 cada 4-12 h, así que el saldo leído por el
+  # ciclo AQL siempre tenía más de 5 min. Cada ciclo AQL lo dispara el cron de Vercel (:23/:53) y llega a
+  # provider-readiness ~60-150 s después de crearse; este observador tarda ~25 s. Arrancar con cada ciclo deja
+  # una lectura de API de pocos segundos o minutos justo cuando se evalúa. Coste: Actions de repo público y
+  # endpoints de saldo gratuitos (USD 0). No genera nada ni toca ledger o reservas.
+  workflow_run:
+    workflows: ["Mystery Shopper AI"]
+    types: [requested]
 permissions:
   contents: read
 concurrency:
@@ -14,6 +22,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   observe:
+    # Solo ciclos de producción (tick, schedule, despliegue, manual): nunca por ejecuciones de pull requests.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
