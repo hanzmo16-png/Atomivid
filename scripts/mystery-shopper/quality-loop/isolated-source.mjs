@@ -41,9 +41,21 @@ export async function locateIsolatedSource(sha, { token, fetchImpl = fetch } = {
     || verified.run_attempt !== selected.run_attempt || verified.status !== 'completed' || verified.conclusion !== 'success') return null;
   return String(verified.id);
 }
+/** A deployment can precede its exact-source producer by seconds. Retry only metadata;
+ * never rerun a producer, accept an older success, or download an artifact twice.
+ * Fixed at three lookups and at most20s sleep; existing10s request timeouts remain.
+ * Transport/auth/invalid-input errors propagate immediately, not as readiness delays. */
+export async function waitForIsolatedSource(sha, { pause = ms => new Promise(resolve => setTimeout(resolve, ms)), ...options } = {}) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const id = await locateIsolatedSource(sha, options);
+    if (id) return id;
+    if (attempt < 2) await pause(10_000);
+  }
+  return null;
+}
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const id = await locateIsolatedSource(process.argv[2], { token: process.env.GH_TOKEN || process.env.GITHUB_TOKEN });
+    const id = await waitForIsolatedSource(process.argv[2], { token: process.env.GH_TOKEN || process.env.GITHUB_TOKEN });
     if (id) process.stdout.write(`${id}\n`);
     else process.stderr.write('ISOLATED_SOURCE_NOT_READY\n');
   } catch {
