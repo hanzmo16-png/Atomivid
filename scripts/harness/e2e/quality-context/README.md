@@ -18,3 +18,5 @@ Expected: one seed PASS and11 browser/API assertions. No content generation. The
 Confirm the script AFTER its JSONB round-trip, matching Configure/Confirm. Precomputing its hash from the pre-Storage object produces a legitimately rejected fixture when nested key order changes. Do not weaken the production script guard to make that fixture pass.
 
 KNOWN proves the captured confirmed Long Form attempt. Paid-envelope availability never proves free footage APIs, Storage or whole execution. Those remain UNKNOWN. Neither fixtures nor the readback guarantee atomicity or certify production generation. Stop only the harness's own registered PIDs and disposable PostgreSQL after testing.
+
+Connection safety: the seed rejects URL query/fragment overrides, passwords and other roles. It passes a literal127.0.0.1:55692/atomivid/postgres configuration to the PG SDK, never a connectionString or PGHOST. `seed-offline.test.mjs` runs the real seed control flow with disconnected SDK doubles and never contacts a database.
