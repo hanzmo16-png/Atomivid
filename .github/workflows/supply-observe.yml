@@ -42,6 +42,8 @@ jobs:
       - name: Read billing endpoints and persist private monitoring evidence
         run: |
           node --import tsx scripts/supply/monitor.ts
+          # Evidencia de producción de solo lectura (contrato de Audio, políticas con fondos, tablas pendientes); sin importes.
+          node --import tsx scripts/supply/evidence.ts || true
           [ -z "$AQL_RUN_ID" ] && exit 0
           # Releer cada 120 s mientras el ciclo AQL que nos disparó no haya llegado a provider-readiness.
           last=$(date +%s); start=$last
