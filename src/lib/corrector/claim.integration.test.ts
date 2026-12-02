@@ -37,7 +37,7 @@ function runClaim(r: { d: string; sha: string; bare: string }, store: string, ru
   const outFile = join(r.d, `out-${runId}.txt`); writeFileSync(outFile, "");
   const p = spawnSync(process.execPath, ["--import", pathToFileURL(join(ROOT, "node_modules/tsx/dist/loader.mjs")).href, "--import", pathToFileURL(join(ROOT, "src/lib/corrector/fixtures/mock-github.mjs")).href, join(ROOT, "src/lib/corrector/cli.ts"), "claim"], {
     cwd: r.d, encoding: "utf8", env: {
-      PATH: process.env.PATH, HOME: process.env.HOME, NODE_PATH: join(ROOT, "node_modules"), MOCK_GH_STORE: store,
+      NODE_ENV: "test", PATH: process.env.PATH, HOME: process.env.HOME, NODE_PATH: join(ROOT, "node_modules"), MOCK_GH_STORE: store,
       CORRECTOR_TOKEN: "ghs_test_not_real", CORRECTOR_APP_SLUG: "atomivid-corrector", BASE_SHA: r.sha, GITHUB_RUN_ID: runId, GITHUB_OUTPUT: outFile,
       CORRECTOR_V2_ENABLED: "true", CORRECTOR_MODEL: "openai:gpt-6.2-sol", RUNNER_TEMP: r.d,
       GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.${r.bare}.insteadOf`, GIT_CONFIG_VALUE_0: "https://github.com/hanzmo16-png/Atomivid.git",
