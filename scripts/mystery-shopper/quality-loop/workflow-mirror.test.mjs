@@ -112,11 +112,15 @@ test('runner emits its current cycle without serializing the complete persistent
   const cycle = { id: 'manual-1', trigger: 'workflow_dispatch', authenticated: true, sha, checks: [{ state: 'PASS' }], spendUsd: 0 };
   const env = { GITHUB_TOKEN: 'synthetic-only', GITHUB_SHA: sha, GITHUB_RUN_ID: '1', MYSTERY_SHOPPER_AUTO: '1', AQL_PUBLIC_REPO: 'true', RUNNER_OS: 'Linux', MS_OUT_DIR: '/synthetic-output', GITHUB_STEP_SUMMARY: '/synthetic-step-summary' };
   const model = { claimCycle: () => 'fixture-lease', finishCycle: () => {}, event: () => {}, publicView: value => value, PRODUCTS: [] };
+  // Execute the real pure projection: this privacy test must cover every emitted field.
+  const certification = { exports: {} };
+  runInNewContext(ts.transpileModule(readFileSync('src/lib/mystery-shopper/quality-loop/certification.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, certification);
   const modules = {
     'node:crypto': require('node:crypto'), 'node:path': require('node:path'),
     'node:fs/promises': { mkdir: async () => {}, readFile: async () => '{}', writeFile: async (file, body) => { writes.push({ file, body }); } },
     '../../../src/lib/mystery-shopper/quality-loop/github-store': { GitHubQueueStore: class { async read() { return { state }; } }, update: async (_store, change) => change(state) },
     '../../../src/lib/mystery-shopper/quality-loop/model': model,
+    '../../../src/lib/mystery-shopper/quality-loop/certification': certification.exports,
     '../../../src/lib/mystery-shopper/quality-loop/replay-outcome': { completedReplayOutcome: () => { throw new Error('unexpected replay'); } },
     '../../../src/lib/mystery-shopper/quality-loop/media-budget': { priorOperatorCyclesToday: () => 0 },
     '../../../src/lib/mystery-shopper/quality-loop/full-media-budget': { reserveFullTransfer: () => assert.fail('unexpected payload admission in privacy fixture'), certificateFor: () => null, rememberCertificate: () => assert.fail('unexpected certificate write in privacy fixture') },
@@ -126,9 +130,13 @@ test('runner emits its current cycle without serializing the complete persistent
   const context = { exports: {}, process: { env }, console: { log() {}, error(message) { throw new Error(message); } }, require: name => { assert.ok(name in modules, `unexpected dependency: ${name}`); return modules[name]; } };
   runInNewContext(compiled, context, { timeout: 1000 });
   await context.runnerDone;
-  assert.deepEqual(writes.map(write => write.file).sort(), ['/synthetic-output/cycle.json', '/synthetic-step-summary']);
+  assert.deepEqual(writes.map(write => write.file).sort(), ['/synthetic-output/certification.json', '/synthetic-output/cycle.json', '/synthetic-step-summary', '/synthetic-step-summary']);
   assert.ok(writes.every(write => !write.body.includes(privateMarker)), 'prior queue history must never be emitted');
   assert.deepEqual(JSON.parse(writes.find(write => write.file.endsWith('/cycle.json')).body), cycle);
+  const report = JSON.parse(writes.find(write => write.file.endsWith('/certification.json')).body);
+  assert.equal(report.cycleId, cycle.id);
+  assert.equal(report.products.length, 4);
+  assert.ok(report.products.every(row => row.newGeneration.state === 'NOT_EVALUATED'));
   assert.equal(context.process.exitCode, undefined);
 });
 

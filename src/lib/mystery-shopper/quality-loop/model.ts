@@ -2,6 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { followUpId } from '../../orchestrator/protocol';
 import { sanitize, type Severity } from '../v3/detect';
+import { certificationReport } from './certification';
 export const PRODUCTS = ['youtube', 'reels', 'audio-podcast', 'video-podcast'] as const;
 export type Product = typeof PRODUCTS[number];
 export type Check = { id: string; product: Product | 'account-nav' | 'commercial' | 'command-center'; state: 'PASS' | 'FAIL' | 'BLOCKED' | 'SKIP'; severity: Severity; owner: 'codex' | 'claude'; module: string; detail: string };
@@ -61,5 +62,5 @@ export function publicView(q: Queue, now: string) {
   const last = [...q.cycles].reverse().find(c => c.scope !== 'fixture');
   const pending = q.defects.filter(d => d.state !== 'REVALIDATED');
   const operational = !q.enabled ? 'STOPPED' : !last || Date.parse(now)-Date.parse(last.finishedAt)>75*60000 ? 'STALE' : last.checks.some(c=>c.state==='FAIL') ? 'ERROR' : last.checks.some(c=>c.state==='BLOCKED') ? 'BLOCKED' : 'ACTIVE';
-  return { ...q, operational, lease: q.lease ? { cycleId: q.lease.cycleId, expiresAt: q.lease.expiresAt } : null, defects: q.defects.map(d => ({ ...d, claim: d.claim ? { actor: d.claim.actor, expiresAt: d.claim.expiresAt, expired: Date.parse(d.claim.expiresAt)<=Date.parse(now) } : null })), lastEvaluation: last?.finishedAt ?? null, nextEvaluation: q.enabled ? new Date(Math.floor((Date.parse(now)-23*60000)/1800000)*1800000+53*60000).toISOString() : null, schedule: 'GitHub cron best effort; next time is nominal, not guaranteed', pending: pending.length, critical: pending.filter(d => d.severity === 'P0').length, fixed: q.defects.length-pending.length, stale: !last || Date.parse(now)-Date.parse(last.finishedAt)>75*60000 };
+  return { ...q, certification: certificationReport(last, now), operational, lease: q.lease ? { cycleId: q.lease.cycleId, expiresAt: q.lease.expiresAt } : null, defects: q.defects.map(d => ({ ...d, claim: d.claim ? { actor: d.claim.actor, expiresAt: d.claim.expiresAt, expired: Date.parse(d.claim.expiresAt)<=Date.parse(now) } : null })), lastEvaluation: last?.finishedAt ?? null, nextEvaluation: q.enabled ? new Date(Math.floor((Date.parse(now)-23*60000)/1800000)*1800000+53*60000).toISOString() : null, schedule: 'GitHub cron best effort; next time is nominal, not guaranteed', pending: pending.length, critical: pending.filter(d => d.severity === 'P0').length, fixed: q.defects.length-pending.length, stale: !last || Date.parse(now)-Date.parse(last.finishedAt)>75*60000 };
 }
