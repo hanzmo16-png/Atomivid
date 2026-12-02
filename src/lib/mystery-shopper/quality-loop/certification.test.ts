@@ -92,3 +92,11 @@ test('unavailable selected plan is technical uncertainty, never an invented wall
   assert.ok(rows.every(r => r.financialAudit.state === 'PENDING'));
   assert.deepEqual(c, before);
 });
+
+test('recorded envelope without full execution coverage is technical uncertainty, never financial-only', () => {
+ const c = cycle();
+ for (const p of c.checks.filter(c => c.id === 'provider-readiness')) p.detail = 'Resource evidence unverified: EXECUTION_DEPENDENCIES_UNVERIFIED; no provider calls made';
+ const rows = certificationReport(c, AT);
+ assert.ok(rows.every(r => r.providerObservation.technical.includes('EXECUTION_DEPENDENCIES_UNVERIFIED')));
+ assert.ok(rows.every(r => r.financialAudit.state === 'PENDING'));
+});

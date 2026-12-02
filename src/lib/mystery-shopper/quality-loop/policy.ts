@@ -25,22 +25,23 @@ export function allowBrowserRequest(input: { url: string; method: string; origin
   if(u.pathname.startsWith('/api/podcast/v3/'))return input.authenticated&&input.method==='GET'&&input.resourceType==='fetch'&&!u.username&&!u.password&&!u.search&&!u.hash
     &&typeof input.existingEpisodePath==='string'&&input.existingEpisodePath===u.pathname
     &&/^\/api\/podcast\/v3\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(input.existingEpisodePath);
+  if(u.pathname==='/api/mystery-shopper/production-context')return input.authenticated&&input.method==='GET'&&input.resourceType==='fetch'&&!u.search&&!u.hash;
   if(/^\/api\//.test(u.pathname))return /^\/api\/(build-info|audio-studio\/voices|podcast\/v3|command-center\/resource-sentinel)$/.test(u.pathname);
   if(/\/auth\/|\/logout|\/signout|\/retry|\/render|\/generate|\/checkout/.test(u.pathname))return false;
   return !['media','websocket','eventsource'].includes(input.resourceType);
 }
-export function sentinelStatus(status: number, data: unknown): 'READ' | 'BLOCKED' {
+export function sentinelStatus(status: number, data: unknown, now = Date.now()): 'READ' | 'BLOCKED' {
   if(status!==200 || !data || typeof data!=='object')return 'BLOCKED';
   const d=data as Record<string,unknown>;
   if(d.version === 'resource-sentinel-readiness/1') {
-    const age=Date.now()-Date.parse(String(d.observedAt));
+    const age=now-Date.parse(String(d.observedAt));
     const products=d.products as Record<string, {ready?:unknown;reason?:unknown}>|undefined;
     return d.scope==='READ_ONLY_NOT_ATOMIC_ADMISSION' && Number.isFinite(age) && age>=0 && age<=300000
       && !!products && Object.keys(PRODUCT_PROVIDER_IMPACT).every(p=>typeof products[p]?.ready==='boolean' && typeof products[p]?.reason==='string') ? 'READ' : 'BLOCKED';
   }
   // Versioned Resource Sentinel backend contract; unknown remains unknown.
   const sentinel = d.sentinel as { accounts?: unknown[]; accountingScope?: string } | undefined;
-  return sentinel?.accountingScope === 'READ_ONLY_NOT_ATOMIC_ADMISSION' && Array.isArray(sentinel.accounts) && Array.isArray(d.admission) && typeof d.observedAt === 'string' && Number.isFinite(Date.parse(d.observedAt)) && Date.now()-Date.parse(d.observedAt)<600000 && Date.parse(d.observedAt)<=Date.now()+60000 ? 'READ' : 'BLOCKED';
+  return sentinel?.accountingScope === 'READ_ONLY_NOT_ATOMIC_ADMISSION' && Array.isArray(sentinel.accounts) && Array.isArray(d.admission) && typeof d.observedAt === 'string' && Number.isFinite(Date.parse(d.observedAt)) && now-Date.parse(d.observedAt)<600000 && Date.parse(d.observedAt)<=now+60000 ? 'READ' : 'BLOCKED';
 }
 export const PRODUCT_PROVIDER_IMPACT = {
   // Base capability inventory, NOT the footprint of an individual production.

@@ -1,9 +1,10 @@
+import { contextResourceObservation } from '../../../src/lib/mystery-shopper/quality-loop/production-context';
 import { readOnlyInspectionLoginPath, readOnlyInspectionUrl, supportsReadOnlyInspection } from "../../../src/lib/mystery-shopper/quality-loop/readonly-inspection";
 /** Reuses Mystery Shopper observation and detection. No jobStore, service role, ledger, or paid runner. */
 import { findingsFrom, technicalTerms, type PageMetrics } from '../../../src/lib/mystery-shopper/live';
 import { inspectCampaign320SurfaceReadOnly } from '../../../src/lib/mystery-shopper/v3/campaign-320-readonly-preflight';
 import { classifyAuth } from '../../../src/lib/mystery-shopper/v3/auth-outcome';
-import { allowBrowserRequest, sentinelStatus, targetOrigin, productionProviderObservation, allowMediaProbe, SIGN_OUT_ACTION_ID } from '../../../src/lib/mystery-shopper/quality-loop/policy';
+import { allowBrowserRequest, sentinelStatus, targetOrigin, allowMediaProbe, SIGN_OUT_ACTION_ID } from '../../../src/lib/mystery-shopper/quality-loop/policy';
 import { sampleMedia, mediaURL } from './media';
 import { certifyCompleteMedia, isConfirmedMediaDefect, type CompleteMediaControl } from './full-media';
 import { resolveInspectorBrowser } from './playback-probe';
@@ -114,11 +115,12 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
       }
       }
     }
+    const selectedContext=await getJSON('/api/mystery-shopper/production-context');
     // Only operational statuses leave this process; never provider balances or private financial rows.
     for(const product of PRODUCTS){
-      // This endpoint exposes a GLOBAL catalog, not the selected production/attempt.
-      // Never convert its union of optional suppliers into a mandatory job footprint.
-      const observation=productionProviderObservation(product,sent.data);
+      // The QA-only endpoint verifies a persisted attempt against its script and ownership.
+      // Missing or partial context stays UNKNOWN; the global supplier catalog selects nothing.
+      const observation=contextResourceObservation(selectedContext.status===200?selectedContext.data:null,product,sha);
       const good=sentinel==='READ'&&observation.state==='READY';
       add({id:'provider-readiness',product,state:good?'PASS':'BLOCKED',severity:'P1',owner:'codex',module:'sentinel',detail:good?'Recorded plan resource observation only; paid tests remain prohibited':`Resource evidence unverified: ${observation.reason}; no provider calls made`});
     }
