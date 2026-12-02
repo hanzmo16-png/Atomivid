@@ -41,8 +41,11 @@ let index=0;
 globalThis.fetch=async(input,init={})=>{
  const url=typeof input==='string'?input:input instanceof URL?input.href:input.url;
  const method=(init.method||'GET').toUpperCase();
+ const metadataUrl='https://api.github.com/repos/hanzmo16-png/Atomivid/actions/runs/730001';
+ const metadata=method==='GET'&&url===metadataUrl;
  const safe=method==='GET'&&url===allowed;
- appendFileSync(process.env.AQL_OFFLINE_TRACE,JSON.stringify({method,target:safe?'QUEUE_GET':'FORBIDDEN'})+'\\n');
+ appendFileSync(process.env.AQL_OFFLINE_TRACE,JSON.stringify({method,target:metadata?'ACTIONS_RUN_GET':safe?'QUEUE_GET':'FORBIDDEN'})+'\\n');
+ if(metadata)return Response.json({id:730001,event:'workflow_dispatch',head_sha:'a'.repeat(40),path:'.github/workflows/mystery-shopper.yml',run_attempt:1,created_at:'2026-11-27T00:00:00Z',repository:{full_name:'hanzmo16-png/Atomivid',private:false},head_repository:{full_name:'hanzmo16-png/Atomivid'},html_url:metadataUrl.replace('api.github.com/repos/','github.com/')});
  if(!safe)throw Error('OFFLINE_FETCH_FORBIDDEN');
  const data=fixture.responses[Math.min(index++,fixture.responses.length-1)];
  return Response.json({sha:'f'.repeat(40),content:Buffer.from(JSON.stringify(data)).toString('base64')});
@@ -67,9 +70,11 @@ async function run(responses: unknown[]) {
     assert.equal(result.error, undefined, 'the real runner must complete within the offline deadline');
     assert.equal(result.signal, null);
     assert.equal(await readFile(input, 'utf8'), bytes, 'persisted fixture queue must remain byte-identical');
-    const requests = (await readFile(trace, 'utf8')).trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as {method:string;target:string});
+    const allRequests = (await readFile(trace, 'utf8')).trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as {method:string;target:string});
+    assert.equal(allRequests.filter(r => r.target === 'ACTIONS_RUN_GET').length, 1, 'exact public Actions metadata is verified before replay');
+    assert.ok(allRequests.every(r => r.method === 'GET' && ['QUEUE_GET','ACTIONS_RUN_GET'].includes(r.target)), 'only pinned run metadata and queue reads; no writes, alerts, browser, provider or storage requests');
+    const requests = allRequests.filter(r => r.target === 'QUEUE_GET');
     assert.ok(requests.length >= 1);
-    assert.ok(requests.every(r => r.method === 'GET' && r.target === 'QUEUE_GET'), 'no queue writes, alerts, browser, provider or storage requests');
     const files = await readdir(out);
     assert.ok(!files.includes('cycle.json') && !files.includes('summary.json'), 'replay never publishes a new evaluation');
     const skipped = files.includes('skipped.json') ? JSON.parse(await readFile(path.join(out, 'skipped.json'), 'utf8')) : null;

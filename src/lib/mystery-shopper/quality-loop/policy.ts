@@ -1,3 +1,4 @@
+import type { JobSupplyDemand } from "../../supply/job";
 import { getFeatureFlags, type FeatureFlags } from "../../video/feature-flags";
 /** Default-deny boundary: no generation, no checkout, no data mutations. */
 export function targetOrigin(value: string, fixture = false): string {
@@ -42,29 +43,64 @@ export function sentinelStatus(status: number, data: unknown): 'READ' | 'BLOCKED
   return sentinel?.accountingScope === 'READ_ONLY_NOT_ATOMIC_ADMISSION' && Array.isArray(sentinel.accounts) && Array.isArray(d.admission) && typeof d.observedAt === 'string' && Number.isFinite(Date.parse(d.observedAt)) && Date.now()-Date.parse(d.observedAt)<600000 && Date.parse(d.observedAt)<=Date.now()+60000 ? 'READ' : 'BLOCKED';
 }
 export const PRODUCT_PROVIDER_IMPACT = {
-  youtube:['openai','pexels','elevenlabs','recraft','flux'], reels:['openai','pexels','elevenlabs','recraft','flux'],
+  // Base capability inventory, NOT the footprint of an individual production.
+  // Scripts use Anthropic; OpenAI here is an image option.
+  youtube:['anthropic','openai','pexels','elevenlabs','recraft','flux'], reels:['anthropic','openai','pexels','elevenlabs','recraft','flux'],
   // ffmpeg is compute, not a billing wallet. The mandatory worker-capacity and
   // separate Audio worker-coverage checks below remain its admission evidence.
-  'audio-podcast':['elevenlabs','openai'], 'video-podcast':['elevenlabs','heygen','runpod'],
+  'audio-podcast':['elevenlabs','anthropic'], 'video-podcast':['elevenlabs','heygen','recraft'],
 } as const;
 
-/** Conservative base dependencies plus the configured Long Form clip provider.
- * Mirrors isLongFormAiVideoConfigured without importing the production planner/provider graph.
- * Unknown worker capacity is still rejected independently below. */
-export function productProviderRequirements(product: keyof typeof PRODUCT_PROVIDER_IMPACT, flags: Pick<FeatureFlags, "longFormAiVideoEnabled" | "premiumClipsEnabled" | "videoProvider"> = getFeatureFlags()): readonly string[] {
- const base = PRODUCT_PROVIDER_IMPACT[product];
+/** Read-only dependency evidence from the EXISTING job supply-demand contract.
+ * No reservations, rates, balances or provider calls. Missing/empty plans stay UNKNOWN.
+ * A catalog is never an AND/OR substitute for the providers actually selected by a job. */
+export function recordedProviderFootprint(product: keyof typeof PRODUCT_PROVIDER_IMPACT, demands: unknown):
+ { state: 'KNOWN'; providers: readonly string[] } | { state: 'UNKNOWN'; providers: readonly []; reason: string } {
+ const unknown = (reason: string) => ({ state: 'UNKNOWN' as const, providers: [] as const, reason });
+ if (!Array.isArray(demands) || !demands.length || demands.length > 64) return unknown('PRODUCTION_DEMANDS_MISSING');
+ const optional = product === 'youtube' || product === 'reels' ? ['beatoven', 'veo', 'runway'] : product === 'video-podcast' ? ['anthropic'] : [];
+ const allowed = new Set<string>([...PRODUCT_PROVIDER_IMPACT[product], ...optional]);
+ for (const raw of demands) {
+  if (!raw || typeof raw !== 'object') return unknown('PRODUCTION_DEMANDS_INVALID');
+  const d = raw as Partial<JobSupplyDemand>;
+  if (typeof d.provider !== 'string' || !allowed.has(d.provider) || !['usd', 'character'].includes(d.unit ?? '')
+   || typeof d.units !== 'number' || !Number.isFinite(d.units) || d.units <= 0
+   || typeof d.usd !== 'number' || !Number.isFinite(d.usd) || d.usd < 0
+   || (d.calls !== undefined && (!Number.isSafeInteger(d.calls) || d.calls <= 0))) return unknown('PRODUCTION_DEMANDS_INVALID');
+ }
+ const providers = [...new Set((demands as JobSupplyDemand[]).map(d => d.provider))].sort();
+ if ((product === 'youtube' || product === 'reels') && providers.filter(p => ['openai', 'recraft', 'flux'].includes(p)).length > 1)
+  return unknown('CONFLICTING_PINNED_IMAGE_PROVIDERS');
+ if (providers.includes('veo') && providers.includes('runway')) return unknown('CONFLICTING_PINNED_VIDEO_PROVIDERS');
+ return { state: 'KNOWN', providers };
+}
+
+/** Unscoped calls retain conservative capability coverage. A concrete job MUST pass its
+ * persisted supply demands to avoid requiring unused image/clip/avatar alternatives.
+ * This remains observation only and never replaces ensureJobSupplyReady / the paid-call gate. */
+export function productProviderRequirements(product: keyof typeof PRODUCT_PROVIDER_IMPACT, flags: Pick<FeatureFlags, "longFormAiVideoEnabled" | "premiumClipsEnabled" | "videoProvider"> = getFeatureFlags(), demands?: unknown): readonly string[] {
+ if (demands !== undefined) {
+  const footprint = recordedProviderFootprint(product, demands);
+  if (footprint.state !== 'KNOWN') throw new Error('PRODUCTION_DEMANDS_UNVERIFIED');
+  const clip = footprint.providers.find(p => p === 'veo' || p === 'runway');
+  if (clip && (!flags.premiumClipsEnabled || flags.videoProvider !== clip || (product === 'youtube' && !flags.longFormAiVideoEnabled))) throw new Error('PRODUCTION_DEMANDS_UNVERIFIED');
+  return footprint.providers;
+ }
+ const base: readonly string[] = product === 'video-podcast' && process.env.PODCAST_V3_LLM === '1'
+  ? [...PRODUCT_PROVIDER_IMPACT[product], 'anthropic'] : PRODUCT_PROVIDER_IMPACT[product];
  return product === 'youtube' && flags.longFormAiVideoEnabled && flags.premiumClipsEnabled && ['veo','runway'].includes(flags.videoProvider)
   ? [...base, flags.videoProvider] : base;
 }
 
 /** A partial green account list never establishes whole-product readiness. No balances leave this function. */
-export function providerReadiness(product: keyof typeof PRODUCT_PROVIDER_IMPACT, data: unknown): boolean {
+export function providerReadiness(product: keyof typeof PRODUCT_PROVIDER_IMPACT, data: unknown, demands?: unknown): boolean {
  if(!data || typeof data!=='object')return false;
  const minimal=data as {version?:string;products?:Record<string,{ready?:unknown}>};
- if(minimal.version==='resource-sentinel-readiness/1')return sentinelStatus(200,data)==='READ'&&minimal.products?.[product]?.ready===true;
+ if(minimal.version==='resource-sentinel-readiness/1')return demands===undefined&&sentinelStatus(200,data)==='READ'&&minimal.products?.[product]?.ready===true;
  const d=data as {sentinel?:{accounts?:{providers?:string[];operationalLevel?:string;balanceStatus?:string;free?:number|null}[];resources?:{resource?:string;state?:string;used?:number|null;limit?:number|null}[]};coverage?:{workers?:string}};
  const accounts=d.sentinel?.accounts||[];
- const providers=productProviderRequirements(product);
+ let providers: readonly string[];
+ try { providers=productProviderRequirements(product, undefined, demands); } catch { return false; }
  if(!providers.every(p=>accounts.some(a=>a.providers?.includes(p)&&a.operationalLevel==='GREEN'&&a.balanceStatus==='REAL'&&typeof a.free==='number'&&Number.isFinite(a.free)&&a.free>0)))return false;
  if((product==='audio-podcast'||product==='video-podcast')&&d.coverage?.workers==='video_requests only; excludes separate Audio/Podcast workers')return false;
  return !!d.sentinel?.resources?.some(r=>r.resource==='workers'&&r.state==='VERIFIED'&&typeof r.used==='number'&&Number.isSafeInteger(r.used)&&r.used>=0&&typeof r.limit==='number'&&Number.isSafeInteger(r.limit)&&r.limit>0&&r.used<r.limit);

@@ -14,10 +14,6 @@
   },
   "crons": [
     {
-      "path": "/api/cron/aql",
-      "schedule": "23,53 * * * *"
-    },
-    {
       "path": "/api/cron/supply",
       "schedule": "*/5 * * * *"
     }
