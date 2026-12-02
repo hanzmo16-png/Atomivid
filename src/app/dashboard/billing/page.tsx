@@ -63,6 +63,8 @@ export default async function BillingPage({
   const subscription = data as SubscriptionRow | null;
   const status = subscription?.status ?? "none";
   const active = isSubscriptionActive(status);
+  // Pago de renovación fallido: la suscripción sigue viva en Stripe (no se puede comprar otra) y se resuelve en el portal.
+  const paymentIssue = !active && (status === "past_due" || status === "unpaid");
   // null cuando la suscripción es de un plan heredado o desconocido — ver
   // el mismo fallback aplicado en quota.ts (assertCanGenerate).
   const currentPlan = active ? getPlanByPriceId(subscription?.price_id) : null;
@@ -132,7 +134,31 @@ export default async function BillingPage({
         </Card>
       )}
 
-      {!active && (
+      {paymentIssue && (
+        <Card className="mt-6 p-6">
+          <p className="text-sm text-ink">
+            Tu suscripción tiene un pago pendiente. Actualiza tu método de pago para seguir generando videos.
+          </p>
+          <form action={createPortalSession} className="mt-4">
+            <Button type="submit" variant="secondary">
+              Administrar suscripción
+            </Button>
+          </form>
+        </Card>
+      )}
+
+      {!active && !paymentIssue && checkout === "success" && (
+        <Card className="mt-6 p-6">
+          <p className="text-sm text-ink">
+            Estamos confirmando tu pago con Stripe. Suele tardar unos segundos; no vuelvas a pagar.
+          </p>
+          <Link href="/dashboard/billing" className="mt-3 inline-block text-sm font-semibold text-accent underline">
+            Actualizar estado
+          </Link>
+        </Card>
+      )}
+
+      {!active && !paymentIssue && checkout !== "success" && (
         <div className="mt-6 grid gap-4 sm:grid-cols-3">
           {PLAN_ORDER.map((id) => (
             <PlanCard key={id} plan={PLAN_CONFIGS[id]} />

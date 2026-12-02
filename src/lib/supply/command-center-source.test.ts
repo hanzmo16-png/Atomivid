@@ -16,3 +16,15 @@ test("derived estimates are never falsely labelled as a manual balance source",(
  assert.equal(dto.providers[0].balance.source,null);
  assert.equal(dto.providers[0].evidence.estimatedValue,50);
 });
+
+test("registry reason reaches the panel contract per account without amounts; unknown registry is explicit",()=>{
+ const base=observation();
+ const model=buildSentinelOverview({now,policies:[{provider:"anthropic",unit:"usd",unit_cost_usd:1,enabled:true},{provider:"runway",unit:"credit",unit_cost_usd:.01,enabled:true}],snapshots:[],operations:[],reservations:[],ledgerComplete:true,historySince:new Date(now-86400000*20).toISOString()});
+ const withRegistry=commandCenterSentinelSnapshot({...base,sentinel:{...model,accounts:model.accounts.map(a=>({...a,operationalLevel:"GRAY"}))},balanceRegistry:{state:"READ",reasons:{anthropic:"REGISTRY_MANUAL_OBSERVATION_ONLY"}}} as never);
+ const byId=Object.fromEntries(withRegistry.providers.map(p=>[p.provider,p.registry]));
+ assert.equal(byId.anthropic,"REGISTRY_MANUAL_OBSERVATION_ONLY");
+ assert.equal(byId.runway,null,"providers outside the registry carry no registry note");
+ const unavailable=commandCenterSentinelSnapshot({...base,sentinel:{...model,accounts:model.accounts.map(a=>({...a,operationalLevel:"GRAY"}))}} as never);
+ assert.equal(unavailable.providers.find(p=>p.provider==="anthropic")!.registry,"REGISTRY_UNAVAILABLE");
+ assert.doesNotMatch(JSON.stringify(withRegistry.providers.map(p=>p.registry)),/\d/);
+});

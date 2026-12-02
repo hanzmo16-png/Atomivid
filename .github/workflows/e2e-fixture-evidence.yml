@@ -52,6 +52,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Verify proposed corrector confinement offline (no activation)
+        run: node --import tsx --test scripts/corrector/*.test.ts
       - name: Verify spending controls without provider calls
         run: npm run test:spend
       - name: Verify editorial gate without provider calls

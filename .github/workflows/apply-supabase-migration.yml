@@ -4,8 +4,9 @@ name: Aplicar migración de Supabase (autónomo, con verificación)
 # al proyecto real, sin copiar/pegar SQL a mano en el SQL Editor. Siempre:
 # 1) verifica el estado actual del esquema remoto ANTES (modo autoritativo
 #    vía conexión directa a Postgres si hay credencial, si no vía REST en
-#    modo de mejor esfuerzo), 2) aplica automáticamente TODAS las
-#    migraciones pendientes en orden — solo si existe una credencial de
+#    modo de mejor esfuerzo), 2) aplica UNA migración concreta (migration_file
+#    obligatorio, y solo con respaldo_verificado=true; desde el 2-dic-2026 ya
+#    no se aplican todas las pendientes de una vez) — solo si existe una credencial de
 #    conexión directa a Postgres (SUPABASE_DB_URL, o SUPABASE_DB_PASSWORD
 #    junto con SUPABASE_URL —de donde se deriva el project ref— o
 #    SUPABASE_PROJECT_REF explícito) — la service role key NUNCA alcanza
@@ -34,9 +35,14 @@ on:
   workflow_dispatch:
     inputs:
       migration_file:
-        description: "Opcional: nombre de un archivo puntual en supabase/migrations/ a aplicar (si ya está pendiente). Vacío = aplica TODAS las pendientes, en orden."
-        required: false
+        description: "Obligatorio: nombre exacto de UN archivo de supabase/migrations/ (p. ej. 20261127050646_audio_supply_authorization_contract.sql). Ya no se aplican todas las pendientes de una vez."
+        required: true
         type: string
+      respaldo_verificado:
+        description: "Confirmo que existe un respaldo restaurable de producción verificado ANTES de aplicar esta migración."
+        required: true
+        type: boolean
+        default: false
       pooler_host:
         description: "Host del Connection Pooler de Supabase (NO es secreto). Derivado de datos públicos y confirmado el 2026-09-17. Cambia esto solo si Supabase migra el proyecto a otra región de AWS."
         required: false
@@ -88,10 +94,20 @@ jobs:
           SUPABASE_DB_HOST: ${{ secrets.SUPABASE_DB_HOST || inputs.pooler_host }}
           SUPABASE_DB_PORT: ${{ secrets.SUPABASE_DB_PORT }}
 
-      - name: Aplicar migraciones pendientes (requiere conexión directa a Postgres — nunca solo la service role key)
-        id: apply
-        run: npx tsx scripts/apply-supabase-migration.ts ${{ inputs.migration_file }}
+      - name: Puerta — una migración concreta y respaldo verificado
         env:
+          MIGRATION_FILE: ${{ inputs.migration_file }}
+          RESPALDO: ${{ inputs.respaldo_verificado }}
+        run: |
+          if [ "$RESPALDO" != "true" ]; then echo "::error::Sin respaldo restaurable verificado no se aplica ninguna migración."; exit 1; fi
+          if ! printf '%s' "$MIGRATION_FILE" | grep -Eq '^[0-9]{4,14}_[a-z0-9_]+\.sql$'; then echo "::error::migration_file debe ser el nombre exacto de un archivo .sql."; exit 1; fi
+          if [ ! -f "supabase/migrations/$MIGRATION_FILE" ]; then echo "::error::No existe supabase/migrations/$MIGRATION_FILE."; exit 1; fi
+
+      - name: Aplicar la migración indicada (requiere conexión directa a Postgres — nunca solo la service role key)
+        id: apply
+        run: npx tsx scripts/apply-supabase-migration.ts "$MIGRATION_FILE"
+        env:
+          MIGRATION_FILE: ${{ inputs.migration_file }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}

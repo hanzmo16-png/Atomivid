@@ -7,7 +7,7 @@ import { scriptSourceOf } from "@/lib/video/own-script";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getScriptProvider } from "@/lib/providers/script";
-import { recordScriptCall } from "@/lib/billing/usage";
+import { recordScriptCall, sceneRegenerationsMax, sceneRegenerationsUsed } from "@/lib/billing/usage";
 import { classifyScriptError, logScriptError } from "@/lib/video/script-error";
 import { ScriptQualityError } from "@/lib/video/script-quality";
 import type { GeneratedScript } from "@/lib/providers/types";
@@ -90,6 +90,15 @@ export async function POST(
     }
     if (!plan.allowed) {
       return NextResponse.json({ error: `${plan.reason} No se regeneró la escena ni se hizo ninguna llamada de pago; tu guion se conserva.` }, { status: 402 });
+    }
+
+    // Tope de gasto por solicitud: antes de cualquier llamada de pago.
+    const used = await sceneRegenerationsUsed(service, id);
+    if (used === null) {
+      return NextResponse.json({ error: "No pudimos verificar cuántas escenas has regenerado. No se regeneró la escena ni se hizo ninguna llamada de pago; vuelve a intentarlo en unos minutos." }, { status: 503 });
+    }
+    if (used >= sceneRegenerationsMax()) {
+      return NextResponse.json({ error: `Ya regeneraste escenas ${used} veces en este video, el máximo permitido. No se hizo ninguna llamada de pago; tu guion se conserva y puedes editar el texto de la escena a mano.` }, { status: 429 });
     }
 
     let newScene;

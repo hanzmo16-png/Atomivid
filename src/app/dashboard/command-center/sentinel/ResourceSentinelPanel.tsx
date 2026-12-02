@@ -1,4 +1,4 @@
-import type { SentinelCard, SentinelView, Tone } from "@/lib/command-center/sentinel/view";
+import type { ProductRow, SentinelCard, SentinelView, Tone } from "@/lib/command-center/sentinel/view";
 import type { AqlCard } from "@/lib/command-center/sentinel/aql";
 import { SentinelFreshness } from "./SentinelFreshness";
 
@@ -52,12 +52,56 @@ function Card({ c }: { c: SentinelCard }) {
         </ul>
       )}
 
+      {c.registryNote && <p className="mt-3 text-[11px] text-sky-300" data-testid="sentinel-registry">{c.registryNote}</p>}
+      {c.actions.length > 0 && (
+        <div className="mt-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3" data-testid="sentinel-actions">
+          <p className="text-xs font-semibold text-amber-200">Acción recomendada</p>
+          <ol className="mt-1 list-decimal space-y-1 pl-4 text-xs text-zinc-200">{c.actions.map((a) => <li key={a}>{a}</li>)}</ol>
+        </div>
+      )}
+
       <p className="mt-3 text-[11px] text-zinc-500">{c.limits}</p>
       <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-4">
         <p className="text-[11px] text-zinc-500">Última actualización: <time dateTime={c.updated.iso ?? undefined}>{c.updated.display}</time></p>
         {c.consoleUrl && <a href={c.consoleUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-lg border border-white/15 px-3 text-sm font-medium text-white hover:bg-white/10">Abrir consola de {c.name} <span aria-hidden="true" className="ml-1">↗</span></a>}
       </div>
     </li>
+  );
+}
+
+const OWNER_LABEL: Record<string, string> = { "dueño": "Debe actuar: dueño", "técnico": "Debe actuar: equipo técnico", "automático": "Se resuelve solo cuando se cumplan los anteriores" };
+function Products({ rows }: { rows: ProductRow[] }) {
+  return (
+    <div className="mt-4 rounded-2xl border border-white/10 bg-zinc-900/60 p-4" data-testid="sentinel-products">
+      <p className="text-sm font-semibold text-white">Recursos por producto</p>
+      <p className="mt-1 text-xs text-zinc-400">Misma evaluación que usa el bucle de calidad. «Bloqueado» nunca se convierte en verde ni se omite: cada motivo dice qué falta y quién debe actuar.</p>
+      <ul className="mt-3 space-y-3">
+        {rows.map((r) => (
+          <li key={r.id} className={`rounded-xl border ${RING[r.tone]} p-3`} data-testid={`sentinel-product-${r.id}`} data-ready={r.ready ? "true" : "false"}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm font-medium text-white">{r.name}</p>
+              <span className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-medium ${PILL[r.tone]}`} role="status" aria-label={`${r.name}: ${r.label}`}>
+                <span aria-hidden="true" className={`h-2.5 w-2.5 rounded-full ${DOT[r.tone]}`} />{r.label}
+              </span>
+            </div>
+            {r.reasons.length > 0 && (
+              <details className="mt-2">
+                <summary className="min-h-11 cursor-pointer py-2 text-xs text-zinc-300">{r.reasons.length} motivo{r.reasons.length === 1 ? "" : "s"} y su acción</summary>
+                <ul className="mt-1 space-y-2">
+                  {r.reasons.map((x) => (
+                    <li key={x.code} className="rounded-lg bg-white/5 p-2 text-xs" data-code={x.code}>
+                      <p className="text-zinc-100">{x.text}</p>
+                      <p className="mt-1 text-amber-200">Acción: {x.action}</p>
+                      <p className="mt-0.5 text-[11px] text-zinc-500">{OWNER_LABEL[x.owner]} · código {x.code}</p>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -92,6 +136,7 @@ export function ResourceSentinelPanel({ view, aql }: { view: SentinelView; aql?:
 
       {view.generatedAt && <SentinelFreshness generatedAt={view.generatedAt} />}
       {aql && <AqlStatus a={aql} />}
+      {view.products.length > 0 && <Products rows={view.products} />}
 
       {view.counts.length > 0 && (
         <ul className="mt-4 flex flex-wrap gap-2" aria-label="Resumen del semáforo">

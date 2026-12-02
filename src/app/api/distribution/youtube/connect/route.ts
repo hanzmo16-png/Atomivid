@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { startConnect } from "@/lib/distribution/youtube/connect-flow";
 import { supabaseYouTubeOAuthStore } from "@/lib/distribution/youtube/oauth-store";
+import { publicOAuthError } from "@/lib/distribution/youtube/public-error";
 
 // READ-ONLY YouTube connection (youtube.readonly + yt-analytics.readonly). No upload,
 // schedule or publish scope is ever requested here. Never cache: the URL binds one user.
@@ -17,6 +18,6 @@ export async function POST() {
     return NextResponse.json({ url: r.url, connectionId: r.connectionId }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (e) {
     // Configuration errors name the missing variable, never its value.
-    return NextResponse.json({ error: e instanceof Error ? e.message : "connect failed" }, { status: 503, headers: { "Cache-Control": "private, no-store" } });
+    return NextResponse.json({ error: publicOAuthError(e, "connect failed") }, { status: 503, headers: { "Cache-Control": "private, no-store" } });
   }
 }

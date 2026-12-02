@@ -1,0 +1,53 @@
+# DISABLED PROPOSAL: not installed under .github/workflows; NOT a native executor.
+# Supersedes the incompatible #364 example only after independent review.
+name: Corrector scope (requires prior platform confinement)
+on:
+  pull_request:
+    branches: [claude/atomivid-mvp-setup-0079jv]
+permissions:
+  contents: read
+jobs:
+  corrector-scope:
+    if: github.event.pull_request.head.ref == 'codex/aql-approved-policy-fix'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      BASE_REF: ${{ github.event.pull_request.base.ref }}
+      DEFAULT_REF: ${{ github.event.repository.default_branch }}
+      PR_TITLE: ${{ github.event.pull_request.title }}
+    steps:
+      - name: Reject foreign repository, branch or base before checkout
+        shell: bash
+        run: |
+          [[ "$HEAD_REPO" == 'hanzmo16-png/Atomivid' ]]
+          [[ "$HEAD_REF" == 'codex/aql-approved-policy-fix' ]]
+          [[ "$BASE_REF" == 'claude/atomivid-mvp-setup-0079jv' && "$DEFAULT_REF" == "$BASE_REF" ]]
+          [[ "$HEAD_SHA" =~ ^[a-f0-9]{40}$ && "$BASE_SHA" =~ ^[a-f0-9]{40}$ ]]
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fetch only objects; never check out or execute the PR head
+        shell: bash
+        run: git fetch --no-tags origin "refs/heads/$DEFAULT_REF:refs/remotes/origin/$DEFAULT_REF" "$HEAD_SHA"
+      - name: Select base approval by validated defect ID (title is not authorization)
+        shell: bash
+        run: |
+          node --input-type=module -e '
+            import { appendFileSync } from "node:fs";
+            const m = /^\[AQL ([A-Za-z0-9][A-Za-z0-9._-]{0,79})\] /.exec(process.env.PR_TITLE || "");
+            if (!m) throw new Error("INVALID_DEFECT_TITLE");
+            appendFileSync(process.env.GITHUB_ENV, `DEFECT_ID=${m[1]}\n`);
+          '
+      - name: Trusted base dependencies only; no lifecycle hooks
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run the checker from the trusted base
+        run: node --import tsx scripts/corrector/scope-check.ts

@@ -2,6 +2,7 @@
 import { bearer, GITHUB_OIDC_JWKS, verifyGithubOidc, type OidcPolicy } from "../security/github-oidc";
 import { PRODUCT_PROVIDER_IMPACT, productProviderRequirements, providerReadiness } from "../mystery-shopper/quality-loop/policy";
 import type { readResourceSentinel } from "./sentinel-server";
+import { BALANCE_REGISTRY_PROVIDERS, type BalanceRegistryProvider, type RegistrySummary } from "./balance-registry";
 export const SENTINEL_READINESS_AUDIENCE = "atomivid-sentinel-readiness";
 export const SENTINEL_READINESS_POLICY: OidcPolicy = {
   repository: "hanzmo16-png/Atomivid", defaultBranch: "claude/atomivid-mvp-setup-0079jv",
@@ -25,6 +26,16 @@ function readinessBlockers(product: keyof typeof PRODUCT_PROVIDER_IMPACT, data: 
     if (!matches.length) { blockers.add("OBSERVATION_MISSING"); continue; }
     // Readiness remains the existing predicate; diagnostics only describe its evidence.
     if (matches.some(a => a.operationalLevel === "GREEN" && a.balanceStatus === "REAL" && typeof a.free === "number" && Number.isFinite(a.free) && a.free > 0)) continue;
+    // Registro de saldos: solo diagnostica (nunca cambia `ready`). Estimado, manual, vencido o
+    // suscripción sin confirmar se informan con su motivo; nada de eso es saldo confirmado.
+    if ((BALANCE_REGISTRY_PROVIDERS as readonly string[]).includes(provider)) {
+      const registry = (data as { balanceRegistry?: RegistrySummary }).balanceRegistry;
+      if (registry?.state !== "READ") blockers.add("REGISTRY_UNAVAILABLE");
+      else {
+        const reason = registry.reasons[provider as BalanceRegistryProvider] ?? "REGISTRY_MISSING";
+        if (reason !== "CONFIRMED") blockers.add(reason);
+      }
+    }
     for (const account of matches) {
       if (account.balanceStatus === "STALE") blockers.add("BALANCE_STALE");
       else if (account.balanceStatus === "ESTIMATED") blockers.add("BALANCE_ESTIMATED");

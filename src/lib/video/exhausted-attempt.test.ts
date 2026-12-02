@@ -82,3 +82,69 @@ test("sin intentos restantes sigue siendo el cierre terminal de siempre", async 
   assert.deepEqual(await closeStaleAttempt(service, stuck, NOW), { outcome: "closed", errorMessage: EXHAUSTED_ATTEMPT_CLOSED });
   assert.equal(calls.update?.error_message, EXHAUSTED_ATTEMPT_CLOSED);
 });
+
+// --- Espera de capacidad sin salida (supply_wait_started_at sin caducidad) ---
+import { closeExpiredSupplyWait, isExpiredSupplyWait } from "./exhausted-attempt";
+import { SUPPLY_WAIT_MAX_MS } from "./limits";
+import { SUPPLY_WAIT_EXPIRED } from "./start-outcome";
+import { readFileSync } from "node:fs";
+
+const waitedSince = new Date(NOW - SUPPLY_WAIT_MAX_MS - 60_000).toISOString();
+const parked = { id: "r1", status: "processing", mode: "visual", progress_stage: "queued", render_attempts: 1, render_started_at: started, supply_wait_started_at: waitedSince };
+
+/** Cliente con ledger: pi_paid_operations responde `ops`; video_requests registra el UPDATE condicional. */
+function waitService(affected: number, ops: { idempotency_key: string; status: string }[] | "error" = []) {
+  const base = fakeService(affected);
+  const ledger = { select: () => ledger, eq: async () => (ops === "error" ? { data: null, error: { code: "x" } } : { data: ops, error: null }) };
+  const real = base.service as unknown as { from: (t: string) => unknown };
+  const service = { ...real, from: (t: string) => (t === "pi_paid_operations" ? ledger : real.from(t)) };
+  return { service: service as never, calls: base.calls };
+}
+
+test("espera de capacidad vencida: fallo recuperable, limpia la espera y CAS sobre el mismo intento y la misma espera", async () => {
+  const { service, calls } = waitService(1, [{ idempotency_key: "k", status: "SETTLED" }]);
+  assert.equal(await closeExpiredSupplyWait(service, parked, NOW), "closed");
+  assert.equal(calls.update?.status, "failed");
+  assert.equal(calls.update?.supply_wait_started_at, null);
+  assert.equal(calls.update?.supply_not_before, null);
+  assert.equal(calls.update?.long_form_progress, null);
+  assert.equal(decodeStoredFailure(String(calls.update?.error_message)).action, null, "«retry»: sin etiqueta de soporte");
+  assert.equal(calls.update?.error_message, SUPPLY_WAIT_EXPIRED);
+  assert.deepEqual(calls.filters, ["id=r1", "status=processing", "progress_stage=queued", "render_attempts=1", `supply_wait_started_at=${waitedSince}`]);
+  const viaPages = waitService(1);
+  assert.deepEqual(await closeStaleAttempt(viaPages.service, parked, NOW), { outcome: "closed", errorMessage: SUPPLY_WAIT_EXPIRED });
+});
+
+test("espera de capacidad: dentro del plazo, reanudada, fuera de la cola o sin intentos no se toca", async () => {
+  const recent = { ...parked, supply_wait_started_at: new Date(NOW - SUPPLY_WAIT_MAX_MS + 60_000).toISOString() };
+  assert.equal(isExpiredSupplyWait(recent, NOW), false);
+  assert.equal(isExpiredSupplyWait({ ...parked, progress_stage: "voice" }, NOW), false, "un worker ya la retomó");
+  assert.equal(isExpiredSupplyWait({ ...parked, supply_wait_started_at: null }, NOW), false);
+  assert.equal(isExpiredSupplyWait({ ...parked, status: "completed" }, NOW), false);
+  assert.equal(isExpiredSupplyWait({ ...parked, render_attempts: MAX_RENDER_ATTEMPTS }, NOW), false, "sin intentos, «Reintentar» no existe: conserva «Reanudar»");
+  const { service, calls } = waitService(1);
+  assert.equal(await closeExpiredSupplyWait(service, recent, NOW), "not_applicable");
+  assert.equal(calls.update, undefined);
+  const raced = waitService(0);
+  assert.equal(await closeExpiredSupplyWait(raced.service, parked, NOW), "changed", "la cola la reanudó entre la lectura y el cierre");
+  assert.match(SUPPLY_WAIT_EXPIRED, /Reintentar/);
+  assert.doesNotMatch(SUPPLY_WAIT_EXPIRED, /sin cobr|ningún cargo/i, "no promete cero cargos");
+});
+
+test("espera de capacidad: con llamada de pago incierta, concesión congelada o ledger ilegible no se cierra", async () => {
+  for (const status of ["SUBMITTED", "PROVIDER_JOB_RECORDED", "RECONCILIATION_REQUIRED"]) {
+    const { service, calls } = waitService(1, [{ idempotency_key: "k", status }]);
+    assert.equal(await closeExpiredSupplyWait(service, parked, NOW), "not_applicable", status);
+    assert.equal(calls.update, undefined);
+  }
+  const frozen = waitService(1, [{ idempotency_key: "owner_pilot_grant:r1", status: "SETTLED" }]);
+  assert.equal(await closeExpiredSupplyWait(frozen.service, parked, NOW), "not_applicable");
+  const unreadable = waitService(1, "error");
+  assert.equal(await closeExpiredSupplyWait(unreadable.service, parked, NOW), "changed");
+  assert.equal(unreadable.calls.update, undefined);
+});
+
+test("el Historial también aplica el cierre de esperas vencidas", () => {
+  const src = readFileSync("src/app/dashboard/page.tsx", "utf8");
+  assert.match(src, /!isExpiredSupplyWait\(r\)\) continue;/);
+});
