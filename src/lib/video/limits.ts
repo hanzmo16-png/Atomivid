@@ -21,3 +21,10 @@ export const RENDER_TIMEOUT_MS = 15 * 60 * 1000;
  * sí late con cada tramo de fotogramas.
  */
 export const LONG_FORM_HEARTBEAT_STALE_MS = 25 * 60 * 1000;
+
+/**
+ * Espera máxima por capacidad de proveedores (progress_stage «queued» con supply_wait_started_at). Sin cron de
+ * reanudación, una solicitud aparcada no tenía salida salvo «Reanudar» del dueño; pasado este plazo se cierra como
+ * fallo recuperable y libera la parte no usada de su reserva (exhausted-attempt.ts).
+ */
+export const SUPPLY_WAIT_MAX_MS = 24 * 60 * 60 * 1000;
