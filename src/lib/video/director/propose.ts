@@ -196,6 +196,13 @@ export function proposePlan(raw: DirectorInputRaw, catalog: RecipeCatalog): Dire
       if (seg.cardTiming?.attribution === "short_window") uncertainty.push("ventana de menos de un cuarto de segundo: tarjeta neutral, sin cifra en pantalla");
       if (i === 0 && evidenceRaw && !evidence) uncertainty.push(`evidencia ${evidenceRaw.id} NOT_CLEARED: no se usa`);
 
+      // unitsFor serializes cuts to milliseconds. Restore ONLY the segment's measured
+      // outer endpoints when accounting held duration; otherwise 7.416 s of serialized
+      // cuts can falsely exceed a fully covered 7.415887850 s voice window. Inner cuts,
+      // the planned window and the existing 1e-6 guard are unchanged.
+      const heldUnitSeconds = (u.end === round(seg.end) ? seg.end : u.end)
+        - (u.start === round(seg.start) ? seg.start : u.start);
+
       // ---- 1. Candidate assets for THIS unit, filtered by the documentary policy.
       type Cand = { a: InventoryAsset; score: number; basis: string[]; topicMatch: boolean; strong: boolean; planned: boolean; continuation: boolean; review?: string };
       const cands: Cand[] = [];
@@ -209,7 +216,7 @@ export function proposePlan(raw: DirectorInputRaw, catalog: RecipeCatalog): Dire
         // A deterministic graphic may be held over consecutive shots of the same segment (built up in stages).
         // ...but only for as long as the storyboard planned it (its window), never as filler for the whole beat.
         const plannedSeconds = a.content?.window ? (a.content.window.to - a.content.window.from) * (seg.end - seg.start) : maxS;
-        const continuation = !!prevAsset && prevAsset.id === a.id && a.provenance === "data_graphic" && heldSeconds + (u.end - u.start) <= plannedSeconds + 1e-6;
+        const continuation = !!prevAsset && prevAsset.id === a.id && a.provenance === "data_graphic" && heldSeconds + heldUnitSeconds <= plannedSeconds + 1e-6;
         if (prevAsset?.id === a.id && !continuation) continue;
         if (!continuation && isDuplicate(a, used)) continue;
         const at = assetTopics(a), hitsT = unitTopics.filter(t => at.includes(t));
@@ -312,7 +319,7 @@ export function proposePlan(raw: DirectorInputRaw, catalog: RecipeCatalog): Dire
       if (movement === "graphic_animation" && asset?.provenance !== "data_graphic") { movement = "static"; uncertainty.push("animación de gráfico no aplicable a este recurso: plano fijo"); }
 
       if (asset && !(chosen?.continuation || recipeless?.continuation)) used.push(asset);
-      heldSeconds = asset && asset.id === prevAsset?.id ? heldSeconds + (u.end - u.start) : u.end - u.start;
+      heldSeconds = asset && asset.id === prevAsset?.id ? heldSeconds + heldUnitSeconds : heldUnitSeconds;
       prevAsset = asset;
       if (neutral) { neutralInSeq++; neutralTotal++; }
       prevRecipe = match?.recipe;

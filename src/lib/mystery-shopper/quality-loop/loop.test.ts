@@ -101,7 +101,7 @@ test('one defect across viewports; a desktop pass cannot hide the mobile failure
 });
 
 test('video-only worker telemetry never certifies Audio/AV capacity, and invalid worker counts fail closed',()=>{
- const data={sentinel:{accounts:[{providers:['openai','pexels','elevenlabs','recraft','flux','runpod','heygen','ffmpeg-worker'],operationalLevel:'GREEN',balanceStatus:'REAL',free:1}],resources:[{resource:'workers',state:'VERIFIED',used:0,limit:2}]},coverage:{workers:'video_requests only; excludes separate Audio/Podcast workers'}};
+ const data={sentinel:{accounts:[{providers:['anthropic','openai','pexels','elevenlabs','recraft','flux','runpod','heygen','ffmpeg-worker'],operationalLevel:'GREEN',balanceStatus:'REAL',free:1}],resources:[{resource:'workers',state:'VERIFIED',used:0,limit:2}]},coverage:{workers:'video_requests only; excludes separate Audio/Podcast workers'}};
  assert.equal(providerReadiness('youtube',data),true);
  assert.equal(providerReadiness('audio-podcast',data),false,'video slots do not prove Audio worker capacity');
  assert.equal(providerReadiness('video-podcast',data),false,'video_requests slots do not prove independent Podcast worker capacity');

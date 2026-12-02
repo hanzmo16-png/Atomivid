@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { clientCertificationReport } from '@/lib/mystery-shopper/quality-loop/certification';
-import { ackOf, DEFECT_STATE, OPERATIONAL, PRODUCT, shortSha, summarize, TRIGGER, when, type LoopView } from './present';
+import { cycleTrigger, ackOf, DEFECT_STATE, OPERATIONAL, PRODUCT, shortSha, summarize, TRIGGER, when, type LoopView } from './present';
 type View=LoopView&{claimTokens?:Record<string,string>};
 const PRODUCTS=['youtube','reels','audio-podcast','video-podcast'] as const;
 export function QualityLoopPanel({initial=null}:{initial?:View|null}={}){
@@ -18,7 +18,7 @@ export function QualityLoopPanel({initial=null}:{initial?:View|null}={}){
  const facts:[string,string,string?][]=[
   ['Motor',!data?'Sin evidencia':OPERATIONAL[data.operational]],
   ['Parada de emergencia (kill switch)',s?s.killSwitch.label:'Sin evidencia',s?.killSwitch.note],
-  ['Última ejecución auténtica',last?`${when(last.finishedAt)} · ${TRIGGER[last.trigger]}`:'Ninguna acreditada',last?(last.authenticated?'Con sesión QA autenticada':'Sin sesión autenticada'):undefined],
+  ['Última ejecución auténtica',last?`${when(last.finishedAt)} · ${TRIGGER[cycleTrigger(last)]}`:'Ninguna acreditada',last?(last.authenticated?'Con sesión QA autenticada':'Sin sesión autenticada'):undefined],
   ['Próxima ejecución programada',s?s.next.display:'Sin evidencia',s?.next.note],
   ['Resource Sentinel en el último ciclo',last?.sentinel==='READ'?'Lectura acreditada':'Desconocido / bloqueado'],
   ['Defectos pendientes',data?`${data.pending}${data.critical?` · ${data.critical} P0`:''}`:'—'],

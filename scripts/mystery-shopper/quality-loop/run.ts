@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile, appendFile } from 'node:fs/promises';
 import path from 'node:path';
 import { GitHubQueueStore, update } from '../../../src/lib/mystery-shopper/quality-loop/github-store';
 import { claimCycle, finishCycle, event, PRODUCTS, type Cycle } from '../../../src/lib/mystery-shopper/quality-loop/model';
@@ -10,32 +10,43 @@ import { priorOperatorCyclesToday } from '../../../src/lib/mystery-shopper/quali
 import { reserveFullTransfer, certificateFor, rememberCertificate } from '../../../src/lib/mystery-shopper/quality-loop/full-media-budget';
 import { readFile } from 'node:fs/promises';
 import type { CompleteMediaControl } from './full-media';
+import { readRunIdentity, replayIdentity, assertAutomaticDailyCap } from '../../../src/lib/mystery-shopper/quality-loop/native-scheduler';
 
 async function main(){
  const e=process.env,repo=e.GITHUB_REPOSITORY||'hanzmo16-png/Atomivid';
  if(!e.GITHUB_TOKEN)throw new Error('GITHUB_TOKEN_MISSING');
  const store=new GitHubQueueStore(repo,e.GITHUB_TOKEN);
  const startedAt=new Date().toISOString();
- // Vercel Cron tick (#366): repository_dispatch «aql-tick» with a half-hour slot. It is an automatic trigger
- // (same rules as schedule) but keeps its own cycle id `cron-<slot>`, so one slot can never produce two cycles.
- const cronSlot=e.AQL_TRIGGER==='repository_dispatch'&&e.AQL_DISPATCH_ACTION==='aql-tick'&&/^\d{4}-\d{2}-\d{2}T\d{2}:(00|30):00\.000Z$/.test(e.AQL_DISPATCH_SLOT||'')?e.AQL_DISPATCH_SLOT!:null;
- const kind=cronSlot?'schedule':e.AQL_TRIGGER||'workflow_dispatch';
- if(!['schedule','deployment_status','workflow_dispatch'].includes(kind))throw new Error('INVALID_TRIGGER');
+ const kind=e.AQL_TRIGGER;
+ if(!['schedule','deployment_status','workflow_dispatch'].includes(kind||''))throw new Error('INVALID_TRIGGER');
  if(e.MYSTERY_SHOPPER_AUTO!=='1')throw new Error('MYSTERY_SHOPPER_AUTO_DISABLED');
- // Public Linux standard hosted runners only: private/custom runners need a separately verified quota.
  if(e.AQL_PUBLIC_REPO!=='true'||e.RUNNER_OS!=='Linux')throw new Error('ZERO_COST_ACTIONS_CAPACITY_UNVERIFIED');
  if(!/^[a-f0-9]{40}$/.test(e.GITHUB_SHA||''))throw new Error('RUNNER_SHA_MISSING');
- if(kind==='deployment_status'&&(!/^\d+$/.test(e.AQL_DEPLOYMENT_ID||'')||!/^[a-f0-9]{40}$/.test(e.AQL_EXPECTED_SHA||'')||e.AQL_DEPLOYMENT_STATE!=='success'))throw new Error('DEPLOYMENT_NOT_VERIFIED');
- const id=cronSlot?`cron-${cronSlot}`:kind==='schedule'?`schedule-${e.GITHUB_RUN_ID}`:kind==='deployment_status'?`deployment-${e.AQL_DEPLOYMENT_ID}-${e.AQL_EXPECTED_SHA}`:`manual-${e.GITHUB_RUN_ID}`;
+ // Trust only the actual event/ownership/created_at returned for this exact Actions run.
+ // An aql-tick payload is retired, never normalized into a native schedule.
+ const identity=await readRunIdentity(e);
+ let id=identity.id;
  const out=e.MS_OUT_DIR||path.join(process.cwd(),'.quality-loop-out');await mkdir(out,{recursive:true});
  let token:string;
  // Preserve the same read that rejected the claim: a later GET could replace a negative history.
  let completedCycles:unknown;
- try{token=await update(store,q=>{completedCycles=q.cycles;return claimCycle(q,id,startedAt);});}
+ const recordIdentity=async()=>{
+  await writeFile(path.join(out,'identity.json'),JSON.stringify({id,provenance:identity.provenance}));
+  if(e.GITHUB_ENV)await appendFile(e.GITHUB_ENV,`AQL_VERIFIED_CYCLE_ID=${id}\nAQL_VERIFIED_RUN_ID=${identity.provenance.runId}\nAQL_VERIFIED_SOURCE_EVENT=${identity.provenance.event}\nAQL_VERIFIED_RUN_CREATED_AT=${identity.provenance.createdAt}\n`);
+ };
+ try{token=await update(store,q=>{
+  completedCycles=q.cycles;
+  if(!q.enabled)throw new Error('STOPPED');
+  id=replayIdentity(q.cycles,identity);
+  if(identity.trigger==='schedule'&&!q.cycles.some(c=>c.id===id))assertAutomaticDailyCap(q.cycles,startedAt,e.AQL_CRON_MAX_PER_DAY);
+  return claimCycle(q,id,startedAt);
+ });}
+
  catch(err){
+  await recordIdentity();
   const reason=err instanceof Error?err.message:'';
   if(reason==='ALREADY_COMPLETED'){
-   const originalOutcome=completedReplayOutcome(completedCycles,id,kind as Cycle['trigger'],startedAt);
+   const originalOutcome=completedReplayOutcome(completedCycles,id,identity.trigger,startedAt);
    await writeFile(path.join(out,'skipped.json'),JSON.stringify({id,state:reason,validation:'NO_REVALIDATION',originalOutcome,spendUsd:0}));
    console.log(`ALREADY_COMPLETED: NO_REVALIDATION; original cycle exit ${originalOutcome.exitCode}`);
    process.exitCode=originalOutcome.exitCode;return;
@@ -43,13 +54,14 @@ async function main(){
   if(['LEASE_HELD','STOPPED'].includes(reason)){await writeFile(path.join(out,'skipped.json'),JSON.stringify({id,state:reason,spendUsd:0}));console.log(reason);return;}
   throw err;
  }
+ await recordIdentity();
  const stopped=async()=>{const q=(await store.read()).state;return !q.enabled||q.lease?.token!==token;};
  let cycle:Cycle;
- const input={id,trigger:kind as Cycle['trigger'],runnerSha:e.GITHUB_SHA!,url:`https://github.com/${repo}/actions/runs/${e.GITHUB_RUN_ID}`};
+ const input={id,trigger:identity.trigger,runnerSha:e.GITHUB_SHA!,url:`https://github.com/${repo}/actions/runs/${e.GITHUB_RUN_ID}`,provenance:identity.provenance};
  // Operator media allowance is counted from the same persisted history read by the claim (excludes this cycle).
  let usageSnapshot:unknown=null;
  try{usageSnapshot=JSON.parse(await readFile(path.join(process.cwd(),'docs/budget/supabase-usage-snapshot.json'),'utf8'));}catch{/* missing admits no payload */}
- const mediaRun={trigger:kind,cycleId:id,priorOperatorCyclesToday:priorOperatorCyclesToday(completedCycles,new Date())};
+ const mediaRun={trigger:identity.trigger,cycleId:id,priorOperatorCyclesToday:priorOperatorCyclesToday(completedCycles,new Date())};
  const completeMedia:CompleteMediaControl={
   lookup:async objectId=>certificateFor((await store.read()).state,objectId,new Date()),
   reserve:async(objectId,bytes)=>{await update(store,q=>reserveFullTransfer(q,token,usageSnapshot,mediaRun,objectId,bytes,new Date()));},
@@ -57,6 +69,7 @@ async function main(){
  };
  try {cycle=await observe(e,input,stopped,{priorOperatorCyclesToday:mediaRun.priorOperatorCyclesToday,completeMedia});}
  catch {cycle={...input,scope:'authenticated-readonly',startedAt,finishedAt:new Date().toISOString(),sha:null,authenticated:false,sentinel:'BLOCKED',spendUsd:0,checks:PRODUCTS.map(product=>({id:'runner',product,state:'BLOCKED',severity:'P1',owner:'codex',module:'runner',detail:'Runner interrupted or observation unavailable; raw authenticated error omitted'}))};}
+ cycle.provenance=identity.provenance;
  // Readback inside CAS preserves a concurrent emergency stop and fences an expired worker.
  await update(store,q=>finishCycle(q,cycle,token));
  const final=(await store.read()).state;
