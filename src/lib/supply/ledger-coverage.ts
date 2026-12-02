@@ -28,14 +28,14 @@ export const PROVIDER_LEDGER_COVERAGE: readonly ProviderLedgerCoverage[] = [
     status: "gap",
     balanceApi: "yes",
     balanceMethod: "GET ElevenLabs subscription (remaining credits); refreshable in monitorSupply",
-    gap: "Audio Studio uncached TTS is blocked (AUDIO_WHOLE_JOB_SUPPLY): pi_reserve_job_supply is video_requests-only. Prepared contract supabase/migrations/20261127050646_audio_supply_authorization_contract.sql is not authorized for production. Long-form TTS already uses guardPaidCall; the audio path is not in the same envelope.",
+    gap: "Audio Studio, Reels, avatar, Long Form and Podcast v1/v2 TTS reserve through the PI ledger (the Audio contract is installed in production: SENTINEL_PRODUCTION_EVIDENCE audioContract=PRESENT, 2-dic-2026). Remaining gap: Podcast 3.0 studio TTS (podcast/v3/adapters.ts realTts via v3/pipeline.ts paidOnce) pays through podcast_studio_operations, outside pi_paid_operations/pi_supply_job_reservations; owner-only manual scripts (generate-music-library, elevenlabs-ab-test, voice-comparison, ab-v4-turbo) have no PI row.",
   },
   {
     provider: "heygen",
     status: "gap",
     balanceApi: "yes",
     balanceMethod: "HeyGen remaining quota API; refreshable in monitorSupply",
-    gap: "Avatar/video paths use guardPaidCall, but Video Podcast / audiovisual ledger is not certified as the shared PI reservation pool. Kept uncovered until that contract is verified in production.",
+    gap: "Avatar/Reels paths use guardPaidCall plus job reservation (avatar/pipeline.ts, create-avatar-ledger.ts). Remaining gap: Podcast 3.0 studio avatar render and createAvatar (podcast/v3/adapters.ts realAvatar, scripts/podcast-3-0/studio-worker.ts) pay through podcast_studio_operations, outside the shared PI ledger.",
   },
   {
     provider: "anthropic",
