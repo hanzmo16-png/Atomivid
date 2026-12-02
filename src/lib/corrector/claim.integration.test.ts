@@ -103,3 +103,20 @@ test("parche (revisión Codex P2): una línea de contexto vacía al final del hu
 });
 
 after(() => { const dir = process.env.CORRECTOR_EVIDENCE_DIR; if (dir) { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, "claim-integration.json"), JSON.stringify({ generatedAt: new Date().toISOString(), usd: 0, evidence }, null, 2)); } });
+
+test("STOP persistente del propietario (revisión Codex P2): claim real no reclama ni lo borra; prechequeo y modelo lo revisan", async () => {
+  const { claimDossier, initialState } = await import("./store");
+  const r = repo(); const store = join(r.d, "gh.json");
+  const st = { ...initialState(), enabled: true, ownerStop: { at: new Date().toISOString(), by: "hanzmo16-png", reason: "prueba" } };
+  writeFileSync(store, JSON.stringify({ files: { "corrector/state.json": { content: Buffer.from(JSON.stringify(st)).toString("base64"), sha: "a".repeat(40) } }, branch: true, calls: [] }));
+  const a = runClaim(r, store, "3001");
+  assert.equal(a.claim?.outcome, "BLOCKED"); assert.equal(a.claim?.code, "OWNER_STOP");
+  assert.deepEqual(doc(store, "state").ownerStop, st.ownerStop, "el corrector no borra el STOP");
+  assert.equal(doc(store, "cost"), null, "no se tocó el ledger");
+  assert.throws(() => claimDossier({ ...st, dossiers: [] }, "x", "a", "1", r.sha, new Date().toISOString(), 60), /STOPPED/);
+  const cli = readFileSync(join(ROOT, "src/lib/corrector/cli.ts"), "utf8");
+  const pre = cli.slice(cli.indexOf("async function modelPrecheck"), cli.indexOf("async function modelCmd"));
+  const mod = cli.slice(cli.indexOf("async function modelCmd"), cli.indexOf("callOpenAI(req"));
+  assert.ok(pre.includes("PERSISTENT_STOP_ON_STATE_BRANCH") && mod.includes("PERSISTENT_STOP_ON_STATE_BRANCH"));
+  evidence.push({ test: "owner-stop", claim: a.claim.code, stopPreserved: true });
+});

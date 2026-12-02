@@ -56,4 +56,5 @@ más la autorización expresa de activación de Hans (paso G).
 
 ## 4. Paro
 - Inmediato: pon `CORRECTOR_V2_ENABLED=false`. Lo revisan el gate, claim, el pre-chequeo, model y publish.
+- Persistente: `ownerStop` en `corrector/state.json` (rama `corrector/state`). claim, el pre-chequeo y model lo respetan, y el corrector nunca lo borra.
 - Gasto: la violación de cualquier tope apaga `spendEnabled` en el ledger y hace falta una revisión manual.

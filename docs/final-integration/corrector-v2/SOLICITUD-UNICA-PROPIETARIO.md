@@ -62,3 +62,5 @@ Abre todo con tu sesión de GitHub **hanzmo16-png** y la de Vercel (equipo atomi
     - Si no lo quieres, pulsa **Reject** (se libera en USD 0).
 
 **Apagado de emergencia:** pon `CORRECTOR_V2_ENABLED` en `false` o bórrala.
+Si quieres un STOP persistente que el corrector no puede borrar, en https://github.com/hanzmo16-png/Atomivid/edit/corrector/state/corrector/state.json agrega
+`"ownerStop": {"at": "<fecha>", "by": "hanzmo16-png", "reason": "<motivo>"}`.

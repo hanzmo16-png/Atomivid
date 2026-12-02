@@ -24,8 +24,10 @@ export async function casUpdate<T, R>(doc: CasDoc<T>, mutate: (v: T) => R, retri
 export type Claim = { dossierId: string; token: string; actor: string; runId: string; baseSha: string; expiresAt: string };
 export type CorrectorState = {
   version: "corrector-state/1";
-  /** Kill switch persistente: false = STOP para toda ejecución (se revisa antes de cada acción). */
+  /** Espejo del interruptor CORRECTOR_V2_ENABLED en el último reclamo (lo reescribe cada `claim`). */
   enabled: boolean;
+  /** STOP persistente del propietario: si existe, NINGUNA ejecución reclama ni llama al modelo, y nadie del corrector lo borra (solo Hans, editando este archivo). */
+  ownerStop?: { at: string; by: string; reason: string } | null;
   dossiers: Dossier[];
   claims: Claim[];
   /** Intentos consumidos por expediente (uno por defecto, nunca se reinicia solo). */
@@ -88,7 +90,7 @@ const ev = (s: CorrectorState, at: string, text: string) => { s.events = [...s.e
  * sin reclamo si STOP está activo o si Claude/Codex tienen reclamado el mismo defecto/módulo en AQL.
  */
 export function claimDossier(s: CorrectorState, dossierId: string, actor: string, runId: string, baseSha: string, at: string, minutes: number, foreignClaims: { module?: string; aqlDefectId?: string; files?: string[] }[] = []): Claim {
-  if (!s.enabled) throw new Error("STOPPED");
+  if (!s.enabled || s.ownerStop) throw new Error("STOPPED");
   const d = s.dossiers.find(x => x.id === dossierId);
   if (!d) throw new Error("DOSSIER_NOT_FOUND");
   if (s.claims.some(c => c.dossierId === dossierId && Date.parse(c.expiresAt) > Date.parse(at))) throw new Error("ALREADY_CLAIMED");

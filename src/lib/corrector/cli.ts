@@ -179,6 +179,7 @@ async function claimCmd() {
   const m = authorizedModel(process.env.CORRECTOR_MODEL ?? "", budget);
   if (!m) return done({ outcome: "BLOCKED", code: "NO_AUTHORIZED_MODEL" });
   if (!budget?.authorized) return done({ outcome: "BLOCKED", code: "BUDGET_NOT_AUTHORIZED" });
+  if ((await state.read()).value.ownerStop) return done({ outcome: "BLOCKED", code: "OWNER_STOP" });
   const spent = new Set((await ledger.read()).value.reservations.map(r => r.dossierId));
   const { dossier, created } = await casUpdate(state, s => { s.enabled = !stopRequested(); const r = upsertDossier(s.dossiers, sig); if (r.created) s.dossiers.push(r.dossier); return r; });
   if (!created && !resumableDossier(dossier, spent)) return done({ outcome: "BLOCKED", code: "DUPLICATE_DOSSIER", dossier });
@@ -233,6 +234,7 @@ async function modelPrecheck() {
   const baseSha = env("BASE_SHA"); const runId = env("GITHUB_RUN_ID");
   const c = readJson<ClaimFile>("claim.json"); if (!c || c.outcome !== "CLAIMED") throw new StopError("NO_CLAIM");
   const s = publicStateDoc<CorrectorState>("state"); const l = publicStateDoc<CostLedger>("cost");
+  if (!s || !s.enabled || s.ownerStop) throw new StopError("PERSISTENT_STOP_ON_STATE_BRANCH");
   const claim = s?.claims.find(x => x.token === c.claim!.token);
   if (!claim || claim.runId !== runId || claim.baseSha !== baseSha || Date.parse(claim.expiresAt) <= Date.now()) throw new StopError("CLAIM_NOT_VALID_ON_STATE_BRANCH");
   const r = l?.reservations.find(x => x.id === c.reservation!.id);
@@ -265,6 +267,8 @@ async function modelCmd() {
     // Revalidación justo antes de llamar (estado público fresco): interruptor de gasto, bloqueos y período.
     const permit = callPermitted(publicStateDoc<CostLedger>("cost"), budget, res.id, runId, d.id, new Date().toISOString());
     if (permit) throw new StopError(`COST_GUARD:${permit}`);
+    const live = publicStateDoc<CorrectorState>("state");
+    if (!live || !live.enabled || live.ownerStop) throw new StopError("PERSISTENT_STOP_ON_STATE_BRANCH");
     sup.guard({ kind: "model-call", reservationId: res.id, host: OPENAI_HOST });
     const r = await callOpenAI(req, key);
     const { output, ...call } = r;
