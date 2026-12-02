@@ -58,3 +58,11 @@ export function certificationMarkdown(cycle: Cycle, now: string): string {
     + rows.map(r => `| ${r.product} | ${r.observedFunctionality.label} | No evaluada en este ciclo | Pendiente |`).join('\n')
     + '\n\nLos saldos no invalidan una función observada. Una generación nueva requiere su propia prueba real; esta tabla no autoriza gasto. Los controles originales y sus bloqueos se conservan.\n';
 }
+
+/** A client may expire server evidence, but may never upgrade a server refusal using its clock. */
+export function clientCertificationReport(cycle: Cycle | null | undefined, now: string, server: ReturnType<typeof certificationReport> | undefined) {
+  return certificationReport(cycle, now).map(row => {
+    if (row.observedFunctionality.state !== 'PASS' || server?.find(s => s.product === row.product)?.observedFunctionality.state === 'PASS') return row;
+    return { ...row, observedFunctionality: { ...row.observedFunctionality, state: 'PENDING', label: OBSERVED_LABEL.PENDING } };
+  });
+}

@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { certificationReport } from '@/lib/mystery-shopper/quality-loop/certification';
+import { clientCertificationReport } from '@/lib/mystery-shopper/quality-loop/certification';
 import { ackOf, DEFECT_STATE, OPERATIONAL, PRODUCT, shortSha, summarize, TRIGGER, when, type LoopView } from './present';
 type View=LoopView&{claimTokens?:Record<string,string>};
 const PRODUCTS=['youtube','reels','audio-podcast','video-podcast'] as const;
@@ -13,7 +13,7 @@ export function QualityLoopPanel({initial=null}:{initial?:View|null}={}){
  useEffect(()=>{const first=setTimeout(()=>void load(),0);const t=setInterval(()=>{setNow(new Date().toISOString());void load();},30000);return()=>{clearTimeout(first);clearInterval(t);};},[]);
  const act=async(action:string,values:Record<string,string>={})=>{setBusy(true);try{const r=await fetch('/api/command-center/quality-loop',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action,...values})});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'Operación rechazada');if(j.token)setTokens(t=>({...t,[values.id]:j.token}));await load();}catch(e){setError(e instanceof Error?e.message:'Operación no disponible');}finally{setBusy(false);}};
  const s=data?summarize(data):null,last=s?.lastReal??null;
- const certification=certificationReport(error?null:last,now);
+ const certification=clientCertificationReport(error?null:last,now,data?.certification);
  const open=data?.defects.filter(d=>d.state!=='REVALIDATED')||[],closed=data?.defects.filter(d=>d.state==='REVALIDATED')||[];
  const facts:[string,string,string?][]=[
   ['Motor',!data?'Sin evidencia':OPERATIONAL[data.operational]],

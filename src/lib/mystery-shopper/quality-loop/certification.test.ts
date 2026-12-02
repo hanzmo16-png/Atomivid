@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { certificationReport, certificationMarkdown } from './certification';
+import { certificationReport, certificationMarkdown, clientCertificationReport } from './certification';
 import { initialQueue, publicView, PRODUCTS, type Cycle, type Check } from './model';
 
 const SHA = 'a'.repeat(40), AT = '2026-11-30T13:00:00.000Z';
@@ -66,4 +66,16 @@ test('green readiness is neither a completed financial audit nor a real generati
   assert.equal(r.providerObservation.state, 'OBSERVED_READY');
   assert.equal(r.financialAudit.state, 'PENDING');
   assert.equal(r.newGeneration.state, 'NOT_EVALUATED');
+});
+
+
+test('client clock can expire evidence but never upgrade a server refusal', () => {
+  const c = cycle(), fresh = certificationReport(c, AT);
+  const late = new Date(Date.parse(AT) + 76 * 60_000).toISOString();
+  const serverExpired = certificationReport(c, late);
+  assert.ok(clientCertificationReport(c, AT, serverExpired).every(r => r.observedFunctionality.state === 'PENDING'));
+  assert.ok(clientCertificationReport(c, AT, undefined).every(r => r.observedFunctionality.state === 'PENDING'));
+  assert.ok(clientCertificationReport(c, late, fresh).every(r => r.observedFunctionality.state === 'PENDING'));
+  assert.ok(clientCertificationReport(null, AT, fresh).every(r => r.observedFunctionality.state === 'PENDING'));
+  assert.ok(clientCertificationReport(c, AT, fresh).every(r => r.observedFunctionality.state === 'PASS'));
 });
