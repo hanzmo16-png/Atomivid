@@ -34,7 +34,7 @@ export async function readResourceSentinel(service: SupabaseClient, now = Date.n
     if (read.error) complete = false;
     else if (read.data) snapshots.push(read.data as SentinelSnapshot);
   }
-  // Registro de saldos con origen (propuesta supabase/proposals/20261130150000_pi_balance_registry.sql).
+  // Registro de saldos con origen (migración supabase/migrations/20261130150000_pi_balance_registry.sql, aprobada y pendiente de respaldo).
   // Mejor esfuerzo y por proveedor (un escritor defectuoso no desplaza a los demás): si la tabla no existe o
   // una lectura falla, el registro queda UNAVAILABLE y las lecturas del Sentinel no cambian. El registro solo
   // aporta estimaciones para proveedores sin ninguna lectura; nunca evidencia REAL.

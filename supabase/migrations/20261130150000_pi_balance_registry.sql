@@ -1,7 +1,9 @@
--- PROPUESTA (no aplicada). Registro de saldos por proveedor con ORIGEN explícito.
+-- Registro de saldos por proveedor con ORIGEN explícito. Decisión A, aprobada por el propietario el 2-dic-2026,
+-- CONDICIONADA a un respaldo restaurable de producción verificado. Estar en supabase/migrations/ NO la aplica: solo
+-- el workflow manual «Aplicar migración de Supabase» con migration_file=este archivo y respaldo_verificado=true.
 -- Solo CREATE sobre objetos NUEVOS: no altera, borra ni actualiza tablas existentes
 -- (el único ALTER habilita RLS en la tabla nueva). No inserta filas: la tabla nace vacía.
--- No aplicar hasta revisión de Codex y aprobación de Hans. Reversión:
+-- No aplicar sin respaldo restaurable verificado (scripts/backup/README.md: gate de producción). Reversión:
 -- supabase/proposals/20261130150000_pi_balance_registry.rollback.sql
 --
 -- Semántica (src/lib/supply/balance-registry.ts):

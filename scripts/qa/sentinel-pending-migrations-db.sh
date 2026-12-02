@@ -3,7 +3,7 @@
 # cadena real del repositorio y las revierte. Comprueba que el esquema vuelve EXACTAMENTE al estado previo
 # (pg_dump --schema-only idéntico) y que el ledger no cambia. Nunca lee .env ni se conecta a una base remota.
 #   - supabase/migrations/20261127050646_audio_supply_authorization_contract.sql  (+ proposals/…rollback.sql)
-#   - supabase/proposals/20261130150000_pi_balance_registry.sql                 (+ …rollback.sql)
+#   - supabase/migrations/20261130150000_pi_balance_registry.sql                 (+ …rollback.sql)
 #   - supabase/migrations/20261129190000_supply_cron_budget.sql                 (+ proposals/…rollback.sql: DROP de su función y su tabla nuevas)
 # El rollback de Audio es deliberadamente NO destructivo (conserva autorizaciones e historial y cierra nuevas
 # solicitudes de Audio): sus objetos aditivos son la única diferencia de esquema admitida tras revertir.
@@ -22,7 +22,7 @@ PIN=9dccd68c3b06bffab2dc91ab415de6c2a73062bd
 git -C "$R" cat-file -e "$PIN" 2>/dev/null || git -C "$R" fetch -q origin "$PIN"
 git -C "$R" show "$PIN:supabase/migrations/0023_production_intelligence.sql" > "$W/run/0023.sql"
 echo "0b49d9a4752d19c1b6f6f24df6c3f0c6fbdbd39136a41832f5a6189aa7fa8131  $W/run/0023.sql" | sha256sum -c --quiet
-PENDING=(20261127050646_audio_supply_authorization_contract.sql 20261129190000_supply_cron_budget.sql)
+PENDING=(20261127050646_audio_supply_authorization_contract.sql 20261129190000_supply_cron_budget.sql 20261130150000_pi_balance_registry.sql)
 inserted=0
 for f in "$R"/supabase/migrations/*.sql; do
   b=$(basename "$f")
@@ -42,9 +42,9 @@ fail=0; pass() { echo "PASS $*"; }; bad() { echo "FAIL $*"; fail=1; }
 # Aplicar las tres (orden de fecha) y comprobar los objetos nuevos.
 "${PS[@]}" -f "$R/supabase/migrations/20261127050646_audio_supply_authorization_contract.sql" > "$W/logs/apply-audio.log" 2>&1 && pass "aplica contrato de Audio" || bad "aplica contrato de Audio"
 "${PS[@]}" -f "$R/supabase/migrations/20261129190000_supply_cron_budget.sql" > "$W/logs/apply-cron.log" 2>&1 && pass "aplica presupuesto del cron de saldos" || bad "aplica presupuesto del cron de saldos"
-"${PS[@]}" -f "$R/supabase/proposals/20261130150000_pi_balance_registry.sql" > "$W/logs/apply-registry.log" 2>&1 && pass "aplica registro de saldos" || bad "aplica registro de saldos"
+"${PS[@]}" -f "$R/supabase/migrations/20261130150000_pi_balance_registry.sql" > "$W/logs/apply-registry.log" 2>&1 && pass "aplica registro de saldos" || bad "aplica registro de saldos"
 # Idempotencia: volver a aplicar no debe fallar ni duplicar.
-"${PS[@]}" -f "$R/supabase/proposals/20261130150000_pi_balance_registry.sql" > "$W/logs/reapply-registry.log" 2>&1 && pass "registro de saldos idempotente" || bad "registro de saldos idempotente"
+"${PS[@]}" -f "$R/supabase/migrations/20261130150000_pi_balance_registry.sql" > "$W/logs/reapply-registry.log" 2>&1 && pass "registro de saldos idempotente" || bad "registro de saldos idempotente"
 for t in pi_audio_supply_authorizations pi_supply_cron_budget_events pi_balance_registry; do
   [[ "$("${PS[@]}" -Atc "select to_regclass('public.$t') is not null")" == t ]] && pass "existe $t" || bad "existe $t"
 done
