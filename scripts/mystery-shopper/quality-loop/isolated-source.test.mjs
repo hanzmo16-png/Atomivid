@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { locateIsolatedSource } from './isolated-source.mjs';
 const SHA = 'a'.repeat(40), REPO = 'hanzmo16-png/Atomivid';
 const run = (over = {}) => ({ id: 123, head_sha: SHA, path: '.github/workflows/grok-isolated-acceptance.yml', event: 'push',
@@ -57,4 +59,77 @@ test('missing metadata and transport errors fail closed; invalid inputs make no 
   await assert.rejects(locateIsolatedSource('x', { token: 'fixture-reader', fetchImpl: bad }), /INPUT_INVALID/);
   await assert.rejects(locateIsolatedSource(SHA, { token: '', fetchImpl: bad }), /INPUT_INVALID/);
   assert.equal(calls, 1);
+});
+
+
+test('bounded readiness wait finds the exact latest producer after it completes, never an older success', async () => {
+  const { waitForIsolatedSource } = await import('./isolated-source.mjs');
+  assert.equal(typeof waitForIsolatedSource, 'function');
+  let lists = 0, direct = 0; const pauses = [];
+  const latest = run({ id: 124, html_url: `https://github.com/${REPO}/actions/runs/124` });
+  const fetchImpl = async url => {
+    if (new URL(url).pathname.endsWith('/runs/124')) { direct++; return response(latest); }
+    assert.equal(new URL(url).pathname, `/repos/${REPO}/actions/workflows/grok-isolated-acceptance.yml/runs`);
+    lists++;
+    return response({ workflow_runs: [run(), lists === 1 ? { ...latest, status: 'in_progress', conclusion: null } : latest] });
+  };
+  assert.equal(await waitForIsolatedSource(SHA, { token: 'fixture-reader', fetchImpl, pause: async ms => pauses.push(ms) }), '124');
+  assert.deepEqual(pauses, [10_000]); assert.equal(lists, 2); assert.equal(direct, 1);
+});
+
+test('bounded readiness wait exhausts three lookups without favoring old success, failed or missing evidence', async () => {
+  const { waitForIsolatedSource } = await import('./isolated-source.mjs');
+  assert.equal(typeof waitForIsolatedSource, 'function');
+  for (const patch of [null, { status: 'in_progress', conclusion: null }, { conclusion: 'failure' }, { conclusion: 'cancelled' }]) {
+    let lists = 0; const pauses = [];
+    const fetchImpl = async url => {
+      assert.equal(new URL(url).pathname, `/repos/${REPO}/actions/workflows/grok-isolated-acceptance.yml/runs`);
+      lists++;
+      return response({ workflow_runs: patch ? [run(), run({ id: 124, html_url: `https://github.com/${REPO}/actions/runs/124`, ...patch })] : [] });
+    };
+    assert.equal(await waitForIsolatedSource(SHA, { token: 'fixture-reader', fetchImpl, pause: async ms => pauses.push(ms) }), null);
+    assert.equal(lists, 3); assert.deepEqual(pauses, [10_000, 10_000]);
+  }
+});
+
+test('readiness wait propagates metadata and input errors immediately instead of retrying them', async () => {
+  const { waitForIsolatedSource } = await import('./isolated-source.mjs');
+  assert.equal(typeof waitForIsolatedSource, 'function');
+  let calls = 0; const pauses = [];
+  const options = { token: 'fixture-reader', fetchImpl: async () => { calls++; return new Response('{}', { status: 403 }); }, pause: async ms => pauses.push(ms) };
+  await assert.rejects(waitForIsolatedSource(SHA, options), /METADATA_UNAVAILABLE/);
+  assert.equal(calls, 1); assert.deepEqual(pauses, []);
+  await assert.rejects(waitForIsolatedSource('bad-sha', options), /INPUT_INVALID/);
+  assert.equal(calls, 1); assert.deepEqual(pauses, []);
+});
+
+
+test('the actual CLI waits for exact-source readiness using metadata doubles and no real network', () => {
+  const preload = String.raw`
+    const repo = 'hanzmo16-png/Atomivid', sha = 'a'.repeat(40);
+    const ready = { id:124, head_sha:sha, path:'.github/workflows/grok-isolated-acceptance.yml', event:'push',
+      repository:{full_name:repo,private:false}, head_repository:{full_name:repo},
+      html_url:'https://github.com/'+repo+'/actions/runs/124', run_attempt:1, status:'completed', conclusion:'success' };
+    let lists=0,direct=0;const pauses=[];
+    globalThis.fetch=async (url,init)=>{
+      const u=new URL(url);
+      if(u.origin!=='https://api.github.com'||init.headers.authorization!=='Bearer fixture-reader')throw Error('UNEXPECTED_FIXTURE_REQUEST');
+      if(u.pathname==='/repos/'+repo+'/actions/workflows/grok-isolated-acceptance.yml/runs'){
+        lists++;return Response.json({workflow_runs:[lists===1?{...ready,status:'in_progress',conclusion:null}:ready]});
+      }
+      if(u.pathname==='/repos/'+repo+'/actions/runs/124'){direct++;return Response.json(ready);}
+      throw Error('UNEXPECTED_FIXTURE_PATH');
+    };
+    const timer=globalThis.setTimeout;
+    globalThis.setTimeout=(fn,ms,...args)=>{if(ms!==10000)return timer(fn,ms,...args);pauses.push(ms);queueMicrotask(()=>fn(...args));return 0;};
+    process.once('beforeExit',()=>process.stderr.write('FIXTURE_STATE '+JSON.stringify({lists,direct,pauses})+'\n'));
+  `;
+  const result = spawnSync(process.execPath, ['--import', `data:text/javascript;base64,${Buffer.from(preload).toString('base64')}`,
+    fileURLToPath(new URL('./isolated-source.mjs', import.meta.url)), SHA], {
+    env: { GH_TOKEN: 'fixture-reader' }, timeout: 5000, encoding: 'utf8',
+  });
+  assert.equal(result.error, undefined); assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '124\n');
+  const receipt = result.stderr.match(/^FIXTURE_STATE (.+)$/m); assert.ok(receipt);
+  assert.deepEqual(JSON.parse(receipt[1]), { lists: 2, direct: 1, pauses: [10_000] });
 });
