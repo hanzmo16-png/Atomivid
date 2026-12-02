@@ -250,3 +250,46 @@ test("veredicto: un verdict.json subido por el código no confiable de verify NO
   rec("publish-wired", "true", String(/VERIFY_RESULT: \$\{\{ needs\.verify\.result \}\}[\s\S]*REVIEW_RESULT: \$\{\{ needs\.review\.result \}\}[\s\S]*VERDICT_SHA256: \$\{\{ needs\.review\.outputs\.verdict_sha256 \}\}/.test(wf)));
   rec("gate-same-repo-push-only", "true", String(wf.includes('"$WR_REPO" == "$GITHUB_REPOSITORY"') && wf.includes("^(push|schedule|workflow_dispatch)$")));
 });
+
+test("compatibilidad con el AQL nuevo de Codex (main 6cf4538): el estado real de la cola se lee tal cual, ningún defecto P1 de AQL se vuelve GREEN, y el corrector nunca escribe la cola", async () => {
+  const { fromAqlDefect, upsertDossier } = await import("./detect");
+  const { classify, parsePolicy } = await import("./policy");
+  type Queue = import("../mystery-shopper/quality-loop/model").Queue;
+  const snap = JSON.parse(readFileSync("src/lib/corrector/fixtures/aql-state-20261202.json", "utf8")) as Pick<Queue, "version" | "cycles" | "defects">;
+  rec("aql-version", "quality-loop/1", snap.version);
+  rec("aql-cycle-has-new-provenance", "true", String(!!snap.cycles[0]?.provenance));
+  const sigs = snap.defects.map(d => fromAqlDefect(d, "https://github.com/hanzmo16-png/Atomivid/blob/automation/quality-loop-state/state.json", "2026-12-02T22:40:00Z")).filter(Boolean);
+  rec("aql-signals-only-DETECTED", String(snap.defects.filter(d => d.state === "DETECTED").length), String(sigs.length));
+  const lp = parsePolicy(readFileSync("docs/final-integration/corrector-v2/policy.proposed.json", "utf8"), "a".repeat(40));
+  const tiers = sigs.map(s => { const { dossier } = upsertDossier([], s!); return classify(dossier, lp).tier; });
+  rec("aql-none-green", "false", String(tiers.includes("GREEN")));
+  const { CORRECTOR_STATE_BRANCH } = await import("./store");
+  const { STATE_BRANCH } = await import("../mystery-shopper/quality-loop/github-store");
+  rec("separate-state-branches", "true", String((CORRECTOR_STATE_BRANCH as string) !== (STATE_BRANCH as string) && STATE_BRANCH === "automation/quality-loop-state"));
+  const cli = readFileSync("src/lib/corrector/cli.ts", "utf8");
+  rec("corrector-never-writes-aql-queue", "false", String(/GitHubQueueStore\([^)]*\)\.(write|update|claim)/.test(cli)));
+});
+
+test("límites APLICADOS (no solo configurados): presupuesto real de #392, 2º intento del mismo expediente bloqueado, y la única llamada a OpenAI está detrás de reserva + pre-chequeo + supervisor", async () => {
+  const { createHash } = await import("node:crypto");
+  const bytes = readFileSync("docs/final-integration/corrector-v2/budget.proposed.json");
+  rec("budget-bytes-equal-pr392", "d542add397741e82430a624f3ab74ae56b22d303da017beb54b64b61717d4973", createHash("sha256").update(bytes).digest("hex"));
+  rec("limits", "0.5/2/20/America/Cancun/true", `${BUDGET.perRepairUsd}/${BUDGET.dailyUsd}/${BUDGET.monthlyUsd}/${BUDGET.timezone}/${BUDGET.authorized}`);
+  const call = { mode: "metered" as const, model: MODEL, maxInputTokens: 30_000, maxOutputTokens: 16_000, maxReasoningTokens: 0 };
+  const l = initialLedger(); const r1 = reserve(l, BUDGET, call, "same", "run1", "2026-12-02T15:00:00Z"); settle(l, r1.id, r1.maxUsd);
+  rec("second-attempt-same-dossier", "COST_GUARD:PER_REPAIR_LIMIT", (() => { try { reserve(l, BUDGET, call, "same", "run2", "2026-12-02T16:00:00Z"); return "reserved"; } catch (e) { return (e as Error).message; } })());
+  rec("caps-above-budget-cap-refused", "COST_GUARD:PER_REPAIR_LIMIT", (() => { try { reserve(initialLedger(), BUDGET, { ...call, maxOutputTokens: 60_000 }, "big", "r", "2026-12-02T15:00:00Z"); return "reserved"; } catch (e) { return (e as Error).message; } })());
+  // Una sola llamada al proveedor en todo el código de producción, y en este orden.
+  const { readdirSync } = await import("node:fs");
+  const prod = readdirSync("src/lib/corrector").filter(f => f.endsWith(".ts") && !f.endsWith(".test.ts"));
+  const sites = prod.flatMap(f => (readFileSync(`src/lib/corrector/${f}`, "utf8").match(/(?<!function )\bcallOpenAI\(req[,)]/g) ?? []).map(() => f));
+  rec("single-provider-call-site", "cli.ts", sites.join(","));
+  const cli = readFileSync("src/lib/corrector/cli.ts", "utf8");
+  const order = ["RESERVATION_NOT_OPEN_ON_STATE_BRANCH", "ISOLATION:FOREIGN_CREDENTIAL_IN_MODEL_ENV", "MODEL_NOT_THE_RESERVED_ONE", "REQUEST_DIFFERS_FROM_RESERVATION", "RESERVATION_AMOUNT_MISMATCH", 'kind: "model-call"', "callOpenAI(req"].map(s => cli.indexOf(s));
+  rec("guards-before-call", "true", String(order.every((x, i) => x > 0 && (i === 0 || x > order[i - 1]))));
+  rec("claim-reserves-before-claimed", "true", String((() => { const a = cli.indexOf("INPUT_EXCEEDS_CALL_CAP"), b = cli.indexOf("reserve(l, budget", a), c = cli.indexOf('done({ outcome: "CLAIMED"'); return a > 0 && b > a && c > b; })()));
+  const wf = readFileSync(".github/workflows/corrector-v2.yml", "utf8");
+  rec("kill-switch-gate", "true", String(wf.includes('[[ "$ENABLED" == "true" ]] || hold "CORRECTOR_V2_ENABLED != true"')));
+  rec("kill-switch-runtime", "true", String(/function stopRequested\(\) \{ return process\.env\.CORRECTOR_V2_ENABLED !== "true"/.test(cli)));
+  rec("precheck-before-call-step", "true", String(wf.indexOf("cli.ts model-precheck") > 0 && wf.indexOf("cli.ts model-precheck") < wf.indexOf("name: Llamada única al modelo")));
+});
