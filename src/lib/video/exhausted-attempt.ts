@@ -2,8 +2,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { releaseUnusedJobSupply } from "@/lib/supply/job";
 import { encodeStoredFailure } from "./failure-action";
 import { isExhaustedStaleAttempt, isRenderStale, type RenderStartRow } from "./render-guard";
-import { MAX_RENDER_ATTEMPTS } from "./limits";
-import { EXHAUSTED_ATTEMPT_CLOSED, STALE_LONG_FORM_ATTEMPT_CLOSED } from "./start-outcome";
+import { MAX_RENDER_ATTEMPTS, SUPPLY_WAIT_MAX_MS } from "./limits";
+import { EXHAUSTED_ATTEMPT_CLOSED, STALE_LONG_FORM_ATTEMPT_CLOSED, SUPPLY_WAIT_EXPIRED } from "./start-outcome";
 
 /**
  * Cierra como fallo terminal un intento colgado que ya no tiene intentos restantes (ver isExhaustedStaleAttempt).
@@ -65,10 +65,42 @@ export async function closeStaleLongFormAttempt(
   return "closed";
 }
 
+type SupplyWaitRow = RenderStartRow & { id: string; progress_stage?: string | null };
+
+/** Aparcada esperando capacidad (cola de suministro) durante más de SUPPLY_WAIT_MAX_MS. */
+export function isExpiredSupplyWait(row: SupplyWaitRow, nowMs: number = Date.now()): boolean {
+  if (row.status !== "processing" || row.progress_stage !== "queued" || !row.supply_wait_started_at) return false;
+  const since = Date.parse(row.supply_wait_started_at);
+  return Number.isFinite(since) && nowMs - since > SUPPLY_WAIT_MAX_MS;
+}
+
+/**
+ * Cierra como fallo recuperable una espera de capacidad vencida. Compare-and-set sobre el MISMO intento y la MISMA
+ * espera: si la cola la reanudó (supply_wait_started_at vuelve a null) o cambió de intento, no toca nada. Libera solo
+ * la parte no usada de la reserva; los cobros inciertos siguen retenidos.
+ */
+export async function closeExpiredSupplyWait(
+  service: SupabaseClient,
+  row: SupplyWaitRow,
+  nowMs: number = Date.now(),
+): Promise<"closed" | "not_applicable" | "changed"> {
+  if (!isExpiredSupplyWait(row, nowMs)) return "not_applicable";
+  const closed = await service.from("video_requests")
+    .update({ status: "failed", progress_stage: null, error_message: encodeStoredFailure(SUPPLY_WAIT_EXPIRED, "retry"),
+      supply_wait_started_at: null, supply_not_before: null })
+    .eq("id", row.id).eq("status", "processing").eq("progress_stage", "queued")
+    .eq("render_attempts", row.render_attempts).eq("supply_wait_started_at", row.supply_wait_started_at as string)
+    .select("id");
+  if (closed.error) throw closed.error;
+  if (!closed.data?.length) return "changed";
+  await releaseUnusedJobSupply(service, row.id, row.render_attempts).catch(() => undefined);
+  return "closed";
+}
+
 /** Historial y detalle: el estado final de un intento colgado no depende de abrir una página concreta ni de un botón. */
 export async function closeStaleAttempt(
   service: SupabaseClient,
-  row: RenderStartRow & { id: string },
+  row: SupplyWaitRow,
   nowMs: number = Date.now(),
 ): Promise<{ outcome: "closed" | "not_applicable" | "changed"; errorMessage: string | null }> {
   if (isExhaustedStaleAttempt(row, nowMs)) {
@@ -76,6 +108,9 @@ export async function closeStaleAttempt(
   }
   if (isStaleLongFormAttempt(row, nowMs)) {
     return { outcome: await closeStaleLongFormAttempt(service, row, nowMs), errorMessage: STALE_LONG_FORM_ATTEMPT_CLOSED };
+  }
+  if (isExpiredSupplyWait(row, nowMs)) {
+    return { outcome: await closeExpiredSupplyWait(service, row, nowMs), errorMessage: SUPPLY_WAIT_EXPIRED };
   }
   return { outcome: "not_applicable", errorMessage: null };
 }

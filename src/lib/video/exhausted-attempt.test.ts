@@ -82,3 +82,39 @@ test("sin intentos restantes sigue siendo el cierre terminal de siempre", async 
   assert.deepEqual(await closeStaleAttempt(service, stuck, NOW), { outcome: "closed", errorMessage: EXHAUSTED_ATTEMPT_CLOSED });
   assert.equal(calls.update?.error_message, EXHAUSTED_ATTEMPT_CLOSED);
 });
+
+// --- Espera de capacidad sin salida (supply_wait_started_at sin caducidad) ---
+import { closeExpiredSupplyWait, isExpiredSupplyWait } from "./exhausted-attempt";
+import { SUPPLY_WAIT_MAX_MS } from "./limits";
+import { SUPPLY_WAIT_EXPIRED } from "./start-outcome";
+
+const waitedSince = new Date(NOW - SUPPLY_WAIT_MAX_MS - 60_000).toISOString();
+const parked = { id: "r1", status: "processing", mode: "visual", progress_stage: "queued", render_attempts: 1, render_started_at: started, supply_wait_started_at: waitedSince };
+
+test("espera de capacidad vencida: fallo recuperable, limpia la espera y CAS sobre el mismo intento y la misma espera", async () => {
+  const { service, calls } = fakeService(1);
+  assert.equal(await closeExpiredSupplyWait(service, parked, NOW), "closed");
+  assert.equal(calls.update?.status, "failed");
+  assert.equal(calls.update?.supply_wait_started_at, null);
+  assert.equal(calls.update?.supply_not_before, null);
+  assert.equal(decodeStoredFailure(String(calls.update?.error_message)).action, null, "«retry»: sin etiqueta de soporte");
+  assert.equal(calls.update?.error_message, SUPPLY_WAIT_EXPIRED);
+  assert.deepEqual(calls.filters, ["id=r1", "status=processing", "progress_stage=queued", "render_attempts=1", `supply_wait_started_at=${waitedSince}`]);
+  const viaPages = fakeService(1);
+  assert.deepEqual(await closeStaleAttempt(viaPages.service, parked, NOW), { outcome: "closed", errorMessage: SUPPLY_WAIT_EXPIRED });
+});
+
+test("espera de capacidad: dentro del plazo, reanudada o fuera de la cola no se toca", async () => {
+  const recent = { ...parked, supply_wait_started_at: new Date(NOW - SUPPLY_WAIT_MAX_MS + 60_000).toISOString() };
+  assert.equal(isExpiredSupplyWait(recent, NOW), false);
+  assert.equal(isExpiredSupplyWait({ ...parked, progress_stage: "voice" }, NOW), false, "un worker ya la retomó");
+  assert.equal(isExpiredSupplyWait({ ...parked, supply_wait_started_at: null }, NOW), false);
+  assert.equal(isExpiredSupplyWait({ ...parked, status: "completed" }, NOW), false);
+  const { service, calls } = fakeService(1);
+  assert.equal(await closeExpiredSupplyWait(service, recent, NOW), "not_applicable");
+  assert.equal(calls.update, undefined);
+  const raced = fakeService(0);
+  assert.equal(await closeExpiredSupplyWait(raced.service, parked, NOW), "changed", "la cola la reanudó entre la lectura y el cierre");
+  assert.match(SUPPLY_WAIT_EXPIRED, /Reintentar/);
+  assert.doesNotMatch(SUPPLY_WAIT_EXPIRED, /sin cobr|ningún cargo/i, "no promete cero cargos");
+});
