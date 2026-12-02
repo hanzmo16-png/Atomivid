@@ -28,14 +28,14 @@ export const PROVIDER_LEDGER_COVERAGE: readonly ProviderLedgerCoverage[] = [
     status: "gap",
     balanceApi: "yes",
     balanceMethod: "GET ElevenLabs subscription (remaining credits); refreshable in monitorSupply",
-    gap: "Audio Studio, Reels, avatar, Long Form and Podcast v1/v2 TTS reserve through the PI ledger (the Audio contract is installed in production: SENTINEL_PRODUCTION_EVIDENCE audioContract=PRESENT, 2-dic-2026). Remaining gap: Podcast 3.0 studio TTS (podcast/v3/adapters.ts realTts via v3/pipeline.ts paidOnce) pays through podcast_studio_operations, outside pi_paid_operations/pi_supply_job_reservations; owner-only manual scripts (generate-music-library, elevenlabs-ab-test, voice-comparison, ab-v4-turbo) have no PI row.",
+    gap: "Audio Studio, Reels, avatar, Long Form and Podcast v1/v2 TTS reserve through the PI ledger (Audio contract installed in production: SENTINEL_PRODUCTION_EVIDENCE audioContract=PRESENT, 2-dic-2026). Podcast 3.0 studio TTS (podcast/v3/adapters.ts realTts) reserves in podcast_studio_operations under the same global/provider caps, concurrency and daily quota (podcast_studio_operations_cap + pi_supply_spend; cross-module-economics.sh 35/35) — an equivalent envelope whose production install is evidenced by studioContract/studioInSharedState (#402). Remaining gap: owner-only manual scripts (generate-music-library, elevenlabs-ab-test, voice-comparison, audio-studio/ab-v4-turbo) have no PI row (owner decision E).",
   },
   {
     provider: "heygen",
     status: "gap",
     balanceApi: "yes",
     balanceMethod: "HeyGen remaining quota API; refreshable in monitorSupply",
-    gap: "Avatar/Reels paths use guardPaidCall plus job reservation (avatar/pipeline.ts, create-avatar-ledger.ts). Remaining gap: Podcast 3.0 studio avatar render and createAvatar (podcast/v3/adapters.ts realAvatar, scripts/podcast-3-0/studio-worker.ts) pay through podcast_studio_operations, outside the shared PI ledger.",
+    gap: "Avatar/Reels paths use guardPaidCall plus job reservation (avatar/pipeline.ts, create-avatar-ledger.ts). Podcast 3.0 studio avatar render/createAvatar (podcast/v3/adapters.ts realAvatar, scripts/podcast-3-0/studio-worker.ts) reserve in podcast_studio_operations under the shared caps (equivalent envelope; production install evidenced by studioContract, #402). Remaining gap: owner-only scripts/heygen-owner-trial.ts has no PI row (owner decision E), and no test yet enumerates every HeyGen paid path.",
   },
   {
     provider: "anthropic",
