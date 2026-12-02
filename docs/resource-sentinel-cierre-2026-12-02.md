@@ -9,8 +9,8 @@ Premium, secretos, archivos de certificación funcional de Codex ni el corrector
 |---|---|---|---|
 | `BALANCE_STALE` | El observador (`supply-observe.yml`, `*/5`) lo ejecuta GitHub cada 4–12 h; la regla exige una lectura de API ≤ 5 min. | **Corregido (USD 0):** el observador también arranca con cada ciclo AQL (`workflow_run` de «Mystery Shopper AI», tipo `requested`). El ciclo llega a `provider-readiness` unos 60–150 s después de crearse y el observador tarda unos 25 s. Se excluyen ejecuciones de PR. | Verificar en los siguientes ciclos de producción. |
 | `BALANCE_ESTIMATED` | OpenAI y Anthropic no tienen API pública de saldo. | Ninguna: es una restricción real. | Decisión del dueño (ver abajo). |
-| `CROSS_PRODUCT_LEDGER_UNVERIFIED` | Audio y Podcast reservan fuera del ledger común hasta aplicar el contrato de Audio. | **Migración y reversión ensayadas** en PostgreSQL 16 desechable (ver abajo). | Respaldo restaurable de producción y autorización expresa. |
-| `AUDIO_WHOLE_JOB_SUPPLY_UNAVAILABLE` | `pi_reserve_job_supply` solo reserva filas de `video_requests`; el contrato de Audio está preparado y no aplicado. | Ídem: contrato 18/18 PASS y reversión probada. | Ídem. |
+| `CROSS_PRODUCT_LEDGER_UNVERIFIED` | `ledger-coverage.ts` mantiene los seis proveedores con billetera en `gap`. El contrato de Audio **figura ya aplicado en producción** según la inspección de solo lectura de Codex (`scripts/backup/README.md`, 29-nov), pero falta verificarlo de primera mano; además OpenAI y Anthropic no tienen saldo verificable. | Migración y reversión ensayadas en PostgreSQL 16 desechable (ver abajo). | Verificación del paso 1 de `docs/resource-sentinel-autorizacion-unica.md` y decisión C. |
+| `AUDIO_WHOLE_JOB_SUPPLY_UNAVAILABLE` | Error de ejecución de `paid-supply-port.ts:55` cuando `pi_reserve_audio_supply` falla o no reserva. Esa función figura instalada en producción (inspección de Codex), así que el error dependería de la política `__global__`/elevenlabs (presupuesto con fondos), no de la migración. | Contrato 18/18 PASS y reversión probada. | Paso 1 de la solicitud única (consulta de `pi_supply_policies`). |
 | `FREE_CAPACITY_UNKNOWN` | Derivado de los dos anteriores (sin saldo REAL vigente y sin ledger cubierto). | Se levanta solo al resolver los anteriores. | — |
 | `ADMISSION_UNVERIFIED_OR_REFUSED` | Nivel GREEN requiere saldo REAL, ledger cubierto y pronóstico HIGH (≥ 3 cobros en ≥ 3 días y ≥ 7 días de historial). | Ninguna: cambiar la regla de pronóstico es una decisión financiera. | Historial de consumo real. |
 | `OBSERVATION_MISSING` | `PRODUCT_PROVIDER_IMPACT` (archivo de Codex) exige `runpod` (no se usa) y `pexels` (gratuito, sin billetera) y omite `anthropic`. | Parche entregado a Codex (`docs/proposals/product-provider-impact.patch`, PR #394). | Codex. |
@@ -44,9 +44,7 @@ No hay en el repositorio ni en Actions ningún respaldo de producción ni ensayo
    - Anotar la fecha y la hora de la copia.
 
    Motivo: requisito previo de las tres migraciones (runbook `docs/proposals/resource-sentinel-cert/AUDIO_MIGRATION_RUNBOOK.md`).
-2. **Autorizar y aplicar el contrato de Audio**, después del punto 1. Ejecutar el workflow «Aplicar migración de Supabase» con `migration_file=20261127050646_audio_supply_authorization_contract.sql` y `respaldo_verificado=true`.
-
-   Motivo: elimina `CROSS_PRODUCT_LEDGER_UNVERIFIED` y `AUDIO_WHOLE_JOB_SUPPLY_UNAVAILABLE`.
+2. **Verificar (no aplicar) el contrato de Audio.** Según la inspección de Codex ya está aplicado. Las consultas de solo lectura están en `docs/resource-sentinel-autorizacion-unica.md`, paso 1.
 3. **OpenAI y Anthropic (saldo estimado).** Fijar un tope de gasto mensual en [platform.openai.com/settings/organization/limits](https://platform.openai.com/settings/organization/limits) y en [console.anthropic.com/settings/limits](https://console.anthropic.com/settings/limits). Después, decidir si se acepta «tope confirmado − gasto confirmado por la API de costos» como saldo verificable; eso requiere claves de administración de solo lectura de costos.
 
    Motivo: sin API de saldo, la regla actual nunca deja READY a ningún producto que use estos proveedores.
