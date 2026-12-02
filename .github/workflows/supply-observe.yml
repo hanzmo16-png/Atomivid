@@ -87,26 +87,49 @@ jobs:
             done
             return 1
           }
-          # Bucle único: buscar el ciclo (si falta), terminar cuando llegue a «Recorrido» y releer cada 120 s mientras.
-          # El tope de 8 min solo cuenta mientras quality-loop está EN EJECUCIÓN: con «queue: max» un ciclo puede
-          # esperar en cola detrás de otro (p. ej. despliegue + tick) y debe seguir teniendo saldo fresco al empezar.
-          # Tope total 25 min para salir limpio antes de timeout-minutes.
-          start=$(date +%s); running_since=""; found=""
-          while [ $(( $(date +%s) - start )) -lt 1500 ]; do
-            if [ -z "$AQL_RUN_ID" ]; then
+          pending_cycle() {
+            # Cualquier ciclo AQL vivo (cualquier evento y SHA, últimos 30 min) cuyo quality-loop aún no ha llegado a
+            # «Recorrido»: el más antiguo es el siguiente en leer (quality-loop usa «queue: max»). Así un observador que
+            # desplazó a otro (cancel-in-progress) sigue sirviendo al ciclo que aquel acompañaba.
+            for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/mystery-shopper.yml/runs?per_page=30" \
+              --jq "[.workflow_runs[] | select(.status != \"completed\" and (.created_at | fromdateiso8601) >= ($(date +%s) - 1800))] | sort_by(.created_at) | .[].id" 2>/dev/null || true); do
+              case " $served " in *" $id "*) continue;; esac
+              st=$(job_state "$id")
+              if [ "$st" = queued ] || [ "$st" = running ]; then AQL_RUN_ID=$id; return 0; fi
+            done
+            return 1
+          }
+          job_state() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$1/jobs" --jq '[.jobs[] | select(.name == "quality-loop")] | if length == 0 then "none" elif .[0].conclusion == "skipped" then "skipped" else (.[0] | if .status == "completed" then "done" elif ([.steps[]? | select((.name | startswith("Recorrido")) and .status != "queued")] | length) > 0 then "reading" elif .status == "in_progress" then "running" else "queued" end) end' 2>/dev/null || echo unknown
+          }
+          next_cycle() { # tras servir (o no encontrar) un ciclo: ¿queda otro esperando? Si no, terminar.
+            served="$served $AQL_RUN_ID"; AQL_RUN_ID=""
+            if pending_cycle; then echo "AQL_NEXT_PENDING id=$AQL_RUN_ID"; found=$(date +%s); running_since=""; return 0; fi
+            return 1
+          }
+          # Bucle único: buscar el ciclo (si falta), seguirlo hasta «Recorrido» y releer cada 120 s mientras; después,
+          # atender cualquier otro ciclo que siga esperando. El tope de 8 min por ciclo solo cuenta mientras quality-loop
+          # está EN EJECUCIÓN: con «queue: max» un ciclo puede esperar en cola detrás de otro y debe leer saldo fresco al
+          # empezar. Tope total 22 min para salir limpio antes de timeout-minutes (30).
+          start=$(date +%s); running_since=""; found=""; served=""; resolving=1; [ -n "$AQL_RUN_ID" ] && resolving=0
+          while true; do
+            if [ $(( $(date +%s) - start )) -ge 1320 ]; then echo "OBSERVER_TIME_CAP_REACHED"; break; fi
+            if [ -z "$AQL_RUN_ID" ] && [ "$resolving" = 1 ]; then
               if resolve; then
-                echo "AQL_RUN_RESOLVED id=$AQL_RUN_ID event=$GITHUB_EVENT_NAME"; found=$(date +%s)
+                echo "AQL_RUN_RESOLVED id=$AQL_RUN_ID event=$GITHUB_EVENT_NAME"; found=$(date +%s); resolving=0
               elif [ $(( $(date +%s) - start )) -ge "$RESOLVE_S" ]; then
-                echo "AQL_RUN_RESOLVED id=none event=$GITHUB_EVENT_NAME"; break
+                echo "AQL_RUN_RESOLVED id=none event=$GITHUB_EVENT_NAME"; resolving=0
+                next_cycle || break
               fi
             fi
             if [ -n "$AQL_RUN_ID" ]; then
-              state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$AQL_RUN_ID/jobs" --jq '[.jobs[] | select(.name == "quality-loop")] | if length == 0 then "none" else (.[0] | if .status == "completed" then "done" elif ([.steps[]? | select((.name | startswith("Recorrido")) and .status != "queued")] | length) > 0 then "reading" elif .status == "in_progress" then "running" else "queued" end) end' 2>/dev/null || echo unknown)
+              state=$(job_state "$AQL_RUN_ID")
               case "$state" in
-                reading|done) echo "AQL_READINESS_REACHED state=$state"; break;;
-                none) if [ $(( $(date +%s) - ${found:-$start} )) -gt 90 ]; then echo "AQL_RUN_WITHOUT_QUALITY_LOOP"; break; fi;;
+                reading|done) echo "AQL_READINESS_REACHED id=$AQL_RUN_ID state=$state"; next_cycle || break;;
+                skipped) echo "AQL_RUN_WITHOUT_QUALITY_LOOP id=$AQL_RUN_ID"; next_cycle || break;;
+                none) if [ $(( $(date +%s) - ${found:-$start} )) -gt 90 ]; then echo "AQL_RUN_WITHOUT_QUALITY_LOOP id=$AQL_RUN_ID"; next_cycle || break; fi;;
                 running) [ -n "$running_since" ] || running_since=$(date +%s)
-                  if [ $(( $(date +%s) - running_since )) -ge 480 ]; then echo "AQL_WAIT_CAP_REACHED"; break; fi;;
+                  if [ $(( $(date +%s) - running_since )) -ge 480 ]; then echo "AQL_WAIT_CAP_REACHED id=$AQL_RUN_ID"; next_cycle || break; fi;;
               esac
             fi
             if [ $(( $(date +%s) - last )) -ge 120 ]; then read_balances; fi

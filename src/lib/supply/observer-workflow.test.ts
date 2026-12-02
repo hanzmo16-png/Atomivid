@@ -45,7 +45,7 @@ test("ciclos AQL lentos: relee cada 120 s hasta «Recorrido» y la concurrencia 
   assert.match(yml, /startswith\("Recorrido"\)/);
   assert.match(yml, /-ge 120 \]; then read_balances; fi/);
   assert.match(yml, /if timeout 90 node --import tsx scripts\/supply\/monitor\.ts; then/, "una lectura fallida no termina el paso");
-  assert.match(yml, /-lt 1500 \]/);
+  assert.match(yml, /-ge 1320 \]; then echo "OBSERVER_TIME_CAP_REACHED"/);
   assert.match(yml, /timeout-minutes: 30/, "tope del bucle 25 min más instalación");
   assert.match(yml, /\n    concurrency:\n      group: atomivid-supply-observation/, "concurrencia dentro del job, no del workflow");
   assert.doesNotMatch(yml, /^concurrency:/m);
