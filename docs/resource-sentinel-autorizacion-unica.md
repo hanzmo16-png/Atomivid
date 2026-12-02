@@ -14,7 +14,18 @@ registro en `apply-supabase-migration.yml` (su última ejecución es del 31-oct)
 Consecuencia: **no hay que aplicarla. Hay que verificarla** (paso 1). `ledger-coverage.ts` sigue marcando
 `elevenlabs` como `gap`, y no lo cambio hasta tener esa verificación de primera mano.
 
-## Paso 1 — Verificación de solo lectura (5 min, sin riesgo)
+## Evidencia automática de producción (2-dic-2026, PR #398)
+
+Desde `b516d18`, cada observación de saldos imprime en su log una línea de solo lectura. La primera lectura dio:
+`SENTINEL_PRODUCTION_EVIDENCE {"audioContract":"PRESENT","balanceRegistryTable":"ABSENT","cronBudgetTable":"ABSENT","globalPolicyFunded":true,"elevenlabsPolicyFunded":true}`
+
+- **Contrato de Audio: instalado.** No hay que aplicarlo. `AUDIO_WHOLE_JOB_SUPPLY_UNAVAILABLE` queda resuelto en infraestructura: el contrato existe y las políticas `__global__` y `elevenlabs` tienen topes y evidencia.
+- **Registro de saldos y presupuesto del cron: no aplicados.** Coincide con la decisión pendiente A/B.
+- **Cobertura del ledger:**
+  - ElevenLabs y HeyGen siguen en `gap` por una causa distinta a la anterior: el **Podcast 3.0** (`podcast/v3/adapters.ts`) paga a ambos a través de `podcast_studio_operations`, fuera de `pi_paid_operations`/`pi_supply_job_reservations`.
+  - Integrarlo exige un contrato SQL nuevo, equivalente al de Audio. Es la decisión D.
+
+## Paso 1 — Verificación de solo lectura (opcional ahora: la evidencia automática ya cubre el contrato y las políticas)
 
 Supabase → proyecto de producción → *SQL Editor*. Ejecutar y pegar el resultado en el canal:
 
@@ -63,6 +74,11 @@ en este repositorio no hay credencial de lectura de base de datos y el README de
   «tope confirmado − gasto confirmado por la API de costos» cuenta como saldo verificable.
   - Requiere claves de administración de solo lectura de costos y un cambio de regla. Sin esto, todo producto que use
     estos proveedores queda en `BALANCE_ESTIMATED` de forma permanente.
+
+- [ ] **D. Integrar el Podcast 3.0 en el ledger común.**
+  - Qué es: diseñar y aplicar, con respaldo, un contrato de reserva para episodios del estudio, como el de Audio. Así sus llamadas a ElevenLabs y HeyGen pasan por `pi_*`.
+  - Es requisito para pasar esos proveedores a `covered` y quitar `CROSS_PRODUCT_LEDGER_UNVERIFIED` del Podcast audiovisual.
+  - Sin esta decisión no se toca: es una ruta de cobro en producción.
 
 ## Ensayo ya hecho (USD 0, sin producción)
 
