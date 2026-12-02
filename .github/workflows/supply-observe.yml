@@ -40,9 +40,6 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - name: Read billing endpoints and persist private monitoring evidence
-        env:
-          GH_TOKEN: ${{ github.token }}
-          AQL_RUN_ID: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.id || '' }}
         run: |
           node --import tsx scripts/supply/monitor.ts
           [ -z "$AQL_RUN_ID" ] && exit 0
@@ -59,6 +56,8 @@ jobs:
           done
           echo "AQL_WAIT_CAP_REACHED"
         env:
+          GH_TOKEN: ${{ github.token }}
+          AQL_RUN_ID: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.id || '' }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}

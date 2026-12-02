@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+// @ts-expect-error -- js-yaml (dependencia transitiva) no trae tipos; solo se usa load() para validar YAML.
+import { load as loadYaml } from "js-yaml";
 
 const yml = readFileSync(".github/workflows/supply-observe.yml", "utf8");
 
@@ -27,4 +29,15 @@ test("ciclos AQL lentos: relee cada 120 s hasta que el ciclo llega a «Recorrido
   const aql = readFileSync(".github/workflows/mystery-shopper.yml", "utf8");
   assert.match(aql, /^  quality-loop:$/m);
   assert.match(aql, /- name: Recorrido periódico no mutante/, "el paso que lee provider-readiness conserva su nombre");
+});
+
+test("los workflows del Sentinel son YAML válido para GitHub (sin claves duplicadas)", () => {
+  // GitHub rechaza claves duplicadas (#396 dejó dos `env:` en un paso y el workflow no llegó a ejecutarse).
+  for (const f of [".github/workflows/supply-observe.yml", ".github/workflows/apply-supabase-migration.yml"]) {
+    assert.doesNotThrow(() => loadYaml(readFileSync(f, "utf8")), f);
+  }
+  const step = yml.slice(yml.indexOf("- name: Read billing endpoints"));
+  assert.equal(step.match(/^ {8}env:$/gm)?.length, 1, "un único bloque env en el paso del observador");
+  assert.match(step, /GH_TOKEN: \$\{\{ github\.token \}\}/);
+  assert.match(step, /SUPABASE_SERVICE_ROLE_KEY: \$\{\{ secrets\.SUPABASE_SERVICE_ROLE_KEY \}\}/);
 });
