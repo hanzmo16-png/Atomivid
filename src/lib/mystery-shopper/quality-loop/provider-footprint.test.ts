@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PRODUCT_PROVIDER_IMPACT, productProviderRequirements, providerReadiness, recordedProviderFootprint } from './policy';
+import { PRODUCT_PROVIDER_IMPACT, productProviderRequirements, providerReadiness, recordedProviderFootprint, productionProviderObservation } from './policy';
 const off={longFormAiVideoEnabled:false,premiumClipsEnabled:false,videoProvider:'fixture'};
 const demand=(provider:string)=>({provider,unit:'usd',units:1,usd:0.1,calls:1});
 const observation=(providers:string[])=>({sentinel:{accounts:providers.map(provider=>({providers:[provider],operationalLevel:'GREEN',balanceStatus:'REAL',free:1})),resources:[{resource:'workers',state:'VERIFIED',used:0,limit:2}]},coverage:{workers:'all verified'}});
@@ -51,4 +51,16 @@ test('footprint reports no balances, never mutates the persisted demand and neve
  const plan=[demand('recraft')],before=structuredClone(plan),result=recordedProviderFootprint('youtube',plan);
  assert.deepEqual(plan,before);assert.deepEqual(result,{state:'KNOWN',providers:['recraft']});
  assert.doesNotMatch(JSON.stringify(result),/usd|units|calls|0.1|balance|authorization/);
+});
+
+test('production observer never treats an unscoped catalog as a selected plan or a financial failure',()=>{
+ const catalog=observation(['anthropic','openai','pexels','elevenlabs','recraft','flux','heygen']);
+ for(const product of ['youtube','reels','audio-podcast','video-podcast'] as const){
+  assert.deepEqual(productionProviderObservation(product,catalog),{state:'UNKNOWN',reason:'PRODUCTION_PLAN_UNVERIFIED'});
+  assert.deepEqual(productionProviderObservation(product,{version:'resource-sentinel-readiness/1',products:{[product]:{ready:true}}}),{state:'UNKNOWN',reason:'PRODUCTION_PLAN_UNVERIFIED'});
+ }
+ const pinned=[demand('recraft')];
+ assert.equal(productionProviderObservation('youtube',observation(['recraft']),pinned).state,'READY');
+ assert.equal(productionProviderObservation('youtube',observation(['flux']),pinned).state,'BLOCKED','another wallet cannot satisfy the pinned image provider');
+ assert.equal(productionProviderObservation('youtube',catalog,[]).state,'UNKNOWN');
 });

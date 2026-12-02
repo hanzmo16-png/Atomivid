@@ -112,3 +112,16 @@ export function allowMediaProbe(trigger: string, localFixture: boolean, admissio
   if (trigger === 'fixture') return localFixture;
   return !localFixture && admission?.allowed === true;
 }
+
+/** Inspector contract: a global catalog is neither a selected plan nor proof of its failure.
+ * UNKNOWN never grants admission. Actual demands must come from a trusted persisted attempt;
+ * DOM labels, a runner's flags and wallet availability cannot select providers for a job.
+ * The existing broad Sentinel projection remains untouched and remains conservative. */
+export function productionProviderObservation(product: keyof typeof PRODUCT_PROVIDER_IMPACT, data: unknown, demands?: unknown):
+ { state: 'READY' | 'BLOCKED' | 'UNKNOWN'; reason: 'VERIFIED_RECORDED_DEMANDS_ONLY' | 'RECORDED_RESOURCE_UNVERIFIED' | 'PRODUCTION_PLAN_UNVERIFIED' } {
+ const footprint = recordedProviderFootprint(product, demands);
+ if (footprint.state !== 'KNOWN') return { state: 'UNKNOWN', reason: 'PRODUCTION_PLAN_UNVERIFIED' };
+ return providerReadiness(product, data, demands)
+  ? { state: 'READY', reason: 'VERIFIED_RECORDED_DEMANDS_ONLY' }
+  : { state: 'BLOCKED', reason: 'RECORDED_RESOURCE_UNVERIFIED' };
+}

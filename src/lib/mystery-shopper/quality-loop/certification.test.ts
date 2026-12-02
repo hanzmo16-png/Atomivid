@@ -79,3 +79,16 @@ test('client clock can expire evidence but never upgrade a server refusal', () =
   assert.ok(clientCertificationReport(null, AT, fresh).every(r => r.observedFunctionality.state === 'PENDING'));
   assert.ok(clientCertificationReport(c, AT, fresh).every(r => r.observedFunctionality.state === 'PASS'));
 });
+
+test('unavailable selected plan is technical uncertainty, never an invented wallet failure', () => {
+  const c = cycle();
+  for (const p of c.checks.filter(v => v.id === 'provider-readiness'))
+    p.detail = 'Resource evidence unverified: PRODUCTION_PLAN_UNVERIFIED; no provider calls made';
+  const before = structuredClone(c), rows = certificationReport(c, AT);
+  assert.ok(rows.every(r => r.observedFunctionality.state === 'PASS'));
+  assert.ok(rows.every(r => r.providerObservation.state === 'UNVERIFIED'));
+  assert.ok(rows.every(r => r.providerObservation.technical.includes('PRODUCTION_PLAN_UNVERIFIED')));
+  assert.ok(rows.every(r => r.financialAudit.observations.length === 0));
+  assert.ok(rows.every(r => r.financialAudit.state === 'PENDING'));
+  assert.deepEqual(c, before);
+});

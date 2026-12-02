@@ -3,7 +3,7 @@ import { readOnlyInspectionLoginPath, readOnlyInspectionUrl, supportsReadOnlyIns
 import { findingsFrom, technicalTerms, type PageMetrics } from '../../../src/lib/mystery-shopper/live';
 import { inspectCampaign320SurfaceReadOnly } from '../../../src/lib/mystery-shopper/v3/campaign-320-readonly-preflight';
 import { classifyAuth } from '../../../src/lib/mystery-shopper/v3/auth-outcome';
-import { allowBrowserRequest, sentinelStatus, targetOrigin, providerReadiness, allowMediaProbe, SIGN_OUT_ACTION_ID } from '../../../src/lib/mystery-shopper/quality-loop/policy';
+import { allowBrowserRequest, sentinelStatus, targetOrigin, productionProviderObservation, allowMediaProbe, SIGN_OUT_ACTION_ID } from '../../../src/lib/mystery-shopper/quality-loop/policy';
 import { sampleMedia, mediaURL } from './media';
 import { certifyCompleteMedia, isConfirmedMediaDefect, type CompleteMediaControl } from './full-media';
 import { resolveInspectorBrowser } from './playback-probe';
@@ -116,8 +116,11 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
     }
     // Only operational statuses leave this process; never provider balances or private financial rows.
     for(const product of PRODUCTS){
-      const good=sentinel==='READ'&&providerReadiness(product,sent.data);
-      add({id:'provider-readiness',product,state:good?'PASS':'BLOCKED',severity:'P1',owner:'codex',module:'sentinel',detail:good?'Readiness observed only; paid tests remain prohibited':`Resource evidence unverified: ${readinessBlockerDetail(sent.data,product)}; no provider calls made`});
+      // This endpoint exposes a GLOBAL catalog, not the selected production/attempt.
+      // Never convert its union of optional suppliers into a mandatory job footprint.
+      const observation=productionProviderObservation(product,sent.data);
+      const good=sentinel==='READ'&&observation.state==='READY';
+      add({id:'provider-readiness',product,state:good?'PASS':'BLOCKED',severity:'P1',owner:'codex',module:'sentinel',detail:good?'Recorded plan resource observation only; paid tests remain prohibited':`Resource evidence unverified: ${observation.reason}; no provider calls made`});
     }
     const routes=[{product:'youtube',path:'/dashboard/long-form/new'},{product:'reels',path:'/dashboard/new?formato=reel'},{product:'audio-podcast',path:'/dashboard/audio-studio'},{product:'video-podcast',path:'/dashboard/podcast'},{product:'library',path:'/dashboard'},{product:'commercial',path:'/dashboard/billing'}] as const;
     for(const viewport of [{width:412,height:915},{width:1440,height:900}]){
