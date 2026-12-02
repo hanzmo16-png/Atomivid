@@ -111,6 +111,25 @@ async function loadRow(
   return data ?? { request_id: requestId, ...EMPTY_USAGE };
 }
 
+/**
+ * Tope de regeneraciones de escena por solicitud. Cada regeneración es una llamada de pago al modelo de guion y,
+ * hasta ahora, solo se contaba (`regenerations`) sin limitarse: un bucle de peticiones podía gastar sin fin y agotar
+ * el cupo global del proveedor para todos los clientes. `SCENE_REGENERATIONS_MAX` puede ajustarlo (entero ≥ 1).
+ */
+export const DEFAULT_SCENE_REGENERATIONS_MAX = 20;
+export function sceneRegenerationsMax(env: Record<string, string | undefined> = process.env): number {
+  const n = Number(env.SCENE_REGENERATIONS_MAX);
+  return Number.isInteger(n) && n >= 1 ? n : DEFAULT_SCENE_REGENERATIONS_MAX;
+}
+
+/** Regeneraciones ya registradas para la solicitud; null si no se pudo leer (el llamador no debe gastar). */
+export async function sceneRegenerationsUsed(service: SupabaseClient, requestId: string): Promise<number | null> {
+  const { data, error } = await service.from("generation_costs").select("regenerations")
+    .eq("request_id", requestId).maybeSingle<{ regenerations: number | null }>();
+  if (error) return null;
+  return data?.regenerations ?? 0;
+}
+
 async function saveRow(service: SupabaseClient, row: GenerationCostsRow) {
   // has_music_track se deriva de music_provider en vez de guardarse como
   // columna aparte — "none" (fallback sin música) y null (todavía no se
