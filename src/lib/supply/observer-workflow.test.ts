@@ -5,44 +5,51 @@ import { readFileSync } from "node:fs";
 import { load as loadYaml } from "js-yaml";
 
 const yml = readFileSync(".github/workflows/supply-observe.yml", "utf8");
+const aql = readFileSync(".github/workflows/mystery-shopper.yml", "utf8");
 
-test("el observador de saldos arranca con cada ciclo AQL (BALANCE_STALE), no solo con el schedule de GitHub", () => {
+test("el observador acompaña al reloj de AQL: mismo cron que mystery-shopper.yml cuando existe (#399), sin reloj propio", () => {
+  assert.match(aql, /^name: Mystery Shopper AI$/m, "el nombre del workflow AQL coincide con el disparador workflow_run");
   assert.match(yml, /workflow_run:\s*\n\s*workflows: \["Mystery Shopper AI"\]\s*\n\s*types: \[requested\]/);
-  const aql = readFileSync(".github/workflows/mystery-shopper.yml", "utf8");
-  assert.match(aql, /^name: Mystery Shopper AI$/m, "el nombre del workflow AQL coincide con el disparador");
+  assert.match(yml, /- cron: "23,53 \* \* \* \*"/);
+  assert.match(yml, /\[ "\$AQL_SCHEDULE" = "23,53 \* \* \* \*" \] && RESOLVE_S=480/);
+  const aqlCrons = [...aql.matchAll(/^\s*- cron: "([^"]+)"/gm)].map((m) => m[1]);
+  for (const cron of aqlCrons) assert.ok(yml.includes(`- cron: "${cron}"`), `el observador acompaña el cron AQL ${cron}`);
+  // Sin #399 el ciclo de :23/:53 es el tick de Vercel; con #399, el schedule nativo. El reloj nativo acepta ambos.
+  assert.match(yml, /match='\(\.event == "schedule" or \.event == "repository_dispatch"\)'/);
+  assert.match(yml, /github\.event\.workflow_run\.event == 'schedule'/, "respaldo workflow_run para ciclos schedule");
 });
 
-test("el observador nace con los mismos eventos que el ciclo AQL (workflow_run llegó 4-12 min tarde el 2-dic)", () => {
+test("el observador nace con los mismos eventos que el ciclo AQL (workflow_run llegó 4-26 min tarde el 2-dic)", () => {
   assert.match(yml, /repository_dispatch:\s*\n\s*types: \[aql-tick\]/);
   assert.match(yml, /^  deployment_status:$/m);
   assert.match(yml, /github\.event\.action == 'aql-tick'/);
   assert.match(yml, /github\.event\.deployment_status\.state == 'success' &&\s*\n\s*github\.event\.deployment\.environment == 'Production'/);
-  const aql = readFileSync(".github/workflows/mystery-shopper.yml", "utf8");
-  assert.match(aql, /types: \[mystery-shopper-run, aql-tick\]/, "el tick de Vercel sigue siendo «aql-tick»");
   assert.match(aql, /github\.event\.deployment\.environment == 'Production'/);
-  // Resolución del run AQL hermano: por evento filtrado en jq (el ?event= de la API llega con retraso) y ventana de 2 min.
-  assert.match(yml, /select\(\.event == \\"\$GITHUB_EVENT_NAME\\" and \.head_sha == \\"\$GITHUB_SHA\\" and \(\.created_at \| fromdateiso8601\) >= \(\$mine - 120\)\)/);
+  // Resolución del run AQL hermano: evento filtrado en jq (el ?event= de la API llega con retraso), mismo SHA,
+  // ventana desde 2 min antes, el más cercano y nunca uno cuyo quality-loop quedó omitido.
+  assert.match(yml, /match="\.event == \\"\$GITHUB_EVENT_NAME\\""/);
+  assert.match(yml, /select\(\$match and \.head_sha == \\"\$GITHUB_SHA\\" and \(\.created_at \| fromdateiso8601\) >= \(\$mine - 120\)\)/);
   assert.match(yml, /sort_by\(\(\.created_at \| fromdateiso8601\) - \$mine \| fabs\)/, "el run más cercano, no el más antiguo");
-  assert.match(yml, /if \[ "\$ql" != skipped \]/, "descarta runs cuyo quality-loop quedó omitido (pending, Preview, mystery-shopper-run)");
+  assert.match(yml, /if \[ "\$ql" != skipped \]/, "descarta runs con quality-loop omitido (pending, Preview, mystery-shopper-run)");
   assert.doesNotMatch(yml, /runs\?event=/);
 });
 
 test("el observador nunca corre por pull requests y sigue sin generar ni escribir en ledger", () => {
-  assert.match(yml, /github\.event_name == 'workflow_run' && github\.event\.workflow_run\.event == 'workflow_dispatch'/);
+  assert.match(yml, /github\.event\.workflow_run\.event == 'workflow_dispatch'/);
   assert.doesNotMatch(yml, /pull_request/);
   assert.match(yml, /permissions:\s*\n\s*contents: read/);
   assert.doesNotMatch(yml, /OPENAI_API_KEY|ANTHROPIC_API_KEY|STRIPE/, "solo claves de lectura de saldo");
-  assert.match(yml, /cancel-in-progress: \$\{\{ github\.event_name == 'repository_dispatch' \|\| github\.event_name == 'deployment_status' \}\}/);
 });
 
-test("ciclos AQL lentos: relee cada 120 s hasta que el ciclo llega a «Recorrido» (tope 8 min) y la concurrencia es por job", () => {
+test("ciclos AQL lentos: relee cada 120 s hasta «Recorrido» y la concurrencia es por job (un ciclo nuevo desplaza)", () => {
   assert.match(yml, /startswith\("Recorrido"\)/);
   assert.match(yml, /-ge 120 \]; then node --import tsx scripts\/supply\/monitor\.ts/);
-  assert.match(yml, /-lt 480 \]/);
+  assert.match(yml, /-lt \$\(\( RESOLVE_S \+ 480 \)\) \]/);
+  assert.match(yml, /timeout-minutes: 20/, "ventana máxima 8 + 8 min más instalación");
   assert.match(yml, /\n    concurrency:\n      group: atomivid-supply-observation/, "concurrencia dentro del job, no del workflow");
   assert.doesNotMatch(yml, /^concurrency:/m);
+  assert.match(yml, /cancel-in-progress: \$\{\{ github\.event_name == 'repository_dispatch' \|\| github\.event_name == 'deployment_status' \|\| \(github\.event_name == 'schedule' && github\.event\.schedule == '23,53 \* \* \* \*'\) \}\}/);
   assert.match(yml, /actions: read/);
-  const aql = readFileSync(".github/workflows/mystery-shopper.yml", "utf8");
   assert.match(aql, /^  quality-loop:$/m);
   assert.match(aql, /- name: Recorrido periódico no mutante/, "el paso que lee provider-readiness conserva su nombre");
 });
