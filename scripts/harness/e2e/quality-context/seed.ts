@@ -5,10 +5,11 @@ import { documentary180sFixture } from '../../../../src/lib/video/long-form/test
 if(process.env.CONTEXT_E2E_ACK!=='SYNTHETIC_LOCAL_ONLY')throw Error('LOCAL_FIXTURE_ACK_REQUIRED');
 const url=process.env.CONTEXT_E2E_PG_URL??'';
 const parsed=new URL(url);
-if(!['postgres:','postgresql:'].includes(parsed.protocol)||!['127.0.0.1','localhost'].includes(parsed.hostname)||parsed.port!=='55692'||parsed.pathname!=='/atomivid')throw Error('DISPOSABLE_LOCAL_PG_REQUIRED');
+if(!['postgres:','postgresql:'].includes(parsed.protocol)||!['127.0.0.1','localhost'].includes(parsed.hostname)||parsed.port!=='55692'||parsed.pathname!=='/atomivid'||parsed.username!=='postgres'||parsed.password||parsed.search||parsed.hash)throw Error('DISPOSABLE_LOCAL_PG_REQUIRED');
 const require=createRequire(import.meta.url);
 const {Client}=require(process.env.HARNESS_PG_MODULE??'pg');
-const db=new Client({connectionString:url});
+// Do not pass a connection string: pg query parameters can override its parsed hostname.
+const db=new Client({host:'127.0.0.1',port:55692,database:'atomivid',user:'postgres'});
 const id='77777777-7777-4777-8777-777777777777',owner='11111111-1111-4111-8111-111111111111';
 async function main(){
  await db.connect();
