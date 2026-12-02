@@ -39,7 +39,10 @@ export const APPROVAL_WINDOW_MIN = 60;
 export const MODEL_STEP_NAME = "Llamada única al modelo";
 
 const env = (k: string) => { const v = process.env[k]; if (!v) throw new Error(`MISSING_${k}`); return v; };
-const git = (...a: string[]) => execFileSync("git", a, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 }).trim();
+const gitRaw = (...a: string[]) => execFileSync("git", a, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 });
+const git = (...a: string[]) => gitRaw(...a).trim();
+/** El parche se toma SIN recortar: `trim()` borraría el espacio de una línea de contexto vacía final y corrompería el diff. */
+export const patchFromWorktree = (baseSha: string, cwd?: string) => execFileSync("git", ["diff", "--no-ext-diff", "--binary", baseSha], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 });
 const out = (f: string, v: unknown) => writeFileSync(f, JSON.stringify(v, null, 2) + "\n");
 const readJson = <T>(f: string): T | null => (existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) as T : null);
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -272,7 +275,7 @@ async function modelCmd() {
     if (!responseModelMatches(m.name, r.responseModel)) { out("model.json", { ...base, outcome: "MODEL_ERROR", code: "RESPONSE_MODEL_MISMATCH", call: callInfo, supervisor: sup.log } satisfies ModelFile); return; }
     const tools = new ControlledTools(process.cwd(), sup);
     for (const e of output!.edits) tools.write(e.path, e.content);
-    const patch = git("diff", "--no-ext-diff", "--binary", baseSha) + "\n";
+    const patch = patchFromWorktree(baseSha);
     writeFileSync("corrector.patch", patch);
     out("model.json", { ...base, outcome: tools.edits.length ? "PATCH_READY" : "NO_EDITS", call: callInfo, diagnosis: output!.diagnosis, patchSha256: sha256(patch), supervisor: sup.log } satisfies ModelFile);
   } catch (e) {

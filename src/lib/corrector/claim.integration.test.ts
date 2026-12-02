@@ -2,7 +2,7 @@
  * Integración REAL del comando `cli.ts claim` (el mismo binario que corre en Actions), contra un repo Git temporal
  * con la política y el presupuesto de #392 y una API de GitHub en memoria. Sin red, sin modelo, USD 0.
  */
-import { test } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, copyFileSync, readFileSync, writeFileSync, existsSync } from "node:fs";
@@ -32,7 +32,7 @@ function repo() {
 
 function runClaim(r: { d: string; sha: string; bare: string }, store: string, runId: string) {
   const sig = fromCiFailure({ repo: "hanzmo16-png/Atomivid", runId: 4242, jobName: "green", workflow: "Corrector GREEN suite", headSha: r.sha, conclusion: "failure",
-    logExcerpt: "not ok 1 - onboarding steps order\n  at src/lib/onboarding/steps.ts:10", failingTest: "src/lib/onboarding/steps.test.ts", at: "2026-12-02T23:00:00Z" });
+    logExcerpt: "not ok 1 - onboarding steps order\n  at src/lib/onboarding/steps.ts:10", failingTest: "src/lib/onboarding/steps.test.ts", at: new Date().toISOString() });
   writeFileSync(join(r.d, "signals.json"), JSON.stringify([sig]));
   const outFile = join(r.d, `out-${runId}.txt`); writeFileSync(outFile, "");
   const p = spawnSync(process.execPath, ["--import", pathToFileURL(join(ROOT, "node_modules/tsx/dist/loader.mjs")).href, "--import", pathToFileURL(join(ROOT, "src/lib/corrector/fixtures/mock-github.mjs")).href, join(ROOT, "src/lib/corrector/cli.ts"), "claim"], {
@@ -85,5 +85,21 @@ test("claim real (cli.ts): tope diario agotado → BLOCKED sin consumir el inten
   const b = runClaim(r, store, "2002");
   assert.equal(b.claim?.outcome, "CLAIMED", `${b.claim?.code ?? ""}\n${b.stderr}`); assert.equal(b.claim.dossier.id, d.id);
   evidence.push({ test: "daily-limit-real", blocked: a.claim.code, dossierState: d.state, resumed: b.claim.outcome });
-  const dir = process.env.CORRECTOR_EVIDENCE_DIR; if (dir) { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, "claim-integration.json"), JSON.stringify({ generatedAt: new Date().toISOString(), usd: 0, evidence }, null, 2)); }
 });
+
+test("parche (revisión Codex P2): una línea de contexto vacía al final del hunk no se corrompe; con trim() sí se corrompía", async () => {
+  const { patchFromWorktree } = await import("./cli");
+  const d = mkdtempSync(join(tmpdir(), "corrector-patch-"));
+  const g = (...a: string[]) => execFileSync("git", a, { cwd: d, encoding: "utf8" });
+  g("init", "-q"); writeFileSync(join(d, "f.ts"), "uno\ndos\ntres\n\"Sigue el progreso\"\ncinco\n\n");
+  g("add", "-A"); g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"); const base = g("rev-parse", "HEAD").trim();
+  writeFileSync(join(d, "f.ts"), "uno\ndos\ntres\n\"Sigue tu progreso\"\ncinco\n\n");
+  const good = patchFromWorktree(base, d); const bad = good.trim() + "\n";
+  g("checkout", "-q", "--", "f.ts");
+  const check = (p: string) => { writeFileSync(join(d, "x.patch"), p); return spawnSync("git", ["apply", "--check", "x.patch"], { cwd: d }).status; };
+  assert.equal(check(good), 0, "el parche sin recortar aplica");
+  assert.notEqual(check(bad), 0, "el recorte anterior corrompía el parche (regresión cubierta)");
+  evidence.push({ test: "patch-trailing-context", untrimmedApplies: true, trimmedCorrupt: true });
+});
+
+after(() => { const dir = process.env.CORRECTOR_EVIDENCE_DIR; if (dir) { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, "claim-integration.json"), JSON.stringify({ generatedAt: new Date().toISOString(), usd: 0, evidence }, null, 2)); } });
