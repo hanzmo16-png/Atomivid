@@ -47,7 +47,7 @@ jobs:
       contents: read
       actions: read
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -57,55 +57,63 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: Read billing endpoints and persist private monitoring evidence
         run: |
-          node --import tsx scripts/supply/monitor.ts
+          # Una lectura fallida (proveedor o Supabase) no termina el observador: se reintenta en la siguiente vuelta.
+          read_balances() { if timeout 90 node --import tsx scripts/supply/monitor.ts; then last=$(date +%s); reads=$(( reads + 1 )); else echo "MONITOR_RETRY"; fi; }
+          reads=0; last=0
+          read_balances
           # Evidencia de producción de solo lectura (contrato de Audio, políticas con fondos, tablas pendientes); sin importes.
           timeout 45 node --import tsx scripts/supply/evidence.ts || true
           # ¿A qué ciclo AQL acompaña? workflow_run lo trae; tick/despliegue/reloj nativo lo buscan (mismo evento y
-          # SHA). Ventana de búsqueda: 90 s para tick y despliegue (nacen a la vez); 8 min para el reloj nativo,
-          # cuyos dos schedules GitHub puede entregar con minutos de diferencia.
-          RESOLVE_S=0
+          # SHA). Ventana: 90 s para tick y despliegue (nacen a la vez); 8 min hacia atrás y hacia delante para el
+          # reloj nativo, cuyos dos schedules GitHub puede entregar con minutos de diferencia.
+          RESOLVE_S=0; LOOKBACK_S=120
           case "$GITHUB_EVENT_NAME" in
             repository_dispatch|deployment_status) RESOLVE_S=90;;
-            schedule) [ "$AQL_SCHEDULE" = "23,53 * * * *" ] && RESOLVE_S=480;;
+            schedule) [ "$AQL_SCHEDULE" = "23,53 * * * *" ] && RESOLVE_S=480 && LOOKBACK_S=480;;
           esac
-          [ -z "$AQL_RUN_ID" ] && [ "$RESOLVE_S" = 0 ] && exit 0
+          if [ -z "$AQL_RUN_ID" ] && [ "$RESOLVE_S" = 0 ]; then [ "$reads" -gt 0 ] || exit 1; exit 0; fi
           # Con el reloj nativo se aceptan también ticks de Vercel (antes de #399 el ciclo de :23/:53 es un tick).
           match=".event == \"$GITHUB_EVENT_NAME\""
           [ "$GITHUB_EVENT_NAME" = schedule ] && match='(.event == "schedule" or .event == "repository_dispatch")'
           mine=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq '.created_at | fromdateiso8601' 2>/dev/null || date +%s)
           resolve() {
-            # El ciclo hermano: runs de «Mystery Shopper AI» del mismo evento y SHA creados desde 2 min antes de este
-            # observador, el más cercano en el tiempo cuyo job quality-loop NO quedó omitido (pending/Preview y
+            # El ciclo hermano: runs de «Mystery Shopper AI» del mismo evento y SHA creados desde LOOKBACK_S antes de
+            # este observador, el más cercano en el tiempo cuyo job quality-loop NO quedó omitido (pending/Preview y
             # «mystery-shopper-run» lo omiten). El filtro ?event= de la API llega con retraso, así que se filtra en jq.
             for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/mystery-shopper.yml/runs?per_page=30" \
-              --jq "[.workflow_runs[] | select($match and .head_sha == \"$GITHUB_SHA\" and (.created_at | fromdateiso8601) >= ($mine - 120))] | sort_by((.created_at | fromdateiso8601) - $mine | fabs) | .[].id" 2>/dev/null || true); do
+              --jq "[.workflow_runs[] | select($match and .head_sha == \"$GITHUB_SHA\" and (.created_at | fromdateiso8601) >= ($mine - $LOOKBACK_S))] | sort_by((.created_at | fromdateiso8601) - $mine | fabs) | .[].id" 2>/dev/null || true); do
               ql=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" --jq '[.jobs[] | select(.name == "quality-loop")] | if length == 0 then "none" else (.[0].conclusion // "live") end' 2>/dev/null || echo unknown)
               if [ "$ql" != skipped ] && [ "$ql" != none ] && [ "$ql" != unknown ]; then AQL_RUN_ID=$id; return 0; fi
             done
             return 1
           }
           # Bucle único: buscar el ciclo (si falta), terminar cuando llegue a «Recorrido» y releer cada 120 s mientras.
-          last=$(date +%s); start=$last
-          while [ $(( $(date +%s) - start )) -lt $(( RESOLVE_S + 480 )) ]; do
+          # El tope de 8 min solo cuenta mientras quality-loop está EN EJECUCIÓN: con «queue: max» un ciclo puede
+          # esperar en cola detrás de otro (p. ej. despliegue + tick) y debe seguir teniendo saldo fresco al empezar.
+          # Tope total 25 min para salir limpio antes de timeout-minutes.
+          start=$(date +%s); running_since=""; found=""
+          while [ $(( $(date +%s) - start )) -lt 1500 ]; do
             if [ -z "$AQL_RUN_ID" ]; then
               if resolve; then
                 echo "AQL_RUN_RESOLVED id=$AQL_RUN_ID event=$GITHUB_EVENT_NAME"; found=$(date +%s)
               elif [ $(( $(date +%s) - start )) -ge "$RESOLVE_S" ]; then
-                echo "AQL_RUN_RESOLVED id=none event=$GITHUB_EVENT_NAME"; exit 0
+                echo "AQL_RUN_RESOLVED id=none event=$GITHUB_EVENT_NAME"; break
               fi
             fi
             if [ -n "$AQL_RUN_ID" ]; then
-              state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$AQL_RUN_ID/jobs" --jq '[.jobs[] | select(.name == "quality-loop")] | if length == 0 then "none" else (.[0] | if .status == "completed" then "done" elif ([.steps[]? | select((.name | startswith("Recorrido")) and .status != "queued")] | length) > 0 then "reading" else "waiting" end) end' 2>/dev/null || echo unknown)
+              state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$AQL_RUN_ID/jobs" --jq '[.jobs[] | select(.name == "quality-loop")] | if length == 0 then "none" else (.[0] | if .status == "completed" then "done" elif ([.steps[]? | select((.name | startswith("Recorrido")) and .status != "queued")] | length) > 0 then "reading" elif .status == "in_progress" then "running" else "queued" end) end' 2>/dev/null || echo unknown)
               case "$state" in
-                reading|done) echo "AQL_READINESS_REACHED state=$state"; exit 0;;
-                none) if [ $(( $(date +%s) - ${found:-$start} )) -gt 90 ]; then echo "AQL_RUN_WITHOUT_QUALITY_LOOP"; exit 0; fi;;
+                reading|done) echo "AQL_READINESS_REACHED state=$state"; break;;
+                none) if [ $(( $(date +%s) - ${found:-$start} )) -gt 90 ]; then echo "AQL_RUN_WITHOUT_QUALITY_LOOP"; break; fi;;
+                running) [ -n "$running_since" ] || running_since=$(date +%s)
+                  if [ $(( $(date +%s) - running_since )) -ge 480 ]; then echo "AQL_WAIT_CAP_REACHED"; break; fi;;
               esac
-              [ $(( $(date +%s) - ${found:-$start} )) -ge 480 ] && break
             fi
-            if [ $(( $(date +%s) - last )) -ge 120 ]; then node --import tsx scripts/supply/monitor.ts; last=$(date +%s); fi
+            if [ $(( $(date +%s) - last )) -ge 120 ]; then read_balances; fi
             sleep 20
           done
-          echo "AQL_WAIT_CAP_REACHED"
+          # Falla (visible) solo si no hubo ninguna lectura correcta en toda la ejecución.
+          [ "$reads" -gt 0 ] || { echo "NO_SUCCESSFUL_READ"; exit 1; }
         env:
           GH_TOKEN: ${{ github.token }}
           AQL_RUN_ID: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.id || '' }}
