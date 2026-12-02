@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { createClient } from "@/lib/supabase/server";
@@ -8,6 +9,15 @@ import { Field, INPUT_CLASS } from "@/components/ui/Field";
 import { Button } from "@/components/ui/Button";
 import { AuthCard } from "@/components/ui/AuthCard";
 import { resetPassword } from "./actions";
+
+export const metadata: Metadata = {
+  title: "Nueva contraseña",
+  description: "Elige una nueva contraseña para tu cuenta de Atomicvid.",
+  alternates: { canonical: "/reset-password" },
+  openGraph: { title: "Nueva contraseña · Atomicvid", description: "Elige una nueva contraseña para tu cuenta de Atomicvid.", url: "/reset-password" },
+  robots: { index: false, follow: false },
+};
+
 
 export default async function ResetPasswordPage({
   searchParams,

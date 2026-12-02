@@ -32,6 +32,16 @@ export function humanizeAuthError(rawMessage: string | undefined | null): string
 export function safeRedirectTarget(value: FormDataEntryValue | null): string | null {
   if (typeof value !== "string") return null;
   if (!value.startsWith("/") || value.startsWith("//")) return null;
+  // Los navegadores tratan "\\" como "/" y descartan tabuladores y saltos de línea al resolver una URL:
+  // "/\\evil.example" o "/\t/evil.example" saldrían del sitio aunque empiecen por una sola "/".
+  if (/[\\\u0000-\u001f\u007f]/.test(value)) return null;
+  let resolved: URL;
+  try {
+    resolved = new URL(value, "https://atomicvid.invalid");
+  } catch {
+    return null;
+  }
+  if (resolved.origin !== "https://atomicvid.invalid") return null;
   if (value.startsWith("/login") || value.startsWith("/register")) return null;
   return value;
 }
