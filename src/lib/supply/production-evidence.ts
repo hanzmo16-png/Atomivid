@@ -3,11 +3,11 @@
  * ¿tiene la política global y la de ElevenLabs un presupuesto con fondos?, ¿existen las tablas pendientes?
  * Solo devuelve un vocabulario cerrado (PRESENT/ABSENT/UNKNOWN, true/false): nunca importes, ids ni datos de clientes,
  * porque se imprime en el log público de Actions. No escribe nada: pi_audio_supply_usage es SQL SECURITY INVOKER con
- * un solo SELECT, y las demás lecturas son SELECT con head/limit.
+ * un solo SELECT, y las demás lecturas son SELECT con limit(0).
  */
 type Rpc = (fn: string, args: Record<string, unknown>) => PromiseLike<{ error: { code?: string; message?: string } | null }>;
 type From = (table: string) => {
-  select: (cols: string, opts?: { head?: boolean; count?: "exact" }) => {
+  select: (cols: string) => {
     limit?: (n: number) => PromiseLike<{ data: unknown[] | null; error: { code?: string } | null }>;
     in?: (col: string, values: string[]) => PromiseLike<{ data: unknown[] | null; error: { code?: string } | null }>;
   } & PromiseLike<{ data: unknown[] | null; error: { code?: string } | null }>;
@@ -28,7 +28,9 @@ export async function readProductionEvidence(db: { rpc: Rpc; from: From }): Prom
   const fn = await db.rpc("pi_audio_supply_usage", { p_root: "sentinel-evidence-probe:none" });
   const audioContract: Presence = !fn.error ? "PRESENT" : MISSING_FUNCTION.has(fn.error.code ?? "") ? "ABSENT" : "UNKNOWN";
   const table = async (name: string): Promise<Presence> => {
-    const r = await db.from(name).select("*", { head: true, count: "exact" });
+    // GET con limit(0), no HEAD: una respuesta HEAD no trae cuerpo y supabase-js convierte el 404 de una tabla
+    // inexistente en éxito (status 204, error null); con GET llega el código PGRST205/42P01.
+    const r = await db.from(name).select("*").limit!(0);
     return !r.error ? "PRESENT" : MISSING_TABLE.has(r.error.code ?? "") ? "ABSENT" : "UNKNOWN";
   };
   const pol = await db.from("pi_supply_policies").select("provider,enabled,daily_cap_usd,monthly_cap_usd,evidence").in!("provider", ["__global__", "elevenlabs"]);

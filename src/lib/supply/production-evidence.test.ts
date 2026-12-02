@@ -9,12 +9,12 @@ function db(opts: { rpcError?: { code: string } | null; tables?: Record<string, 
     db: {
       rpc: async (fn: string) => { calls.push(`rpc:${fn}`); return { error: opts.rpcError ?? null }; },
       from: (table: string) => ({
-        select: (_cols: string, o?: { head?: boolean }) => {
-          calls.push(`select:${table}${o?.head ? ":head" : ""}`);
-          const base = Promise.resolve({ data: [], error: opts.tables?.[table] ?? null });
-          return Object.assign(base, {
+        select: () => {
+          calls.push(`select:${table}`);
+          return {
+            limit: async (n: number) => { calls.push(`limit:${n}`); return { data: [], error: opts.tables?.[table] ?? null }; },
             in: async () => ({ data: opts.policyError ? null : (opts.policies ?? []), error: opts.policyError ? { code: "x" } : null }),
-          });
+          };
         },
       }),
     } as never,
@@ -28,7 +28,8 @@ test("contrato de Audio instalado y presupuesto con fondos → PRESENT/true, sol
   ] });
   const e = await readProductionEvidence(d);
   assert.deepEqual(e, { audioContract: "PRESENT", balanceRegistryTable: "PRESENT", cronBudgetTable: "PRESENT", globalPolicyFunded: true, elevenlabsPolicyFunded: true });
-  assert.ok(calls.every(c => c.startsWith("rpc:pi_audio_supply_usage") || c.startsWith("select:")), "solo lecturas");
+  assert.ok(calls.every(c => c.startsWith("rpc:pi_audio_supply_usage") || c.startsWith("select:") || c === "limit:0"), "solo lecturas");
+  assert.ok(calls.includes("limit:0"), "GET con limit(0), nunca HEAD (que oculta el 404 de una tabla inexistente)");
   assert.doesNotMatch(JSON.stringify(e), /\d/, "sin importes");
 });
 
