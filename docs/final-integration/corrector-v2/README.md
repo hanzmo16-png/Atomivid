@@ -6,12 +6,12 @@ Reutiliza AQL (`src/lib/mystery-shopper/quality-loop/model.ts`: `fingerprint`, t
 y el environment `corrector-hold` de #390. No hay otro scheduler, detector, Mystery Shopper ni cola.
 
 ## Maratón de cierre t1142u (2026-12-02)
-- Se integró la rama por defecto \`6cf4538\` sin conflictos. El AQL nuevo de Codex quedó cubierto con un snapshot real de \`automation/quality-loop-state@460411b\`.
-- **Corregido:** \`assertAppToken\` ahora exige el slug exacto de la App de cada job, tomado de la salida de \`create-github-app-token\`. Un Client ID cruzado entre environments se detiene con \`IDENTITY:APP_SLUG_MISMATCH\`.
+- Se integró la rama por defecto `6cf4538` sin conflictos. El AQL nuevo de Codex quedó cubierto con un snapshot real de `automation/quality-loop-state@460411b`.
+- **Corregido:** `assertAppToken` ahora exige el slug exacto de la App de cada job, tomado de la salida de `create-github-app-token`. Un Client ID cruzado entre environments se detiene con `IDENTITY:APP_SLUG_MISMATCH`.
 - **Revisión independiente:**
-  - \`@codex review\` se volvió a pedir el 2-dic.
+  - `@codex review` se volvió a pedir el 2-dic.
   - Como vía independiente, se corrió **zizmor v1.33.1** (auditor de seguridad de GitHub Actions) sobre los workflows del corrector.
-    Su único hallazgo alto, \`workflow_run\`, queda mitigado por el gate y anotado. En el runner viejo de #390 hay 2 hallazgos bajos.
+    Su único hallazgo alto, `workflow_run`, queda mitigado por el gate y anotado. En el runner viejo de #390 hay 2 hallazgos bajos.
 - Documentos: [SOLICITUD-UNICA-PROPIETARIO.md](SOLICITUD-UNICA-PROPIETARIO.md) y [PRIMERA-REPARACION-REAL.md](PRIMERA-REPARACION-REAL.md).
 
 ## Actualización t1051u (2026-11-30): presupuesto autorizado, OpenAI, jobs aislados
