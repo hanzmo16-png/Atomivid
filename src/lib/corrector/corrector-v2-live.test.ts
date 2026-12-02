@@ -308,3 +308,29 @@ test("identidades: cada job exige el slug de SU App y una instalación limitada 
   const wf = readFileSync(".github/workflows/corrector-v2.yml", "utf8");
   rec("every-app-job-passes-slug", "5", String((wf.match(/_APP_SLUG: \$\{\{ steps\.app\.outputs\.app-slug \}\}/g) ?? []).length));
 });
+
+test("revisión Codex (#391, 2-dic): gasto revalidado al LLAMAR, período de la reserva, y expedientes que no consumieron intento se retoman", async () => {
+  const { callPermitted } = await import("./cost-guard");
+  const { resumableDossier } = await import("./cli");
+  const call = { mode: "metered" as const, model: MODEL, maxInputTokens: 30_000, maxOutputTokens: 16_000, maxReasoningTokens: 0 };
+  const mk = () => { const l = initialLedger(); const r = reserve(l, BUDGET, call, "dz", "run9", "2026-12-02T23:30:00Z"); return { l, r }; }; // 18:30 Cancún
+  { const { l, r } = mk(); rec("permit-ok", "null", String(callPermitted(l, BUDGET, r.id, "run9", "dz", "2026-12-02T23:45:00Z"))); }
+  { const { l, r } = mk(); l.spendEnabled = false; rec("P1-spend-off-while-waiting-approval", "SPEND_NOT_AUTHORIZED", String(callPermitted(l, BUDGET, r.id, "run9", "dz", "2026-12-02T23:45:00Z"))); }
+  { const { l, r } = mk(); l.violations.push("OVERSPEND:x"); rec("locked-ledger", "LOCKED_AFTER_VIOLATION", String(callPermitted(l, BUDGET, r.id, "run9", "dz", "2026-12-02T23:45:00Z"))); }
+  { const { l, r } = mk(); rec("unauthorized-budget", "SPEND_NOT_AUTHORIZED", String(callPermitted(l, { ...BUDGET, authorized: false }, r.id, "run9", "dz", "2026-12-02T23:45:00Z"))); }
+  { const { l, r } = mk(); r.state = "SETTLED"; rec("reservation-not-open", "RESERVATION_NOT_OPEN", String(callPermitted(l, BUDGET, r.id, "run9", "dz", "2026-12-02T23:45:00Z"))); }
+  { const { l, r } = mk(); rec("other-run", "RESERVATION_NOT_OPEN", String(callPermitted(l, BUDGET, r.id, "runX", "dz", "2026-12-02T23:45:00Z"))); }
+  // 23:30Z = 18:30 Cancún del 2-dic; 05:10Z del 3-dic = 00:10 Cancún del 3-dic → otro día local.
+  { const { l, r } = mk(); rec("P2-period-changed-after-midnight-cancun", "RESERVATION_PERIOD_CHANGED", String(callPermitted(l, BUDGET, r.id, "run9", "dz", "2026-12-03T05:10:00Z"))); }
+  rec("no-ledger", "LEDGER_OR_BUDGET_UNAVAILABLE", String(callPermitted(null, BUDGET, "x", "r", "d", "2026-12-02T23:45:00Z")));
+  rec("P2-resume-never-reserved", "true", String(resumableDossier({ id: "a", state: "CLASSIFIED", tier: "GREEN" }, new Set())));
+  rec("no-resume-if-reserved", "false", String(resumableDossier({ id: "a", state: "CLASSIFIED", tier: "GREEN" }, new Set(["a"]))));
+  rec("no-resume-if-blocked-or-yellow", "false/false", `${resumableDossier({ id: "a", state: "BLOCKED", tier: "GREEN" }, new Set())}/${resumableDossier({ id: "a", state: "CLASSIFIED", tier: "YELLOW" }, new Set())}`);
+  const cli = readFileSync("src/lib/corrector/cli.ts", "utf8");
+  const claimSrc = cli.slice(cli.indexOf("async function claimCmd"), cli.indexOf("// ─────────────────────────────── model"));
+  rec("model-checked-before-persisting", "true", String(claimSrc.indexOf("NO_AUTHORIZED_MODEL") < claimSrc.indexOf("upsertDossier(")));
+  rec("budget-dry-run-before-attempt", "true", String(claimSrc.indexOf("reserve(structuredClone(") > 0 && claimSrc.indexOf("reserve(structuredClone(") < claimSrc.indexOf("claimDossier(")));
+  const pre = cli.slice(cli.indexOf("async function modelPrecheck"), cli.indexOf("async function modelCmd"));
+  const mod = cli.slice(cli.indexOf("async function modelCmd"), cli.indexOf("callOpenAI(req"));
+  rec("precheck-and-model-revalidate", "true/true", `${pre.includes("callPermitted(")}/${mod.includes("callPermitted(")}`);
+});

@@ -99,6 +99,21 @@ function periodKeys(iso: string, tz: string) {
 }
 const committed = (r: Reservation) => (r.state === "SETTLED" ? (r.actualUsd ?? r.maxUsd) : r.maxUsd);
 
+/**
+ * Permiso de llamada en el MOMENTO de llamar (no solo al reservar): entre la reserva y la aprobación humana
+ * pueden pasar hasta 60 min. Revalida interruptor de gasto, bloqueos, la propia reserva y el período (día/mes local).
+ */
+export function callPermitted(l: CostLedger | null, cfg: BudgetConfig | null, reservationId: string, runId: string, dossierId: string, nowIso: string): string | null {
+  if (!l || !cfg) return "LEDGER_OR_BUDGET_UNAVAILABLE";
+  if (l.violations.length) return "LOCKED_AFTER_VIOLATION";
+  if (!cfg.authorized || !l.spendEnabled) return "SPEND_NOT_AUTHORIZED";
+  const r = l.reservations.find(x => x.id === reservationId);
+  if (!r || r.state !== "OPEN" || r.runId !== runId || r.dossierId !== dossierId) return "RESERVATION_NOT_OPEN";
+  if (l.reservations.some(x => x.state === "UNCERTAIN")) return "UNRECONCILED_UNCERTAINTY";
+  if (periodKeys(r.at, cfg.timezone).day !== periodKeys(nowIso, cfg.timezone).day) return "RESERVATION_PERIOD_CHANGED";
+  return null;
+}
+
 export function reserve(l: CostLedger, cfg: BudgetConfig, req: CallRequest, dossierId: string, runId: string, at: string): Reservation {
   const no = (c: string): never => { throw new Error(`COST_GUARD:${c}`); };
   if (l.violations.length) no("LOCKED_AFTER_VIOLATION");

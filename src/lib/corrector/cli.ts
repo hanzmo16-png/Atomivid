@@ -20,7 +20,7 @@ import { join } from "node:path";
 import { fromAqlDefect, fromCiFailure, upsertDossier } from "./detect";
 import { GitHubQueueStore, STATE_BRANCH } from "../mystery-shopper/quality-loop/github-store";
 import { applyDecision, classify, loadPolicyFromBase, type LoadedPolicy } from "./policy";
-import { parseBudget, reserve, settle, costFromUsage, maxCostUsd, BUDGET_PATH, initialLedger, type CostLedger, type BudgetConfig, type CallRequest, type Reservation } from "./cost-guard";
+import { parseBudget, reserve, settle, callPermitted, costFromUsage, maxCostUsd, BUDGET_PATH, initialLedger, type CostLedger, type BudgetConfig, type CallRequest, type Reservation } from "./cost-guard";
 import { GitHubCasDoc, casUpdate, claimDossier, initialState, releaseClaim, CORRECTOR_STATE_BRANCH, type Claim, type CorrectorState } from "./store";
 import { Supervisor } from "./supervisor";
 import { ControlledTools } from "./tools";
@@ -154,6 +154,11 @@ function filesForPrompt(baseSha: string, d: Dossier, policy: LoadedPolicy) {
   return [...paths, ...extra].map(p => ({ path: p, content: git("show", `${baseSha}:${p}`) + "\n" }));
 }
 
+/** Un expediente ya visto se puede retomar SOLO si quedó clasificado GREEN y nunca se reservó gasto para él (no consumió su intento). */
+export function resumableDossier(d: Pick<Dossier, "id" | "state" | "tier">, dossiersWithReservations: Set<string>): boolean {
+  return d.state === "CLASSIFIED" && d.tier === "GREEN" && !dossiersWithReservations.has(d.id);
+}
+
 async function claimCmd() {
   const token = env("CORRECTOR_TOKEN"); const baseSha = env("BASE_SHA"); const runId = env("GITHUB_RUN_ID"); const slug = env("CORRECTOR_APP_SLUG");
   await assertAppToken(token, "atomivid-corrector", process.env.CORRECTOR_APP_SLUG);
@@ -167,15 +172,25 @@ async function claimCmd() {
   if (sig.sha !== baseSha) return done({ outcome: "BLOCKED", code: "SIGNAL_SHA_NOT_BASE" });
   if (!policy) return done({ outcome: "BLOCKED", code: "NO_POLICY_ON_BASE" });
   const at = () => new Date().toISOString();
-  const { dossier, created } = await casUpdate(state, s => { s.enabled = !stopRequested(); const r = upsertDossier(s.dossiers, sig); if (r.created) s.dossiers.push(r.dossier); return r; });
-  if (!created) return done({ outcome: "BLOCKED", code: "DUPLICATE_DOSSIER", dossier });
-  const dec = classify(dossier, policy);
-  await casUpdate(state, s => { applyDecision(s.dossiers.find(d => d.id === dossier.id)!, dec); });
-  if (dec.tier !== "GREEN") return done({ outcome: "BLOCKED", code: dec.reason, dossier });
-  // Modelo y precio ANTES de consumir el único intento: sin modelo autorizado no se reclama.
+  // Modelo, precio y presupuesto ANTES de persistir nada: una configuración incompleta no debe «quemar» el expediente.
   const m = authorizedModel(process.env.CORRECTOR_MODEL ?? "", budget);
-  if (!m) return done({ outcome: "BLOCKED", code: "NO_AUTHORIZED_MODEL", dossier });
+  if (!m) return done({ outcome: "BLOCKED", code: "NO_AUTHORIZED_MODEL" });
+  if (!budget?.authorized) return done({ outcome: "BLOCKED", code: "BUDGET_NOT_AUTHORIZED" });
+  const spent = new Set((await ledger.read()).value.reservations.map(r => r.dossierId));
+  const { dossier, created } = await casUpdate(state, s => { s.enabled = !stopRequested(); const r = upsertDossier(s.dossiers, sig); if (r.created) s.dossiers.push(r.dossier); return r; });
+  if (!created && !resumableDossier(dossier, spent)) return done({ outcome: "BLOCKED", code: "DUPLICATE_DOSSIER", dossier });
+  const dec = classify(dossier, policy);
+  if (created) await casUpdate(state, s => { applyDecision(s.dossiers.find(d => d.id === dossier.id)!, dec); });
+  if (dec.tier !== "GREEN" || (!created && dossier.tier !== "GREEN")) return done({ outcome: "BLOCKED", code: dec.reason, dossier });
   const caps = callCaps(budget);
+  // Ensayo del Cost Guard ANTES de consumir el único intento: si hoy no cabe (tope diario/mensual, otra reserva abierta,
+  // incertidumbre), el expediente queda CLASSIFIED y se retoma en la siguiente detección, sin gasto.
+  {
+    const preReq = buildRepairRequest({ dossier, files: filesForPrompt(baseSha, dossier, policy), model: m.name, serviceTier: m.serviceTier, maxOutputTokens: caps.maxOutputTokens });
+    if (preReq.inputUpperBoundTokens > caps.maxInputTokens) return done({ outcome: "BLOCKED", code: "INPUT_EXCEEDS_CALL_CAP", dossier });
+    try { reserve(structuredClone((await ledger.read()).value), budget, { mode: "metered", model: `openai:${m.name}`, maxInputTokens: preReq.inputUpperBoundTokens, maxOutputTokens: preReq.maxOutputTokens, maxReasoningTokens: 0 }, dossier.id, runId, at()); }
+    catch (e) { return done({ outcome: "BLOCKED", code: (e as Error).message, dossier }); }
+  }
   const foreign = await foreignReservations(token);
   const claim = await casUpdate(state, s => claimDossier(s, dossier.id, corrector.login, runId, baseSha, at(), APPROVAL_WINDOW_MIN + dec.category.maxMinutes, [{ files: foreign }]));
   const fresh = (await state.read()).value.dossiers.find(d => d.id === dossier.id)!;
@@ -216,6 +231,8 @@ async function modelPrecheck() {
   if (!claim || claim.runId !== runId || claim.baseSha !== baseSha || Date.parse(claim.expiresAt) <= Date.now()) throw new StopError("CLAIM_NOT_VALID_ON_STATE_BRANCH");
   const r = l?.reservations.find(x => x.id === c.reservation!.id);
   if (!r || r.state !== "OPEN" || r.runId !== runId || r.dossierId !== c.dossier!.id) throw new StopError("RESERVATION_NOT_OPEN_ON_STATE_BRANCH");
+  const permit = callPermitted(l, budgetAt(baseSha), r.id, runId, c.dossier!.id, new Date().toISOString());
+  if (permit) throw new StopError(`COST_GUARD:${permit}`);
   if (remoteBaseSha() !== baseSha) throw new StopError("BASE_SHA_MOVED");
   if (stopRequested()) throw new StopError("STOP_REQUESTED");
   console.log(`precheck OK: reserva ${r.id} máx USD ${r.maxUsd.toFixed(4)}`);
@@ -239,6 +256,9 @@ async function modelCmd() {
     if (req.sha256 !== c.request!.sha256 || req.inputUpperBoundTokens !== c.request!.inputUpperBoundTokens) throw new StopError("REQUEST_DIFFERS_FROM_RESERVATION");
     const reserved = maxCostUsd({ mode: "metered", model: `openai:${m.name}`, maxInputTokens: req.inputUpperBoundTokens, maxOutputTokens: req.maxOutputTokens, maxReasoningTokens: 0 }, budget);
     if (reserved === null || Math.abs(reserved - res.maxUsd) > 1e-9) throw new StopError("RESERVATION_AMOUNT_MISMATCH");
+    // Revalidación justo antes de llamar (estado público fresco): interruptor de gasto, bloqueos y período.
+    const permit = callPermitted(publicStateDoc<CostLedger>("cost"), budget, res.id, runId, d.id, new Date().toISOString());
+    if (permit) throw new StopError(`COST_GUARD:${permit}`);
     sup.guard({ kind: "model-call", reservationId: res.id, host: OPENAI_HOST });
     const r = await callOpenAI(req, key);
     const { output, ...call } = r;
