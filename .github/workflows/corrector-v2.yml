@@ -23,7 +23,7 @@ on:
         description: "ID del deployment de GitHub (solo source=vercel)"
         type: string
         default: "0"
-  workflow_run:
+  workflow_run: # zizmor: ignore[dangerous-triggers] -- el gate solo acepta push/schedule/dispatch de la rama por defecto de ESTE repo (head_repository), hace checkout del SHA de ese push y no consume artefactos del run origen
     workflows: [podcast-3-0-e2e, podcast-2-1-e2e, Corrector GREEN suite]
     types: [completed]
   deployment_status:
