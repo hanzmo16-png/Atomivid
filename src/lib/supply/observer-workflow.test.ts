@@ -12,8 +12,22 @@ test("el observador de saldos arranca con cada ciclo AQL (BALANCE_STALE), no sol
   assert.match(aql, /^name: Mystery Shopper AI$/m, "el nombre del workflow AQL coincide con el disparador");
 });
 
+test("el observador nace con los mismos eventos que el ciclo AQL (workflow_run llegó 4-12 min tarde el 2-dic)", () => {
+  assert.match(yml, /repository_dispatch:\s*\n\s*types: \[aql-tick\]/);
+  assert.match(yml, /^  deployment_status:$/m);
+  assert.match(yml, /github\.event\.action == 'aql-tick'/);
+  assert.match(yml, /github\.event\.deployment_status\.state == 'success' &&\s*\n\s*github\.event\.deployment\.environment == 'Production'/);
+  const aql = readFileSync(".github/workflows/mystery-shopper.yml", "utf8");
+  assert.match(aql, /types: \[mystery-shopper-run, aql-tick\]/, "el tick de Vercel sigue siendo «aql-tick»");
+  assert.match(aql, /github\.event\.deployment\.environment == 'Production'/);
+  // Resolución del run AQL hermano: por evento filtrado en jq (el ?event= de la API llega con retraso) y ventana de 2 min.
+  assert.match(yml, /select\(\.event == \\"\$GITHUB_EVENT_NAME\\" and \(\.created_at \| fromdateiso8601\) >= \(\$mine - 120\)\)/);
+  assert.doesNotMatch(yml, /runs\?event=/);
+});
+
 test("el observador nunca corre por pull requests y sigue sin generar ni escribir en ledger", () => {
-  assert.match(yml, /github\.event\.workflow_run\.event != 'pull_request'/);
+  assert.match(yml, /github\.event_name == 'workflow_run' && github\.event\.workflow_run\.event == 'workflow_dispatch'/);
+  assert.doesNotMatch(yml, /pull_request/);
   assert.match(yml, /permissions:\s*\n\s*contents: read/);
   assert.doesNotMatch(yml, /OPENAI_API_KEY|ANTHROPIC_API_KEY|STRIPE/, "solo claves de lectura de saldo");
   assert.match(yml, /cancel-in-progress: false/);

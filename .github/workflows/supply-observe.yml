@@ -13,6 +13,14 @@ on:
   # del navegador). Por eso, cuando lo dispara un ciclo AQL, el observador lee al arrancar y vuelve a leer cada
   # 120 s hasta que ese ciclo entra en «Recorrido» (tope 8 min): la lectura nunca tiene más de ~2,5 min en ese
   # momento. Coste: Actions de repo público y endpoints de saldo gratuitos (USD 0). Sin generación ni ledger.
+  #
+  # Disparo directo (2-dic-2026): desde las 16:21 UTC GitHub entregó workflow_run «requested» con 4-12 min de
+  # retraso (el ciclo de despliegue de 16:33 leyó BALANCE_STALE y el tick de 16:59 no tuvo observador propio).
+  # Por eso el observador escucha los MISMOS eventos que arrancan el ciclo AQL (tick de Vercel y despliegue de
+  # Production): ambos workflows nacen a la vez. workflow_run queda solo para ciclos AQL lanzados a mano.
+  repository_dispatch:
+    types: [aql-tick]
+  deployment_status:
   workflow_run:
     workflows: ["Mystery Shopper AI"]
     types: [requested]
@@ -20,8 +28,14 @@ permissions:
   contents: read
 jobs:
   observe:
-    # Solo ciclos de producción (tick, schedule, despliegue, manual): nunca por ejecuciones de pull requests.
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.event != 'pull_request'
+    # Solo ciclos de producción: tick de Vercel, despliegue de Production con éxito, schedule, manual y, por
+    # workflow_run, únicamente ciclos AQL manuales (los demás ya llegan directos; nunca pull requests).
+    if: >-
+      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'repository_dispatch' && github.event.action == 'aql-tick') ||
+      (github.event_name == 'deployment_status' && github.event.deployment_status.state == 'success' &&
+       github.event.deployment.environment == 'Production') ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'workflow_dispatch')
     # Concurrencia a nivel de job: una ejecución de PR (job omitido) no entra en el grupo ni desplaza a una
     # observación pendiente de producción.
     concurrency:
@@ -44,6 +58,19 @@ jobs:
           node --import tsx scripts/supply/monitor.ts
           # Evidencia de producción de solo lectura (contrato de Audio, políticas con fondos, tablas pendientes); sin importes.
           timeout 45 node --import tsx scripts/supply/evidence.ts || true
+          if [ -z "$AQL_RUN_ID" ] && { [ "$GITHUB_EVENT_NAME" = repository_dispatch ] || [ "$GITHUB_EVENT_NAME" = deployment_status ]; }; then
+            # El ciclo AQL nació con el mismo evento: el run de «Mystery Shopper AI» de ese tipo creado como mucho
+            # 2 min antes que este observador (o después). Se busca durante 90 s. El filtro ?event= de la API llega
+            # con retraso (2-dic: el tick de 16:59 no aparecía), así que se filtra el evento en jq.
+            mine=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq '.created_at | fromdateiso8601' 2>/dev/null || date +%s)
+            for _ in 1 2 3 4 5 6; do
+              AQL_RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/mystery-shopper.yml/runs?per_page=20" \
+                --jq "[.workflow_runs[] | select(.event == \"$GITHUB_EVENT_NAME\" and (.created_at | fromdateiso8601) >= ($mine - 120))] | sort_by(.created_at) | (.[0].id // empty)" 2>/dev/null || true)
+              [ -n "$AQL_RUN_ID" ] && break
+              sleep 15
+            done
+            echo "AQL_RUN_RESOLVED id=${AQL_RUN_ID:-none} event=$GITHUB_EVENT_NAME"
+          fi
           [ -z "$AQL_RUN_ID" ] && exit 0
           # Releer cada 120 s mientras el ciclo AQL que nos disparó no haya llegado a provider-readiness.
           last=$(date +%s); start=$last
