@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { anthropicConfirmedCost, openaiConfirmedCost, verifyAgainstLimit, declaredMonthlyLimit, publicCostVerification, monthStartUtc } from "./confirmed-cost";
 
 const NOW = new Date("2026-12-02T21:00:00Z");
@@ -83,12 +84,12 @@ test("límite declarado: obligatorio, positivo y con 2 decimales como máximo; n
   assert.deepEqual(declaredMonthlyLimit("50"), { ok: true, usd: 50 });
 });
 
-test("margen = límite − confirmado − ledger posterior; ≤ 0 agotado; sin cualquiera de las piezas, UNVERIFIED", () => {
+test("margen = límite − confirmado − ledger del mes entero (conservador); ≤ 0 agotado; sin cualquiera de las piezas, UNVERIFIED", () => {
   const cost = { provider: "openai" as const, status: "CONFIRMED" as const, source: "openai_organization_costs" as const, usd: 30, completeThrough: new Date("2026-12-02T00:00:00Z") };
   const ok = verifyAgainstLimit("openai", "50", cost, 5);
   assert.equal(ok.status, "VERIFIED_HEADROOM"); assert.equal(ok.private?.headroomUsd, 15); assert.equal(ok.kind, "LIMIT_MINUS_CONFIRMED_COST");
   assert.equal(verifyAgainstLimit("openai", "50", cost, 20).status, "EXHAUSTED");
-  assert.deepEqual(verifyAgainstLimit("openai", undefined, cost, 0), { provider: "openai", kind: "LIMIT_MINUS_CONFIRMED_COST", status: "UNVERIFIED", reason: "LIMIT_NOT_DECLARED" });
+  assert.deepEqual(verifyAgainstLimit("openai", undefined, cost, 0), { provider: "openai", kind: "LIMIT_MINUS_CONFIRMED_COST", postCutoff: "own_ledger_only", status: "UNVERIFIED", reason: "LIMIT_NOT_DECLARED" });
   assert.equal(verifyAgainstLimit("openai", "50", cost, null).reason, "LEDGER_UNAVAILABLE");
   assert.equal(verifyAgainstLimit("openai", "50", { provider: "openai", status: "UNAVAILABLE", reason: "NO_ADMIN_KEY" }, 0).reason, "NO_ADMIN_KEY");
 });
@@ -96,6 +97,12 @@ test("margen = límite − confirmado − ledger posterior; ≤ 0 agotado; sin c
 test("la forma pública no lleva importes ni fechas", () => {
   const cost = { provider: "anthropic" as const, status: "CONFIRMED" as const, source: "anthropic_cost_analytics" as const, usd: 12.34, completeThrough: new Date("2026-12-02T00:00:00Z") };
   const pub = publicCostVerification(verifyAgainstLimit("anthropic", "100", cost, 1.5));
-  assert.deepEqual(pub, { status: "VERIFIED_HEADROOM" });
+  assert.deepEqual(pub, { status: "VERIFIED_HEADROOM", postCutoff: "own_ledger_only" });
   assert.doesNotMatch(JSON.stringify(pub), /\d/);
+});
+
+test("el ledger se cuenta desde el inicio del mes: una operación anterior al corte y cobrada después no desaparece", () => {
+  const src = readFileSync("scripts/supply/cost-verification.ts", "utf8");
+  assert.match(src, /p_start: monthStartUtc\(now\)\.toISOString\(\)/);
+  assert.doesNotMatch(src, /p_start: cost\.completeThrough/);
 });

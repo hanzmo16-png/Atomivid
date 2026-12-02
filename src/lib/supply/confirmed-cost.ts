@@ -6,8 +6,12 @@
  * - El LÍMITE lo fija el propietario en la consola del proveedor y lo declara aquí (variable no secreta). Ninguna API
  *   pública general lo expone, así que nunca se inventa: sin declaración → UNVERIFIED.
  * - El CONSUMO CONFIRMADO lo informa la API de costos del proveedor con una clave de administración de solo lectura.
- *   Llega con retraso, así que el gasto posterior al último dato completo se cubre con el ledger propio
- *   (pi_supply_spend, que ya cuenta reservas abiertas e inciertas). El solapamiento cuenta dos veces: conservador.
+ *   Llega con retraso, así que se suma TODO el gasto del mes del ledger propio (pi_supply_spend desde el inicio del
+ *   mes, que ya cuenta reservas abiertas e inciertas). Acotar el ledger al corte del proveedor no es seguro: sus filas
+ *   se fechan por created_at y una operación creada antes del corte y cobrada después saldría de ambos lados (revisión
+ *   independiente). Contar el mes entero cuenta dos veces lo ya confirmado: conservador, nunca optimista.
+ * - Lo que el ledger no ve (scripts manuales, otras claves de la organización) solo entra con el consumo confirmado:
+ *   el resultado lo declara con postCutoff = "own_ledger_only".
  * - El resultado es un MARGEN BAJO EL LÍMITE («límite − consumo confirmado − ledger posterior»), clase
  *   LIMIT_MINUS_CONFIRMED_COST. No es un saldo de monedero: nunca REAL, nunca GREEN por sí solo.
  *
@@ -22,11 +26,13 @@ export type ConfirmedCost =
 export type CostVerification = {
   provider: CostProvider;
   kind: "LIMIT_MINUS_CONFIRMED_COST";
+  /** El gasto posterior al corte del proveedor solo se conoce por el ledger propio. */
+  postCutoff: "own_ledger_only";
   /** VERIFIED_HEADROOM: margen > 0 con límite declarado y consumo confirmado. EXHAUSTED: margen ≤ 0. */
   status: "VERIFIED_HEADROOM" | "EXHAUSTED" | "UNVERIFIED";
   reason?: "LIMIT_NOT_DECLARED" | "LIMIT_INVALID" | "LEDGER_UNAVAILABLE" | Extract<ConfirmedCost, { status: "UNAVAILABLE" }>["reason"];
   /** Solo para almacenamiento privado; nunca se imprime en un log público. */
-  private?: { limitUsd: number; confirmedUsd: number; ledgerAfterUsd: number; headroomUsd: number; completeThrough: string };
+  private?: { limitUsd: number; confirmedUsd: number; ledgerMonthUsd: number; headroomUsd: number; completeThrough: string };
 };
 
 const MAX_PAGES = 20;
@@ -126,19 +132,19 @@ export function declaredMonthlyLimit(raw: string | undefined): { ok: true; usd: 
   return usd > 0 && usd <= 1_000_000 ? { ok: true, usd } : { ok: false, reason: "LIMIT_INVALID" };
 }
 
-/** Combina límite declarado, consumo confirmado y gasto del ledger posterior a `completeThrough`. */
-export function verifyAgainstLimit(provider: CostProvider, limitRaw: string | undefined, cost: ConfirmedCost, ledgerAfterUsd: number | null): CostVerification {
-  const base = { provider, kind: "LIMIT_MINUS_CONFIRMED_COST" as const };
+/** Combina límite declarado, consumo confirmado y TODO el gasto del mes en el ledger propio (ver cabecera). */
+export function verifyAgainstLimit(provider: CostProvider, limitRaw: string | undefined, cost: ConfirmedCost, ledgerMonthUsd: number | null): CostVerification {
+  const base = { provider, kind: "LIMIT_MINUS_CONFIRMED_COST" as const, postCutoff: "own_ledger_only" as const };
   const limit = declaredMonthlyLimit(limitRaw);
   if (!limit.ok) return { ...base, status: "UNVERIFIED", reason: limit.reason };
   if (cost.status !== "CONFIRMED") return { ...base, status: "UNVERIFIED", reason: cost.reason };
-  if (ledgerAfterUsd === null || !finite(ledgerAfterUsd) || ledgerAfterUsd < 0) return { ...base, status: "UNVERIFIED", reason: "LEDGER_UNAVAILABLE" };
-  const headroomUsd = limit.usd - cost.usd - ledgerAfterUsd;
+  if (ledgerMonthUsd === null || !finite(ledgerMonthUsd) || ledgerMonthUsd < 0) return { ...base, status: "UNVERIFIED", reason: "LEDGER_UNAVAILABLE" };
+  const headroomUsd = limit.usd - cost.usd - ledgerMonthUsd;
   return { ...base, status: headroomUsd > 0 ? "VERIFIED_HEADROOM" : "EXHAUSTED",
-    private: { limitUsd: limit.usd, confirmedUsd: cost.usd, ledgerAfterUsd, headroomUsd, completeThrough: cost.completeThrough.toISOString() } };
+    private: { limitUsd: limit.usd, confirmedUsd: cost.usd, ledgerMonthUsd, headroomUsd, completeThrough: cost.completeThrough.toISOString() } };
 }
 
 /** Versión publicable (log público de Actions): solo vocabulario cerrado, sin importes ni fechas. */
-export function publicCostVerification(v: CostVerification): { status: CostVerification["status"]; reason?: string } {
-  return v.reason ? { status: v.status, reason: v.reason } : { status: v.status };
+export function publicCostVerification(v: CostVerification): { status: CostVerification["status"]; reason?: string; postCutoff: "own_ledger_only" } {
+  return v.reason ? { status: v.status, reason: v.reason, postCutoff: v.postCutoff } : { status: v.status, postCutoff: v.postCutoff };
 }

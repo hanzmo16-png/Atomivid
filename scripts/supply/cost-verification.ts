@@ -1,12 +1,13 @@
 /** Decisión C: verificación de límite declarado y consumo confirmado de OpenAI/Anthropic (ver
  * src/lib/supply/confirmed-cost.ts). Solo lecturas. Imprime vocabulario cerrado, sin importes ni fechas. */
 import { createClient } from "@supabase/supabase-js";
-import { anthropicConfirmedCost, openaiConfirmedCost, publicCostVerification, verifyAgainstLimit, type ConfirmedCost, type CostProvider } from "../../src/lib/supply/confirmed-cost";
+import { anthropicConfirmedCost, monthStartUtc, openaiConfirmedCost, publicCostVerification, verifyAgainstLimit, type ConfirmedCost, type CostProvider } from "../../src/lib/supply/confirmed-cost";
 
-async function ledgerAfter(rpc: (fn: string, a: Record<string, unknown>) => PromiseLike<{ data: unknown; error: unknown }>, provider: CostProvider, cost: ConfirmedCost): Promise<number | null> {
+async function ledgerMonth(rpc: (fn: string, a: Record<string, unknown>) => PromiseLike<{ data: unknown; error: unknown }>, provider: CostProvider, cost: ConfirmedCost, now: Date): Promise<number | null> {
   if (cost.status !== "CONFIRMED") return null;
   // pi_supply_spend es SQL SECURITY INVOKER de solo lectura: reservas abiertas/inciertas siempre, liquidadas desde p_start.
-  const r = await rpc("pi_supply_spend", { p_provider: provider, p_start: cost.completeThrough.toISOString() });
+  // Desde el INICIO DEL MES, no desde el corte del proveedor (ver confirmed-cost.ts: conservador, nunca optimista).
+  const r = await rpc("pi_supply_spend", { p_provider: provider, p_start: monthStartUtc(now).toISOString() });
   const n = Number(r.data);
   return r.error || !Number.isFinite(n) || n < 0 ? null : n;
 }
@@ -22,8 +23,8 @@ async function main() {
     ["anthropic", anthropicConfirmedCost, "ANTHROPIC_ADMIN_KEY", "ANTHROPIC_MONTHLY_LIMIT_USD"],
   ] as const) {
     const cost = await read(fetch, process.env[keyName], now);
-    const after = rpc ? await ledgerAfter(rpc, provider, cost) : null;
-    out[provider] = publicCostVerification(verifyAgainstLimit(provider, process.env[limitName], cost, after));
+    const month = rpc ? await ledgerMonth(rpc, provider, cost, now) : null;
+    out[provider] = publicCostVerification(verifyAgainstLimit(provider, process.env[limitName], cost, month));
   }
   console.log(`SENTINEL_COST_VERIFICATION ${JSON.stringify(out)}`);
 }
