@@ -5,6 +5,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { LedgerStore, PaidOperation } from "../production-intelligence/ledger";
 import { supabaseLedgerStore } from "../paid-calls/supabase-ledger-store";
 import { submitWithSupply } from "../supply/server";
+import { refreshProviderSnapshot } from "../supply/monitor";
+import { AudioPaidSupplyBlockedError } from "./paid-supply-adapter";
 import { isUuid, type AudioProject } from "./model";
 import { assertBlobPath, type BlobStore } from "./store";
 export const AUDIO_TARIFF_METHOD = "audio_studio_tts_tariff_estimate";
@@ -36,7 +38,7 @@ export interface AudioPaidSupply {
  usage(p: AudioProject): Promise<AudioUsage | null>;
 }
 type Rpc = (name: string,args: Record<string,unknown>) => Promise<{data: unknown;error: unknown}>;
-export function audioPaidSupply(deps: { ledger: LedgerStore; rpc: Rpc; now?: () => string }): AudioPaidSupply {
+export function audioPaidSupply(deps: { ledger: LedgerStore; rpc: Rpc; now?: () => string; beforeReserve?: () => Promise<void> }): AudioPaidSupply {
  const {ledger,rpc}=deps, now=deps.now??(()=>new Date().toISOString());
  async function settle(p: AudioProject,d: Pick<AudioSegmentDemand,"key"|"segment">,bytes: Buffer) {
   const row=await ledger.get(d.key);if(!row)return false;
@@ -51,8 +53,9 @@ export function audioPaidSupply(deps: { ledger: LedgerStore; rpc: Rpc; now?: () 
   async reserve(p,demands) {
    const c=audioContract(p), unique=new Map(demands.map(d=>[d.segment,d]));
    if(unique.size!==demands.length||demands.some(d=>JSON.stringify(d)!==JSON.stringify(audioDemand(p,d.segment,d.characters,d.usd)))||demands.reduce((n,d)=>n+Math.round(d.usd*10000),0)>Math.round(c.facts.usd*10000))throw Error("AUDIO_MANIFEST_INVALID");
+   await deps.beforeReserve?.();
    const result=await rpc("pi_reserve_audio_supply",{p_ref:c.ref,p_facts:c.facts,p_manifest:demands,p_legacy:{spentUsd:p.spentUsd,calls:p.generation.providerCalls,characters:p.generation.charsSynthesized}});
-   if(result.error||(result.data as {reserved?:unknown})?.reserved!==true)throw Error("AUDIO_WHOLE_JOB_SUPPLY_UNAVAILABLE");
+   if(result.error||(result.data as {reserved?:unknown})?.reserved!==true)throw new AudioPaidSupplyBlockedError();
   },
   recover: settle,
   async synth(p,d,blob,store,produce) {
@@ -89,9 +92,17 @@ export function audioPaidSupply(deps: { ledger: LedgerStore; rpc: Rpc; now?: () 
   },
  };
 }
+/** Reservation precedes per-segment submission; refresh only a provably stale balance before the atomic reserve. */
+export async function refreshAudioReservationSupply(service: SupabaseClient, refresh=refreshProviderSnapshot):Promise<void> {
+ const {data,error}=await service.rpc("pi_supply_state",{p_provider:"elevenlabs"});
+ if(!error&&data?.level==="UNKNOWN"&&data?.reason==="balance unverified or stale") {
+  await refresh(service,"elevenlabs").catch(()=>false);
+ }
+ // The reservation RPC still owns admission, cash caps, concurrency and reconciliation.
+}
 export function supabaseAudioPaidSupply(service: SupabaseClient): AudioPaidSupply {
  const ledger=supabaseLedgerStore(service);
  // Mandatory even in local real mode: NODE_ENV and optional guard flags never bypass atomic admission.
  ledger.submit=op=>submitWithSupply(service,op);
- return audioPaidSupply({ledger,rpc:async(name,args)=>service.rpc(name,args)});
+ return audioPaidSupply({ledger,rpc:async(name,args)=>service.rpc(name,args),beforeReserve:()=>refreshAudioReservationSupply(service)});
 }

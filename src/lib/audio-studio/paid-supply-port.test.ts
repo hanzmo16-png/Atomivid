@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { audioContract, audioDemand, audioSegmentIdentity, audioPaidSupply } from "./paid-supply-port";
+import { audioContract, audioDemand, audioSegmentIdentity, audioPaidSupply, refreshAudioReservationSupply } from "./paid-supply-port";
 import { memoryLedgerStore } from "../production-intelligence/ledger";
 import { memoryStore, projectDir } from "./store";
 import { newProject, applyInput, scriptLines } from "./model";
@@ -73,4 +73,21 @@ test("stored voice settlement never needs the current tariff or a newly invented
  const {p,port,d,store,blob}=setup();const bytes=Buffer.from("stored speech");
  await port.synth(p,d,blob,store,async()=>bytes);
  assert.equal(await port.recover(p,audioSegmentIdentity(p,d.segment),bytes),true);
+});
+
+test("stale Audio reservation refreshes once before atomic admission, never after an uncertain send",async()=>{
+ const {p,d,ledger}=setup();const order:string[]=[];
+ const port=audioPaidSupply({ledger,beforeReserve:async()=>{order.push("refresh");},rpc:async()=>{order.push("reserve");return {error:null,data:{reserved:true}};}});
+ await port.reserve(p,[d]);assert.deepEqual(order,["refresh","reserve"]);
+ await assert.rejects(port.reserve(p,[d,d]),/MANIFEST/);assert.equal(order.length,2);
+});
+test("only stale balance triggers GET refresh; exhausted, disabled, unknown and RPC errors stay fail closed",async()=>{
+ for(const [level,reason,error,expected] of [["UNKNOWN","balance unverified or stale",null,1],["RED","exhausted",null,0],["UNKNOWN","disabled",null,0],["UNKNOWN","balance unverified or stale",{},0],["GREEN","ok",null,0]] as const){
+  let calls=0;const service={rpc:async()=>({data:{level,reason},error})};
+  await refreshAudioReservationSupply(service as never,async()=>{calls++;throw Error("provider unavailable");});assert.equal(calls,expected);
+ }
+});
+test("refused whole-job reservation reports no new send, preserving uncertain-send guards",async()=>{
+ const {p,d,ledger}=setup();const port=audioPaidSupply({ledger,rpc:async()=>({error:null,data:{reserved:false}})});
+ await assert.rejects(port.reserve(p,[d]),/reserva de recursos verificada/);assert.equal(ledger.ops.size,0);
 });
