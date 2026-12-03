@@ -103,10 +103,16 @@ PY
 tot=$(tail -1 "$T/counts.txt"); echo "INFO $tot"
 echo "$tot" | grep -q 'mismatches=0' && pass "recuento por tabla restaurado dentro de [antes, después] en todas las tablas" || bad "recuentos distintos en alguna tabla (detalle en el informe cifrado)"
 "$PGBIN/pg_dump" -h "$T" -p "$P" -U postgres restored --schema-only "${NS[@]}" -f "$T/rest-schema.sql"
-norm(){ grep -vE '^(--|SET |SELECT pg_catalog\.set_config|\\(un)?restrict )' "$1" | sed '/^$/d'; }
+# PostgreSQL vuelve a analizar las restricciones CHECK al restaurar y puede reescribir paréntesis redundantes
+# («((a) AND (b)) AND (c)» → «(a) AND (b) AND (c)»): mismo árbol, distinto texto. Solo en líneas CHECK se ignoran
+# los paréntesis; el resto del DDL se compara literal.
+norm(){ grep -vE '^(--|SET |SELECT pg_catalog\.set_config|\\(un)?restrict )' "$1" | sed '/^$/d' | sed -E '/CHECK \(/ s/[()]//g'; }
 diff <(norm "$T/prod-schema.sql") <(norm "$T/rest-schema.sql") > "$T/schema.diff"; ds=$(grep -c '^[<>]' "$T/schema.diff")
 [ "$ds" = 0 ] && pass "esquema restaurado idéntico al de producción (pg_dump --schema-only con privilegios)" || { bad "esquema: $ds líneas distintas (DDL, sin datos):"; grep '^[<>]' "$T/schema.diff" | cut -c1-200 | head -20; }
 echo "$CATALOG" | "${LQ[@]}" -d restored > "$T/rest-catalog.txt"
+ACLD="select n.nspname||'.'||c.relname||' '||coalesce(array_to_string(array(select a.grantee::regrole::text||':'||a.privilege_type from aclexplode(c.relacl) a order by 1),','),'-') from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname in ($IN) and c.relkind in ('r','p','v','m','S','f') order by 1;"
+echo "$ACLD" | RO > "$T/prod-acl.txt"; echo "$ACLD" | "${LQ[@]}" -d restored > "$T/rest-acl.txt"
+diff "$T/prod-acl.txt" "$T/rest-acl.txt" > "$T/acl.diff" && pass "privilegios por relación idénticos" || { bad "privilegios distintos en $(grep -c '^<' "$T/acl.diff") relaciones (nombres y roles, sin datos):"; grep '^[<>]' "$T/acl.diff" | cut -c1-240 | head -12; }
 diff "$T/prod-catalog.txt" "$T/rest-catalog.txt" > "$T/catalog.diff" && pass "catálogo idéntico: $(paste -sd' ' "$T/prod-catalog.txt")" || { bad "catálogo distinto:"; cat "$T/catalog.diff"; }
 
 # --- 5) informe privado (cifrado) y resultado ---
