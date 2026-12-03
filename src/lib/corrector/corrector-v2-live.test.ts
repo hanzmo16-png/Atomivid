@@ -334,3 +334,18 @@ test("revisión Codex (#391, 2-dic): gasto revalidado al LLAMAR, período de la 
   const mod = cli.slice(cli.indexOf("async function modelCmd"), cli.indexOf("callOpenAI(req"));
   rec("precheck-and-model-revalidate", "true/true", `${pre.includes("callPermitted(")}/${mod.includes("callPermitted(")}`);
 });
+
+test("NUNCA se auto-fusiona (t1144u): el código de producción no contiene ninguna llamada de merge/auto-merge/aprobación/despliegue y las únicas escrituras a GitHub son las esperadas", async () => {
+  const { readdirSync } = await import("node:fs");
+  const prod = readdirSync("src/lib/corrector").filter(f => f.endsWith(".ts") && !f.endsWith(".test.ts"));
+  const bad = /\/merge\b|merge_method|auto_merge|enableAutoMerge|mergePullRequest|disablePullRequestAutoMerge|"APPROVE"|event:\s*['"`]APPROVE|gh pr merge|\/deployments['"`]\s*,\s*\{\s*method|dispatches|\/check-runs['"`]\s*,\s*\{\s*method|\/statuses\/[^'"`]*['"`]\s*,\s*\{\s*method/;
+  rec("no-merge-approve-deploy-in-prod-code", "", prod.filter(f => bad.test(readFileSync(`src/lib/corrector/${f}`, "utf8"))).join(","));
+  // Escrituras HTTP a api.github.com (model-adapter.ts y openai.ts solo hablan con el proveedor del modelo, no con GitHub): solo PR en borrador, comentario de revisión tipo COMMENT y la rama de estado.
+  const writes = prod.filter(f => !["model-adapter.ts", "openai.ts"].includes(f)).flatMap(f => (readFileSync(`src/lib/corrector/${f}`, "utf8").match(/method: "(POST|PUT|PATCH|DELETE)"/g) ?? []).map(m => `${f}:${m}`));
+  rec("github-write-sites", "cli.ts:method: \"POST\",forge.ts:method: \"POST\",store.ts:method: \"POST\",store.ts:method: \"POST\",store.ts:method: \"POST\",store.ts:method: \"PUT\"", writes.sort().join(","));
+  const cli = readFileSync("src/lib/corrector/cli.ts", "utf8");
+  rec("review-is-COMMENT", "true", String(/event: "COMMENT"/.test(cli) && !/event: "(APPROVE|REQUEST_CHANGES)"/.test(cli)));
+  rec("pr-forced-draft", "true", String(/draft: true/.test(readFileSync("src/lib/corrector/forge.ts", "utf8")) && /PR_NOT_DRAFT/.test(readFileSync("src/lib/corrector/forge.ts", "utf8"))));
+  // El único push de código es a `corrector/<expediente>`: nunca a la rama por defecto.
+  rec("push-only-corrector-branch", "true", String(/const branch = `corrector\/\$\{d\.id\}`/.test(cli)));
+});

@@ -1,60 +1,49 @@
-# Corrector 2.0: procedimiento de la primera reparación real
+# Corrector 2.0 — primera reparación real (controlada y reversible, máx. USD 0.50)
 
-Ref.: t1142u. Requisito previo: **todos** los pasos A–F de [SOLICITUD-UNICA-PROPIETARIO.md](SOLICITUD-UNICA-PROPIETARIO.md),
-más la autorización expresa de activación de Hans (paso G).
+Refs.: t1142u, t1144u. Requisito: completar [SOLICITUD-UNICA-PROPIETARIO.md](SOLICITUD-UNICA-PROPIETARIO.md) y que Hans haya dado la frase de activación.
 
-## 0. Qué cuenta como «defecto auténtico»
-- Es una falla real en la rama por defecto, en una prueba de una categoría **GREEN** de `.github/corrector/policy.json`.
-  Hoy la única es `onboarding-pure-regression`, que permite tocar solo `src/lib/onboarding/steps.ts`.
-- **No se siembran bugs.** Hoy no existe ninguno: se corrieron 454 archivos de prueba y las fallas son ambientales.
-  Los defectos de AQL vigentes son P1 y no son GREEN; la prueba `compatibilidad con el AQL nuevo…` demuestra que no se reparan.
-- Origen del disparo:
-  - La suite **Corrector GREEN suite** falla en un push a la rama por defecto → `workflow_run`.
-  - Un build de Producción de Vercel falla → `deployment_status`.
+## Garantías
+- **Tope:** USD 0.50 por reparación (peor caso reservado ≤ USD 0.341), USD 2 al día, USD 20 al mes. Un solo intento por expediente y una sola llamada al modelo (`gpt-6.2-sol`).
+- **Controlada:** hay tres puntos donde tú decides: (1) el expediente debe ser GREEN, (2) tú apruebas el job «Modelo…», (3) tú decides si fusionas el PR.
+- **Reversible:** el único cambio posible es un PR en BORRADOR en una rama `corrector/<expediente>`, sobre un único archivo permitido por la política. Nada llega a la rama por defecto sin que tú lo fusiones.
+- **Qué es un defecto auténtico:** una falla real en la rama por defecto en una prueba GREEN de `.github/corrector/policy.json`.
+  Hoy solo `onboarding-pure-regression` (permite únicamente `src/lib/onboarding/steps.ts`). **No se siembran bugs.**
+  Hoy no existe ninguno (454 archivos de prueba corridos; las fallas son ambientales). Los defectos P1 del AQL no son GREEN y el corrector no los toca.
 
-## 1. Humo con identidades reales, USD 0 (antes del primer defecto)
-1. Ve a https://github.com/hanzmo16-png/Atomivid/actions/workflows/corrector-v2.yml → *Run workflow*:
-   - rama por defecto;
-   - `source=ci`;
-   - `source_run_id` = un run **exitoso** de «Corrector GREEN suite».
-2. Qué se espera:
-   - `gate` arma la ejecución.
-   - `detect` usa la App **detector** y no encuentra jobs fallidos.
-   - `claim` usa la App **corrector** y termina en `NO_SIGNAL`.
-   - `model` **no se ejecuta** y **no pide aprobación**. USD 0.
-3. Evidencia que hay que guardar: el id del run, el slug de cada App en el log de `assertAppToken` y que no hubo job «Modelo…».
-   - El slug debe ser exactamente `atomivid-detector` y `atomivid-corrector`, y la instalación debe cubrir solo hanzmo16-png/Atomivid.
-   - Si un slug o la instalación no coinciden, el job se detiene con `APP_TOKEN_*`. Corrige el paso A o el B y repite.
+## Paso 0 — humo a USD 0 con las identidades reales (antes de cualquier defecto)
+1. https://github.com/hanzmo16-png/Atomivid/actions/workflows/corrector-v2.yml → *Run workflow*: rama por defecto, `source=ci`, `source_run_id` = un run **exitoso** de «Corrector GREEN suite».
+2. Esperado:
+   - `gate` arma; `detect` (App detector) y `claim` (App corrector) corren y terminan en `NO_SIGNAL`.
+   - **No** aparece el job «Modelo…» ni pide aprobación. Costo USD 0.
+3. Si falla con `IDENTITY:APP_SLUG_MISMATCH` o `IDENTITY:INSTALLATION_NOT_SCOPED_TO_ATOMIVID`: revisa que el Client ID esté en su environment y que la App esté instalada solo en Atomivid. Corrige y repite.
+4. Guarda el id del run como evidencia.
 
-## 2. Reparación real (cuando aparezca el defecto)
-1. Falla la GREEN suite en la rama por defecto y se dispara **Corrector 2.0** solo.
-2. `detect` genera el expediente.
-3. `claim` hace esto:
-   - Clasifica el defecto. Si no es GREEN, se detiene con `BLOCKED` y no gasta nada.
-   - Reclama el expediente por CAS en la rama `corrector/state`.
-   - **Reserva el peor caso**, como máximo USD 0.341 con `gpt-6.2-sol`, contra los topes de 0.50 por reparación, 2 al día y 20 al mes.
-4. El run **se detiene** en «Modelo (aprobación humana, solo clave del modelo)», en el environment `corrector-hold`.
-   - Hans revisa el resumen de `claim` (expediente, archivos, reserva) y pulsa **Approve** antes de 60 min.
-   - Si no lo quiere, pulsa **Reject**: la reserva se concilia en USD 0.
-5. `model` corre en un job que solo tiene `CORRECTOR_MODEL_API_KEY`:
-   - pre-chequeo del reclamo y de la reserva en la rama pública;
-   - **una** llamada a OpenAI Responses;
-   - `usage` guardado de inmediato;
-   - parche limitado a la allowlist.
-6. `verify` corre **sin secretos**: aplica el parche y ejecuta las pruebas de la política.
-7. `review` usa la App **reviewer** y hace una revisión estática; no ejecuta código. Su veredicto queda atado por hash.
-8. `publish` usa la App **corrector**:
-   - **concilia el costo con el `usage` real**;
-   - si todo aprobó, empuja `corrector/<expediente>` y abre un **PR en BORRADOR**.
-9. `attest`: la App reviewer comenta en el PR con un **COMMENT, nunca APPROVE**.
-10. **Hans decide** si lo fusiona. El corrector no fusiona ni despliega; RF1 lo impide.
+## Paso 1 — disparo real
+Cuando una prueba GREEN falle en la rama por defecto, el workflow **Corrector 2.0** arranca solo
+(`Corrector GREEN suite` en cada push, o un build de Producción fallido de Vercel).
 
-## 3. Comprobaciones después del run
-- El costo real está en `https://github.com/hanzmo16-png/Atomivid/blob/corrector/state/corrector/cost.json` (reserva `SETTLED` con `usage`) y en el cuerpo del PR.
-- Si queda **`UNCERTAIN`**, el gasto se bloquea solo. Revisa el uso en el panel de OpenAI antes de reanudar.
-- El estado del expediente está en `corrector/state.json` de la misma rama.
+## Paso 2 — qué pasa, en orden
+1. `detect` (solo lectura) arma el expediente.
+2. `claim`: clasifica; si no es GREEN termina en `BLOCKED` sin gasto. Si es GREEN, ensaya el Cost Guard **antes** de consumir el intento, reclama por CAS en la rama `corrector/state` y **reserva el peor caso**.
+3. El run **se detiene** en «Modelo (aprobación humana, solo clave del modelo)» (environment `corrector-hold`). Revisa en el resumen de `claim` el expediente y la reserva y elige:
+   - **Approve** (tienes 60 min; después el pre-chequeo se detiene antes de llamar y no se cobra), o
+   - **Reject** → la reserva se concilia en USD 0.
+4. `model`: pre-chequeo (reclamo, reserva, gasto habilitado, período, STOP) → **una** llamada a OpenAI → parche limitado a la allowlist.
+5. `verify` (sin secretos): aplica el parche y corre las pruebas de la política.
+6. `review` (App reviewer): revisión estática independiente.
+7. `publish` (App corrector): concilia el costo con el `usage` real; si todo aprobó, abre el **PR en BORRADOR**. `attest`: el revisor comenta (COMMENT, nunca APPROVE).
+8. **Tú** revisas el PR y decides. El corrector nunca fusiona.
 
-## 4. Paro
-- Inmediato: pon `CORRECTOR_V2_ENABLED=false`. Lo revisan el gate, claim, el pre-chequeo, model y publish.
-- Persistente: `ownerStop` en `corrector/state.json` (rama `corrector/state`). claim, el pre-chequeo y model lo respetan, y el corrector nunca lo borra.
-- Gasto: la violación de cualquier tope apaga `spendEnabled` en el ledger y hace falta una revisión manual.
+## Paso 3 — verificar después
+- Costo real: https://github.com/hanzmo16-png/Atomivid/blob/corrector/state/corrector/cost.json (la reserva en `SETTLED`, con `usage`) y en el cuerpo del PR. Debe ser ≤ USD 0.50.
+- Si la reserva queda `UNCERTAIN`, el gasto se bloquea solo: revisa el consumo en el panel de OpenAI antes de reanudar.
+- Estado del expediente: `corrector/state.json` en la rama `corrector/state`.
+
+## Rollback (de menor a mayor)
+1. **No quiero ese parche:** cierra el PR en borrador y borra la rama `corrector/<expediente>` (https://github.com/hanzmo16-png/Atomivid/branches). No toca nada más.
+2. **Ya lo fusioné y no sirve:** revierte con el botón *Revert* del PR (otro PR que tú fusionas). El archivo afectado es solo `src/lib/onboarding/steps.ts`.
+3. **Parar el corrector:** `CORRECTOR_V2_ENABLED` = `false` (o bórrala): https://github.com/hanzmo16-png/Atomivid/settings/variables/actions. Cualquier run en curso se detiene en el siguiente chequeo.
+4. **Parada que el corrector no puede deshacer:** agrega `ownerStop` en `corrector/state.json` (ver el procedimiento único).
+5. **Cortar el gasto:** revoca la clave `CORRECTOR_MODEL_API_KEY` en https://platform.openai.com/api-keys y borra el secreto de `corrector-hold`.
+6. **Desinstalar identidades:** https://github.com/settings/installations → *Configure* → *Uninstall* en cada App.
+7. **Desactivar protecciones:** pon RF1/RF2/RF3 en *Disabled* (https://github.com/hanzmo16-png/Atomivid/settings/rules). Es completamente reversible.
