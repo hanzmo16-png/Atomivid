@@ -6,11 +6,24 @@ import type { LedgerStore, PaidOperation } from "../production-intelligence/ledg
 import { supabaseLedgerStore } from "../paid-calls/supabase-ledger-store";
 import { submitWithSupply } from "../supply/server";
 import { refreshProviderSnapshot } from "../supply/monitor";
-import { AudioPaidSupplyBlockedError } from "./paid-supply-adapter";
-import { isUuid, type AudioProject } from "./model";
+import { AudioPaidSupplyBlockedError, insufficientCreditsMessage } from "./paid-supply-adapter";
+import { isUuid, type AudioProject, type TtsModelId } from "./model";
 import { assertBlobPath, type BlobStore } from "./store";
 export const AUDIO_TARIFF_METHOD = "audio_studio_tts_tariff_estimate";
 const hash = (v: string | Buffer) => createHash("sha256").update(v).digest("hex");
+/**
+ * Créditos de ElevenLabs por carácter de cada modelo, leídos de la API del proveedor (GET /v1/models,
+ * `model_rates.character_cost_multiplier`, 3-dic-2026): Multilingual v2 = 1, V4 Turbo = 0.5. El saldo que lee Resource
+ * Sentinel (`character_limit − character_count`) está en esos créditos, así que la reserva se mide en créditos: contar
+ * cada carácter de V4 Turbo como 1 crédito duplicaba la demanda y bloqueaba episodios que sí caben.
+ * Redondeo hacia arriba por intervención (nunca se subestima).
+ */
+export const ELEVENLABS_CREDITS_PER_CHARACTER: Record<TtsModelId, number> = { eleven_multilingual_v2: 1, eleven_v4_turbo: 0.5 };
+export function audioCreditUnits(model: TtsModelId, characters: number): number {
+ const rate=ELEVENLABS_CREDITS_PER_CHARACTER[model];
+ if(!(rate>0)||!Number.isSafeInteger(characters)||characters<=0)throw Error("AUDIO_DEMAND_INVALID");
+ return Math.ceil(characters*rate);
+}
 export interface AudioSegmentDemand { segment: string; characters: number; usd: number; provider: "elevenlabs"; model: string; key: string }
 export interface AudioUsage { spentUsd: number; calls: number; characters: number }
 export function audioContract(p: AudioProject) {
@@ -38,7 +51,7 @@ export interface AudioPaidSupply {
  usage(p: AudioProject): Promise<AudioUsage | null>;
 }
 type Rpc = (name: string,args: Record<string,unknown>) => Promise<{data: unknown;error: unknown}>;
-export function audioPaidSupply(deps: { ledger: LedgerStore; rpc: Rpc; now?: () => string; beforeReserve?: () => Promise<void> }): AudioPaidSupply {
+export function audioPaidSupply(deps: { ledger: LedgerStore; rpc: Rpc; now?: () => string; beforeReserve?: () => Promise<void>; explainRefusal?: (units: number) => Promise<string | null> }): AudioPaidSupply {
  const {ledger,rpc}=deps, now=deps.now??(()=>new Date().toISOString());
  async function settle(p: AudioProject,d: Pick<AudioSegmentDemand,"key"|"segment">,bytes: Buffer) {
   const row=await ledger.get(d.key);if(!row)return false;
@@ -55,7 +68,10 @@ export function audioPaidSupply(deps: { ledger: LedgerStore; rpc: Rpc; now?: () 
    if(unique.size!==demands.length||demands.some(d=>JSON.stringify(d)!==JSON.stringify(audioDemand(p,d.segment,d.characters,d.usd)))||demands.reduce((n,d)=>n+Math.round(d.usd*10000),0)>Math.round(c.facts.usd*10000))throw Error("AUDIO_MANIFEST_INVALID");
    await deps.beforeReserve?.();
    const result=await rpc("pi_reserve_audio_supply",{p_ref:c.ref,p_facts:c.facts,p_manifest:demands,p_legacy:{spentUsd:p.spentUsd,calls:p.generation.providerCalls,characters:p.generation.charsSynthesized}});
-   if(result.error||(result.data as {reserved?:unknown})?.reserved!==true)throw new AudioPaidSupplyBlockedError();
+   if(result.error||(result.data as {reserved?:unknown})?.reserved!==true) {
+    const units=demands.reduce((n,d)=>n+d.characters,0);
+    throw new AudioPaidSupplyBlockedError(await deps.explainRefusal?.(units).catch(()=>null) ?? undefined);
+   }
   },
   recover: settle,
   async synth(p,d,blob,store,produce) {
@@ -100,9 +116,18 @@ export async function refreshAudioReservationSupply(service: SupabaseClient, ref
  }
  // The reservation RPC still owns admission, cash caps, concurrency and reconciliation.
 }
+/** Tras un rechazo: si la última lectura verificada del proveedor no cubre la demanda, devuelve el motivo exacto. */
+export async function explainAudioRefusal(service: SupabaseClient, units: number): Promise<string | null> {
+ const {data,error}=await service.from("pi_capacity_snapshots").select("available,renewal_date,reliability,checked_at")
+  .eq("provider","elevenlabs").eq("unit","character").order("checked_at",{ascending:false}).limit(1);
+ const s=(data as {available:number|null;renewal_date:string|null;reliability:string}[]|null)?.[0];
+ if(error||!s||s.reliability!=="provider_api"||s.available===null||!Number.isFinite(Number(s.available)))return null;
+ const available=Number(s.available);
+ return available<units?insufficientCreditsMessage(units,available,s.renewal_date):null;
+}
 export function supabaseAudioPaidSupply(service: SupabaseClient): AudioPaidSupply {
  const ledger=supabaseLedgerStore(service);
  // Mandatory even in local real mode: NODE_ENV and optional guard flags never bypass atomic admission.
  ledger.submit=op=>submitWithSupply(service,op);
- return audioPaidSupply({ledger,rpc:async(name,args)=>service.rpc(name,args),beforeReserve:()=>refreshAudioReservationSupply(service)});
+ return audioPaidSupply({ledger,rpc:async(name,args)=>service.rpc(name,args),beforeReserve:()=>refreshAudioReservationSupply(service),explainRefusal:units=>explainAudioRefusal(service,units)});
 }

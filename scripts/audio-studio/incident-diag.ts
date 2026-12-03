@@ -10,7 +10,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { Client } from "pg";
 import { AUDIO_STUDIO_BUCKET, assertBlobPath, projectDir, storageStore } from "../../src/lib/audio-studio/store";
-import { audioContract, audioDemand } from "../../src/lib/audio-studio/paid-supply-port";
+import { audioContract, audioCreditUnits, audioDemand } from "../../src/lib/audio-studio/paid-supply-port";
 import { isUuid, modelRate, scriptLines, voicePreset } from "../../src/lib/audio-studio/model";
 import { segmentKey, settingsFor, voiceAvailability } from "../../src/lib/audio-studio/voice";
 import { resolveConnection } from "../lib/supabase-db";
@@ -44,7 +44,7 @@ async function main() {
     if (!vid) { unmapped++; continue; }
     const key = segmentKey(provider.name, p.ttsModel, vid, line.text, settings);
     if (await store.hasBlob(assertBlobPath(`${dir}/tts/${key}.mp3`, ownerId, projectId))) cached++;
-    else if (!missing.has(key)) missing.set(key, audioDemand(p, key, line.text.length, provider.usdFor(line.text.length)));
+    else if (!missing.has(key)) missing.set(key, audioDemand(p, key, audioCreditUnits(p.ttsModel, line.text.length), provider.usdFor(line.text.length)));
   }
   const demands = [...missing.values()];
   const total = demands.reduce((n, d) => n + d.usd, 0), chars = demands.reduce((n, d) => n + d.characters, 0);
@@ -100,6 +100,8 @@ async function main() {
       const j = r.ok ? await r.json() as Record<string, unknown> : {};
       out("voiceProbeDuroHans", { http: r.status, name: j.name ?? null, category: j.category ?? null, hqModels: j.high_quality_base_model_ids ?? null });
     } catch (e) { out("voiceProbeDuroHans", { error: (e as Error).message }); }
+    out("activeAuthByModel", await q(`select facts->>'model' model, status, count(*)::int n from public.pi_audio_supply_authorizations group by 1,2 order by 1,2`));
+    out("audioLedgerOpenByModel", await q(`select model, status, count(*)::int n from public.pi_paid_operations where project_id like 'audio:%' and status not in ('COMMITTED','RELEASED') group by 1,2 order by 1,2`));
     // Ensayo exacto de la reserva: transacción revertida, nada persiste.
     await db.query("begin");
     try {

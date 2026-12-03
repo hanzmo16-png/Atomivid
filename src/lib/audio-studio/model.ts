@@ -142,6 +142,7 @@ export type Generation = {
   progress: { done: number; total: number } | null;
   error: string | null;
   /** Llamadas al proveedor de voz y caracteres sintetizados en total (la caché evita repetirlas). */
+  /** charsSynthesized: créditos del proveedor consumidos (= caracteres en Multilingual v2; la mitad en V4 Turbo). */
   providerCalls: number; charsSynthesized: number;
 };
 export const IDLE_GENERATION: Generation = { status: "inactiva", authorization: null, kind: null, startedAt: null, heartbeatAt: null, finishedAt: null, progress: null, error: null, providerCalls: 0, charsSynthesized: 0 };
