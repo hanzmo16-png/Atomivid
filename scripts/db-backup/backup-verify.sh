@@ -36,11 +36,11 @@ echo "INFO tablas en el alcance: $(wc -l < "$T/before.txt")"
 # --- 1) volcado ---
 DUMP=$T/atomivid.dump; NS=(); for s in "${SCHEMAS[@]}"; do NS+=(-n "$s"); done
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
-"$PGBIN/pg_dump" "$URL" -Fc -Z 6 --no-owner "${NS[@]}" -f "$DUMP" 2>"$T/dump.err" || { bad "pg_dump: $(red < "$T/dump.err" | head -3)"; exit 1; }
+"$PGBIN/pg_dump" "$URL" -Fc -Z 6 "${NS[@]}" -f "$DUMP" 2>"$T/dump.err" || { bad "pg_dump: $(red < "$T/dump.err" | head -3)"; exit 1; }
 echo "$COUNTS" | RO > "$T/after.txt" || { bad "recuento posterior"; exit 1; }
 "$PGBIN/pg_restore" --list "$DUMP" > "$T/toc.txt" 2>/dev/null && pass "volcado legible (pg_restore --list: $(grep -c ';' "$T/toc.txt") entradas)" || bad "el volcado no es legible"
 SHA_PLAIN=$(sha256sum "$DUMP" | cut -d' ' -f1); echo "INFO volcado $(du -h "$DUMP" | cut -f1), sha256 ${SHA_PLAIN:0:16}…"
-"$PGBIN/pg_dump" "$URL" --schema-only --no-owner "${NS[@]}" -f "$T/prod-schema.sql" 2>>"$T/dump.err" || bad "pg_dump --schema-only"
+"$PGBIN/pg_dump" "$URL" --schema-only "${NS[@]}" -f "$T/prod-schema.sql" 2>>"$T/dump.err" || bad "pg_dump --schema-only"
 CATALOG="$(cat "$R/scripts/db-backup/catalog.sql")"; echo "$CATALOG" | RO > "$T/prod-catalog.txt" || bad "catálogo de producción"
 
 # --- 2) cifrado y subida a Storage privado ---
@@ -75,14 +75,15 @@ L=$T/local; P=55991; "$PGBIN/initdb" -D "$L" -U postgres --auth=trust >/dev/null
 trap '"$PGBIN/pg_ctl" -D "$L" -m fast stop >/dev/null 2>&1 || true' EXIT
 LQ=("$PGBIN/psql" -h "$T" -p "$P" -U postgres -X -qAt)
 "${LQ[@]}" -d postgres -c "create database restored" >/dev/null
-# Roles de producción (sin contraseñas ni atributos) para que privilegios y políticas se restauren tal cual.
+# Roles de producción (sin contraseñas ni atributos) para que propietarios, privilegios y políticas se restauren tal cual.
 printf "select rolname from pg_roles where rolname !~ '^pg_' and rolname <> 'postgres' order by 1;" | RO > "$T/roles.txt"
 while read -r r; do [ -n "$r" ] && "${LQ[@]}" -d postgres -c "do \$\$ begin if not exists (select 1 from pg_roles where rolname = '$r') then create role \"$r\" nologin; end if; end \$\$" >/dev/null 2>&1; done < "$T/roles.txt"
 printf "select extname from pg_extension order by 1;" | RO > "$T/ext.txt"
 "${LQ[@]}" -d restored -c "create schema if not exists extensions" >/dev/null
 while read -r e; do [ -n "$e" ] && "${LQ[@]}" -d restored -c "create extension if not exists \"$e\" with schema extensions" >/dev/null 2>&1; done < "$T/ext.txt"
-"$PGBIN/pg_restore" -h "$T" -p "$P" -U postgres -d restored --no-owner "$D/back.dump" > "$T/restore.log" 2>&1; rc=$?
-echo "INFO pg_restore código $rc; errores: $(grep -c 'ERROR' "$T/restore.log") (por tipo, sin datos):"; grep -oE 'ERROR: +[a-z][a-z ]{0,40}' "$T/restore.log" | sort | uniq -c | sort -rn | head -8
+"$PGBIN/pg_restore" -h "$T" -p "$P" -U postgres -d restored "$D/back.dump" > "$T/restore.log" 2>&1; rc=$?
+# Las líneas «ERROR:» de DDL no llevan datos (las de COPY sí podrían: se cuentan, no se imprimen).
+echo "INFO pg_restore código $rc; errores: $(grep -c 'ERROR' "$T/restore.log"):"; grep -E 'ERROR: ' "$T/restore.log" | grep -v 'COPY\|invalid input' | cut -c1-220 | sort | uniq -c | sort -rn | head -12
 
 # --- 4) equivalencia ---
 echo "$COUNTS" | "${LQ[@]}" -d restored > "$T/restored.txt"
@@ -95,7 +96,7 @@ print(f"TOTAL tables={len(b)} mismatches={len(bad)} rows_restored={sum(r.values(
 PY
 tot=$(tail -1 "$T/counts.txt"); echo "INFO $tot"
 echo "$tot" | grep -q 'mismatches=0' && pass "recuento por tabla restaurado dentro de [antes, después] en todas las tablas" || bad "recuentos distintos en alguna tabla (detalle en el informe cifrado)"
-"$PGBIN/pg_dump" -h "$T" -p "$P" -U postgres restored --schema-only --no-owner "${NS[@]}" -f "$T/rest-schema.sql"
+"$PGBIN/pg_dump" -h "$T" -p "$P" -U postgres restored --schema-only "${NS[@]}" -f "$T/rest-schema.sql"
 norm(){ grep -vE '^(--|SET |SELECT pg_catalog\.set_config|\\(un)?restrict )' "$1" | sed '/^$/d'; }
 diff <(norm "$T/prod-schema.sql") <(norm "$T/rest-schema.sql") > "$T/schema.diff"; ds=$(grep -c '^[<>]' "$T/schema.diff")
 [ "$ds" = 0 ] && pass "esquema restaurado idéntico al de producción (pg_dump --schema-only con privilegios)" || { bad "esquema: $ds líneas distintas; objetos afectados:"; grep -oE '^[<>] (CREATE|ALTER|GRANT|REVOKE) [A-Z ]+[a-z_."]+' "$T/schema.diff" | sort | uniq -c | head -15; }
