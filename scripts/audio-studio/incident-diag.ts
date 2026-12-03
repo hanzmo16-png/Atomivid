@@ -68,6 +68,24 @@ async function main() {
     out("ledgerByStatus", await q("select status, count(*)::int n, bool_and(supply_reconciled) reconciled from public.pi_paid_operations where project_id=$1 group by status order by status", [c.root]));
     out("authorizations", await q("select attempt, status, auth_ref=$2 same_ref from public.pi_audio_supply_authorizations where project_key=$1 order by attempt", [c.root, c.ref]));
     out("jobReservations", await q("select render_attempt, provider, status from public.pi_supply_job_reservations where project_id=$1 order by render_attempt", [c.root]));
+    out("snapshots", await q(`select unit, available is not null has_available, available>=$1 covers_job, reliability, health, status, checked_at,
+      now()-checked_at age from public.pi_capacity_snapshots where provider='elevenlabs' order by checked_at desc limit 5`, [chars]));
+    out("unknownAlerts", await q(`select payload->>'reason' reason, payload->>'rateLimitUntil' until, created_at from public.pi_supply_alerts
+      where provider='elevenlabs' and level='UNKNOWN' order by created_at desc limit 5`));
+    // Lectura gratuita del endpoint que usa el monitor (solo código HTTP y forma; nunca la clave ni cifras).
+    try {
+      const r = await fetch("https://api.elevenlabs.io/v1/user/subscription", { headers: { "xi-api-key": process.env.ELEVENLABS_API_KEY ?? "" }, signal: AbortSignal.timeout(10000) });
+      const j = r.ok ? await r.json() as Record<string, unknown> : {};
+      const lim = Number(j.character_limit), cnt = Number(j.character_count);
+      const detail = r.ok ? null : (await r.text()).replace(/[A-Za-z0-9_-]{24,}/g, "…").slice(0, 300);
+      out("subscriptionProbe", { http: r.status, hasLimit: Number.isFinite(lim), hasCount: Number.isFinite(cnt), includedCoversJob: Number.isFinite(lim) && Number.isFinite(cnt) ? lim - cnt >= chars : null,
+        tier: j.tier ?? null, status: j.status ?? null, canExtend: j.can_extend_character_limit ?? null, usageBased: j.allowed_to_extend_character_limit ?? null, detail });
+    } catch (e) { out("subscriptionProbe", { error: (e as Error).message }); }
+    try {
+      const r = await fetch("https://api.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb", { headers: { "xi-api-key": process.env.ELEVENLABS_API_KEY ?? "" }, signal: AbortSignal.timeout(10000) });
+      const j = r.ok ? await r.json() as Record<string, unknown> : {};
+      out("voiceProbeBrian", { http: r.status, name: j.name ?? null, category: j.category ?? null });
+    } catch (e) { out("voiceProbeBrian", { error: (e as Error).message }); }
     // Ensayo exacto de la reserva: transacción revertida, nada persiste.
     await db.query("begin");
     try {
