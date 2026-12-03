@@ -110,7 +110,9 @@ norm(){ grep -vE '^(--|SET |SELECT pg_catalog\.set_config|\\(un)?restrict )' "$1
 diff <(norm "$T/prod-schema.sql") <(norm "$T/rest-schema.sql") > "$T/schema.diff"; ds=$(grep -c '^[<>]' "$T/schema.diff")
 [ "$ds" = 0 ] && pass "esquema restaurado idéntico al de producción (pg_dump --schema-only con privilegios)" || { bad "esquema: $ds líneas distintas (DDL, sin datos):"; grep '^[<>]' "$T/schema.diff" | cut -c1-200 | head -20; }
 echo "$CATALOG" | "${LQ[@]}" -d restored > "$T/rest-catalog.txt"
-ACLD="select n.nspname||'.'||c.relname||' '||coalesce(array_to_string(array(select a.grantee::regrole::text||':'||a.privilege_type from aclexplode(c.relacl) a order by 1),','),'-') from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname in ($IN) and c.relkind in ('r','p','v','m','S','f') order by 1;"
+# ACL efectiva: una ACL nula equivale a acldefault (el propietario con todo, nadie más). Producción puede tener esa misma
+# ACL escrita de forma explícita tras un REVOKE y la copia nula: mismo permiso, distinta representación.
+ACLD="select n.nspname||'.'||c.relname||' '||coalesce(array_to_string(array(select a.grantee::regrole::text||':'||a.privilege_type from aclexplode(coalesce(c.relacl, acldefault(case when c.relkind='S' then 's' else 'r' end::"char", c.relowner))) a order by 1),','),'-') from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname in ($IN) and c.relkind in ('r','p','v','m','S','f') order by 1;"
 echo "$ACLD" | RO > "$T/prod-acl.txt"; echo "$ACLD" | "${LQ[@]}" -d restored > "$T/rest-acl.txt"
 diff "$T/prod-acl.txt" "$T/rest-acl.txt" > "$T/acl.diff" && pass "privilegios por relación idénticos" || { bad "privilegios distintos en $(grep -c '^<' "$T/acl.diff") relaciones (nombres y roles, sin datos):"; grep '^[<>]' "$T/acl.diff" | cut -c1-240 | head -12; }
 diff "$T/prod-catalog.txt" "$T/rest-catalog.txt" > "$T/catalog.diff" && pass "catálogo idéntico: $(paste -sd' ' "$T/prod-catalog.txt")" || { bad "catálogo distinto:"; cat "$T/catalog.diff"; }
