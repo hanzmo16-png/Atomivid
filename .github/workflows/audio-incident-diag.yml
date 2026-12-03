@@ -1,0 +1,31 @@
+# Diagnóstico de SOLO LECTURA del episodio de Audio bloqueado (incidente 3-dic-2026). USD 0: sin síntesis; la reserva
+# se ensaya en una transacción revertida. Solo se dispara con push a su propia rama.
+name: audio-incident-diag
+on:
+  push:
+    branches: [claude/audio-incident-4693]
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+      - name: Diagnóstico
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          SUPABASE_DB_HOST: ${{ secrets.SUPABASE_DB_HOST || 'aws-0-us-west-2.pooler.supabase.com' }}
+          SUPABASE_DB_PORT: "5432"
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          AUDIO_STUDIO_PAID_TTS: ${{ vars.AUDIO_STUDIO_PAID_TTS }}
+          AUDIO_STUDIO_ELEVENLABS_VOICES: ${{ vars.AUDIO_STUDIO_ELEVENLABS_VOICES }}
+          AUDIO_STUDIO_RATE_ELEVEN_V4_TURBO: ${{ vars.AUDIO_STUDIO_RATE_ELEVEN_V4_TURBO }}
+          PRICING_ELEVENLABS_USD_PER_1K_CHARS: ${{ vars.PRICING_ELEVENLABS_USD_PER_1K_CHARS }}
+        run: npx tsx scripts/audio-studio/incident-diag.ts d2064950-7a95-4208-8dfb-d93b470d141d 4693d320-069c-4ece-885f-a1392c87110b

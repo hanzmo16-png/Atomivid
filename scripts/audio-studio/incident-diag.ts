@@ -1,0 +1,82 @@
+/**
+ * Diagnóstico de SOLO LECTURA de un episodio de Audio Podcast Studio bloqueado en «reserva de recursos verificada».
+ * - Lee el proyecto de Storage y calcula el manifiesto exactamente como `renderProject` (mismas claves de caché).
+ * - Lee el estado de suministro, el ledger y las autorizaciones del episodio.
+ * - Ensaya `pi_reserve_audio_supply` dentro de una transacción que SIEMPRE se revierte: muestra el motivo real del
+ *   rechazo sin reservar, sin sintetizar y sin escribir nada. USD 0.
+ * El log de Actions es público: solo imprime estados, motivos, conteos y booleanos (nunca guion, importes ni claves).
+ * Uso: npx tsx scripts/audio-studio/incident-diag.ts <ownerId> <projectId>
+ */
+import { createClient } from "@supabase/supabase-js";
+import { Client } from "pg";
+import { AUDIO_STUDIO_BUCKET, assertBlobPath, projectDir, storageStore } from "../../src/lib/audio-studio/store";
+import { audioContract, audioDemand } from "../../src/lib/audio-studio/paid-supply-port";
+import { isUuid, modelRate, scriptLines, voicePreset } from "../../src/lib/audio-studio/model";
+import { segmentKey, settingsFor, voiceAvailability } from "../../src/lib/audio-studio/voice";
+import { resolveConnection } from "../lib/supabase-db";
+
+const out = (k: string, v: unknown) => console.log(`DIAG ${k} ${typeof v === "string" ? v : JSON.stringify(v)}`);
+
+async function main() {
+  const [ownerId, projectId] = process.argv.slice(2);
+  if (!isUuid(ownerId ?? "") || !isUuid(projectId ?? "")) throw Error("identificadores inválidos");
+  const service = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } });
+  const store = storageStore(service.storage.from(AUDIO_STUDIO_BUCKET) as never);
+  const p = await store.get(ownerId, projectId);
+  if (!p) { out("project", "NOT_FOUND"); return; }
+  const a = p.generation.authorization;
+  out("project", { revision: p.revision, status: p.status, gen: p.generation.status, kind: p.generation.kind, model: p.ttsModel, language: p.language,
+    voiceCount: p.voiceCount, voices: p.voices.map(v => ({ id: v, label: voicePreset(v)?.label ?? null, lang: voicePreset(v)?.language ?? null })),
+    budgetWithin6: p.budgetUsd <= 6, spentZero: p.spentUsd === 0, calls: p.generation.providerCalls, chars: p.generation.charsSynthesized,
+    hasResult: !!p.result, error: p.generation.error ?? null, progress: p.generation.progress ?? null });
+  out("authorization", a ? { revisionMatches: a.revision === p.revision, modelMatches: a.model === p.ttsModel, usdWithinBudget: a.usd <= p.budgetUsd, usdPositive: a.usd > 0, spentBeforeZero: a.spentBefore === 0 } : null);
+
+  const voice = voiceAvailability(process.env, m => modelRate(m).rate);
+  if (!voice.ok) { out("voice", { ok: false, reason: voice.reason }); return; }
+  try { await voice.voice.validate?.(p); out("voiceValidate", "OK"); } catch (e) { out("voiceValidate", (e as Error).message); }
+  const provider = voice.voice.provider(p.ttsModel);
+  const settings = { ...settingsFor(p.ttsModel), ...(p.language === "en" ? { language: "en" } : {}) };
+  const lines = scriptLines(p.script, p.voiceCount);
+  const dir = projectDir(ownerId, projectId);
+  const missing = new Map<string, ReturnType<typeof audioDemand>>(); let cached = 0, unmapped = 0;
+  for (const line of lines) {
+    const vid = voice.voice.voiceIdFor(p.voices[line.voice]);
+    if (!vid) { unmapped++; continue; }
+    const key = segmentKey(provider.name, p.ttsModel, vid, line.text, settings);
+    if (await store.hasBlob(assertBlobPath(`${dir}/tts/${key}.mp3`, ownerId, projectId))) cached++;
+    else if (!missing.has(key)) missing.set(key, audioDemand(p, key, line.text.length, provider.usdFor(line.text.length)));
+  }
+  const demands = [...missing.values()];
+  const total = demands.reduce((n, d) => n + d.usd, 0), chars = demands.reduce((n, d) => n + d.characters, 0);
+  out("segments", { lines: lines.length, cached, missingUnique: demands.length, unmapped, totalWithinAuth: a ? total <= a.usd + 1e-9 : null, totalWithin6: total <= 6, chars });
+
+  const c = audioContract(p);
+  const conn = resolveConnection(); if (!conn) throw Error("sin conexión a la base");
+  const db = new Client({ connectionString: conn.connectionString, ssl: { rejectUnauthorized: false } });
+  await db.connect();
+  try {
+    const q = async (sql: string, args: unknown[] = []) => (await db.query(sql, args)).rows;
+    const st = (await q("select public.pi_supply_state('elevenlabs') s"))[0].s;
+    out("supplyState", { level: st?.level, reason: st?.reason, freeCoversJob: st?.free == null ? null : Number(st.free) >= chars, observedAt: st?.observedAt ?? st?.observed_at ?? null });
+    const pol = await q("select provider, enabled, daily_cap_usd>0 daily, monthly_cap_usd>0 monthly, unit, timezone, length(trim(coalesce(evidence,'')))>0 evidence from public.pi_supply_policies where provider in ('__global__','elevenlabs') order by provider");
+    out("policies", pol);
+    const head = await q(`select (select daily_cap_usd from public.pi_supply_policies where provider='elevenlabs') - public.pi_supply_spend('elevenlabs', date_trunc('day', now())) >= $1::numeric el_day,
+      (select monthly_cap_usd from public.pi_supply_policies where provider='elevenlabs') - public.pi_supply_spend('elevenlabs', date_trunc('month', now())) >= $1::numeric el_month,
+      (select daily_cap_usd from public.pi_supply_policies where provider='__global__') - public.pi_supply_spend(null, date_trunc('day', now())) >= $1::numeric g_day,
+      (select monthly_cap_usd from public.pi_supply_policies where provider='__global__') - public.pi_supply_spend(null, date_trunc('month', now())) >= $1::numeric g_month`, [total]);
+    out("headroomForJob", head[0]);
+    out("ledgerByStatus", await q("select status, count(*)::int n, bool_and(supply_reconciled) reconciled from public.pi_paid_operations where project_id=$1 group by status order by status", [c.root]));
+    out("authorizations", await q("select attempt, status, auth_ref=$2 same_ref from public.pi_audio_supply_authorizations where project_key=$1 order by attempt", [c.root, c.ref]));
+    out("jobReservations", await q("select render_attempt, provider, status from public.pi_supply_job_reservations where project_id=$1 order by render_attempt", [c.root]));
+    // Ensayo exacto de la reserva: transacción revertida, nada persiste.
+    await db.query("begin");
+    try {
+      const r = await q("select public.pi_reserve_audio_supply($1,$2::jsonb,$3::jsonb,$4::jsonb) r", [c.ref, JSON.stringify(c.facts), JSON.stringify(demands),
+        JSON.stringify({ spentUsd: p.spentUsd, calls: p.generation.providerCalls, characters: p.generation.charsSynthesized })]);
+      out("reserveDryRun", r[0].r);
+    } catch (e) { out("reserveDryRun", { error: (e as Error).message, detail: (e as { detail?: string }).detail ?? null }); }
+    finally { await db.query("rollback"); }
+  } finally { await db.end(); }
+}
+
+main().catch(e => { console.log("DIAG ERROR", e instanceof Error ? e.message : String(e)); process.exit(1); });
