@@ -5,6 +5,22 @@ Reutiliza AQL (`src/lib/mystery-shopper/quality-loop/model.ts`: `fingerprint`, t
 `automation/quality-loop-state` con CAS por SHA de contenido, `sanitize` de Mystery Shopper, el contrato de Resource Sentinel
 y el environment `corrector-hold` de #390. No hay otro scheduler, detector, Mystery Shopper ni cola.
 
+## t1144u — el corrector NUNCA puede fusionar sus propios PR
+Cuatro capas independientes; basta una para impedirlo.
+1. **Código:** ninguna llamada de merge, auto-merge, `APPROVE` ni despliegue en `src/lib/corrector/*.ts` ni en `corrector-v2.yml`.
+   Las únicas escrituras a GitHub son PR en borrador, comentario de revisión `COMMENT`, y la rama `corrector/state`.
+   El supervisor además detiene `merge` (`AUTO_MERGE_FORBIDDEN`) y `deploy` (`DEPLOY_FORBIDDEN`).
+   Pruebas: «NUNCA se auto-fusiona (t1144u)», «ADV publicar/merge/deploy», «workflow: … sin llamadas de merge/deploy» y `phase1.e2e` (la rama por defecto no cambia).
+2. **Identidades:** el reviewer es otra App y su revisión es solo COMMENT; el supervisor rechaza la autoaprobación (`APP_IDENTITY_MISMATCH`, prueba «ADV identidad»).
+3. **Rulesets (apagados hasta que Hans los active):** RF1 prohíbe actualizar la rama por defecto a cualquiera que no esté en bypass. Ni atomivid-corrector ni atomivid-reviewer lo están. RF2 solo les deja escribir en `corrector/**`.
+   Honestidad: los permisos `contents:write` + `pull_requests:write` de la App técnicamente permitirían la API de merge, así que **RF1 activo es la barrera de GitHub**. Por eso activar RF1 es el paso 13 del procedimiento.
+4. **Quién fusiona:** solo hanzmo16-png (admin). El PR siempre nace en borrador y el job `publish` no tiene `workflow`/`deployments`.
+
+## t1144u — coordinación con Claude y Codex
+Solo lectura el 2-dic: 0 archivos en común entre #391/#392 y los PR abiertos de Claude/Codex (#408, #405 y los 21 restantes) y las 24 ramas `claude/*`/`codex/*` más recientes.
+Puntos de contacto indirectos: la rama `automation/quality-loop-state` (el corrector solo la **lee**), los nombres de workflow `podcast-3-0-e2e`, `podcast-2-1-e2e` (disparadores) y `vercel.json` (`deploymentEnabled`).
+**Regla:** nadie del corrector escribe fuera de `corrector/**`; Claude/Codex no renombran esos workflows ni cambian el tipo `Defect` de AQL sin avisar; el corrector no abre PR sobre archivos con PR abierto de otro agente (`foreignReservations`); ante conflicto, gana el agente humano-asignado y el corrector se detiene.
+
 ## Maratón de cierre t1142u (2026-12-02)
 - Se integró la rama por defecto `6cf4538` sin conflictos. El AQL nuevo de Codex quedó cubierto con un snapshot real de `automation/quality-loop-state@460411b`.
 - **Corregido:** `assertAppToken` ahora exige el slug exacto de la App de cada job, tomado de la salida de `create-github-app-token`. Un Client ID cruzado entre environments se detiene con `IDENTITY:APP_SLUG_MISMATCH`.
