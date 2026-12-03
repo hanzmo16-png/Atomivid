@@ -1,3 +1,4 @@
+import { runVideoPodcastReal } from "./video-podcast-mission";
 import { validatePreviewShare } from "./preview-share";
 import { previewAccessBlocked, previewProtectionHeaders } from "./preview-access";
 /**
@@ -446,6 +447,7 @@ async function evaluate(store: ReturnType<typeof jobStore>, view: NonNullable<Aw
         });
         break;
       }
+      case "video-podcast-real":
       case "audio-real-es":
       case "audio-real-en":
       case "youtube-real":
@@ -473,7 +475,7 @@ async function evaluate(store: ReturnType<typeof jobStore>, view: NonNullable<Aw
           },
           ffprobe: env.MS_FFPROBE || undefined, ffmpeg: env.MS_FFMPEG || undefined,
         };
-        if (mission.id === "reels-real") await runReelReal(realCtx); else if (mission.id === "youtube-real") await runYoutubeReal(realCtx); else await runAudioReal(realCtx, AUDIO_VARIANTS[mission.id]);
+        if (mission.id === "video-podcast-real") await runVideoPodcastReal(realCtx); else if (mission.id === "reels-real") await runReelReal(realCtx); else if (mission.id === "youtube-real") await runYoutubeReal(realCtx); else await runAudioReal(realCtx, AUDIO_VARIANTS[mission.id]);
         break;
       }
       case "command-center-panel": {
