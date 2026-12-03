@@ -36,7 +36,7 @@ jobs:
   evidence:
     if: github.event_name != 'workflow_dispatch' || inputs.scope == 'all'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       SCRIPT_PROVIDER: fixture
       VOICE_PROVIDER: fixture
@@ -80,6 +80,12 @@ jobs:
           npx eslint .
       - name: Verify simulator subtitle checks
         run: npm run test:simulator
+      # El Headless Shell de Remotion (92 MB) se descargó a ~5 MB/min el 2-dic y agotó el timeout del job dos veces
+      # (#402). Se cachea por versión del lockfile, después de npm ci (que vacía node_modules).
+      - uses: actions/cache@v4
+        with:
+          path: node_modules/.remotion
+          key: remotion-browser-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - run: npx remotion browser ensure
       - name: Prepare synthetic test image (no personal photo)
         run: |
@@ -163,6 +169,12 @@ jobs:
             chmod +x node_modules/@ffprobe-installer/linux-x64/ffprobe
             echo "$PWD/node_modules/@ffprobe-installer/linux-x64" >> "$GITHUB_PATH"
           fi
+      # El Headless Shell de Remotion (92 MB) se descargó a ~5 MB/min el 2-dic y agotó el timeout del job dos veces
+      # (#402). Se cachea por versión del lockfile, después de npm ci (que vacía node_modules).
+      - uses: actions/cache@v4
+        with:
+          path: node_modules/.remotion
+          key: remotion-browser-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - run: npx remotion browser ensure
       - name: Director worker E2E (production entrypoint, fixture providers)
         run: |

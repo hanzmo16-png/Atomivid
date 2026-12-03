@@ -1,40 +1,69 @@
-# Resource Sentinel — solicitud única al propietario (2-dic-2026)
+# Resource Sentinel — solicitud única al propietario (2-dic-2026, revisión 22:20 UTC)
 
-Todo lo que sigue requiere a Hans: acceso a Supabase, a las consolas de proveedores o una decisión financiera.
-Nada de esto lo ejecuta un agente sin la autorización expresa de abajo. Presupuesto adicional: USD 0.
+Esta lista recoge **todo** lo que todavía necesita a Hans: acceso a Supabase, a consolas de proveedores o a la
+configuración del repositorio. Ningún agente lo ejecuta sin autorización expresa. Presupuesto adicional: USD 0.
 
-## Corrección importante sobre el contrato de Audio
+**Autorizado por el propietario el 2-dic-2026:** A (registro de saldos, condicionada a respaldo verificado), C
+(verificación de límites y consumo confirmado) y D (contrato financiero de Podcast 3.0). **B no autorizada.**
 
-`scripts/backup/README.md` (Codex, commit `326a1ade`, 29-nov) registra una inspección de solo lectura de producción:
-**la migración del contrato de Audio ya figura aplicada** (versión `20261127135449`, nombre
-`audio_supply_authorization_contract_20261127050646`) y sus tres funciones existen, con `search_path` explícito y
-EXECUTE solo para `postgres`/`service_role`. En los informes anteriores la consideré «no aplicada». No hay ningún
-registro en `apply-supabase-migration.yml` (su última ejecución es del 31-oct): se aplicó por otra vía el 27-nov.
-`src/lib/audio-studio/paid-supply-port.ts:54` ya llama a `pi_reserve_audio_supply`.
-Consecuencia: **no hay que aplicarla. Hay que verificarla** (paso 1). `ledger-coverage.ts` sigue marcando
-`elevenlabs` como `gap`, y no lo cambio hasta tener esa verificación de primera mano.
+| Decisión | Estado técnico |
+|---|---|
+| A | #405: la migración está en `supabase/migrations/`, con reversión, ensayada 15/15. **No aplicada**: falta el respaldo (acción 1). |
+| C | #407: verificación implementada y conectada al observador. Queda `UNVERIFIED` hasta que existan las claves y los topes (acción 2). |
+| D | #406: corrige el doble cobro posible en Podcast 3.0 y enumera, con prueba, todos los caminos de pago de ElevenLabs y HeyGen. #402: evidencia de instalación en producción. |
+| Observador | #401 integrado: cada ciclo AQL (despliegue, reloj nativo de #399) tiene su lectura de saldos de ≤ 5 min. |
 
-## Evidencia automática de producción (2-dic-2026, PR #398)
+## Acciones del propietario
 
-Desde `b516d18`, cada observación de saldos imprime en su log una línea de solo lectura. La primera lectura dio:
-`SENTINEL_PRODUCTION_EVIDENCE {"audioContract":"PRESENT","balanceRegistryTable":"ABSENT","cronBudgetTable":"ABSENT","globalPolicyFunded":true,"elevenlabsPolicyFunded":true}`
+| # | Enlace | Acción exacta | Motivo | Riesgo | Resultado esperado |
+|---|---|---|---|---|---|
+| 1 | [Supabase → Database → Backups](https://supabase.com/dashboard/project/_/database/backups/scheduled) | Anotar la copia más reciente (o PITR). *Restore to new project* en un proyecto **de prueba**, nunca sobre producción. Ejecutar allí las consultas de la sección «Verificación» y `select count(*) from public.pi_paid_operations;`, y comparar con producción. Pegar el resultado en el canal. | No hay respaldo restaurable acreditado (gate BLOQUEADO en `scripts/backup/README.md`). Sin él no se aplica la decisión A ni ningún SQL nuevo. | Ninguno sobre producción. Coste del proyecto de prueba según el plan de Supabase; borrarlo al terminar. | Respaldo acreditado. Después, el workflow [«Aplicar migración de Supabase»](https://github.com/hanzmo16-png/Atomivid/actions/workflows/apply-supabase-migration.yml) con `migration_file=20261130150000_pi_balance_registry.sql` y `respaldo_verificado=true`. |
+| 2 | [OpenAI → Limits](https://platform.openai.com/settings/organization/limits) · [OpenAI → Admin keys](https://platform.openai.com/settings/organization/admin-keys) · [Anthropic → Limits](https://console.anthropic.com/settings/limits) · [Anthropic → Admin keys](https://console.anthropic.com/settings/admin-keys) · [Secretos y variables del repositorio](https://github.com/hanzmo16-png/Atomivid/settings/secrets/actions) | **C.** (a) Fijar un tope mensual en cada consola. (b) Crear una clave de administración **de solo lectura de costos** en cada una y guardarla como secreto `OPENAI_ADMIN_KEY` / `ANTHROPIC_ADMIN_KEY`. (c) Crear las variables `OPENAI_MONTHLY_LIMIT_USD` / `ANTHROPIC_MONTHLY_LIMIT_USD` con el mismo tope (número, p. ej. `50`). | Sin API de saldo, OpenAI y Anthropic dejan YouTube, Reels y Audio Podcast en `BALANCE_ESTIMATED` y, por derivación, en `FREE_CAPACITY_UNKNOWN` y `ADMISSION_UNVERIFIED_OR_REFUSED`. | Bajo. El tope de consola corta las llamadas al alcanzarlo (es la protección buscada). Las claves solo leen costos. | `SENTINEL_COST_VERIFICATION` pasa a `VERIFIED_HEADROOM`. Codex decide si su política de readiness acepta esa clase en lugar de `BALANCE_ESTIMATED`. |
+| 3 | [ElevenLabs → Usage](https://elevenlabs.io/app/usage) · [HeyGen → Billing](https://app.heygen.com/settings?nav=Billing) | **E.** Decidir qué hacer con los cinco scripts manuales que pagan sin pasar por el ledger: `scripts/generate-music-library.ts`, `elevenlabs-ab-test.ts`, `voice-comparison.ts`, `audio-studio/ab-v4-turbo.ts` y `produce-long-form-video.ts` (modo real fuera de gobekli-tepe-001). Recomendado: no ejecutarlos con las claves de producción. | Son el único gasto de ElevenLabs que el ledger común no ve (lo prueba `paid-paths.test.ts`). Impiden pasar ElevenLabs a `covered`. | Ninguno si no se ejecutan. Su gasto aparece igualmente en el saldo REAL del proveedor. | Con la evidencia de #402 en producción y la decisión E, ElevenLabs y HeyGen pueden pasar a `covered`. |
+| 4 | Panel / SQL de solo lectura en Supabase | Conciliar los cobros inciertos del estudio Podcast 3.0, si aparecen: comprobar en el uso del proveedor si la operación se cobró y, con autorización expresa, pasarla a `settled` (importe real) o `released` (0). | Una fila `uncertain` bloquea el reintento de esa operación del episodio. No existe todavía una herramienta de conciliación del estudio: hoy solo se puede hacer a mano. | Escritura en un registro financiero: solo con autorización expresa y respaldo. | Episodio desbloqueado sin doble cobro. |
 
-- **Contrato de Audio: instalado.** No hay que aplicarlo. `AUDIO_WHOLE_JOB_SUPPLY_UNAVAILABLE` queda resuelto en infraestructura: el contrato existe y las políticas `__global__` y `elevenlabs` tienen topes y evidencia.
-- **Registro de saldos y presupuesto del cron: no aplicados.** Coincide con la decisión pendiente A/B.
-- **Cobertura del ledger:**
-  - ElevenLabs y HeyGen siguen en `gap` por una causa distinta a la anterior: el **Podcast 3.0** (`podcast/v3/adapters.ts`) paga a ambos a través de `podcast_studio_operations`, fuera de `pi_paid_operations`/`pi_supply_job_reservations`.
-  - Integrarlo exige un contrato SQL nuevo, equivalente al de Audio. Es la decisión D.
+### A y B (requieren el paso 1)
 
-## Paso 1 — Verificación de solo lectura (opcional ahora: la evidencia automática ya cubre el contrato y las políticas)
+- **A. `supabase/migrations/20261130150000_pi_balance_registry.sql`** (solo diagnóstico, #405). Se aplica solo con el
+  workflow «Aplicar migración de Supabase» (`migration_file`, `respaldo_verificado=true`) tras la acción 1.
+  Reversión: `supabase/proposals/20261130150000_pi_balance_registry.rollback.sql`.
+- **B. NO AUTORIZADA** (`20261129190000_supply_cron_budget.sql` y `SUPPLY_CRON_ENABLED`). No se activa ningún cron
+  adicional de Vercel. Reversión: `supabase/proposals/20261129190000_supply_cron_budget.rollback.sql`.
 
-Supabase → proyecto de producción → *SQL Editor*. Ejecutar y pegar el resultado en el canal:
+Ensayo en PostgreSQL 16.15 desechable (2-dic, 18:35 UTC, sin producción, USD 0):
+`sentinel-pending-migrations-db.sh` **15/15 PASS** (aplica y revierte A, B y el contrato de Audio; ledger intacto);
+`audio-supply-db.sh` **18/18 PASS**.
+
+## Corrección: Podcast 3.0 ya tiene contrato de reserva (sustituye a la antigua decisión D)
+
+El estudio Podcast 3.0 **no paga fuera de los topes**:
+- Reserva en `podcast_studio_operations` antes de cada llamada.
+- El disparador `podcast_studio_operations_cap` bloquea las políticas `__global__` y del proveedor. Rechaza la
+  reserva si, sumada a todo el gasto de todos los productos (`pi_supply_spend`), supera los topes diarios o mensuales.
+- `pi_supply_state` suma sus llamadas para la concurrencia y la cuota diaria compartidas.
+- Los registros históricos no se tocan. Las filas inciertas (`uncertain`) y las reservadas cuentan siempre como
+  gastadas hasta conciliarse.
+
+Probado en PostgreSQL 16 desechable con `scripts/qa/cross-module-economics.sh`: **35 PASS / 0 FAIL**:
+- techo global compartido en ambos sentidos;
+- concurrencia cruzada;
+- carrera real entre transacciones;
+- idempotencia por clave (una repetición no reserva dos veces);
+- cuota diaria compartida;
+- reembolsos no conciliados.
+
+Falta comprobar que ese contrato está instalado en producción. El PR #402 añade la prueba de solo lectura
+(`studioContract`, `studioInSharedState`, `heygenPolicyFunded`) a la línea `SENTINEL_PRODUCTION_EVIDENCE` del
+observador. No hace falta ningún contrato SQL nuevo.
+
+## Verificación de solo lectura (para el paso 1, en el proyecto restaurado y en producción)
 
 ```sql
 select version, name from supabase_migrations.schema_migrations
- where name ilike '%audio_supply%' or name ilike '%supply_cron_budget%' or name ilike '%balance_registry%';
+ where name ilike '%audio_supply%' or name ilike '%podcast_v3%' or name ilike '%supply_cron_budget%' or name ilike '%balance_registry%';
 select n.nspname, p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
- where p.proname in ('pi_reserve_audio_supply','pi_audio_supply_usage','reserve_supply_envelope','submit_before_audio','pi_supply_cron_try_debit');
-select to_regclass('public.pi_audio_supply_authorizations') as audio_auth,
+ where p.proname in ('pi_reserve_audio_supply','pi_audio_supply_usage','pi_studio_call_counts','podcast_studio_operations_cap','pi_supply_cron_try_debit');
+select to_regclass('public.podcast_studio_operations') as studio_ledger,
        to_regclass('public.pi_supply_cron_budget_events') as cron_budget,
        to_regclass('public.pi_balance_registry') as balance_registry;
 select provider, enabled, daily_cap_usd > 0 as daily_cap, monthly_cap_usd > 0 as monthly_cap, length(trim(evidence)) > 0 as evidence
@@ -43,44 +72,11 @@ select provider, enabled, daily_cap_usd > 0 as daily_cap, monthly_cap_usd > 0 as
 
 Ninguna consulta modifica datos ni devuelve importes, claves o datos de clientes.
 
-## Paso 2 — Respaldo restaurable (requisito de cualquier SQL nuevo)
+## Evidencia automática de producción
 
-Supabase → producción → *Database → Backups* ([supabase.com/dashboard](https://supabase.com/dashboard)):
-1. Confirmar que existen copias diarias o PITR y anotar la fecha y hora de la más reciente.
-2. *Restore to new project* (o PITR a un proyecto nuevo) en un proyecto **de prueba**. Nunca sobre producción.
-3. En el proyecto restaurado, ejecutar las consultas del paso 1 y `select count(*) from public.pi_paid_operations;`.
-   Deben coincidir con producción en ese instante.
-4. Anotar en el canal: id o hora de la copia, proyecto de prueba y resultado de la comparación.
+Desde `b516d18`, cada observación imprime `SENTINEL_PRODUCTION_EVIDENCE`. Última lectura conocida (2-dic):
+`{"audioContract":"PRESENT","balanceRegistryTable":"ABSENT","cronBudgetTable":"ABSENT","globalPolicyFunded":true,"elevenlabsPolicyFunded":true}`.
 
-Con eso queda acreditado un respaldo restaurable. Ningún agente puede hacerlo sin acceso a la cuenta de Supabase:
-en este repositorio no hay credencial de lectura de base de datos y el README de respaldo lo declara bloqueado.
-
-## Paso 3 — Autorizaciones (marcar las que se aprueban)
-
-- [ ] **A. Aplicar `20261130150000_pi_balance_registry.sql`** (registro de saldos, solo diagnóstico).
-  - Requisito: pasos 1 y 2.
-  - Cómo: copiar el archivo de `supabase/proposals/` a `supabase/migrations/` mediante PR, y después el workflow
-    «Aplicar migración de Supabase» con ese archivo y `respaldo_verificado=true`.
-  - Reversión: `supabase/proposals/20261130150000_pi_balance_registry.rollback.sql`.
-  - Efecto: quita `REGISTRY_UNAVAILABLE`. No crea saldo REAL.
-- [ ] **B. Aplicar `20261129190000_supply_cron_budget.sql` y activar el cron de saldos de Vercel.**
-  - Reversión: `supabase/proposals/20261129190000_supply_cron_budget.rollback.sql`.
-  - Atención: con `maxDuration = 1 s` el tick probablemente no termina. Para que funcione hay que subirlo, y su peor
-    caso supera el tope aprobado de USD 1/mes. Con el observador disparado por cada ciclo AQL (PR #396) **ya no es
-    imprescindible**. Recomendación: no autorizarlo por ahora.
-- [ ] **C. OpenAI y Anthropic (sin API de saldo).** Fijar un tope mensual en
-  [OpenAI → Limits](https://platform.openai.com/settings/organization/limits) y
-  [Anthropic → Limits](https://console.anthropic.com/settings/limits), y decidir si
-  «tope confirmado − gasto confirmado por la API de costos» cuenta como saldo verificable.
-  - Requiere claves de administración de solo lectura de costos y un cambio de regla. Sin esto, todo producto que use
-    estos proveedores queda en `BALANCE_ESTIMATED` de forma permanente.
-
-- [ ] **D. Integrar el Podcast 3.0 en el ledger común.**
-  - Qué es: diseñar y aplicar, con respaldo, un contrato de reserva para episodios del estudio, como el de Audio. Así sus llamadas a ElevenLabs y HeyGen pasan por `pi_*`.
-  - Es requisito para pasar esos proveedores a `covered` y quitar `CROSS_PRODUCT_LEDGER_UNVERIFIED` del Podcast audiovisual.
-  - Sin esta decisión no se toca: es una ruta de cobro en producción.
-
-## Ensayo ya hecho (USD 0, sin producción)
-
-`scripts/qa/sentinel-pending-migrations-db.sh` sobre PostgreSQL 16 desechable aplica y revierte las tres
-migraciones: **15/15 PASS**, ledger intacto y esquema previo restaurado. `scripts/qa/audio-supply-db.sh`: **18/18 PASS**.
+- El contrato de Audio está instalado y las políticas `__global__` y `elevenlabs` tienen fondos y evidencia:
+  `AUDIO_WHOLE_JOB_SUPPLY_UNAVAILABLE` queda resuelto en infraestructura.
+- El registro de saldos y el presupuesto del cron no están aplicados (A/B).
