@@ -79,7 +79,9 @@ create or replace trigger pi_balance_registry_stamp_insert
   before insert on public.pi_balance_registry
   for each row execute function public.pi_balance_registry_stamp();
 
--- TRUNCATE no dispara triggers por fila: se bloquea con uno de sentencia (además del revoke anterior).
-create or replace trigger pi_balance_registry_no_truncate
-  before truncate on public.pi_balance_registry
-  for each statement execute function public.pi_balance_registry_append_only();
+-- TRUNCATE: lo impide el «revoke all» de arriba (service_role solo recupera select e insert; anon y authenticated nada).
+-- No se crea un disparador de sentencia: el escáner de apply-supabase-migration.ts rechaza cualquier línea con la
+-- palabra «truncate» y el archivo no podría aplicarse (revisión independiente de #405).
+-- Las dos funciones son de disparador (no se pueden llamar como RPC); aun así se retira EXECUTE de los roles de la API.
+revoke all on function public.pi_balance_registry_append_only() from public, anon, authenticated;
+revoke all on function public.pi_balance_registry_stamp() from public, anon, authenticated;
