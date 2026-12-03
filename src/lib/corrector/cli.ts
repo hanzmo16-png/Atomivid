@@ -302,8 +302,28 @@ async function verifyCmd() {
   const cat = loadPolicyFromBase(baseSha)?.policy.categories.find(x => x.id === c.dossier!.category);
   if (!cat) { out("tests.json", { ran: false, reason: "CATEGORY_NOT_IN_BASE_POLICY" }); return; }
   execFileSync("git", ["apply", "--index", "corrector.patch"], { stdio: "ignore" });
-  const tests = cat.tests.map(cmd => ({ cmd, ok: runPolicyTest(cmd, process.cwd(), 5 * 60_000) }));
+  const image = process.env.CORRECTOR_SANDBOX_IMAGE;
+  const tests = cat.tests.map((cmd, i) => ({ cmd, ok: image ? runPolicyTestSandboxed(cmd, process.cwd(), image, i) : runPolicyTest(cmd, process.cwd(), 5 * 60_000) }));
   out("tests.json", { ran: true, patchSha256: m.patchSha256, baseSha, tests });
+}
+
+/** Código no confiable: cada prueba corre en su propio contenedor SIN RED, con el repositorio montado en SOLO LECTURA, y el
+ * resultado es el código de salida del proceso principal. Ningún proceso del parche puede escribir `tests.json`, `.git` ni
+ * nada del runner, y todos mueren con el contenedor antes de que este proceso (de confianza) escriba el resultado. */
+export function sandboxArgs(cmd: string, cwd: string, image: string, name: string, uid: string): string[] | null {
+  const [bin, ...args] = cmd.split(" ");
+  if (bin !== "node") return null;
+  return ["run", "--rm", "--name", name, "--network", "none", "--read-only", "--tmpfs", "/tmp:exec", "--user", uid,
+    "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "512", "--memory", "4g",
+    "-e", "NODE_ENV=test", "-e", "HOME=/tmp", "-v", `${cwd}:/w:ro`, "-w", "/w", image, "timeout", "-s", "KILL", "300", "node", ...args];
+}
+function runPolicyTestSandboxed(cmd: string, cwd: string, image: string, i: number): boolean {
+  const name = `corrector-verify-${process.pid}-${i}`;
+  const uid = `${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`;
+  const args = sandboxArgs(cmd, cwd, image, name, uid); if (!args) return false;
+  try { execFileSync("docker", args, { stdio: "ignore", timeout: 6 * 60_000 }); return true; }
+  catch { return false; }
+  finally { try { execFileSync("docker", ["rm", "-f", name], { stdio: "ignore" }); } catch { /* ya no existe */ } }
 }
 
 // ─────────────────────────────── review (identidad REVIEWER, no ejecuta código) ───────────────────────────────
@@ -410,8 +430,9 @@ async function attest() {
 }
 
 /** Re-ejecutar jobs fallidos repite claim/model/publish con run_attempt > 1 sin pasar por el gate: el modelo se pagaría
- * dos veces y el ledger solo vería una. Cualquier comando con efecto (escritura de estado, gasto o PR) exige intento 1. */
-export const SINGLE_ATTEMPT_COMMANDS = ["claim", "model-precheck", "model", "publish", "attest"] as const;
+ * dos veces y el ledger solo vería una. Reclamo, pre-chequeo y modelo exigen intento 1. `publish` y `attest` sí pueden repetirse:
+ * solo concilian una reserva aún OPEN (idempotente) y publican; impedirlo dejaría la reserva abierta tras un fallo transitorio. */
+export const SINGLE_ATTEMPT_COMMANDS = ["claim", "model-precheck", "model"] as const;
 export function assertFirstAttempt(cmd: string, e: Record<string, string | undefined>): void {
   if (!(SINGLE_ATTEMPT_COMMANDS as readonly string[]).includes(cmd)) return;
   if (e.GITHUB_ACTIONS !== "true") return;

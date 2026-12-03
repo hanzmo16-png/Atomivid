@@ -31,14 +31,15 @@ Cuando una prueba GREEN falle en la rama por defecto, el workflow **Corrector 2.
    - **Approve** (tienes 60 min; después el pre-chequeo se detiene antes de llamar y no se cobra), o
    - **Reject** → la reserva se concilia en USD 0.
 4. `model`: pre-chequeo (reclamo, reserva, gasto habilitado, período, STOP) → **una** llamada a OpenAI → parche limitado a la allowlist.
-5. `verify` (sin secretos): aplica el parche y corre las pruebas de la política.
+5. `verify` (sin secretos): aplica el parche y corre cada prueba de la política en un contenedor sin red y en solo lectura.
 6. `review` (App reviewer): revisión estática independiente.
 7. `publish` (App corrector): concilia el costo con el `usage` real; si todo aprobó, abre el **PR en BORRADOR**. `attest`: el revisor comenta (COMMENT, nunca APPROVE).
 8. **Tú** revisas el PR y decides. El corrector nunca fusiona.
 
-**No uses «Re-run jobs»** en un run del corrector: `claim`, `model`, `publish` y `attest` se niegan en el intento 2
+**No uses «Re-run jobs»** en un run del corrector para repetir el modelo: `claim`, el pre-chequeo y `model` se niegan en el intento 2
 (`RERUN_FORBIDDEN_SINGLE_ATTEMPT`) para que el modelo nunca se cobre dos veces. Si algo falló, el expediente queda
-reclamado; el reintento es un run nuevo y solo tras revisar `corrector/cost.json`.
+reclamado; el reintento es un run nuevo y solo tras revisar `corrector/cost.json`. Repetir solo `publish` sí está permitido
+(concilia la reserva si quedó abierta).
 
 ## Paso 3 — verificar después
 - Costo real: https://github.com/hanzmo16-png/Atomivid/blob/corrector/state/corrector/cost.json (la reserva en `SETTLED`, con `usage`) y en el cuerpo del PR. Debe ser ≤ USD 0.50.

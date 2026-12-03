@@ -198,11 +198,15 @@ Hazlo desde la computadora, no desde el teléfono (hay que descargar archivos `.
 
 ### Endurecimientos aplicados (3-dic-2026)
 
-- `claim`, `model-precheck`, `model`, `publish` y `attest` exigen `run_attempt=1`: re-ejecutar jobs fallidos ya no puede
-  llamar dos veces al modelo (`RERUN_FORBIDDEN_SINGLE_ATTEMPT`).
-- `verify` ejecuta el parche dentro de un contenedor `--network none` que se destruye antes de subir artefactos.
-- El revisor rechaza control de procesos en el parche (`process.exit`, `process.kill`, `detached:`, `nohup`…), que podría
-  falsear el resultado de las pruebas.
+- `claim`, `model-precheck` y `model` exigen `run_attempt=1`: re-ejecutar jobs fallidos ya no puede llamar dos veces al
+  modelo (`RERUN_FORBIDDEN_SINGLE_ATTEMPT`). `publish` y `attest` sí se pueden repetir: solo concilian una reserva aún
+  abierta (idempotente) y publican.
+- `verify` solo aplica el parche en el runner; cada prueba corre en su propio contenedor `--network none`, con el repo
+  montado en **solo lectura**, sin capacidades y con `no-new-privileges`, y el resultado es el código de salida del
+  proceso principal. El parche no puede reescribir `tests.json` ni `.git`, ni dejar procesos vivos para `upload-artifact`.
+- El revisor rechaza las formas directas de control de procesos (`process.exit`, `process.kill`, `detached:`, `nohup`…).
+  Es una barrera adicional, no una garantía: se puede eludir con acceso indirecto, y por eso el aislamiento de arriba y tu
+  revisión del PR siguen siendo lo que cuenta.
 
 ## Bloqueos exactos para ACTIVE / OPERATIONAL / VERIFIED
 

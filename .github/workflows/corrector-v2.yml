@@ -220,13 +220,16 @@ jobs:
         with: { name: claim }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { name: model }
-      # El parche es código no confiable: se ejecuta en un contenedor SIN RED que se destruye (--rm) al terminar, así ningún
-      # proceso que deje en segundo plano sigue vivo cuando upload-artifact usa el token de runtime de Actions.
-      - run: |
-          set -euo pipefail
-          docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e BASE_SHA -v "$PWD":/w -w /w node:22-bookworm sh -c 'git config --global --add safe.directory /w && node --import tsx src/lib/corrector/cli.ts verify'
-        timeout-minutes: 6
+      # El parche es código no confiable: `verify` (de confianza, sin secretos) solo lo APLICA aquí; cada prueba corre en un
+      # contenedor sin red, con el repo en solo lectura, y cuenta el código de salida (cli.ts sandboxArgs). Ningún proceso
+      # del parche puede escribir tests.json ni .git ni sobrevivir hasta upload-artifact.
+      - run: docker pull -q "$CORRECTOR_SANDBOX_IMAGE"
         env:
+          CORRECTOR_SANDBOX_IMAGE: node:22-bookworm
+      - run: node --import tsx src/lib/corrector/cli.ts verify
+        timeout-minutes: 8
+        env:
+          CORRECTOR_SANDBOX_IMAGE: node:22-bookworm
           BASE_SHA: ${{ needs.gate.outputs.base_sha }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: tests, path: tests.json, retention-days: 30 }
