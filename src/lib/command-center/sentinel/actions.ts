@@ -68,7 +68,7 @@ export const BLOCKERS: Record<string, Omit<BlockerExplanation, "code">> = {
   },
   REGISTRY_UNAVAILABLE: {
     text: "El registro de saldos con origen no está disponible (la tabla aún no existe o no se pudo leer).",
-    action: "Aplicar la propuesta supabase/proposals/20261130150000_pi_balance_registry.sql tras revisión y respaldo verificado.",
+    action: "Verificar un respaldo restaurable y aplicar supabase/migrations/20261130150000_pi_balance_registry.sql con el workflow manual (respaldo_verificado=true).",
     owner: "dueño",
   },
   REGISTRY_MISSING: {
