@@ -1,4 +1,5 @@
 /** QA-only projection of a persisted attempt. Observation NEVER reserves or admits work. */
+import { selectedContexts, publicSelection, type SelectionRows } from './selected-context';
 import { createHash } from 'node:crypto';
 import { isBetaQaUser } from '../../video/long-form/private-access';
 import { resolveExecutablePlan, type ProductionPlanBeatInput } from '../../video/long-form/production-plan';
@@ -45,16 +46,27 @@ export function recordedAttemptContext(product:Product,rows:unknown,userId:strin
  }catch{return unknown('CONFIRMED_PLAN_OR_SCRIPT_UNVERIFIED');}
 }
 export async function productionContextResponse(deps:{user:()=>Promise<User|null>;rows:(userId:string)=>Promise<unknown>;
- resources:()=>Promise<unknown>;sha:string|undefined;env?:Record<string,string|undefined>;now?:number}) {
+ resources:()=>Promise<unknown>;selectionRows?:(userId:string)=>Promise<SelectionRows>;sha:string|undefined;env?:Record<string,string|undefined>;now?:number}) {
  const headers={'Cache-Control':'private, no-store, max-age=0',Vary:'Cookie, Authorization'};
  try {
   const user=await deps.user();
   if(!user)return Response.json({error:'unauthenticated'},{status:401,headers});
-  if(!isBetaQaUser(user,deps.env??process.env))return Response.json({error:'forbidden'},{status:403,headers});
+  if(!UUID.test(user.id)||!isBetaQaUser(user,deps.env??process.env))return Response.json({error:'forbidden'},{status:403,headers});
   if(!SHA.test(deps.sha??''))return Response.json({error:'deployment unverified'},{status:503,headers});
   const now=deps.now??Date.now();if(!Number.isFinite(now))throw Error('clock');
   let rows:unknown;try{rows=await deps.rows(user.id);}catch{rows=null;}
   const contexts=Object.fromEntries(PRODUCTS.map(p=>[p,recordedAttemptContext(p,rows,user.id,now)]));
+  let selectedRows:SelectionRows|null=null;
+  if(deps.selectionRows)try{selectedRows=await deps.selectionRows(user.id);}catch{/* Failure never admits a plan. */}
+  const selections=selectedContexts(selectedRows,user.id,now);
+  if(Object.values(selections).some(s=>s.state==='RECORDED_SELECTION')){
+   let again:SelectionRows|null=null;try{again=await deps.selectionRows!(user.id);}catch{/* fail closed */}
+   const readback=selectedContexts(again,user.id,now);
+   for(const product of ['reels','audio-podcast','video-podcast'] as const){
+    const before=selections[product],after=readback[product];
+    if(before.state==='RECORDED_SELECTION'&&(after.state!=='RECORDED_SELECTION'||before.fingerprint!==after.fingerprint))selections[product]={state:'UNKNOWN',reason:'SELECTED_PLAN_CHANGED_DURING_OBSERVATION'};
+   }
+  }
   // Avoid any Sentinel/financial read unless an actual confirmed plan needs observation.
   let resources:unknown=null;
   if(Object.values(contexts).some(c=>c.state==='KNOWN'))try{resources=await deps.resources();}catch{/* UNKNOWN, never zero or READY */}
@@ -68,7 +80,7 @@ export async function productionContextResponse(deps:{user:()=>Promise<User|null
   }
   const products=Object.fromEntries(PRODUCTS.map(product=>{
    const c=contexts[product];
-   if(c.state!=='KNOWN')return [product,c];
+   if(c.state!=='KNOWN'){const selection=product==='youtube'?null:selections[product];return [product,selection?.state==='RECORDED_SELECTION'?{state:'UNKNOWN',reason:'SELECTED_PLAN_EXECUTION_UNVERIFIED',selection}:deps.selectionRows&&selection?.state==='UNKNOWN'?{state:'UNKNOWN',reason:selection.reason}:c];}
    const ready=sentinelStatus(200,resources,now)==='READ'&&providerReadiness(product,resources,c.demands);
    return [product,{state:'KNOWN',reason:c.reason,fingerprint:c.fingerprint,providers:c.providers,
     paidEnvelopeState:sentinelStatus(200,resources,now)!=='READ'?'UNKNOWN':ready?'READY':'BLOCKED',
@@ -78,11 +90,14 @@ export async function productionContextResponse(deps:{user:()=>Promise<User|null
  }catch{return Response.json({error:'context unavailable'},{status:503,headers});}
 }
 /** Consume only the app's fresh projection for the exact SHA being inspected. No DTO enters the journal. */
-export function contextResourceObservation(data:unknown,product:Product,sha:string|null,now=Date.now()): {state:'UNKNOWN'|'READY'|'BLOCKED';reason:string;planState?:'KNOWN';paidEnvelopeState?:string} {
+export function contextResourceObservation(data:unknown,product:Product,sha:string|null,now=Date.now()): {state:'UNKNOWN'|'READY'|'BLOCKED';reason:string;planState?:'KNOWN'|'RECORDED_SELECTION';paidEnvelopeState?:string} {
  const d=data as {version?:string;scope?:string;sha?:string;observedAt?:string;products?:Record<Product,{state?:string;reason?:string;fingerprint?:string;providers?:unknown;paidEnvelopeState?:string;executionReadiness?:string;executionReason?:string}>}|null;
  const age=now-Date.parse(d?.observedAt??'');
  if(!sha||!SHA.test(sha)||d?.version!=='production-plan-context/1'||d.scope!=='READ_ONLY_NOT_ATOMIC_ADMISSION'||d.sha!==sha||!Number.isFinite(age)||age<0||age>60_000)return unknown('PRODUCTION_PLAN_UNVERIFIED');
  const c=d.products?.[product];
+ if(c?.state==='UNKNOWN'&&['SELECTED_PLAN_UNVERIFIED','SELECTED_PLAN_CHANGED_DURING_OBSERVATION'].includes(c.reason??''))return unknown(c.reason!);
+ const selected=(c as {selection?:unknown}|undefined)?.selection;
+ if(c?.state==='UNKNOWN'&&c.reason==='SELECTED_PLAN_EXECUTION_UNVERIFIED'&&publicSelection(selected)&&({reels:'VIDEO_REQUEST','audio-podcast':'AUDIO_IMMUTABLE_AUTHORIZATION','video-podcast':'STUDIO_SPEC'} as Record<string,string>)[product]===selected.source)return {state:'UNKNOWN',reason:'SELECTED_PLAN_EXECUTION_UNVERIFIED',planState:'RECORDED_SELECTION'};
  if(c?.state!=='KNOWN'||!SHA256.test(c.fingerprint??'')||!Array.isArray(c.providers)||!c.providers.length||c.providers.length>16
   ||c.providers.some(p=>typeof p!=='string'||![...PRODUCT_PROVIDER_IMPACT[product],'beatoven','veo','runway'].includes(p as never))
   ||new Set(c.providers).size!==c.providers.length||!['READY','BLOCKED','UNKNOWN'].includes(c.paidEnvelopeState??'')||c.executionReadiness!=='UNKNOWN'||c.executionReason!=='EXECUTION_DEPENDENCIES_UNVERIFIED')return unknown('PRODUCTION_PLAN_UNVERIFIED');
