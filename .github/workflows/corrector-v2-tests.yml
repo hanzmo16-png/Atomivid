@@ -1,0 +1,64 @@
+# Pruebas del Corrector 2.0 (unitarias, adversariales y fase 1 aislada con adaptador DETERMINISTA).
+# Sin modelo, sin secretos, sin escrituras: permisos de solo lectura. USD 0.
+name: corrector-v2-tests
+on:
+  pull_request:
+    branches: [claude/atomivid-mvp-setup-0079jv]
+    paths:
+      - 'src/lib/corrector/**'
+      - 'docs/final-integration/corrector-v2/**'
+      - '.github/corrector/**'
+      - '.github/workflows/corrector-v2*.yml'
+      - '.github/workflows/corrector-green-suite.yml'
+      - 'scripts/corrector/**'
+      - 'public/corrector-setup/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: corrector-v2-tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        timeout-minutes: 6
+      - name: Pruebas adversariales + fase 1 aislada (STUB etiquetado)
+        timeout-minutes: 5
+        env:
+          CORRECTOR_EVIDENCE_DIR: ${{ runner.temp }}/corrector-evidence
+        run: node --import tsx --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=tap --test-reporter-destination="$RUNNER_TEMP/corrector-tests.tap" src/lib/corrector/corrector.test.ts src/lib/corrector/corrector-v2-live.test.ts src/lib/corrector/phase1.e2e.test.ts src/lib/corrector/claim.integration.test.ts
+      - name: Sonda de aislamiento en un runner real (solo NOMBRES de variables, nunca valores)
+        if: always()
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/corrector-evidence"; mkdir -p "$d"
+          names=$(env | cut -d= -f1 | grep -E -i 'TOKEN|SECRET|PRIVATE_KEY|API_KEY|DATABASE_URL|PASSWORD|SUPABASE|VERCEL' | sort | tr '\n' ',' || true)
+          echo "{\"run\":\"$GITHUB_RUN_ID\",\"credentialLikeEnvNames\":\"${names}\"}" | tee "$d/isolation-probe.json"
+          [[ -z "$names" ]] || { echo "::error::credenciales visibles en un job sin secretos: $names"; exit 1; }
+      - name: Manifiesto SHA-256 de la evidencia
+        if: always()
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/corrector-evidence"; mkdir -p "$d"; cp "$RUNNER_TEMP/corrector-tests.tap" "$d/" 2>/dev/null || true
+          { echo "run=${GITHUB_RUN_ID} sha=${GITHUB_SHA}"; (cd "$d" && sha256sum ./*); } | tee "$d/SHA256SUMS.txt" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        timeout-minutes: 2
+        with:
+          name: corrector-v2-evidence
+          path: ${{ runner.temp }}/corrector-evidence
+          retention-days: 90

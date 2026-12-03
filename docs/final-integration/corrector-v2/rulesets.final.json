@@ -1,0 +1,159 @@
+{
+  "version": "corrector-rulesets/1",
+  "purpose": "Que las Apps atomivid-corrector y atomivid-reviewer (NO están en bypass) no puedan: fusionar ni empujar a la rama por defecto (RF1), escribir ramas fuera de corrector/** —incluida la cola AQL— (RF2), ni crear tags/releases (RF3). Nadie más cambia de flujo: el propietario (rol admin, cuenta compartida que usan Claude/Codex/Grok), GitHub Actions, Codex, Claude, Dependabot y Vercel están en bypass.",
+  "bypass_actor_ids": {
+    "5": "RepositoryRole admin (hanzmo16-png: el propietario y los agentes que usan la cuenta compartida)",
+    "1144995": "chatgpt-codex-connector",
+    "1236702": "claude",
+    "8329": "vercel"
+  },
+  "rulesets": [
+    {
+      "name": "CORRECTOR-RF1-default-branch-owner-only",
+      "target": "branch",
+      "enforcement": "disabled",
+      "conditions": {
+        "ref_name": {
+          "include": [
+            "~DEFAULT_BRANCH"
+          ],
+          "exclude": []
+        }
+      },
+      "rules": [
+        {
+          "type": "update"
+        },
+        {
+          "type": "deletion"
+        },
+        {
+          "type": "non_fast_forward"
+        }
+      ],
+      "bypass_actors": [
+        {
+          "actor_id": 5,
+          "actor_type": "RepositoryRole",
+          "bypass_mode": "always"
+        },
+        {
+          "actor_id": 1144995,
+          "actor_type": "Integration",
+          "bypass_mode": "always"
+        },
+        {
+          "actor_id": 1236702,
+          "actor_type": "Integration",
+          "bypass_mode": "always"
+        },
+        {
+          "actor_id": 8329,
+          "actor_type": "Integration",
+          "bypass_mode": "always"
+        }
+      ]
+    },
+    {
+      "name": "CORRECTOR-RF2-no-writes-outside-corrector-namespace",
+      "target": "branch",
+      "enforcement": "disabled",
+      "conditions": {
+        "ref_name": {
+          "include": [
+            "~ALL"
+          ],
+          "exclude": [
+            "refs/heads/corrector/**",
+            "refs/heads/automation/quality-loop-state",
+            "refs/heads/dependabot/**"
+          ]
+        }
+      },
+      "rules": [
+        {
+          "type": "creation"
+        },
+        {
+          "type": "update"
+        },
+        {
+          "type": "deletion"
+        }
+      ],
+      "bypass_actors": [
+        {
+          "actor_id": 5,
+          "actor_type": "RepositoryRole",
+          "bypass_mode": "always"
+        },
+        {
+          "actor_id": 1144995,
+          "actor_type": "Integration",
+          "bypass_mode": "always"
+        },
+        {
+          "actor_id": 1236702,
+          "actor_type": "Integration",
+          "bypass_mode": "always"
+        },
+        {
+          "actor_id": 8329,
+          "actor_type": "Integration",
+          "bypass_mode": "always"
+        }
+      ]
+    },
+    {
+      "name": "CORRECTOR-RF3-no-tags-or-releases",
+      "target": "tag",
+      "enforcement": "disabled",
+      "conditions": {
+        "ref_name": {
+          "include": [
+            "~ALL"
+          ],
+          "exclude": []
+        }
+      },
+      "rules": [
+        {
+          "type": "creation"
+        },
+        {
+          "type": "update"
+        },
+        {
+          "type": "deletion"
+        }
+      ],
+      "bypass_actors": [
+        {
+          "actor_id": 5,
+          "actor_type": "RepositoryRole",
+          "bypass_mode": "always"
+        },
+        {
+          "actor_id": 1144995,
+          "actor_type": "Integration",
+          "bypass_mode": "always"
+        },
+        {
+          "actor_id": 1236702,
+          "actor_type": "Integration",
+          "bypass_mode": "always"
+        },
+        {
+          "actor_id": 8329,
+          "actor_type": "Integration",
+          "bypass_mode": "always"
+        }
+      ]
+    }
+  ],
+  "notes": [
+    "GitHub no permite poner a GitHub Actions (15368) ni a Dependabot (29110) como bypass en un repo de usuario: por eso RF2 excluye automation/quality-loop-state (AQL escribe ahí con GITHUB_TOKEN) y dependabot/**. Riesgo residual: la App CORRECTOR podría escribir en automation/quality-loop-state; el código del corrector escribe SOLO en corrector/state (constante) y el supervisor no tiene acción para otra rama.",
+    "RF1 bloquea cualquier escritura/merge en la rama por defecto de quien no sea admin ni las Apps de Codex/Claude/Vercel: hoy NINGÚN workflow empuja a la rama por defecto con GITHUB_TOKEN (revisado en .github/workflows) y todos los merges recientes son de hanzmo16-png.",
+    "El corrector no puede modificar workflows (su App no tiene el permiso `workflows`) ni crear despliegues (sin `deployments: write`); Vercel solo despliega Producción desde la rama por defecto, que RF1 cierra para la App."
+  ]
+}

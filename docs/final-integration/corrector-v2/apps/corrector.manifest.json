@@ -1,0 +1,17 @@
+{
+  "name": "atomivid-corrector",
+  "url": "https://github.com/hanzmo16-png/Atomivid",
+  "public": false,
+  "hook_attributes": {
+    "url": "https://github.com/hanzmo16-png/Atomivid",
+    "active": false
+  },
+  "redirect_url": "https://atomivid-git-grok-corrector-v2-atomivid.vercel.app/corrector-setup/callback.html",
+  "default_permissions": {
+    "metadata": "read",
+    "contents": "write",
+    "pull_requests": "write"
+  },
+  "default_events": [],
+  "description": "ATOMIVID CORRECTOR: empuja solo ramas corrector/** y abre PR en BORRADOR. Sin workflows, sin merge (ruleset), sin despliegue, sin administración."
+}

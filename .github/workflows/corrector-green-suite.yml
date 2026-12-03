@@ -1,0 +1,27 @@
+# Corrector GREEN suite — CI normal (no es un programador ni un detector nuevo): en cada push a la rama por defecto corre
+# EXACTAMENTE las pruebas que la política del corrector declara GREEN. Si una falla, este run falla y `corrector-v2.yml`
+# (workflow_run) lo detecta. Solo lectura, sin secretos.
+name: Corrector GREEN suite
+on:
+  push:
+    branches: [claude/atomivid-mvp-setup-0079jv]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: corrector-green-suite-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  green-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22 }
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        timeout-minutes: 6
+      - name: Pruebas GREEN de la política
+        timeout-minutes: 8
+        run: node --import tsx scripts/corrector/green-suite.ts

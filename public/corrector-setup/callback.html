@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>ATOMIVID · App creada</title>
+<style>body{font-family:system-ui,sans-serif;max-width:46rem;margin:2rem auto;padding:0 1rem;line-height:1.45}
+code{background:#f0f0f0;padding:.1rem .3rem;border-radius:.2rem;font-size:1rem}.ok{color:#1a7f37}.bad{color:#cf222e}
+li{margin:.35rem 0}</style>
+</head>
+<body>
+<h1 id="t">Procesando…</h1>
+<div id="out"></div>
+<p><a href="index.html">← Volver a la lista de Apps</a></p>
+<script src="manifests.js"></script>
+<script>
+(async () => {
+  const q = new URLSearchParams(location.search);
+  const code = q.get('code'), state = q.get('state');
+  // El código es de un solo uso y vale 1 hora: se quita de la barra de direcciones y del historial de inmediato.
+  history.replaceState(null, '', location.pathname);
+  const out = document.getElementById('out'), t = document.getElementById('t');
+  const fail = (msg) => { t.textContent = 'No se completó'; t.className = 'bad'; out.innerHTML = `<p>${msg}</p><p>Plan B (igual de seguro): abre la App en <a href="https://github.com/settings/apps">github.com/settings/apps</a> → <b>Generate a private key</b>, y copia el <b>Client ID</b> de esa misma página.</p>`; };
+  const expected = sessionStorage.getItem('corrector-manifest-state');
+  sessionStorage.removeItem('corrector-manifest-state');
+  if (!code || !/^[A-Za-z0-9_-]{8,100}$/.test(code)) return fail('Falta el código de GitHub.');
+  if (!state || state !== expected) return fail('El parámetro <code>state</code> no coincide con el que generó esta página (posible enlace ajeno). No se canjeó el código.');
+  const kind = state.split('.')[0]; const meta = window.CORRECTOR_APPS[kind];
+  if (!meta) return fail('Tipo de App desconocido.');
+  let j;
+  try {
+    // Canje oficial: POST /app-manifests/{code}/conversions (sin autenticación; el código ES la credencial y se consume aquí).
+    const r = await fetch(`https://api.github.com/app-manifests/${encodeURIComponent(code)}/conversions`, { method: 'POST', headers: { accept: 'application/vnd.github+json' } });
+    if (!r.ok) return fail(`GitHub respondió ${r.status} al canjear el código (¿pasó más de 1 hora o ya se usó?).`);
+    j = await r.json();
+  } catch (e) { return fail('Error de red al canjear el código.'); }
+  if (j.slug !== meta.manifest.name || j.owner?.login !== 'hanzmo16-png') { j = null; return fail('La App devuelta no es la esperada; no se descargó ninguna clave.'); }
+  // Clave privada: se descarga como archivo y se descarta de la memoria. No se muestra ni se envía a ningún lado.
+  const blob = new Blob([j.pem], { type: 'application/x-pem-file' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${j.slug}.private-key.pem`;
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  const esc = (x) => String(x ?? '').replace(/[^A-Za-z0-9._:/\-]/g, '');
+  const info = { slug: esc(j.slug), id: esc(j.id), client_id: esc(j.client_id), html_url: /^https:\/\/github\.com\//.test(j.html_url) ? esc(j.html_url) : 'https://github.com/settings/apps' };
+  j = null; // client_secret y webhook_secret NO se usan: se descartan.
+  localStorage.setItem('corrector-app-done-' + kind, '1');
+  t.textContent = `✔ ${info.slug} creada`; t.className = 'ok';
+  const envUrl = 'https://github.com/hanzmo16-png/Atomivid/settings/environments';
+  out.innerHTML = `
+   <p>Se descargó <code>${info.slug}.private-key.pem</code> en tu carpeta de descargas.</p>
+   <ol>
+    <li><b>Instálala solo en Atomivid</b>: <a target="_blank" rel="noopener noreferrer" href="https://github.com/apps/${info.slug}/installations/new">github.com/apps/${info.slug}/installations/new</a> → <i>Only select repositories</i> → <b>Atomivid</b> → Install.</li>
+    <li>Abre <a target="_blank" rel="noopener noreferrer" href="${envUrl}">Settings → Environments</a> → <code>${meta.env}</code>.</li>
+    <li><b>Environment secrets → Add environment secret</b>: nombre <code>${meta.secret}</code>, valor = abre el .pem con un editor de texto y pega TODO su contenido (de <code>-----BEGIN</code> a <code>END … KEY-----</code>).</li>
+    <li>La variable <code>${meta.variable}</code> (Client ID <code>${info.client_id}</code>, que es público) <b>la pone Grok</b> por la API; no hace falta que la crees.</li>
+    <li>Borra el archivo .pem de Descargas (y de la papelera).</li>
+   </ol>
+   <p>App ID ${info.id} · <a target="_blank" rel="noopener noreferrer" href="${info.html_url}">página de la App</a></p>`;
+})();
+</script>
+</body>
+</html>
