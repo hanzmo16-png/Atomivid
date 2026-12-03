@@ -117,13 +117,13 @@ export async function runStudioJob(episodeId: string) {
   const wrapped = { ...avatar, prepare: preparePhoto, prepareUsd: 0, render: async (ref: string, a: string, s: number, d: string, m: number) => avatar.render(await resolveRef(ref), a, s, d, m) };
   // Saldo verificado ANTES de cualquier cargo (GET de facturación gratuitos; nunca generación).
   // Misma regla de producción que el resto de Atomicvid (saldo verificado + topes diarios/mensuales por proveedor y
-  // global), ANTES de cualquier cargo. Lo que el estudio gastó en 24 h se suma a la demanda (su libro no está en pi_*).
+  // global), ANTES de cualquier cargo. El gasto del estudio ya lo incluye pi_supply_spend.
   const readiness = async (needs: import("../../src/lib/podcast/v3/pipeline").ProviderNeeds) => {
-    const [{ ensureJobSupplyReady }, { studioSupplyDemands, studioSpendByProvider, unsupportedSpend, readinessMessage }] = await Promise.all([import("../../src/lib/supply/readiness"), import("../../src/lib/podcast/v3/readiness")]);
+    const [{ ensureJobSupplyReady }, { studioSupplyDemands, unsupportedSpend, readinessMessage }] = await Promise.all([import("../../src/lib/supply/readiness"), import("../../src/lib/podcast/v3/readiness")]);
     const blocked = unsupportedSpend(needs, true); if (blocked) return blocked;
-    const { data: recent, error: recentError } = await service.from(STUDIO_OPS_TABLE).select("provider,state,reserved_usd,actual_usd").gte("created_at", new Date(Date.now() - 24 * 3600_000).toISOString());
-    if (recentError) return "No se pudo leer el gasto reciente del estudio.";
-    const demands = studioSupplyDemands(needs, studioSpendByProvider(recent ?? []));
+    // Installed pi_supply_spend includes this Studio ledger. Adding it again rejects valid work twice.
+    // The shared checker and the native cap trigger retain the actual daily/monthly committed totals.
+    const demands = studioSupplyDemands(needs, {});
     if (!demands.length) return null;
     const r = await ensureJobSupplyReady(service, demands);
     console.log("STUDIO_READINESS", JSON.stringify(publicStudioReadiness(r)));
