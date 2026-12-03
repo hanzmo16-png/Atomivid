@@ -79,6 +79,10 @@ async function main() {
       const lim = Number(j.character_limit), cnt = Number(j.character_count);
       const detail = r.ok ? null : (await r.text()).replace(/[A-Za-z0-9_-]{24,}/g, "…").slice(0, 300);
       out("subscriptionProbe", { http: r.status, hasLimit: Number.isFinite(lim), hasCount: Number.isFinite(cnt), includedCoversJob: Number.isFinite(lim) && Number.isFinite(cnt) ? lim - cnt >= chars : null,
+        includedRemaining: Number.isFinite(lim) && Number.isFinite(cnt) ? lim - cnt : null, limit: Number.isFinite(lim) ? lim : null,
+        resetAt: j.next_character_count_reset_unix ? new Date(Number(j.next_character_count_reset_unix) * 1000).toISOString() : null,
+        maxCharacterLimitExtension: j.max_character_limit_extension ?? null, maxCreditLimitExtension: j.max_credit_limit_extension ?? null,
+        keys: Object.keys(j).sort(),
         tier: j.tier ?? null, status: j.status ?? null, canExtend: j.can_extend_character_limit ?? null, usageBased: j.allowed_to_extend_character_limit ?? null, detail });
     } catch (e) { out("subscriptionProbe", { error: (e as Error).message }); }
     try {
