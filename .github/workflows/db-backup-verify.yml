@@ -29,10 +29,12 @@ jobs:
       - name: Respaldo cifrado a Storage privado + restauración aislada + equivalencia
         run: bash scripts/db-backup/backup-verify.sh
         env:
-          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          # Sin SUPABASE_DB_URL: su host directo solo resuelve por IPv6 y los runners de GitHub no tienen IPv6 («Network is
+          # unreachable», run 47029584308). Se usa el Connection Pooler en modo sesión (5432, necesario para pg_dump), el
+          # mismo host público y no secreto que apply-supabase-migration.yml.
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
-          SUPABASE_DB_HOST: ${{ secrets.SUPABASE_DB_HOST }}
-          SUPABASE_DB_PORT: ${{ secrets.SUPABASE_DB_PORT }}
+          SUPABASE_DB_HOST: ${{ secrets.SUPABASE_DB_HOST || 'aws-0-us-west-2.pooler.supabase.com' }}
+          SUPABASE_DB_PORT: "5432"
           SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
