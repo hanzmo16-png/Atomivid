@@ -51,7 +51,7 @@ export interface AudioPaidSupply {
  usage(p: AudioProject): Promise<AudioUsage | null>;
 }
 type Rpc = (name: string,args: Record<string,unknown>) => Promise<{data: unknown;error: unknown}>;
-export function audioPaidSupply(deps: { ledger: LedgerStore; rpc: Rpc; now?: () => string; beforeReserve?: () => Promise<void>; explainRefusal?: (units: number) => Promise<string | null> }): AudioPaidSupply {
+export function audioPaidSupply(deps: { ledger: LedgerStore; rpc: Rpc; now?: () => string; beforeReserve?: () => Promise<void>; explainRefusal?: (units: number) => Promise<boolean | null> }): AudioPaidSupply {
  const {ledger,rpc}=deps, now=deps.now??(()=>new Date().toISOString());
  async function settle(p: AudioProject,d: Pick<AudioSegmentDemand,"key"|"segment">,bytes: Buffer) {
   const row=await ledger.get(d.key);if(!row)return false;
@@ -69,8 +69,11 @@ export function audioPaidSupply(deps: { ledger: LedgerStore; rpc: Rpc; now?: () 
    await deps.beforeReserve?.();
    const result=await rpc("pi_reserve_audio_supply",{p_ref:c.ref,p_facts:c.facts,p_manifest:demands,p_legacy:{spentUsd:p.spentUsd,calls:p.generation.providerCalls,characters:p.generation.charsSynthesized}});
    if(result.error||(result.data as {reserved?:unknown})?.reserved!==true) {
+    // Solo el rechazo de suministro se explica; conciliación, caché o autorización cambiada conservan el mensaje genérico.
+    const supply=!result.error&&(result.data as {reason?:unknown})?.reason==="audio supply unavailable";
     const units=demands.reduce((n,d)=>n+d.characters,0);
-    throw new AudioPaidSupplyBlockedError(await deps.explainRefusal?.(units).catch(()=>null) ?? undefined);
+    const why=supply?await deps.explainRefusal?.(units).catch(()=>null):null;
+    throw new AudioPaidSupplyBlockedError(why?insufficientCreditsMessage(p.ttsModel==="eleven_multilingual_v2"):undefined);
    }
   },
   recover: settle,
@@ -116,14 +119,16 @@ export async function refreshAudioReservationSupply(service: SupabaseClient, ref
  }
  // The reservation RPC still owns admission, cash caps, concurrency and reconciliation.
 }
-/** Tras un rechazo: si la última lectura verificada del proveedor no cubre la demanda, devuelve el motivo exacto. */
-export async function explainAudioRefusal(service: SupabaseClient, units: number): Promise<string | null> {
- const {data,error}=await service.from("pi_capacity_snapshots").select("available,renewal_date,reliability,checked_at")
+/** Tras un rechazo de suministro: true solo si una lectura RECIENTE y verificada del proveedor no cubre la demanda. */
+export const AUDIO_REFUSAL_READING_MAX_AGE_MS = 5 * 60_000;
+export async function explainAudioRefusal(service: SupabaseClient, units: number, now: () => number = Date.now): Promise<boolean | null> {
+ const {data,error}=await service.from("pi_capacity_snapshots").select("available,reliability,checked_at")
   .eq("provider","elevenlabs").eq("unit","character").order("checked_at",{ascending:false}).limit(1);
- const s=(data as {available:number|null;renewal_date:string|null;reliability:string}[]|null)?.[0];
+ const s=(data as {available:number|null;reliability:string;checked_at:string}[]|null)?.[0];
  if(error||!s||s.reliability!=="provider_api"||s.available===null||!Number.isFinite(Number(s.available)))return null;
- const available=Number(s.available);
- return available<units?insufficientCreditsMessage(units,available,s.renewal_date):null;
+ const age=now()-Date.parse(s.checked_at);
+ if(!Number.isFinite(age)||age<0||age>AUDIO_REFUSAL_READING_MAX_AGE_MS)return null;
+ return Number(s.available)<units?true:null;
 }
 export function supabaseAudioPaidSupply(service: SupabaseClient): AudioPaidSupply {
  const ledger=supabaseLedgerStore(service);

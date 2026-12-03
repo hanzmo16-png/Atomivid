@@ -97,21 +97,30 @@ test("créditos por modelo: Multilingual v2 = 1 por carácter, V4 Turbo = 0.5 (r
  assert.equal(audioCreditUnits("eleven_v4_turbo",1),1);
  assert.throws(()=>audioCreditUnits("eleven_v4_turbo",0),/AUDIO_DEMAND_INVALID/);
 });
-test("rechazo por créditos insuficientes: mensaje exacto (necesita, quedan, renovación), sin envío ni cargo",async()=>{
+test("rechazo por créditos insuficientes: mensaje claro sin revelar saldo de la cuenta, sin envío ni cargo; solo para rechazo de suministro",async()=>{
  const {p,d,ledger}=setup();
- const port=audioPaidSupply({ledger,rpc:async()=>({error:null,data:{reserved:false,reason:"audio supply unavailable"}}),explainRefusal:async units=>{assert.equal(units,d.characters);return (await import("./paid-supply-adapter")).insufficientCreditsMessage(14855,11934,"2026-12-09");}});
- await assert.rejects(port.reserve(p,[d]),(e:Error)=>e.name==="AudioPaidSupplyBlockedError"&&/necesita 14,855 y quedan 11,934 \(se renuevan el 9 de diciembre\)/.test(e.message)&&/ningún cargo/.test(e.message)&&/Reanudar/.test(e.message));
+ const refuse=(data:unknown,error:unknown=null)=>audioPaidSupply({ledger,rpc:async()=>({error,data}),explainRefusal:async units=>{assert.equal(units,d.characters);return true;}});
+ await assert.rejects(refuse({reserved:false,reason:"audio supply unavailable"}).reserve(p,[d]),(e:Error)=>e.name==="AudioPaidSupplyBlockedError"&&/créditos de voz disponibles en este momento no alcanzan/.test(e.message)&&/ningún cargo/.test(e.message)&&/Reanudar/.test(e.message)&&!/\d{3}/.test(e.message));
  assert.equal(ledger.ops.size,0);
- // Sin explicación verificable (lectura ausente o la demanda cabe): mensaje genérico, igual de cerrado.
- const generic=audioPaidSupply({ledger,rpc:async()=>({error:null,data:{reserved:false}}),explainRefusal:async()=>null});
- await assert.rejects(generic.reserve(p,[d]),/reserva de recursos verificada/);
- const failing=audioPaidSupply({ledger,rpc:async()=>({error:null,data:{reserved:false}}),explainRefusal:async()=>{throw Error("db");}});
+ // Otros motivos (o error de la llamada) nunca se presentan como falta de créditos.
+ for(const [data,error] of [[{reserved:false,reason:"audio reconciliation required"},null],[{reserved:false,reason:"audio authorization changed"},null],[null,{message:"rpc"}]] as const)
+  await assert.rejects(refuse(data,error).reserve(p,[d]),/reserva de recursos verificada/);
+ const unexplained=audioPaidSupply({ledger,rpc:async()=>({error:null,data:{reserved:false,reason:"audio supply unavailable"}}),explainRefusal:async()=>null});
+ await assert.rejects(unexplained.reserve(p,[d]),/reserva de recursos verificada/);
+ const failing=audioPaidSupply({ledger,rpc:async()=>({error:null,data:{reserved:false,reason:"audio supply unavailable"}}),explainRefusal:async()=>{throw Error("db");}});
  await assert.rejects(failing.reserve(p,[d]),/reserva de recursos verificada/);
 });
-test("explainAudioRefusal: solo con lectura verificada del proveedor y solo si no cubre la demanda",async()=>{
+test("V4 Turbo no se sugiere cuando el episodio ya lo usa",async()=>{
+ const {insufficientCreditsMessage}=await import("./paid-supply-adapter");
+ assert.match(insufficientCreditsMessage(true),/V4 Turbo/);assert.doesNotMatch(insufficientCreditsMessage(false),/V4 Turbo/);
+});
+test("explainAudioRefusal: solo con lectura verificada y reciente del proveedor, y solo si no cubre la demanda",async()=>{
+ const NOW=Date.parse("2026-12-03T23:30:00Z"),fresh="2026-12-03T23:28:00Z",old="2026-12-03T23:20:00Z";
  const svc=(row:unknown,error:unknown=null)=>({from:()=>{const q={select:()=>q,eq:()=>q,order:()=>q,limit:async()=>({data:row?[row]:[],error})};return q;}}) as never;
- assert.match((await explainAudioRefusal(svc({available:11934,renewal_date:"2026-12-09",reliability:"provider_api",checked_at:"x"}),14855))!,/necesita 14,855 y quedan 11,934/);
- assert.equal(await explainAudioRefusal(svc({available:20000,renewal_date:null,reliability:"provider_api",checked_at:"x"}),14855),null);
- assert.equal(await explainAudioRefusal(svc({available:null,renewal_date:null,reliability:"none",checked_at:"x"}),14855),null);
- assert.equal(await explainAudioRefusal(svc(null,{message:"x"}),14855),null);
+ const r=(available:number|null,checked_at:string,reliability="provider_api")=>svc({available,reliability,checked_at});
+ assert.equal(await explainAudioRefusal(r(11934,fresh),14855,()=>NOW),true);
+ assert.equal(await explainAudioRefusal(r(20000,fresh),14855,()=>NOW),null);
+ assert.equal(await explainAudioRefusal(r(11934,old),14855,()=>NOW),null);
+ assert.equal(await explainAudioRefusal(r(null,fresh,"none"),14855,()=>NOW),null);
+ assert.equal(await explainAudioRefusal(svc(null,{message:"x"}),14855,()=>NOW),null);
 });
