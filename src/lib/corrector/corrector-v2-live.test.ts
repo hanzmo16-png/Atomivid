@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { buildRepairRequest, callOpenAI, responseModelMatches, INPUT_OVERHEAD_TOKENS } from "./openai";
 import { costFromUsage, maxCostUsd, parseBudget, reserve, settle, initialLedger, worstInputRate, type BudgetConfig } from "./cost-guard";
-import { authorizedModel, isolationViolations, modelStepStarted } from "./cli";
+import { assertFirstAttempt, authorizedModel, isolationViolations, modelStepStarted } from "./cli";
 import { fromVercelDeploymentStatus, signalsFromRuntimeRows, vercelRuntimeSignals, vercelBuildLog } from "./vercel";
 import type { Dossier } from "./types";
 
@@ -348,4 +348,17 @@ test("NUNCA se auto-fusiona (t1144u): el código de producción no contiene ning
   rec("pr-forced-draft", "true", String(/draft: true/.test(readFileSync("src/lib/corrector/forge.ts", "utf8")) && /PR_NOT_DRAFT/.test(readFileSync("src/lib/corrector/forge.ts", "utf8"))));
   // El único push de código es a `corrector/<expediente>`: nunca a la rama por defecto.
   rec("push-only-corrector-branch", "true", String(/const branch = `corrector\/\$\{d\.id\}`/.test(cli)));
+});
+
+test("ADV re-ejecución: claim/model/publish exigen run_attempt=1 en Actions (sin doble gasto); verify y review pueden repetirse", () => {
+  const code = (f: () => void) => { try { f(); return "OK"; } catch (e) { return (e as { code?: string }).code ?? "ERR"; } };
+  for (const cmd of ["claim", "model-precheck", "model", "publish", "attest"]) {
+    rec(`rerun-${cmd}`, "RERUN_FORBIDDEN_SINGLE_ATTEMPT", code(() => assertFirstAttempt(cmd, { GITHUB_ACTIONS: "true", GITHUB_RUN_ATTEMPT: "2" })));
+    rec(`rerun-${cmd}-no-attempt`, "RERUN_FORBIDDEN_SINGLE_ATTEMPT", code(() => assertFirstAttempt(cmd, { GITHUB_ACTIONS: "true" })));
+    rec(`first-${cmd}`, "OK", code(() => assertFirstAttempt(cmd, { GITHUB_ACTIONS: "true", GITHUB_RUN_ATTEMPT: "1" })));
+  }
+  rec("rerun-verify", "OK", code(() => assertFirstAttempt("verify", { GITHUB_ACTIONS: "true", GITHUB_RUN_ATTEMPT: "3" })));
+  const wf = readFileSync(".github/workflows/corrector-v2.yml", "utf8");
+  // El código no confiable del parche se ejecuta en un contenedor sin red que termina antes de subir artefactos.
+  rec("verify-sandboxed", "true", String(/docker run --rm --network none[^\n]*cli\.ts verify/.test(wf)));
 });

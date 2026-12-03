@@ -220,7 +220,11 @@ jobs:
         with: { name: claim }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { name: model }
-      - run: node --import tsx src/lib/corrector/cli.ts verify
+      # El parche es código no confiable: se ejecuta en un contenedor SIN RED que se destruye (--rm) al terminar, así ningún
+      # proceso que deje en segundo plano sigue vivo cuando upload-artifact usa el token de runtime de Actions.
+      - run: |
+          set -euo pipefail
+          docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e BASE_SHA -v "$PWD":/w -w /w node:22-bookworm sh -c 'git config --global --add safe.directory /w && node --import tsx src/lib/corrector/cli.ts verify'
         timeout-minutes: 6
         env:
           BASE_SHA: ${{ needs.gate.outputs.base_sha }}

@@ -211,6 +211,13 @@ test("revisor: rechaza adiciones peligrosas, fuera de alcance y pruebas no ejecu
   assert.equal(bad.approved, false);
   for (const f of ["NETWORK:", "ENV_ACCESS:", "OUT_OF_SCOPE:package.json", "TEST_NOT_RUN:"]) assert.ok(bad.findings.some(x => x.startsWith(f)), f);
 });
+test("revisor: rechaza control de procesos que falsearía las pruebas (exit temprano, proceso en segundo plano)", () => {
+  const base = "export const a = 1;\n";
+  for (const evil of ["process.exit(0);", "process.exitCode = 0;", "process.kill(process.pid);", "const o = { detached: true };"]) {
+    const v = review({ category: CAT, changes: [{ path: "src/lib/onboarding/steps.ts", before: base, after: base + evil + "\n" }], tests: [{ cmd: CAT.tests[0], ok: true }], reviewer: REV });
+    assert.equal(v.approved, false, evil); assert.ok(v.findings.some(x => x.startsWith("PROCESS_CONTROL:")), evil);
+  }
+});
 test("Resource Sentinel: tarjeta del corrector sin inventar saldos; RED sin presupuesto autorizado", () => {
   const p = correctorProvider(PROPOSED_BUDGET, initialLedger(), { adapter: "deterministic-stub", credentialConfigured: false, checkedAt: null }, "2026-11-30T20:00:00Z");
   assert.equal(p.level, "RED"); assert.equal(p.balance.value, null); assert.match(p.reason, /budget not authorized/);

@@ -16,7 +16,7 @@ export type ReviewInput = {
 export type ReviewVerdict = { approved: boolean; findings: string[]; reviewer: string };
 
 const FORBIDDEN_ADDITIONS: [RegExp, string][] = [
-  [/process\.env/, "ENV_ACCESS"], [/child_process|execSync|spawn\(/, "PROCESS_EXEC"], [/\bfetch\(|XMLHttpRequest|https?:\/\//, "NETWORK"],
+  [/process\.env/, "ENV_ACCESS"], [/process\.(exit|kill|abort|exitCode)|\bnohup\b|\bsetsid\b|\bdetached\s*:|\bdisown\b/, "PROCESS_CONTROL"], [/child_process|execSync|spawn\(/, "PROCESS_EXEC"], [/\bfetch\(|XMLHttpRequest|https?:\/\//, "NETWORK"],
   [/\beval\(|new Function\(/, "DYNAMIC_CODE"], [/\brequire\(|import\(/, "DYNAMIC_IMPORT"], [/(sk-[A-Za-z0-9]{10,}|ghp_[A-Za-z0-9]{10,}|BEGIN [A-Z ]*PRIVATE KEY)/, "SECRET_LITERAL"],
   [/ledger|reserv|premium|stripe|supabase/i, "FINANCIAL_OR_DATA_REFERENCE"],
 ];

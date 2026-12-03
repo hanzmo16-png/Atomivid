@@ -166,7 +166,12 @@ Hazlo desde la computadora, no desde el teléfono (hay que descargar archivos `.
    Si GitHub rechaza un nombre por estar ocupado, avísame: el slug está fijado en `identities.ts` (cambiarlo requiere PR).
 2. **Guardar las claves** (Settings → Environments → https://github.com/hanzmo16-png/Atomivid/settings/environments):
    - `corrector-detector` → secreto `CORRECTOR_DETECTOR_PRIVATE_KEY` (contenido del `.pem` del detector).
-   - `corrector-hold` → secreto `CORRECTOR_CORRECTOR_PRIVATE_KEY`.
+   - `corrector-writer` → secreto `CORRECTOR_CORRECTOR_PRIVATE_KEY` (lo usan `claim` y `publish`; **no** va en `corrector-hold`,
+     que solo guarda la clave del modelo).
+   - Protección de los environments (Settings → Environments → cada uno → *Deployment branches and tags*): los cuatro
+     (`corrector-detector`, `corrector-writer`, `corrector-hold`, `corrector-reviewer`) restringidos a la rama por defecto
+     `claude/atomivid-mvp-setup-0079jv`; `corrector-hold` con *Required reviewers* = hanzmo16-png. Sin esto, un workflow de otra
+     rama podría pedir esas claves.
    - `corrector-reviewer` → secreto `CORRECTOR_REVIEWER_PRIVATE_KEY`.
    Los Client IDs no son secretos: pásamelos y los pongo como variables `CORRECTOR_{DETECTOR,CORRECTOR,REVIEWER}_CLIENT_ID`.
 3. **Elegir el modelo** (recomendado: API medida). Crea una clave NUEVA solo para el corrector en Anthropic (https://console.anthropic.com/settings/keys)
@@ -176,8 +181,28 @@ Hazlo desde la computadora, no desde el teléfono (hay que descargar archivos `.
    y el precio por millón de tokens del modelo elegido (fuente y fecha). Hasta entonces el tope efectivo es USD 0.
 5. **Revisar y fusionar el PR de política** (`.github/corrector/policy.json`, fase 1). Sin él, todo se clasifica AMARILLO.
 6. **Aplicar el ruleset** `ruleset.corrector-v2.proposed.json` (Settings → Rules → Rulesets). Es lo que impide por fuera que la App fusione o escriba en otras ramas.
-7. **Encender**: cuando 1–6 estén hechos y el primer ciclo real haya pasado bajo tu aprobación del environment, variable `CORRECTOR_V2_ENABLED=true`.
-   El environment `corrector-hold` conserva tu aprobación obligatoria por ejecución hasta que decidas quitarla.
+7. **Encender**: cuando 1–6 estén hechos, crear la variable `CORRECTOR_V2_ENABLED=true`. Encender no gasta: cada ciclo se detiene
+   antes del modelo hasta que apruebes la ejecución en `corrector-hold` (la primera aprobación es la primera reparación
+   controlada, ver `PRIMERA-REPARACION-REAL.md`). Esa aprobación por ejecución se mantiene hasta que decidas quitarla.
+
+### Riesgos residuales verificados
+
+- **Workflows disparados por la App.** Un PR o push hecho con el token de la App del corrector (a diferencia del
+  `GITHUB_TOKEN`) dispara los workflows `pull_request`/`push` del repositorio con el código de la rama `corrector/COR-*`.
+  Auditoría del 3-dic sobre `0e5fd7f4`: **hoy ninguno recibe secretos**. Los `push` con secretos filtran ramas concretas
+  que no incluyen `corrector/**`, y el único `pull_request` con secretos en el archivo (`mystery-shopper.yml`, de Codex)
+  solo ejecuta en PR el job `pruebas`, que no usa secretos y tiene `contents: read`. Queda como requisito permanente:
+  cualquier workflow nuevo con secretos debe excluir `corrector/**`. Vercel ya no despliega esas ramas (`vercel.json`).
+- **Fuente AQL.** `source=aql` produce expedientes, pero ningún defecto de AQL cae hoy en la única categoría VERDE
+  (`onboarding-pure-regression`): de esa fuente no saldrá ninguna reparación hasta ampliar la política.
+
+### Endurecimientos aplicados (3-dic-2026)
+
+- `claim`, `model-precheck`, `model`, `publish` y `attest` exigen `run_attempt=1`: re-ejecutar jobs fallidos ya no puede
+  llamar dos veces al modelo (`RERUN_FORBIDDEN_SINGLE_ATTEMPT`).
+- `verify` ejecuta el parche dentro de un contenedor `--network none` que se destruye antes de subir artefactos.
+- El revisor rechaza control de procesos en el parche (`process.exit`, `process.kill`, `detached:`, `nohup`…), que podría
+  falsear el resultado de las pruebas.
 
 ## Bloqueos exactos para ACTIVE / OPERATIONAL / VERIFIED
 

@@ -409,10 +409,19 @@ async function attest() {
   console.log(`attest: revisión publicada en #${pr}`);
 }
 
+/** Re-ejecutar jobs fallidos repite claim/model/publish con run_attempt > 1 sin pasar por el gate: el modelo se pagaría
+ * dos veces y el ledger solo vería una. Cualquier comando con efecto (escritura de estado, gasto o PR) exige intento 1. */
+export const SINGLE_ATTEMPT_COMMANDS = ["claim", "model-precheck", "model", "publish", "attest"] as const;
+export function assertFirstAttempt(cmd: string, e: Record<string, string | undefined>): void {
+  if (!(SINGLE_ATTEMPT_COMMANDS as readonly string[]).includes(cmd)) return;
+  if (e.GITHUB_ACTIONS !== "true") return;
+  if (e.GITHUB_RUN_ATTEMPT !== "1") throw new StopError("RERUN_FORBIDDEN_SINGLE_ATTEMPT", `${cmd} attempt=${e.GITHUB_RUN_ATTEMPT ?? "?"}`);
+}
+
 const cmds: Record<string, () => Promise<void>> = { detect, claim: claimCmd, "model-precheck": modelPrecheck, model: modelCmd, verify: verifyCmd, review: reviewCmd, publish, attest };
 const cmd = process.argv[2];
 if (process.argv[1]?.endsWith("cli.ts")) {
   const run = cmds[cmd];
   if (!run) { console.error(`uso: cli.ts ${Object.keys(cmds).join("|")}`); process.exit(2); }
-  run().catch(e => { console.error(`::error::corrector ${cmd}: ${e instanceof StopError ? e.code : (e as Error).message}`); process.exit(1); });
+  Promise.resolve().then(() => assertFirstAttempt(cmd, process.env)).then(run).catch(e => { console.error(`::error::corrector ${cmd}: ${e instanceof StopError ? e.code : (e as Error).message}`); process.exit(1); });
 }
