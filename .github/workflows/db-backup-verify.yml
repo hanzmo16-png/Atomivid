@@ -1,0 +1,38 @@
+# Respaldo lógico REAL de producción + restauración aislada verificada (USD 0). Ver scripts/db-backup/backup-verify.sh.
+# Producción solo se LEE. El volcado viaja cifrado a un bucket PRIVADO de Supabase Storage del mismo proyecto; el texto
+# plano no sale del runner y no se sube ningún artefacto (repositorio público). El log solo lleva PASS/FAIL y hashes.
+name: db-backup-verify
+on:
+  push:
+    branches: [claude/db-backup-verify]
+    paths: ["scripts/db-backup/**", ".github/workflows/db-backup-verify.yml"]
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: db-backup-verify
+  cancel-in-progress: false
+jobs:
+  backup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --no-audit --no-fund
+      - name: PostgreSQL 17 (cliente para pg_dump y servidor desechable para restaurar)
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y && sudo apt-get install -yq postgresql-17
+          sudo systemctl stop postgresql || true
+      - name: Respaldo cifrado a Storage privado + restauración aislada + equivalencia
+        run: bash scripts/db-backup/backup-verify.sh
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          SUPABASE_DB_HOST: ${{ secrets.SUPABASE_DB_HOST }}
+          SUPABASE_DB_PORT: ${{ secrets.SUPABASE_DB_PORT }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
