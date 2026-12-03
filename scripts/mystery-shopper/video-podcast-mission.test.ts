@@ -4,9 +4,9 @@ import {runVideoPodcastReal,type StudioQuote} from './video-podcast-mission';
 import {REQUIRED_QUOTE_STAGES} from '../../src/lib/mystery-shopper/v3/integral-campaign-quote';
 import type {RealCtx} from './real-missions';
 function context(real=false){
- const calls={reserve:0,settle:0,click:0,check:0,quote:0,blocked:0};
+ const calls={reserve:0,settle:0,click:0,check:0,quote:0,blocked:0,uiCapText:'Autorizo generar este episodio con un cargo máximo de USD 2.00.',mutateCapOnCheck:false};
  const c={real,jobId:'qa-av-test',baseUrl:'http://localhost',out:'/tmp',runCapUsd:3,
-  page:{url:()=> 'http://localhost/dashboard/podcast',getByTestId:()=>({waitFor:async()=>{}}),getByLabel:()=>({check:async()=>{calls.check++;}}),getByRole:()=>({click:async()=>{calls.click++;throw Error('uncertain click');}})},
+  page:{url:()=> 'http://localhost/dashboard/podcast',getByTestId:()=>({waitFor:async()=>{}}),getByLabel:()=>({locator:()=>({innerText:async()=>calls.uiCapText}),check:async()=>{calls.check++;if(calls.mutateCapOnCheck)calls.uiCapText='Autorizo generar este episodio con un cargo máximo de USD 10.00.';}}),getByRole:()=>({click:async()=>{calls.click++;throw Error('uncertain click');}})},
   goto:async()=>({httpStatus:200}),step:async(_name:string,fn:()=>Promise<{state:string}>)=>{const result=await fn();if(result.state==='BLOCKED')calls.blocked++;return result;},
   killSwitch:()=>true,ledger:{state:async()=>({reservations:[],settlements:[]}),stopped:async()=>false,reserve:async()=>{calls.reserve++;return {ok:true,reason:'ok'};},settle:async()=>{calls.settle++;}},
   setHumanGate:()=>{calls.blocked++;},media:[],
@@ -34,4 +34,21 @@ test('duplicate reservation never authorizes or retries a paid click',async()=>{
 });
 test('uncertain click preserves reservation without settlement or retry',async()=>{
  const {c,calls}=context(true);c.readVideoPodcastQuote=async()=>quote;await runVideoPodcastReal(c);assert.equal(calls.reserve,1);assert.equal(calls.click,1);assert.equal(calls.settle,0);assert.equal(calls.blocked,1);
+});
+
+test('UI authorization cap must exactly match the frozen quote before reserving',async()=>{
+ for(const label of ['Autorizo generar este episodio con un cargo máximo de USD 10.00.','Autorizo generar este episodio con un cargo máximo de USD 1.00.','unknown']){
+  const {c,calls}=context(true);calls.uiCapText=label;c.readVideoPodcastQuote=async()=>quote;await runVideoPodcastReal(c);assert.equal(calls.reserve,0);assert.equal(calls.check,0);assert.equal(calls.click,0);
+ }
+});
+test('changed UI cap after checkbox cannot reach a paid click',async()=>{
+ const {c,calls}=context(true);calls.mutateCapOnCheck=true;c.readVideoPodcastQuote=async()=>quote;await runVideoPodcastReal(c);assert.equal(calls.reserve,1);assert.equal(calls.click,0);assert.equal(calls.settle,0);
+});
+test('expired quote during reservation cannot reach authorization or paid click',async t=>{
+ let clock=Date.now();t.mock.method(Date,'now',()=>clock);
+ const {c,calls}=context(true);c.readVideoPodcastQuote=async()=>quote;c.ledger!.reserve=async()=>{calls.reserve++;clock+=61000;return {ok:true,reason:'ok'};};
+ await runVideoPodcastReal(c);assert.equal(calls.reserve,1);assert.equal(calls.click,0);assert.equal(calls.check,0);assert.equal(calls.settle,0);
+});
+test('mutable reader alias cannot replace the frozen configuration',async()=>{
+ const {c,calls}=context(true);const q=structuredClone(quote);c.readVideoPodcastQuote=async()=>{if(++calls.quote>1)q.fingerprint='c'.repeat(64);return q;};await runVideoPodcastReal(c);assert.equal(calls.reserve,0);assert.equal(calls.click,0);
 });
