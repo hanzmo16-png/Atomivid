@@ -105,7 +105,7 @@ echo "$tot" | grep -q 'mismatches=0' && pass "recuento por tabla restaurado dent
 "$PGBIN/pg_dump" -h "$T" -p "$P" -U postgres restored --schema-only "${NS[@]}" -f "$T/rest-schema.sql"
 norm(){ grep -vE '^(--|SET |SELECT pg_catalog\.set_config|\\(un)?restrict )' "$1" | sed '/^$/d'; }
 diff <(norm "$T/prod-schema.sql") <(norm "$T/rest-schema.sql") > "$T/schema.diff"; ds=$(grep -c '^[<>]' "$T/schema.diff")
-[ "$ds" = 0 ] && pass "esquema restaurado idéntico al de producción (pg_dump --schema-only con privilegios)" || { bad "esquema: $ds líneas distintas; objetos afectados:"; grep -oE '^[<>] (CREATE|ALTER|GRANT|REVOKE) [A-Z ]+[a-z_."]+' "$T/schema.diff" | sort | uniq -c | head -15; }
+[ "$ds" = 0 ] && pass "esquema restaurado idéntico al de producción (pg_dump --schema-only con privilegios)" || { bad "esquema: $ds líneas distintas (DDL, sin datos):"; grep '^[<>]' "$T/schema.diff" | cut -c1-200 | head -20; }
 echo "$CATALOG" | "${LQ[@]}" -d restored > "$T/rest-catalog.txt"
 diff "$T/prod-catalog.txt" "$T/rest-catalog.txt" > "$T/catalog.diff" && pass "catálogo idéntico: $(paste -sd' ' "$T/prod-catalog.txt")" || { bad "catálogo distinto:"; cat "$T/catalog.diff"; }
 
