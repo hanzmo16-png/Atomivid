@@ -15,7 +15,8 @@ import { supplyBlockMessage, type SupplyPolicyInfo } from "./supply-message";
 import { advanceLongScript, assembleLongScript, briefTemplateAllowed, SINGLE_CALL_MAX_MINUTES, checkLongState, LONG_SCRIPT_MAX_MINUTES, LongScriptError, newLongScript, normalizeLongInput, sameLongInput, segmentCount, type LlmStepFn, type LongScriptState, type StepReplayFn } from "./long-script";
 import { estimateHeygenCost } from "@/lib/providers/avatar/heygen";
 import { getPricingConfig } from "@/lib/billing/pricing";
-import type { StudioEpisodeRow } from "./store";
+import { STUDIO_RUNNER_MAX_MS, type StudioEpisodeRow } from "./store";
+export { STUDIO_RUNNER_MAX_MS } from "./store";
 import { ledgerActivity, type LedgerOp } from "./progress";
 import { requireProvider, ProviderUnavailableError, visualProviders, lipTimeline, shotCoverage } from "./studio";
 
@@ -58,8 +59,6 @@ export type ApiDeps = {
 };
 type Out = { status: number; body: Record<string, unknown> };
 export const STUDIO_MAX_AUTHORIZED_USD = 50;
-/** Más que el timeout del job de estudio (podcast-video.yml: 200 min): pasado esto, ningún runner sigue vivo. */
-export const STUDIO_RUNNER_MAX_MS = 4 * 3600_000;
 const DISABLED: Out = { status: 503, body: { error: "Los modos de estudio (avatar y conversación) se activan tras autorizar la migración y PODCAST_V3_ENABLED. La narración sigue disponible." } };
 
 export async function studioAction(d: ApiDeps, body: Record<string, unknown> | null): Promise<Out> {

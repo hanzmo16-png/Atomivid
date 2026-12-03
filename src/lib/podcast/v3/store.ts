@@ -38,7 +38,9 @@ export function supabaseStudioLedger(service: SupabaseClient, userId: string): S
 }
 
 /** Exclusión por compare-and-set sobre la fila: solo una ejecución «generating» por episodio (o una vencida). */
-export function supabaseRunGuard(service: SupabaseClient, staleMs = 45 * 60_000): RunGuard {
+/** Exceeds the native 200-minute job: a delayed duplicate must not steal a live runner. Shared with API recovery. */
+export const STUDIO_RUNNER_MAX_MS = 4 * 3600_000;
+export function supabaseRunGuard(service: SupabaseClient, staleMs = STUDIO_RUNNER_MAX_MS): RunGuard {
   return {
     async acquire(episode, token) {
       const uuid = toUuid(token);

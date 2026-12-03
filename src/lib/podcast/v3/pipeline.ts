@@ -257,8 +257,11 @@ export async function runEpisode(spec: StudioSpec, ctx: { owner: string; episode
       const settledRows = (await ctx.ledger.byEpisode(ctx.episode)).filter((r) => r.state === "settled");
       const settled = new Set(settledRows.map((r) => r.key));
       const voiceFor = (s: "A" | "B") => spec.participants.find((p) => p.id === s)?.voice_id ?? spec.participants[0].voice_id;
-      const ttsCalls = pf.turns.filter((t) => !settled.has(opKey({ owner: ctx.owner, episode: ctx.episode, provider: ctx.providers.tts.name, op: "tts",
-        payload: { voice: voiceFor(t.speaker), model: ctx.providers.tts.model, text: t.text } }))).length;
+      const pendingTts = new Map(pf.turns.map((t) => [opKey({ owner: ctx.owner, episode: ctx.episode, provider: ctx.providers.tts.name, op: "tts",
+        payload: { voice: voiceFor(t.speaker), model: ctx.providers.tts.model, text: t.text } }), t] as const).filter(([key]) => !settled.has(key)));
+      const ttsCalls = pendingTts.size;
+      const ttsChars = [...pendingTts.values()].reduce((n,t) => n + t.text.length,0);
+      const ttsUsd = Math.round([...pendingTts.values()].reduce((n,t) => n + ctx.providers.tts.usdFor(t.text.length),0)*1e4)/1e4;
       // Avatar clips of the preliminary plan (the definitive plan is re-checked by the cap trigger before each call) plus
       // the photo preparations, minus those already settled.
       const count = (op: string) => settledRows.filter((r) => r.op === op).length;
@@ -267,7 +270,7 @@ export async function runEpisode(spec: StudioSpec, ctx: { owner: string; episode
       const avatarCalls = spec.output === "audio" ? 0 : Math.max(0, onCamera.length - count("avatar_clip")) + Math.max(0, prepares - count("avatar_prepare"));
       const illustrations = pf.plan.shots.filter((x) => x.asset_id && assetKind(pf.assets, x.asset_id) === "ilustracion").length;
       const imagesCalls = spec.output === "audio" ? 0 : Math.max(0, illustrations + imageRetries(illustrations) - count("ilustracion"));
-      const why = await ctx.providers.readiness({ ttsChars: pf.ttsChars, ttsUsd: line("voz"), avatarUsd: line("avatar"), imagesUsd: line("imagenes"), ttsCalls, avatarCalls, imagesCalls });
+      const why = await ctx.providers.readiness({ ttsChars, ttsUsd, avatarUsd: line("avatar"), imagesUsd: line("imagenes"), ttsCalls, avatarCalls, imagesCalls });
       if (why) throw new ProviderNotReadyError(why);
     }
     // Foto fija de quien escucha en los planos de conversación: se comprueba ANTES del primer cargo (P2 real: se leía
