@@ -161,11 +161,24 @@ test('new route confines all additional SELECTs to the owner and never invokes p
  const s=readFileSync('src/app/api/mystery-shopper/production-context/route.ts','utf8');
  assert.match(s,/\.like\('project_key',`audio:\$\{userId\}:%`\)/);assert.match(s,/\.from\('podcast_studio_episodes'\)/);assert.match(s,/Promise\.allSettled/);
  assert.doesNotMatch(s,/\.(insert|update|upsert|delete|rpc|download|upload|createSignedUrl)\(/);
- assert.equal((s.match(/\.limit\(4\)/g)??[]).length,4);
+ assert.equal((s.match(/\.limit\(4\)/g)??[]).length,1);assert.equal((s.match(/\.limit\(2\)/g)??[]).length,3);
 });
 
 test('an audio source cannot claim image providers, even as selection-only context',()=>{
  const selection=audioSelection([audioRow()],owner,now);
  const d={version:'production-plan-context/1',scope:'READ_ONLY_NOT_ATOMIC_ADMISSION',sha,observedAt:new Date(now).toISOString(),products:{'audio-podcast':{state:'UNKNOWN',reason:'SELECTED_PLAN_EXECUTION_UNVERIFIED',selection:{...selection,selectedProviders:['flux']}}}};
  assert.equal(contextResourceObservation(d,'audio-podcast',sha,now).reason,'PRODUCTION_PLAN_UNVERIFIED');
+});
+
+test('minimal SELECT projections retain selection evidence without reading scripts or segment manifests',()=>{
+ const reel=reelRow() as Partial<ReturnType<typeof reelRow>>;delete reel.script_json;
+ const audio=audioRow() as Partial<ReturnType<typeof audioRow>>;delete audio.manifest;
+ const old=studioRow(),studio={id:old.id,user_id:old.user_id,mode:old.mode,status:old.status,authorized_at:old.authorized_at,run_started_at:old.run_started_at,updated_at:new Date(now-1000).toISOString(),spec_version:old.spec.version,spec_mode:old.spec.mode,visual_provider:old.spec.visual.provider,output:old.spec.output};
+ for(const c of [reelSelection([reel],owner,now),audioSelection([audio],owner,now),studioSelection([studio],owner,now)])assert.equal(c.state,'RECORDED_SELECTION');
+ for(const patch of [{spec_version:'unknown'},{spec_mode:'avatar'},{output:'audio'},{visual_provider:'unverified'},{updated_at:new Date(now+1).toISOString()}])assert.equal(studioSelection([{...studio,...patch}],owner,now).state,'UNKNOWN');
+ const source=readFileSync('src/app/api/mystery-shopper/production-context/route.ts','utf8');
+ const selected=source.slice(source.indexOf('selectionRows:'));
+ assert.doesNotMatch(selected,/select\('[^']*(?:script_json|,manifest|,spec,)/);
+ assert.match(selected,/visual_provider:spec->visual->>provider/);
+ const longFormReader=source.slice(0,source.indexOf('selectionRows:'));assert.match(longFormReader,/\.eq\('mode','long_form'\)/);assert.doesNotMatch(longFormReader,/\.in\('mode'/);
 });
