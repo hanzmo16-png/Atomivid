@@ -12,7 +12,10 @@
 # El log público solo lleva PASS/FAIL, totales y hashes. El informe con recuentos por tabla va cifrado junto al volcado.
 set -uo pipefail
 R=$(git rev-parse --show-toplevel); T=$(mktemp -d); PGBIN=${PGBIN:-/usr/lib/postgresql/17/bin}
-SCHEMAS=(public auth storage supabase_migrations)
+# Alcance: TODOS los esquemas de la aplicación (incluidos podcast_editor, pi_internal…), más auth, storage y
+# supabase_migrations. Se excluyen solo los esquemas del sistema y los que gestionan las extensiones de Supabase, que
+# Supabase recrea y no se restauran en un PostgreSQL vanilla.
+EXCLUDED="'pg_catalog','information_schema','pg_toast','extensions','graphql','graphql_public','realtime','_realtime','vault','pgsodium','pgsodium_masks','net','cron','supabase_functions','pgbouncer','_analytics','pg_temp_1','pg_toast_temp_1','topology','tiger','tiger_data'"
 fail=0; pass(){ echo "PASS $*"; }; bad(){ echo "FAIL $*"; fail=1; }
 URL=$(cd "$R" && npx tsx -e 'import { resolveConnection } from "./scripts/lib/supabase-db"; const c = resolveConnection(); if (!c) { process.exit(3) } process.stdout.write(c.connectionString)') || { echo "FAIL sin credencial de base de datos"; exit 1; }
 PW=$(node -e 'const u=new URL(process.argv[1]); process.stdout.write(decodeURIComponent(u.password))' "$URL"); echo "::add-mask::$PW"; echo "::add-mask::$URL"
@@ -28,6 +31,9 @@ ro=$(printf 'show transaction_read_only;' | RO); [ "$ro" = on ] && pass "transac
 w=$(printf 'begin transaction read only;\ncreate temp table _probe(x int);\nrollback;\n' | "$PGBIN/psql" "$URL" -X -qAt 2>&1)
 echo "$w" | grep -q "read-only transaction" && pass "escritura de prueba rechazada en producción" || { bad "la escritura de prueba no fue rechazada"; exit 1; }
 SV=$(printf 'show server_version;' | RO); echo "INFO servidor PostgreSQL $SV; cliente $("$PGBIN/pg_dump" --version | awk '{print $3}')"
+mapfile -t SCHEMAS < <(printf "select nspname from pg_namespace where nspname not in ($EXCLUDED) and nspname !~ '^pg_' order by 1;" | RO)
+[ "${#SCHEMAS[@]}" -gt 0 ] || { bad "no se pudo leer la lista de esquemas"; exit 1; }
+echo "INFO esquemas respaldados (${#SCHEMAS[@]}): ${SCHEMAS[*]}"
 IN=$(printf "'%s'," "${SCHEMAS[@]}"); IN=${IN%,}
 COUNTS="select table_schema||'.'||table_name, (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', table_schema, table_name), false, true, '')))[1]::text from information_schema.tables where table_type='BASE TABLE' and table_schema in ($IN) order by 1;"
 echo "$COUNTS" | RO > "$T/before.txt" || { bad "recuento previo: $(red < "$T/ro.err" | head -2)"; exit 1; }
@@ -41,7 +47,7 @@ echo "$COUNTS" | RO > "$T/after.txt" || { bad "recuento posterior"; exit 1; }
 "$PGBIN/pg_restore" --list "$DUMP" > "$T/toc.txt" 2>/dev/null && pass "volcado legible (pg_restore --list: $(grep -c ';' "$T/toc.txt") entradas)" || bad "el volcado no es legible"
 SHA_PLAIN=$(sha256sum "$DUMP" | cut -d' ' -f1); echo "INFO volcado $(du -h "$DUMP" | cut -f1), sha256 ${SHA_PLAIN:0:16}…"
 "$PGBIN/pg_dump" "$URL" --schema-only "${NS[@]}" -f "$T/prod-schema.sql" 2>>"$T/dump.err" || bad "pg_dump --schema-only"
-CATALOG="$(cat "$R/scripts/db-backup/catalog.sql")"; echo "$CATALOG" | RO > "$T/prod-catalog.txt" || bad "catálogo de producción"
+CATALOG="$(sed "s/__SCHEMAS__/$IN/g" "$R/scripts/db-backup/catalog.sql")"; echo "$CATALOG" | RO > "$T/prod-catalog.txt" || bad "catálogo de producción"
 
 # --- 2) cifrado y subida a Storage privado ---
 ENC=$T/atomivid-$STAMP.dump.enc
