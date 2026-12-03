@@ -22,8 +22,9 @@ export BKP_PASS="$PW"  # frase de cifrado: la contraseña de la base existente (
 red(){ sed "s/$(printf '%s' "$PW" | sed 's/[][\/.^$*]/\\&/g')/***/g"; }
 RO(){ { printf 'begin transaction read only;\n'; cat; printf '\nrollback;\n'; } | "$PGBIN/psql" "$URL" -X -qAt -v ON_ERROR_STOP=1 2>"$T/ro.err"; }
 
-# --- 0) sesión de solo lectura demostrada ---
-[ "$(printf 'show transaction_read_only;' | RO)" = on ] && pass "transacción READ ONLY respetada por el pooler" || { bad "la transacción no es de solo lectura"; exit 1; }
+# --- 0) conexión y sesión de solo lectura demostrada ---
+"$PGBIN/psql" "$URL" -X -v ON_ERROR_STOP=1 -c "select 1" >/dev/null 2>"$T/conn.err" || { bad "conexión: $(red < "$T/conn.err" | head -3)"; exit 1; }
+ro=$(printf 'show transaction_read_only;' | RO); [ "$ro" = on ] && pass "transacción READ ONLY respetada por el pooler" || { bad "la transacción no es de solo lectura (\"$ro\"): $(red < "$T/ro.err" | head -3)"; exit 1; }
 w=$(printf 'begin transaction read only;\ncreate temp table _probe(x int);\nrollback;\n' | "$PGBIN/psql" "$URL" -X -qAt 2>&1)
 echo "$w" | grep -q "read-only transaction" && pass "escritura de prueba rechazada en producción" || { bad "la escritura de prueba no fue rechazada"; exit 1; }
 SV=$(printf 'show server_version;' | RO); echo "INFO servidor PostgreSQL $SV; cliente $("$PGBIN/pg_dump" --version | awk '{print $3}')"
