@@ -1,5 +1,7 @@
 # Corrector 2.0 — sesión única del propietario (Hans)
 
+> **Sustituido (t1147u):** la lista vigente y más corta está en [SOLICITUD-UNICA-PROPIETARIO.md](SOLICITUD-UNICA-PROPIETARIO.md). Este documento queda como referencia detallada.
+
 Todo lo que necesita tu intervención, en orden y en una sola sesión de unos 40 minutos. Nada de esto le cuesta dinero al corrector
 hasta el paso 9, que es la primera ejecución que apruebas tú.
 Ref.: t1051u (presupuesto de USD 0.50 por reparación, USD 2 al día y USD 20 al mes; OpenAI con una clave exclusiva).

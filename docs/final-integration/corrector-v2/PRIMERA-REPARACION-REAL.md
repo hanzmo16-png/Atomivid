@@ -11,7 +11,9 @@ Refs.: t1142u, t1144u. Requisito: completar [SOLICITUD-UNICA-PROPIETARIO.md](SOL
   Hoy no existe ninguno (454 archivos de prueba corridos; las fallas son ambientales). Los defectos P1 del AQL no son GREEN y el corrector no los toca.
 
 ## Paso 0 — humo a USD 0 con las identidades reales (antes de cualquier defecto)
-1. https://github.com/hanzmo16-png/Atomivid/actions/workflows/corrector-v2.yml → *Run workflow*: rama por defecto, `source=ci`, `source_run_id` = un run **exitoso** de «Corrector GREEN suite».
+1. Lo lanza **Grok** (G3 de la solicitud, solo tras la frase): `gh workflow run corrector-v2.yml --ref claude/atomivid-mvp-setup-0079jv -f source=ci -f source_run_id=<run exitoso de «Corrector GREEN suite»>`.
+   Equivale a https://github.com/hanzmo16-png/Atomivid/actions/workflows/corrector-v2.yml → *Run workflow*.
+   Ensayo USD 0 del gate real (t1147u): sin `CORRECTOR_V2_ENABLED` → `armed=false`; con `true` y dispatch de la rama por defecto → armado; re-ejecución, otra rama, fork, PR o Preview de Vercel → bloqueado.
 2. Esperado:
    - `gate` arma; `detect` (App detector) y `claim` (App corrector) corren y terminan en `NO_SIGNAL`.
    - **No** aparece el job «Modelo…» ni pide aprobación. Costo USD 0.
