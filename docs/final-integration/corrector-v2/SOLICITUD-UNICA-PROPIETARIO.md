@@ -19,6 +19,10 @@ Quedan **8 acciones tuyas** (antes eran 17). Todo lo demás lo hace Grok por la 
    - `CORRECTOR_CORRECTOR_PRIVATE_KEY` en https://github.com/hanzmo16-png/Atomivid/settings/environments/29088100455/edit
    - `CORRECTOR_REVIEWER_PRIVATE_KEY` en https://github.com/hanzmo16-png/Atomivid/settings/environments/29083283437/edit
    - Luego borra los 3 `.pem` de Descargas (o guárdalos en tu gestor de contraseñas).
+   - **Protección de los 4 environments** (no se puede comprobar desde las sesiones de los agentes; solo tú la ves). En cada uno de
+     `corrector-detector`, `corrector-writer`, `corrector-hold` y `corrector-reviewer`: *Deployment branches and tags* →
+     *Selected branches* → solo `claude/atomivid-mvp-setup-0079jv`. En `corrector-hold`, además, *Required reviewers* =
+     hanzmo16-png. Sin esto, un workflow escrito en otra rama podría pedir esas claves o saltarse tu aprobación del modelo.
    - Avísale a Grok: él pone las 3 variables `*_CLIENT_ID` y verifica todo (paso G1).
 4. 💻 **OpenAI (clave exclusiva con tope duro):**
    - Proyecto `atomivid-corrector`: https://platform.openai.com/settings/organization/projects (el límite de USD 20/mes ahí es **solo alerta**).
