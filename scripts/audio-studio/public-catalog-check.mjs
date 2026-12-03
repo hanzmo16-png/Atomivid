@@ -1,3 +1,4 @@
+import { verifyMp3Preview } from "../../src/lib/audio-studio/public-preview.ts";
 import { VOICE_PRESETS } from "../../src/lib/audio-studio/model.ts";
 import { parseVoiceMap } from "../../src/lib/audio-studio/voice.ts";
 import { catalogFrom } from "../../src/lib/audio-studio/catalog.ts";
@@ -41,9 +42,8 @@ for (const id of ['es-public-m-brian', 'es-public-f-alice']) {
   const preview = catalog.find(v => v.id === id)?.previewUrl;
   if (!preview) throw new Error(`No preview for ${id}`);
   const r = await fetch(preview, { headers: { Range: 'bytes=0-1023' }, signal: AbortSignal.timeout(20000) });
-  const first = await r.body?.getReader().read();
-  if (!r.ok || !first?.value?.length) throw new Error(`Preview unavailable: ${id}`);
-  console.log('PREVIEW_OK', id, r.status, r.headers.get('content-type'));
+  await verifyMp3Preview(r);
+  console.log('PREVIEW_HEADER_ONLY_OK', id);
 }
 
 
