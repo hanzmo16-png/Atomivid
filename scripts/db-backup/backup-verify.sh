@@ -92,7 +92,7 @@ while read -r e; do [ -n "$e" ] && "${LQ[@]}" -d restored -c "create extension i
 echo "INFO pg_restore código $rc; errores: $(grep -c 'ERROR' "$T/restore.log"):"; grep -E 'ERROR: ' "$T/restore.log" | grep -v 'COPY\|invalid input' | cut -c1-220 | sort | uniq -c | sort -rn | head -12
 
 # --- 4) equivalencia ---
-echo "$COUNTS" | "${LQ[@]}" -d restored > "$T/restored.txt"
+echo "$COUNTS" | "${LQ[@]}" -d restored -v ON_ERROR_STOP=1 > "$T/restored.txt" || bad "recuento de la copia"
 python3 -I - "$T/before.txt" "$T/after.txt" "$T/restored.txt" > "$T/counts.txt" <<'PY'
 import sys
 rd=lambda p:{l.split('|')[0]:int(l.split('|')[1]) for l in open(p) if '|' in l}
@@ -109,11 +109,13 @@ echo "$tot" | grep -q 'mismatches=0' && pass "recuento por tabla restaurado dent
 norm(){ grep -vE '^(--|SET |SELECT pg_catalog\.set_config|\\(un)?restrict )' "$1" | sed '/^$/d' | sed -E '/CHECK \(/ s/[()]//g'; }
 diff <(norm "$T/prod-schema.sql") <(norm "$T/rest-schema.sql") > "$T/schema.diff"; ds=$(grep -c '^[<>]' "$T/schema.diff")
 [ "$ds" = 0 ] && pass "esquema restaurado idéntico al de producción (pg_dump --schema-only con privilegios)" || { bad "esquema: $ds líneas distintas (DDL, sin datos):"; grep '^[<>]' "$T/schema.diff" | cut -c1-200 | head -20; }
-echo "$CATALOG" | "${LQ[@]}" -d restored > "$T/rest-catalog.txt"
-# ACL efectiva: una ACL nula equivale a acldefault (el propietario con todo, nadie más). Producción puede tener esa misma
-# ACL escrita de forma explícita tras un REVOKE y la copia nula: mismo permiso, distinta representación.
-ACLD="select n.nspname||'.'||c.relname||' '||coalesce(array_to_string(array(select a.grantee::regrole::text||':'||a.privilege_type from aclexplode(coalesce(c.relacl, acldefault(case when c.relkind='S' then 's' else 'r' end::"char", c.relowner))) a order by 1),','),'-') from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname in ($IN) and c.relkind in ('r','p','v','m','S','f') order by 1;"
-echo "$ACLD" | RO > "$T/prod-acl.txt"; echo "$ACLD" | "${LQ[@]}" -d restored > "$T/rest-acl.txt"
+echo "$CATALOG" | "${LQ[@]}" -d restored -v ON_ERROR_STOP=1 > "$T/rest-catalog.txt" || bad "catálogo de la copia"
+[ "$(wc -l < "$T/prod-catalog.txt")" = 7 ] && [ "$(wc -l < "$T/rest-catalog.txt")" = 7 ] || bad "catálogo incompleto"
+ACLD="$(sed "s/__SCHEMAS__/$IN/g" "$R/scripts/db-backup/acl.sql")"
+echo "$ACLD" | RO > "$T/prod-acl.txt" || bad "privilegios de producción: $(red < "$T/ro.err" | head -2)"
+echo "$ACLD" | "${LQ[@]}" -d restored -v ON_ERROR_STOP=1 > "$T/rest-acl.txt" || bad "privilegios de la copia"
+# Nunca una comparación vacía: las dos listas deben tener una línea por relación del alcance.
+[ -s "$T/prod-acl.txt" ] && [ -s "$T/rest-acl.txt" ] || bad "lista de privilegios vacía"
 diff "$T/prod-acl.txt" "$T/rest-acl.txt" > "$T/acl.diff" && pass "privilegios por relación idénticos" || { bad "privilegios distintos en $(grep -c '^<' "$T/acl.diff") relaciones (nombres y roles, sin datos):"; grep '^[<>]' "$T/acl.diff" | cut -c1-240 | head -12; }
 diff "$T/prod-catalog.txt" "$T/rest-catalog.txt" > "$T/catalog.diff" && pass "catálogo idéntico: $(paste -sd' ' "$T/prod-catalog.txt")" || { bad "catálogo distinto:"; cat "$T/catalog.diff"; }
 
