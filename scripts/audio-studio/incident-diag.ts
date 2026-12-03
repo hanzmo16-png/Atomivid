@@ -90,6 +90,16 @@ async function main() {
       const j = r.ok ? await r.json() as Record<string, unknown> : {};
       out("voiceProbeBrian", { http: r.status, name: j.name ?? null, category: j.category ?? null });
     } catch (e) { out("voiceProbeBrian", { error: (e as Error).message }); }
+    try {
+      const r = await fetch("https://api.elevenlabs.io/v1/models", { headers: { "xi-api-key": process.env.ELEVENLABS_API_KEY ?? "" }, signal: AbortSignal.timeout(10000) });
+      const j = r.ok ? await r.json() as { model_id: string; model_rates?: Record<string, unknown>; can_do_text_to_speech?: boolean; languages?: { language_id: string }[] }[] : [];
+      out("modelRates", { http: r.status, models: j.filter(m => /multilingual_v2|turbo|flash|v3|v4/.test(m.model_id)).map(m => ({ id: m.model_id, rates: m.model_rates ?? null, tts: m.can_do_text_to_speech ?? null, es: m.languages?.some(l => l.language_id === "es") ?? null })) });
+    } catch (e) { out("modelRates", { error: (e as Error).message }); }
+    try {
+      const r = await fetch("https://api.elevenlabs.io/v1/voices/CeFSZuaHs4SxcBxb9nCr", { headers: { "xi-api-key": process.env.ELEVENLABS_API_KEY ?? "" }, signal: AbortSignal.timeout(10000) });
+      const j = r.ok ? await r.json() as Record<string, unknown> : {};
+      out("voiceProbeDuroHans", { http: r.status, name: j.name ?? null, category: j.category ?? null, hqModels: j.high_quality_base_model_ids ?? null });
+    } catch (e) { out("voiceProbeDuroHans", { error: (e as Error).message }); }
     // Ensayo exacto de la reserva: transacción revertida, nada persiste.
     await db.query("begin");
     try {
