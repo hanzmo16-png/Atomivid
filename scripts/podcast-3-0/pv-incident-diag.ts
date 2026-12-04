@@ -34,7 +34,9 @@ async function main() {
   } finally { await db.end(); }
   try {
     const r = await fetch("https://api.heygen.com/v3/users/me", { headers: { "X-Api-Key": process.env.HEYGEN_API_KEY ?? "", accept: "application/json" }, signal: AbortSignal.timeout(10000) });
-    out("heygenRemainingQuota", { http: r.status, body: r.ok ? await r.json() : (await r.text()).slice(0, 200) });
+    const j = r.ok ? await r.json() as { data?: { billing_type?: string; wallet?: { remaining_balance?: number; auto_reload?: { enabled?: boolean } } } } : null;
+    // Solo saldo y tipo de facturación: la respuesta trae datos personales de la cuenta que nunca se imprimen.
+    out("heygenWallet", { http: r.status, billingType: j?.data?.billing_type ?? null, remainingUsd: j?.data?.wallet?.remaining_balance ?? null, autoReload: j?.data?.wallet?.auto_reload?.enabled ?? null });
   } catch (e) { out("heygenRemainingQuota", { error: (e as Error).message }); }
   void service;
 }
