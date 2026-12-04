@@ -10,7 +10,8 @@
 import { createClient } from "@supabase/supabase-js";
 import { Client } from "pg";
 import { AUDIO_STUDIO_BUCKET, assertBlobPath, projectDir, storageStore } from "../../src/lib/audio-studio/store";
-import { audioContract, audioCreditUnits, audioDemand } from "../../src/lib/audio-studio/paid-supply-port";
+import { audioContract, audioCreditUnits, audioDemand, explainAudioRefusal, refreshAudioReservationSupply } from "../../src/lib/audio-studio/paid-supply-port";
+import { insufficientCreditsMessage } from "../../src/lib/audio-studio/paid-supply-adapter";
 import { isUuid, modelRate, scriptLines, voicePreset } from "../../src/lib/audio-studio/model";
 import { segmentKey, settingsFor, voiceAvailability } from "../../src/lib/audio-studio/voice";
 import { resolveConnection } from "../lib/supabase-db";
@@ -50,6 +51,8 @@ async function main() {
   const total = demands.reduce((n, d) => n + d.usd, 0), chars = demands.reduce((n, d) => n + d.characters, 0);
   out("segments", { lines: lines.length, cached, missingUnique: demands.length, unmapped, totalWithinAuth: a ? total <= a.usd + 1e-9 : null, totalWithin6: total <= 6, chars });
 
+  // Igual que el worker: refresca la lectura de saldo si está vencida (GET gratuito; registra la lectura como el monitor).
+  await refreshAudioReservationSupply(service);
   const c = audioContract(p);
   const conn = resolveConnection(); if (!conn) throw Error("sin conexión a la base");
   const db = new Client({ connectionString: conn.connectionString, ssl: { rejectUnauthorized: false } });
@@ -108,6 +111,11 @@ async function main() {
       const r = await q("select public.pi_reserve_audio_supply($1,$2::jsonb,$3::jsonb,$4::jsonb) r", [c.ref, JSON.stringify(c.facts), JSON.stringify(demands),
         JSON.stringify({ spentUsd: p.spentUsd, calls: p.generation.providerCalls, characters: p.generation.charsSynthesized })]);
       out("reserveDryRun", r[0].r);
+      if (r[0].r?.reserved !== true && r[0].r?.reason === "audio supply unavailable") {
+        const why = await explainAudioRefusal(service, chars);
+        out("customerMessage", why ? insufficientCreditsMessage(p.ttsModel === "eleven_multilingual_v2") : "GENERIC");
+        if (p.ttsModel === "eleven_multilingual_v2") out("turboCreditsWouldBe", { units: lines.reduce((n, l) => n + audioCreditUnits("eleven_v4_turbo", l.text.length), 0) });
+      }
     } catch (e) { out("reserveDryRun", { error: (e as Error).message, detail: (e as { detail?: string }).detail ?? null }); }
     finally { await db.query("rollback"); }
   } finally { await db.end(); }

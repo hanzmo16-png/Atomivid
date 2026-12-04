@@ -25,22 +25,6 @@ export function assertAudioSegmentSupplyAdmission(mode: StudioVoiceMode, provide
   throw new AudioPaidSupplyBlockedError();
 }
 
-<<<<<<< HEAD
-/** Fecha corta en español (UTC) para mensajes al cliente. */
-const fecha = (iso: string) => { const d = new Date(iso); return Number.isFinite(d.getTime()) ? `${d.getUTCDate()} de ${["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"][d.getUTCMonth()]}` : null; };
-
-/**
- * Motivo concreto cuando la reserva se rechaza porque la cuenta del proveedor NO tiene créditos suficientes para todo el
- * episodio (lectura verificada de la API del proveedor). El rechazo es correcto: empezar dejaría el episodio a medias.
- * Lo que faltaba era decirlo: cuánto necesita, cuánto queda y cuándo se renueva.
- */
-export function insufficientCreditsMessage(needed: number, available: number, renewal: string | null): string {
-  const n = (x: number) => Math.round(x).toLocaleString("es-MX");
-  const when = renewal ? fecha(renewal) : null;
-  return `La cuenta de voz de ElevenLabs no tiene créditos suficientes para este episodio: necesita ${n(needed)} y quedan ${n(available)}${when ? ` (se renuevan el ${when})` : ""}. `
-    + "No se envió nada al proveedor ni se hizo ningún cargo; el guion, la voz y la música se conservan. "
-    + "Podrás pulsar Reanudar cuando haya créditos suficientes, o cambiar el modelo a V4 Turbo, que consume la mitad de créditos (requiere volver a autorizar).";
-=======
 /**
  * Motivo concreto cuando la reserva se rechaza porque la cuenta del proveedor NO tiene créditos suficientes para todo el
  * episodio (lectura reciente y verificada de la API del proveedor). El rechazo es correcto: empezar dejaría el episodio a
@@ -51,5 +35,4 @@ export function insufficientCreditsMessage(suggestTurbo: boolean): string {
     + "No se envió nada al proveedor ni se hizo ningún cargo; el guion, la voz y la música se conservan. "
     + "Podrás pulsar Reanudar cuando haya créditos suficientes"
     + (suggestTurbo ? ", o cambiar el modelo a V4 Turbo, que consume la mitad de créditos (requiere volver a autorizar)." : ".");
->>>>>>> origin/claude/atomivid-mvp-setup-0079jv
 }
