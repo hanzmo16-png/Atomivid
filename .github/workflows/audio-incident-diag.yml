@@ -30,5 +30,7 @@ jobs:
           AUDIO_STUDIO_RATE_ELEVEN_V4_TURBO: ${{ vars.AUDIO_STUDIO_RATE_ELEVEN_V4_TURBO }}
           PRICING_ELEVENLABS_USD_PER_1K_CHARS: ${{ vars.PRICING_ELEVENLABS_USD_PER_1K_CHARS }}
         run: |
-          npx tsx scripts/podcast-3-0/pv-incident-diag.ts
-          npx tsx scripts/audio-studio/incident-diag.ts d2064950-7a95-4208-8dfb-d93b470d141d 4693d320-069c-4ece-885f-a1392c87110b
+          set -euo pipefail
+          echo "PROD $(curl -s --max-time 20 https://atomicvid.app/api/build-info)"
+          npx tsx scripts/podcast-3-0/delete-failed-21dbd6ce.ts
+          npx tsx scripts/podcast-3-0/pv-incident-diag.ts | grep -v "heygenWallet" || true
