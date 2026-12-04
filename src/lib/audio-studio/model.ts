@@ -38,7 +38,7 @@ export type TtsModel = {
   verified: boolean; fallback: boolean;
 };
 export const TTS_MODELS: readonly TtsModel[] = [
-  { id: "eleven_multilingual_v2", label: "Multilingual v2 (estándar)", description: "Modelo actual de Atomivid. Máxima estabilidad en narraciones largas.",
+  { id: "eleven_multilingual_v2", label: "Multilingual v2 (estándar)", description: "Modelo actual de Atomicvid. Máxima estabilidad en narraciones largas.",
     listUsdPer1k: 0.08, maxCharsPerRequest: 10_000, voiceSettings: ["stability", "similarity_boost", "style", "use_speaker_boost"], verified: true, fallback: true },
   { id: "eleven_v4_turbo", label: "V4 Turbo (preferido)", description: "Voces en español e inglés. El costo se estima de forma conservadora.",
     listUsdPer1k: 0.04, maxCharsPerRequest: 10_000, voiceSettings: ["stability", "similarity_boost"], verified: false, fallback: false },
