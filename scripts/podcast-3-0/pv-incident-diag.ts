@@ -14,7 +14,9 @@ async function main() {
   try {
     const eps = await q(`select id, user_id, title, mode, status, estimated_usd, authorized_usd, authorized_at, run_started_at, progress, error, cost_usd, created_at, updated_at,
       jsonb_object_keys_list from (select *, (select array_agg(k) from jsonb_object_keys(coalesce(spec,'{}'::jsonb)) k) jsonb_object_keys_list from public.podcast_studio_episodes
-      where title ilike '%nightmare%' order by updated_at desc limit 10) x`);
+      where title ilike '%nightmare%' or title ilike '%pesadilla%' or spec->>'topic' ilike '%nightmare%' or spec->>'script' ilike '%nightmare hall%' order by updated_at desc limit 10) x`);
+    out("recentStudio", await q(`select id, user_id, left(title,60) title, mode, status, estimated_usd, authorized_usd, left(coalesce(error,''),300) error, (spec->>'target_minutes') minutes, jsonb_array_length(coalesce(spec->'participants','[]'::jsonb)) people, (select string_agg(p->>'name', ' + ') from jsonb_array_elements(coalesce(spec->'participants','[]'::jsonb)) p) names, created_at, updated_at, archived_at from public.podcast_studio_episodes order by updated_at desc limit 12`));
+    out("recentV2", await q(`select id, left(title,60) title, status, estimated_usd, created_at from public.podcast_episodes where title ilike '%nightmare%' order by created_at desc limit 5`));
     out("episodes", eps.map(e => ({ ...e, error: e.error ? String(e.error).slice(0, 400) : null })));
     for (const e of eps.slice(0, 3)) {
       const r = (await q(`select spec, estimate from public.podcast_studio_episodes where id=$1`, [e.id]))[0];
@@ -31,7 +33,7 @@ async function main() {
     out("studioHeygenLast7d", await q(`select date_trunc('day', created_at at time zone 'America/Cancun')::date d, state, count(*)::int n, sum(reserved_usd)::numeric(10,2) usd from public.podcast_studio_operations where provider='heygen' and created_at>now()-interval '7 days' group by 1,2 order by 1,2`));
   } finally { await db.end(); }
   try {
-    const r = await fetch("https://api.heygen.com/v2/user/remaining_quota", { headers: { "X-Api-Key": process.env.HEYGEN_API_KEY ?? "", accept: "application/json" }, signal: AbortSignal.timeout(10000) });
+    const r = await fetch("https://api.heygen.com/v3/users/me", { headers: { "X-Api-Key": process.env.HEYGEN_API_KEY ?? "", accept: "application/json" }, signal: AbortSignal.timeout(10000) });
     out("heygenRemainingQuota", { http: r.status, body: r.ok ? await r.json() : (await r.text()).slice(0, 200) });
   } catch (e) { out("heygenRemainingQuota", { error: (e as Error).message }); }
   void service;
