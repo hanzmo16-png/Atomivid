@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { deleteFailedEpisode, type DeletableRow } from "@/lib/podcast/v3/delete-failed";
 import { createServiceClient } from "@/lib/supabase/service";
 import { podcastUser } from "@/lib/podcast/auth";
 import { studioGenerationEnabled } from "@/lib/podcast/v3/studio";
@@ -37,6 +38,22 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const { id } = await params;
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   const service = createServiceClient();
+  if (body?.action === "eliminar") {
+    // Solo episodios con error: respaldo verificado en Storage privado y sin tocar el historial financiero.
+    const out = await deleteFailedEpisode(user.id, id, {
+      load: async (x) => { const { data } = await service.from(STUDIO_TABLE).select("*").eq("id", x).eq("user_id", user.id).maybeSingle(); return data as DeletableRow | null; },
+      ops: async (x) => { const { data, error } = await service.from("podcast_studio_operations").select("state").eq("episode_id", x); return error || !Array.isArray(data) ? null : data as { state: string }[]; },
+      backup: async (path, json) => {
+        const { error } = await service.storage.from("videos").upload(path, new Blob([json], { type: "application/json" }), { contentType: "application/json", upsert: true });
+        if (error) return false;
+        const { data } = await service.storage.from("videos").download(path);
+        return !!data && (await data.text()) === json;
+      },
+      remove: async (x) => { const { data } = await service.from(STUDIO_TABLE).delete().eq("id", x).eq("user_id", user.id).eq("status", "failed").select("id"); return (data?.length ?? 0) === 1; },
+      archive: async (x) => { const { data } = await service.from(STUDIO_TABLE).update({ archived_at: new Date().toISOString() }).eq("id", x).eq("user_id", user.id).is("archived_at", null).select("id"); return (data?.length ?? 0) === 1; },
+    });
+    return NextResponse.json(out.body, { status: out.status });
+  }
   const out = await authorizeAction({
     userId: user.id, viewer: user, voices: () => listAccountVoices(), enabled: studioGenerationEnabled(user), llm: null,
     insert: async () => null, load: (x) => load(service, x),

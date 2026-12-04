@@ -46,6 +46,8 @@ export type WizardDraft = {
   intensity: "suave" | "media" | "alta"; intro: boolean; outro: boolean; ducking: boolean; title: string; topic: string; script: string; minutes: number; count: 1 | 2;
   participants: [WizardParticipant, WizardParticipant];
   set: StudioSet; swap: boolean; subtitles: boolean; avatarFrequency: number; avatarMaxSeconds: number; recreations: boolean;
+  /** Minutos ACUMULADOS de avatar facturable de todo el episodio (HeyGen). El resto se cubre con imágenes cinematográficas. */
+  avatarMinutes: number;
   musicEnabled: boolean; mood: Mood | "auto"; volumeDb: number; stings: boolean; ambient: "ninguno" | "lluvia" | "viento" | "noche";
   format: "16:9" | "9:16"; audioExport: "mp3" | "wav"; budgetUsd: number; authorized: boolean; episodeId: string | null; draftId?: string | null;
   /** Configuración con la que se creó `draftId`/`episodeId` (specKey). Si cambia, el borrador suelta ese episodio. */
@@ -86,8 +88,13 @@ export function withVoiceKinds(d: WizardDraft, catalog: readonly { voiceId: stri
   if (participants.every((p, i) => p === d.participants[i])) return d;
   return { ...d, participants };
 }
+/** Minutos de avatar por defecto y máximo seleccionable (el resto del episodio va con imágenes). */
+export const DEFAULT_AVATAR_MINUTES = 3;
+export const AVATAR_MINUTES_MAX = 10;
+/** Segundos facturables de avatar del episodio según el asistente (nunca más que la duración). */
+export const avatarCapSeconds = (d: Pick<WizardDraft, "avatarMinutes" | "minutes">) => Math.round(Math.max(0, Math.min(d.avatarMinutes, AVATAR_MINUTES_MAX, d.minutes)) * 60);
 export const defaultDraft = (): WizardDraft => ({ step: 0, modality: null, mode: null, language: "es", provider: "recraft", intensity: "media", intro: true, outro: true, ducking: true, title: "", topic: "", script: "", minutes: 5, count: 1, participants: [P("Anfitrión"), P("Invitado")],
-  set: "moderno", swap: false, subtitles: true, avatarFrequency: 0.5, avatarMaxSeconds: 20, recreations: true,
+  set: "moderno", swap: false, subtitles: true, avatarFrequency: 0.5, avatarMaxSeconds: 20, recreations: true, avatarMinutes: DEFAULT_AVATAR_MINUTES,
   musicEnabled: true, mood: "auto", volumeDb: -22, stings: true, ambient: "ninguno", format: "16:9", audioExport: "mp3", budgetUsd: 10, authorized: false, episodeId: null });
 
 /** Carga tolerante: un borrador viejo o corrupto nunca rompe la página (se mezclan con los valores por defecto). */
@@ -247,7 +254,8 @@ export function draftToSpec(d: WizardDraft) {
     mode: d.mode, title: d.title.trim(), topic: d.topic.trim(), script: d.script.trim(), target_minutes: d.minutes, language: d.language,
     participants: d.participants.slice(0, d.count).map((p, i) => ({ id: ids[i], name: p.name.trim() || ids[i], role: p.role, gender: p.gender, style: p.style, personality: p.personality, voice_id: p.voice_id, voice_kind: p.voice_kind,
       avatar: p.avatar.kind === "foto" ? { kind: "foto", photo_path: p.avatar.photo_path, consent: { given: p.avatar.consent, at: p.avatar.consent_at ?? new Date().toISOString(), text: CONSENT_TEXT } } : p.avatar })),
-    visual: { set: d.set, swap_sides: d.swap, subtitles: d.subtitles, avatar_frequency: d.avatarFrequency, avatar_max_seconds: d.avatarMaxSeconds, recreations: d.recreations && d.provider === "recraft", provider: d.modality === "audio" ? "solo_set" : d.provider },
+    visual: { set: d.set, swap_sides: d.swap, subtitles: d.subtitles, avatar_frequency: d.avatarFrequency, avatar_max_seconds: d.avatarMaxSeconds, recreations: d.recreations && d.provider === "recraft", provider: d.modality === "audio" ? "solo_set" : d.provider,
+      ...(d.mode === "avatar" || d.mode === "dialogo" ? { avatar_total_seconds: avatarCapSeconds(d) } : {}) },
     output: d.modality === "audio" ? "audio" : "video",
     music: { enabled: d.musicEnabled, mood: d.mood, volume_db: d.volumeDb, stings: d.stings, ambient: d.ambient, intensity: d.intensity, intro: d.intro, outro: d.outro, ducking: d.ducking },
     format: d.format, audio_export: d.audioExport, budget_usd: d.budgetUsd,

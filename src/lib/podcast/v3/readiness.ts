@@ -66,3 +66,48 @@ export function readinessMessage(failure: { provider: string; reason: string } |
   const why = REASON[failure?.reason ?? ""] ?? failure?.reason ?? "no está disponible";
   return `${who}: ${why}.`;
 }
+
+/**
+ * HeyGen hoy (solo lectura, la misma regla que el control de producción): llamadas y USD que quedan bajo la política
+ * interna del día (`pi_supply_policies`: max_daily_calls y daily_cap_usd) y saldo verificado del monedero del proveedor.
+ * La «cuota diaria» que bloqueaba episodios largos es esta política INTERNA, no un límite de HeyGen. No se sube.
+ */
+export type HeygenToday = { maxDailyCalls: number; callsUsedToday: number; callsLeft: number; dailyCapUsd: number; spentTodayUsd: number; usdLeft: number; walletUsd: number | null; timezone: string };
+export async function heygenToday(service: Pick<import("@supabase/supabase-js").SupabaseClient, "rpc" | "from">): Promise<HeygenToday | null> {
+  try {
+    const { data: p } = await service.from("pi_supply_policies").select("enabled,max_daily_calls,daily_cap_usd,timezone").eq("provider", "heygen").maybeSingle();
+    if (!p || !p.enabled) return null;
+    const tz = String(p.timezone || "UTC");
+    const dayStart = startOfDayIn(tz, new Date());
+    // Llamadas de hoy: operaciones admitidas del libro general + clips/preparaciones del estudio (su propio libro).
+    const [{ data: ops }, { data: studio }, { data: spent }, { data: snap }] = await Promise.all([
+      service.from("pi_paid_operations").select("status").eq("provider", "heygen").gte("created_at", dayStart.toISOString()).in("status", ["SUBMITTED", "PROVIDER_JOB_RECORDED", "RECONCILIATION_REQUIRED", "COMMITTED"]),
+      service.from("podcast_studio_operations").select("state").eq("provider", "heygen").gte("created_at", dayStart.toISOString()).neq("state", "released"),
+      service.rpc("pi_supply_spend", { p_provider: "heygen", p_start: dayStart.toISOString() }),
+      service.from("pi_capacity_snapshots").select("available,reliability").eq("provider", "heygen").order("checked_at", { ascending: false }).limit(1),
+    ]);
+    const used = (ops?.length ?? 0) + (studio?.length ?? 0);
+    const max = Number(p.max_daily_calls), cap = Number(p.daily_cap_usd), spentUsd = Number(spent ?? 0);
+    if (!Number.isFinite(max) || !Number.isFinite(cap) || !Number.isFinite(spentUsd)) return null;
+    const s = (snap as { available: number | string | null; reliability: string }[] | null)?.[0];
+    return { maxDailyCalls: max, callsUsedToday: used, callsLeft: Math.max(0, max - used), dailyCapUsd: cap, spentTodayUsd: r4(spentUsd), usdLeft: r4(Math.max(0, cap - spentUsd)),
+      walletUsd: s && s.reliability === "provider_api" && s.available !== null ? Number(s.available) : null, timezone: tz };
+  } catch { return null; }
+}
+/** Inicio del día en una zona horaria IANA (para contar llamadas y gasto «de hoy» como la política). */
+export function startOfDayIn(tz: string, now: Date): Date {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })
+    .formatToParts(now).map((x) => [x.type, x.value]));
+  const asUtc = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second);
+  const offset = asUtc - Math.floor(now.getTime() / 1000) * 1000;
+  return new Date(Date.UTC(+parts.year, +parts.month - 1, +parts.day) - offset);
+}
+
+/** ¿Cabe el avatar del plan en lo que HeyGen permite hoy? null = cabe (o no hay avatar). */
+export function heygenShortfall(plan: { clips: number; usd: number }, today: HeygenToday | null): string | null {
+  if (plan.clips <= 0 || !today) return null;
+  if (plan.clips > today.callsLeft) return `HeyGen admite hoy ${today.callsLeft} de ${today.maxDailyCalls} llamadas (política diaria de Atomicvid) y este plan necesita ${plan.clips} clips de avatar. Baja los minutos de avatar o alarga cada aparición; el resto del episodio se cubre con imágenes.`;
+  if (plan.usd > today.usdLeft + 1e-9) return `HeyGen admite hoy USD ${today.usdLeft.toFixed(2)} de gasto (tope diario de USD ${today.dailyCapUsd.toFixed(2)}) y el avatar de este plan cuesta USD ${plan.usd.toFixed(2)}. Baja los minutos de avatar.`;
+  if (today.walletUsd !== null && plan.usd > today.walletUsd) return `El saldo verificado de HeyGen (USD ${today.walletUsd.toFixed(2)}) no cubre el avatar de este plan (USD ${plan.usd.toFixed(2)}).`;
+  return null;
+}
