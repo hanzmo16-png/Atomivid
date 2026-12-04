@@ -133,6 +133,9 @@ export async function studioAction(d: ApiDeps, body: Record<string, unknown> | n
       if (b.acceptDuration !== true) return { status: 409, body: { error: `${estimate.duration.message} Alarga el guion en «Contenido» o acepta esa duración para continuar.`, code: "DURACION", duration: estimate.duration } };
       toStore = { ...stored, requested_minutes: stored.target_minutes, target_minutes: acceptedMinutes(estimate.duration) };
     }
+    // Con límite de avatar, el máximo de clips queda fijado al del plan estimado: el plan definitivo (duraciones reales de
+    // la voz) nunca pide más llamadas a HeyGen de las comprobadas aquí y en la verificación previa del worker.
+    if (toStore.visual.avatar_total_seconds !== undefined && toStore.visual.avatar_clips_max === undefined) toStore = { ...toStore, visual: { ...toStore.visual, avatar_clips_max: estimate.avatar.clips } };
     const row = await d.insert({ user_id: d.userId, title: toStore.title, mode: toStore.mode, spec: toStore, status: "draft", estimate, estimated_usd: estimate.totalUsd });
     if (row === "missing") return DISABLED;
     if (!row) return { status: 500, body: { error: "No se pudo guardar el episodio." } };

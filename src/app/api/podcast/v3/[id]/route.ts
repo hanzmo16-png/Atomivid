@@ -49,8 +49,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         const { data } = await service.storage.from("videos").download(path);
         return !!data && (await data.text()) === json;
       },
-      remove: async (x) => { const { data } = await service.from(STUDIO_TABLE).delete().eq("id", x).eq("user_id", user.id).eq("status", "failed").select("id"); return (data?.length ?? 0) === 1; },
-      archive: async (x) => { const { data } = await service.from(STUDIO_TABLE).update({ archived_at: new Date().toISOString() }).eq("id", x).eq("user_id", user.id).is("archived_at", null).select("id"); return (data?.length ?? 0) === 1; },
+      remove: async (x, updatedAt) => { if (typeof updatedAt !== "string") return false; const { data } = await service.from(STUDIO_TABLE).delete().eq("id", x).eq("user_id", user.id).eq("status", "failed").eq("updated_at", updatedAt).select("id"); return (data?.length ?? 0) === 1; },
+      archive: async (x) => { const { data } = await service.from(STUDIO_TABLE).update({ archived_at: new Date().toISOString() }).eq("id", x).eq("user_id", user.id).eq("status", "failed").is("archived_at", null).select("id"); return (data?.length ?? 0) === 1; },
     });
     return NextResponse.json(out.body, { status: out.status });
   }

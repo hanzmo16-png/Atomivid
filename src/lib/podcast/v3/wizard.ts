@@ -231,6 +231,11 @@ export function withSavedAvatar(p: WizardParticipant, avatar: { id: string; name
 /** Especificación del estudio a partir del borrador. */
 /** Huella de lo que se produciría: exactamente lo que se envía al crear el episodio. */
 export function specKey(d: WizardDraft): string { return JSON.stringify(draftToSpec(d)); }
+/** Clave de la configuración tal como se calculaba antes del límite de avatar (borradores ya ligados a un episodio). */
+function legacySpecKey(d: WizardDraft): string {
+  const spec = draftToSpec(d); const { avatar_total_seconds: _cap, ...visual } = spec.visual as Record<string, unknown>; void _cap;
+  return JSON.stringify({ ...spec, visual });
+}
 
 /** El borrador deja de apuntar a un episodio: la próxima «Generación» crea uno nuevo (el anterior queda intacto). */
 export const releaseEpisode = (d: WizardDraft): WizardDraft => ({ ...d, episodeId: null, draftId: null, authorized: false, boundSpec: null });
@@ -245,7 +250,8 @@ export const releaseEpisode = (d: WizardDraft): WizardDraft => ({ ...d, episodeI
 export function bindEpisode(d: WizardDraft): WizardDraft {
   if (!d.episodeId && !d.draftId) return d.boundSpec ? { ...d, boundSpec: null } : d;
   if (d.boundSpec == null) return d.step === STEP.generacion ? { ...d, boundSpec: specKey(d) } : releaseEpisode(d);
-  return d.boundSpec === specKey(d) ? d : releaseEpisode(d);
+  // Un episodio ligado antes de existir el límite de avatar conserva su ligadura (su configuración no cambió).
+  return d.boundSpec === specKey(d) || (!d.boundSpec.includes('"avatar_total_seconds"') && d.boundSpec === legacySpecKey(d)) ? d : releaseEpisode(d);
 }
 
 export function draftToSpec(d: WizardDraft) {

@@ -156,10 +156,10 @@ const USER = "d2064950-7a95-4208-8dfb-d93b470d141d", EP = "21dbd6ce-558a-41dd-a4
 function deps(over: Partial<DeleteDeps> & { status?: string; owner?: string; opsRows?: { state: string }[] | null } = {}) {
   const calls: string[] = [];
   const d: DeleteDeps = {
-    load: async () => ({ id: EP, user_id: over.owner ?? USER, status: over.status ?? "failed", title: "El pasillo del horror", spec: { script: "…" }, estimate: {} }),
+    load: async () => ({ id: EP, user_id: over.owner ?? USER, status: over.status ?? "failed", title: "El pasillo del horror", spec: { script: "…" }, estimate: {}, updated_at: "2026-12-04T14:45:23.492Z" }),
     ops: async () => (over.opsRows === undefined ? [] : over.opsRows),
     backup: async (p) => { calls.push(`backup:${p}`); return true; },
-    remove: async () => { calls.push("remove"); return true; },
+    remove: async (_id, updatedAt) => { calls.push(`remove:${updatedAt}`); return true; },
     archive: async () => { calls.push("archive"); return true; },
     ...over,
   };
@@ -170,7 +170,7 @@ test("eliminar fallido: respaldo verificado primero y después se borra; solo el
   const ok = deps();
   const r = await deleteFailedEpisode(USER, EP, ok.d);
   assert.equal(r.status, 200); assert.equal(r.body.deleted, true);
-  assert.deepEqual(ok.calls, [`backup:${backupPath(USER, EP)}`, "remove"]);
+  assert.deepEqual(ok.calls, [`backup:${backupPath(USER, EP)}`, "remove:2026-12-04T14:45:23.492Z"]);
   for (const status of ["generating", "authorized", "ready", "draft"]) {
     const x = deps({ status }); assert.equal((await deleteFailedEpisode(USER, EP, x.d)).status, 409); assert.deepEqual(x.calls, []);
   }
@@ -180,15 +180,46 @@ test("eliminar fallido: respaldo verificado primero y después se borra; solo el
 
 test("eliminar fallido: sin respaldo no se borra; con cargos sin conciliar no se toca; con historial se archiva (no se borra el historial)", async () => {
   const noBackup = deps({ backup: async () => false });
-  assert.equal((await deleteFailedEpisode(USER, EP, noBackup.d)).status, 503); assert.ok(!noBackup.calls.includes("remove"));
+  assert.equal((await deleteFailedEpisode(USER, EP, noBackup.d)).status, 503); assert.ok(!noBackup.calls.some((c) => c.startsWith("remove")));
   for (const state of ["reserved", "uncertain"]) {
     const x = deps({ opsRows: [{ state }] }); assert.equal((await deleteFailedEpisode(USER, EP, x.d)).status, 409); assert.deepEqual(x.calls, []);
   }
   const hist = deps({ opsRows: [{ state: "settled" }, { state: "released" }] });
   const r = await deleteFailedEpisode(USER, EP, hist.d);
-  assert.equal(r.body.deleted, false); assert.equal(r.body.archived, true); assert.ok(!hist.calls.includes("remove"));
+  assert.equal(r.body.deleted, false); assert.equal(r.body.archived, true); assert.ok(!hist.calls.some((c) => c.startsWith("remove")));
   const unreadable = deps({ opsRows: null });
   assert.equal((await deleteFailedEpisode(USER, EP, unreadable.d)).status, 503); assert.deepEqual(unreadable.calls, []);
   const raced = deps({ remove: async () => false });
   assert.equal((await deleteFailedEpisode(USER, EP, raced.d)).status, 409);
+});
+
+test("revisión: un recorte de menos de 0,05 s también se aplica (el plan nunca supera el límite)", () => {
+  const t = [20, 20, 20, 20, 10.03].map((sec, i) => ({ id: `T${i}`, speaker: "A" as const, kind: "pregunta" as const, text: "x".repeat(200), seconds: sec }));
+  const p = planEpisode({ mode: "avatar", turns: t, assets, avatarFrequency: 1, avatarMaxSeconds: 20, recreations: false, hasAvatar: { A: true, B: false }, avatarTotalSeconds: 90 });
+  assert.ok((p.avatarBillableSeconds ?? 0) <= 90, String(p.avatarBillableSeconds)); assert.equal(p.issues.length, 0, p.issues.join(";"));
+});
+
+test("revisión: con el máximo de clips fijado al crear, turnos reales más cortos nunca piden más llamadas", () => {
+  const est = turns(35).map((x) => ({ ...x, seconds: 20 }));
+  const base: PlanInput = { mode: "dialogo", turns: est, assets, avatarFrequency: 0.5, avatarMaxSeconds: 20, recreations: false, hasAvatar: { A: true, B: true }, avatarTotalSeconds: 60 };
+  const fixed = planEpisode(base).avatarClips!;
+  const real = planEpisode({ ...base, turns: est.map((x) => ({ ...x, seconds: 10 })), avatarClipsMax: fixed });
+  assert.ok((real.avatarClips ?? 0) <= fixed, `${real.avatarClips} > ${fixed}`);
+  assert.ok((planEpisode({ ...base, turns: est.map((x) => ({ ...x, seconds: 10 })) }).avatarClips ?? 0) > fixed, "sin el máximo fijado habría más clips");
+});
+
+test("revisión: inicio del día correcto en un día de cambio de horario", () => {
+  // Nueva York pasa a horario de verano el 8-mar-2026 a las 2:00; la medianoche de ese día es 05:00 UTC.
+  assert.equal(startOfDayIn("America/New_York", new Date("2026-03-08T20:00:00Z")).toISOString(), "2026-03-08T05:00:00.000Z");
+  assert.equal(startOfDayIn("America/New_York", new Date("2026-11-01T20:00:00Z")).toISOString(), "2026-11-01T04:00:00.000Z");
+});
+
+test("revisión: un borrador ligado a un episodio antes del límite de avatar no pierde su episodio", async () => {
+  const { bindEpisode, specKey, STEP } = await import("./wizard");
+  const d = { ...defaultDraft(), mode: "dialogo" as const, modality: "dialogo" as const, step: STEP.generacion, episodeId: "e1" };
+  const spec = draftToSpec(d); const { avatar_total_seconds: _c, ...visual } = spec.visual as Record<string, unknown>; void _c;
+  const legacy = JSON.stringify({ ...spec, visual });
+  assert.equal(bindEpisode({ ...d, boundSpec: legacy }).episodeId, "e1");
+  assert.equal(bindEpisode({ ...d, boundSpec: specKey(d) }).episodeId, "e1");
+  assert.equal(bindEpisode({ ...d, boundSpec: specKey({ ...d, minutes: 59 }) }).episodeId, null);
 });

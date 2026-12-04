@@ -79,14 +79,19 @@ export async function heygenToday(service: Pick<import("@supabase/supabase-js").
     if (!p || !p.enabled) return null;
     const tz = String(p.timezone || "UTC");
     const dayStart = startOfDayIn(tz, new Date());
-    // Llamadas de hoy: operaciones admitidas del libro general + clips/preparaciones del estudio (su propio libro).
+    // Llamadas de hoy con la MISMA regla que la base (pi_supply_state.todayCalls): si la lectura está vencida se refresca
+    // (GET gratuito). Respaldo si aun así no la da: libro general sin reservas ni retenciones + TODAS las filas del estudio.
+    const state = async () => (await service.rpc("pi_supply_state", { p_provider: "heygen" })).data as { todayCalls?: unknown; level?: string; reason?: string } | null;
+    let st = await state();
+    if (st && st.todayCalls === undefined && st.level === "UNKNOWN") { const { refreshProviderSnapshot } = await import("@/lib/supply/monitor"); await refreshProviderSnapshot(service as never, "heygen").catch(() => false); st = await state(); }
     const [{ data: ops }, { data: studio }, { data: spent }, { data: snap }] = await Promise.all([
-      service.from("pi_paid_operations").select("status").eq("provider", "heygen").gte("created_at", dayStart.toISOString()).in("status", ["SUBMITTED", "PROVIDER_JOB_RECORDED", "RECONCILIATION_REQUIRED", "COMMITTED"]),
-      service.from("podcast_studio_operations").select("state").eq("provider", "heygen").gte("created_at", dayStart.toISOString()).neq("state", "released"),
+      service.from("pi_paid_operations").select("status").eq("provider", "heygen").gte("created_at", dayStart.toISOString()).neq("status", "RESERVED").neq("method", "capacity_hold"),
+      service.from("podcast_studio_operations").select("state").eq("provider", "heygen").gte("created_at", dayStart.toISOString()),
       service.rpc("pi_supply_spend", { p_provider: "heygen", p_start: dayStart.toISOString() }),
       service.from("pi_capacity_snapshots").select("available,reliability").eq("provider", "heygen").order("checked_at", { ascending: false }).limit(1),
     ]);
-    const used = (ops?.length ?? 0) + (studio?.length ?? 0);
+    const fromState = Number(st?.todayCalls);
+    const used = Number.isFinite(fromState) ? fromState : (ops?.length ?? 0) + (studio?.length ?? 0);
     const max = Number(p.max_daily_calls), cap = Number(p.daily_cap_usd), spentUsd = Number(spent ?? 0);
     if (!Number.isFinite(max) || !Number.isFinite(cap) || !Number.isFinite(spentUsd)) return null;
     const s = (snap as { available: number | string | null; reliability: string }[] | null)?.[0];
@@ -96,11 +101,16 @@ export async function heygenToday(service: Pick<import("@supabase/supabase-js").
 }
 /** Inicio del día en una zona horaria IANA (para contar llamadas y gasto «de hoy» como la política). */
 export function startOfDayIn(tz: string, now: Date): Date {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })
-    .formatToParts(now).map((x) => [x.type, x.value]));
-  const asUtc = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second);
-  const offset = asUtc - Math.floor(now.getTime() / 1000) * 1000;
-  return new Date(Date.UTC(+parts.year, +parts.month - 1, +parts.day) - offset);
+  const offsetAt = (t: Date) => {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })
+      .formatToParts(t).map((x) => [x.type, x.value]));
+    return { parts, offset: Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second) - Math.floor(t.getTime() / 1000) * 1000 };
+  };
+  const { parts, offset } = offsetAt(now);
+  const midnightLocal = Date.UTC(+parts.year, +parts.month - 1, +parts.day);
+  // El desfase de la medianoche (no el de «ahora»): correcto también los días de cambio de horario.
+  const guess = new Date(midnightLocal - offset);
+  return new Date(midnightLocal - offsetAt(guess).offset);
 }
 
 /** ¿Cabe el avatar del plan en lo que HeyGen permite hoy? null = cabe (o no hay avatar). */

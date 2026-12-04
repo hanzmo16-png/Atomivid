@@ -15,8 +15,9 @@ export type DeleteDeps = {
   ops: (id: string) => Promise<{ state: string }[] | null>;
   /** Escribe el respaldo y lo vuelve a leer; true solo si quedó íntegro. */
   backup: (path: string, json: string) => Promise<boolean>;
-  /** Borra la fila solo si sigue «failed» y es del dueño; true si borró exactamente una. */
-  remove: (id: string) => Promise<boolean>;
+  /** Borra la fila solo si sigue «failed», es del dueño y no cambió desde que se leyó (misma `updated_at`: un reintento
+   *  entre la lectura del libro y el borrado la cambia, y entonces no se borra nada). true si borró exactamente una. */
+  remove: (id: string, updatedAt: unknown) => Promise<boolean>;
   archive: (id: string) => Promise<boolean>;
   now?: () => string;
 };
@@ -35,9 +36,9 @@ export async function deleteFailedEpisode(userId: string, id: string, d: DeleteD
   if (!(await d.backup(path, JSON.stringify({ kind: "podcast-studio-episode-backup", deletedAt: at, episode: row }, null, 2)))) return { status: 503, body: { error: "No se pudo guardar el respaldo del guion y la configuración; no se eliminó nada." } };
   if (ops.length > 0) {
     // Hay historial de costos: se conserva (no se borra la fila); el episodio sale de la lista principal.
-    await d.archive(id);
+    if (!(await d.archive(id))) return { status: 409, body: { error: "No se pudo archivar (¿cambió de estado o ya estaba archivado?). No se borró nada.", backup: path } };
     return { status: 200, body: { ok: true, deleted: false, archived: true, backup: path, note: "Tenía historial de costos: se archivó y se conserva todo (no se borra el historial financiero)." } };
   }
-  if (!(await d.remove(id))) return { status: 409, body: { error: "El episodio cambió de estado mientras se eliminaba (¿se reintentó?). No se borró." } };
+  if (!(await d.remove(id, row.updated_at))) return { status: 409, body: { error: "El episodio cambió de estado mientras se eliminaba (¿se reintentó?). No se borró." } };
   return { status: 200, body: { ok: true, deleted: true, backup: path } };
 }

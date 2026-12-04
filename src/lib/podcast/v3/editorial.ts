@@ -201,7 +201,8 @@ export function planEpisode(input: PlanInput): EditorialPlan {
         shot = { kind, facing: turn.speaker, reason: kind === "two_shot" ? "Plano general: los dos en el mismo estudio, a cada lado de la mesa." : "Primer plano de quien habla, en su asiento." };
       } else shot = { kind: turn.speaker === "A" ? "avatar_a" : "avatar_b", reason: "El avatar presenta este turno." };
       // Duración máxima por aparición: el resto del turno pasa a imagen relacionada (la voz sigue).
-      if (capped < dur - 0.05) {
+      // Con límite acumulado el corte es exacto (nunca se factura de más); sin él, la tolerancia de siempre.
+      if (capped < dur - (allocated !== undefined ? 1e-6 : 0.05)) {
         shots.push({ turn_id: turn.id, speaker: turn.speaker, start, end: start + capped, ...shot });
         avatarSeconds[turn.speaker] += capped;
         if (shot.kind === "two_shot") avatarSeconds[turn.speaker === "A" ? "B" : "A"] += capped;
