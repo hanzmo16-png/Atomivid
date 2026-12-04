@@ -35,7 +35,9 @@ export function estimateEpisodeCost(input: {
   const clips = input.plan.shots.filter((s) => s.kind === "avatar_a" || s.kind === "avatar_b" || s.kind === "two_shot" || s.kind === "over_shoulder");
   let avatar = 0, avatarSecs = 0;
   for (const s of clips) { const d = s.end - s.start; avatar += estimateHeygenCost(Math.max(1, d)); avatarSecs += d; }
-  lines.push({ concept: "avatar", detail: `${clips.length} apariciones · ${Math.round(avatarSecs)} s de avatar (HeyGen Avatar IV foto, ~USD 0.0385/s)${input.avatarCreations ? ` · ${input.avatarCreations} avatar(es) nuevos desde foto (sin costo de subida)` : ""}`, usd: r4(avatar), provider: "HeyGen" });
+  // Visible ≠ facturable: en un plano compartido el oyente es una foto fija (se ve, no se cobra).
+  const visible = Math.round((input.plan.avatarVisibleSeconds ?? avatarSecs));
+  lines.push({ concept: "avatar", detail: `${clips.length} clips (llamadas a HeyGen) · ${Math.round(avatarSecs)} s facturables${visible > Math.round(avatarSecs) ? ` · ${visible} s visibles (el oyente del plano compartido no se cobra)` : ""} (HeyGen Avatar IV foto, ~USD 0.0385/s)${input.avatarCreations ? ` · ${input.avatarCreations} avatar(es) nuevos desde foto (sin costo de subida)` : ""}`, usd: r4(avatar), provider: "HeyGen" });
   const il = input.illustrations;
   if (il) {
     const n = il.count + il.retries;
