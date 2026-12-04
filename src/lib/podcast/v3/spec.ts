@@ -78,6 +78,10 @@ export const StudioSpec = z.object({
     /** Proporción de turnos en que aparece el avatar (B/C) y máximo de segundos por aparición: controlan el costo. */
     avatar_frequency: z.number().min(0).max(1).default(0.5),
     avatar_max_seconds: z.number().min(3).max(120).default(20),
+    /** Límite ACUMULADO de segundos facturables de avatar en todo el episodio (HeyGen). Ausente = episodios anteriores. */
+    avatar_total_seconds: z.number().min(0).max(3600).optional(),
+    /** Máximo de clips de avatar (llamadas a HeyGen) del episodio, fijado al crear según la cuota disponible. */
+    avatar_clips_max: z.number().int().min(0).max(500).optional(),
     recreations: z.boolean().default(true),
     /** Proveedor visual elegido: nunca se sustituye en silencio (ver studio.ts). «pexels» solo para leer episodios anteriores. */
     provider: z.enum(["pexels", "recraft", "solo_set"]).default("recraft"),

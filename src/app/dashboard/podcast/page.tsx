@@ -18,7 +18,7 @@ import { listStudioEpisodes } from "@/lib/podcast/v3/store";
 import { AUTO_GROUPED, incompleteLibraryNotice, libraryView, listClassicEpisodes, shownCount, VIEW_STEP, type OwnerRowsClient } from "@/lib/podcast/library";
 import { LibraryArchiveButton } from "./LibraryArchiveButton";
 import { studioFlagFor, studioGenerationEnabled, visualProviders } from "@/lib/podcast/v3/studio";
-import { studioRecraftBlocker } from "@/lib/podcast/v3/readiness";
+import { studioRecraftBlocker, heygenToday } from "@/lib/podcast/v3/readiness";
 import { RECORDING_BUCKET } from "@/lib/video/avatar/recording";
 
 const STATUS: Record<PodcastEpisode["status"], string> = { draft: "Borrador", generating: "Generando", ready: "Listo", failed: "Con error" };
@@ -75,6 +75,8 @@ export default async function PodcastPage({ searchParams }: { searchParams: Prom
     photoUrl: a.source_photo_path && !a.source_deleted_at ? (await service.storage.from(RECORDING_BUCKET).createSignedUrl(a.source_photo_path, 3600)).data?.signedUrl ?? null : null })));
   // Estado real de Recraft (política y saldo, solo lectura): el asistente muestra el motivo si hoy no puede producir.
   const recraftBlock = v3Enabled ? await studioRecraftBlocker(service) : null;
+  // Lo que HeyGen admite hoy (política diaria interna y saldo verificado): se ve al elegir los avatares, antes de configurar todo.
+  const heygen = v3Enabled ? await heygenToday(service) : null;
   const wizardVoices = voicesError ? [] : voiceAvailability(voices, user);
   // Catálogo de anfitriones: fotos, recortes y muestras en el almacenamiento privado → enlaces firmados (1 h).
   const sign = async (p: string) => (await service.storage.from("videos").createSignedUrl(p, 3600)).data?.signedUrl ?? null;
@@ -105,7 +107,7 @@ export default async function PodcastPage({ searchParams }: { searchParams: Prom
       )}
       {voicesError && <p className="mt-3 text-sm text-danger">{voicesError}</p>}
       <PodcastFreshEntry modo={typeof sp.modo === "string" ? sp.modo : undefined} entrada={typeof sp.entrada === "string" ? sp.entrada : undefined} idea={typeof sp.idea === "string" ? sp.idea : undefined}>
-        <PodcastWizard voices={wizardVoices} avatars={avatars} v2Enabled={podcastV2Enabled()} v3Enabled={v3Enabled} generationEnabled={generationEnabled} providers={visualProviders(process.env, recraftBlock)} previewNotice={previewNotice} hosts={hosts} />
+        <PodcastWizard voices={wizardVoices} avatars={avatars} v2Enabled={podcastV2Enabled()} v3Enabled={v3Enabled} generationEnabled={generationEnabled} providers={visualProviders(process.env, recraftBlock)} previewNotice={previewNotice} hosts={hosts} heygen={heygen} />
       </PodcastFreshEntry>
       <details className="mt-4 rounded-lg border border-border p-3">
         <summary className="cursor-pointer text-sm font-medium text-ink">Formulario clásico (grabación propia, guion A/B)</summary>
