@@ -833,7 +833,7 @@ function LogoBadge({ accentColor }: { accentColor: string }) {
           <circle cx="12" cy="12" r="2.6" fill={accentColor} />
         </svg>
         <span style={{ fontFamily: "Arial, Helvetica, sans-serif", fontWeight: 700, fontSize: 20, color: "white", textShadow: "0 1px 4px rgba(0,0,0,0.6)" }}>
-          Atomivid
+          Atomicvid
         </span>
       </div>
     </AbsoluteFill>
