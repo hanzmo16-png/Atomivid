@@ -214,11 +214,16 @@ export function ResultView({
         {/* Control de costos (2026-10-18): the script of a failed attempt is kept and reviewable. Navigation only:
             opening the review generates nothing and calls no provider. */}
         {/* A recoverable Reel says what the review offers (the same «Reintentar» the history card links to). */}
-        {/* A stalled Reel with attempts left gets the same review-and-retry path as the history card (never a dead end). */}
-        {((request.status === "failed" && Boolean(request.script_json)) || (stalled && canReviewReelRetry(request, nowMs))) && !isLongForm && (
+        {request.status === "failed" && Boolean(request.script_json) && !isLongForm && (
           <div className="mt-4 flex justify-center">
             <LinkButton href={`/dashboard/review/${request.id}`}>{request.recorded_audio_path ? "Revisar grabación"
               : canReviewReelRetry(request, nowMs) ? "Revisar y reintentar" : "Revisar guion"}</LinkButton>
+          </div>
+        )}
+        {/* A stalled Reel with attempts left gets the same review-and-retry path as the history card (never a dead end). */}
+        {request.status !== "failed" && stalled && !isLongForm && canReviewReelRetry(request, nowMs) && (
+          <div className="mt-4 flex justify-center">
+            <LinkButton href={`/dashboard/review/${request.id}`}>{request.recorded_audio_path ? "Revisar grabación" : "Revisar y reintentar"}</LinkButton>
           </div>
         )}
         {longFormRetry && (needsSupport ? (
