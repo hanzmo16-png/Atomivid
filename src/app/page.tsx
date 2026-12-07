@@ -59,7 +59,7 @@ const FAQ = [
   },
   {
     q: "¿En qué formato se genera el video?",
-    a: "Vertical 1080×1920 (9:16), el formato nativo de Reels, TikTok Shorts y YouTube Shorts.",
+    a: "Vertical 1080×1920 (9:16), el formato nativo de Reels, TikTok y YouTube Shorts.",
   },
   {
     q: "¿Puedo revisar el guion antes de generar el video final?",

@@ -95,7 +95,7 @@ export default function TermsPage() {
         Puedes solicitar la eliminación de la fotografía fuente y del avatar creado a
         partir de ella en cualquier momento; el borrado en nuestro almacenamiento se
         confirma de forma inmediata, y el borrado en el proveedor externo se intenta
-        pero no siempre puede confirmarse (ver documentación técnica citada arriba).
+        pero no siempre puede confirmarse.
       </p>
     </LegalLayout>
   );

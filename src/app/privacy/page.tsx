@@ -28,8 +28,8 @@ export default function PrivacyPage() {
           Atomicvid no almacena números de tarjeta.
         </li>
         <li>
-          Si te apuntas a la lista de acceso anticipado, tu correo y la fecha en que diste tu consentimiento,
-          solo para escribirte sobre ese acceso.
+          Si te apuntas a una lista de aviso (apertura de los planes de Reels/Shorts o acceso anticipado a
+          documentales), tu correo y la fecha en que diste tu consentimiento, solo para escribirte sobre eso.
         </li>
         <li>
           Medición propia de uso: un identificador aleatorio en una cookie de este sitio (sin tu nombre ni tu
