@@ -50,7 +50,7 @@ test("CLI preserves a failed public sample as nonzero without exposing response 
   {encoding:"utf8",timeout:30_000,env:{PATH:process.env.PATH,NODE_ENV:"test",PREVIEW_FIXTURE_REJECT_ALICE:"1"}});
  assert.equal(r.status,1,r.error?.message);
  assert.match(r.stdout,/PREVIEW_HEADER_ONLY_OK es-public-m-brian/);
- assert.match(r.stderr,/PREVIEW_UNVERIFIED es-public-f-alice/);
+ assert.match(r.stderr,/PREVIEW_UNVERIFIED es-public-f-alice HTTP_206_MIME_text\/plain/);
  assert.doesNotMatch(r.stdout+r.stderr,/https:\/\/preview\.invalid/);
 });
 test("CLI passes only when every public sample and model check is accredited",()=>{
@@ -58,4 +58,13 @@ test("CLI passes only when every public sample and model check is accredited",()
   {encoding:"utf8",timeout:30_000,env:{PATH:process.env.PATH,NODE_ENV:"test"}});
  assert.equal(r.status,0,r.stderr||r.error?.message);
  assert.match(r.stdout,/PREVIEW_HEADER_ONLY_OK es-public-f-alice/);
+});
+
+test("CLI continues after transport failure, preserves failure and logs no upstream detail",()=>{
+ const r=spawnSync(process.execPath,["--import","tsx","--import","./scripts/audio-studio/fixtures/public-preview-fetch.mjs","scripts/audio-studio/public-catalog-check.mjs"],
+  {encoding:"utf8",timeout:30_000,env:{PATH:process.env.PATH,NODE_ENV:"test",PREVIEW_FIXTURE_FETCH_FAIL_BRIAN:"1"}});
+ assert.equal(r.status,1,r.error?.message);
+ assert.match(r.stderr,/PREVIEW_UNVERIFIED es-public-m-brian FETCH_FAILED/);
+ assert.match(r.stdout,/PREVIEW_HEADER_ONLY_OK es-public-f-alice/);
+ assert.doesNotMatch(r.stdout+r.stderr,/private upstream detail|https:\/\/preview\.invalid/);
 });

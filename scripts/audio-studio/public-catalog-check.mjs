@@ -41,14 +41,20 @@ for (const model of ['eleven_multilingual_v2', 'eleven_v4_turbo']) {
 let previewFailures = 0;
 for (const id of ['es-public-m-brian', 'es-public-f-alice']) {
   const preview = catalog.find(v => v.id === id)?.previewUrl;
-  if (!preview) throw new Error(`No preview for ${id}`);
-  const r = await fetch(preview, { headers: { Range: 'bytes=0-1023' }, signal: AbortSignal.timeout(20000) });
+  let diagnostic = 'NO_PREVIEW';
   try {
+    if (!preview) throw new Error('Missing public preview');
+    diagnostic = 'FETCH_FAILED';
+    const r = await fetch(preview, { headers: { Range: 'bytes=0-1023' }, signal: AbortSignal.timeout(20000) });
+    // Closed categories only: never log provider bodies, URLs or arbitrary header values.
+    const type = r.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+    const mime = ['audio/mpeg', 'audio/mp3', 'text/plain', 'application/json', 'text/html'].includes(type) ? type : 'OTHER';
+    diagnostic = `HTTP_${r.status}_MIME_${mime}`;
     await verifyMp3Preview(r);
     console.log('PREVIEW_HEADER_ONLY_OK', id);
   } catch {
     previewFailures++;
-    console.error('PREVIEW_UNVERIFIED', id); // Public preset only; no URL, payload, token or private voice.
+    console.error('PREVIEW_UNVERIFIED', id, diagnostic); // Public preset only; no URL, payload, token or private voice.
   }
 }
 
