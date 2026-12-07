@@ -42,3 +42,20 @@ test("assembles fragmented header evidence and cancels on rejected MIME",async()
  await assert.rejects(verifyMp3Preview(new Response(bad,{status:206,headers:{"content-type":"text/plain","content-range":"bytes 0-1023/50000"}})));
  assert.equal(cancelled,true);
 });
+
+// A probe failure must remain fatal after all independent public sample checks.
+import { spawnSync } from "node:child_process";
+test("CLI preserves a failed public sample as nonzero without exposing response payloads",()=>{
+ const r=spawnSync(process.execPath,["--import","tsx","--import","./scripts/audio-studio/fixtures/public-preview-fetch.mjs","scripts/audio-studio/public-catalog-check.mjs"],
+  {encoding:"utf8",timeout:30_000,env:{PATH:process.env.PATH,NODE_ENV:"test",PREVIEW_FIXTURE_REJECT_ALICE:"1"}});
+ assert.equal(r.status,1,r.error?.message);
+ assert.match(r.stdout,/PREVIEW_HEADER_ONLY_OK es-public-m-brian/);
+ assert.match(r.stderr,/PREVIEW_UNVERIFIED es-public-f-alice/);
+ assert.doesNotMatch(r.stdout+r.stderr,/https:\/\/preview\.invalid/);
+});
+test("CLI passes only when every public sample and model check is accredited",()=>{
+ const r=spawnSync(process.execPath,["--import","tsx","--import","./scripts/audio-studio/fixtures/public-preview-fetch.mjs","scripts/audio-studio/public-catalog-check.mjs"],
+  {encoding:"utf8",timeout:30_000,env:{PATH:process.env.PATH,NODE_ENV:"test"}});
+ assert.equal(r.status,0,r.stderr||r.error?.message);
+ assert.match(r.stdout,/PREVIEW_HEADER_ONLY_OK es-public-f-alice/);
+});

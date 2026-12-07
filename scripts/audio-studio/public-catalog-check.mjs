@@ -38,13 +38,19 @@ for (const model of ['eleven_multilingual_v2', 'eleven_v4_turbo']) {
     if (ready.length < 6) incomplete = true;
   }
 }
+let previewFailures = 0;
 for (const id of ['es-public-m-brian', 'es-public-f-alice']) {
   const preview = catalog.find(v => v.id === id)?.previewUrl;
   if (!preview) throw new Error(`No preview for ${id}`);
   const r = await fetch(preview, { headers: { Range: 'bytes=0-1023' }, signal: AbortSignal.timeout(20000) });
-  await verifyMp3Preview(r);
-  console.log('PREVIEW_HEADER_ONLY_OK', id);
+  try {
+    await verifyMp3Preview(r);
+    console.log('PREVIEW_HEADER_ONLY_OK', id);
+  } catch {
+    previewFailures++;
+    console.error('PREVIEW_UNVERIFIED', id); // Public preset only; no URL, payload, token or private voice.
+  }
 }
 
 
-if (incomplete) throw new Error('Incomplete real voice catalog');
+if (incomplete || previewFailures) throw new Error('Real voice catalog or preview evidence incomplete');
