@@ -6,6 +6,7 @@ import { safeParseJsonResponse } from "@/lib/http/safe-json";
 import { progressView, type LedgerActivity } from "@/lib/podcast/v3/progress";
 import { AtomProgress } from "@/components/podcast/AtomProgress";
 import { LibraryArchiveButton } from "./LibraryArchiveButton";
+import { DeleteFailedButton } from "./DeleteFailedButton";
 
 export type StudioListEpisode = { id: string; title: string; status: string; mode: string; cost_usd: number | null;
   /** Biblioteca limpia: archivado por el dueño; `autoNote` = agrupado solo en «Archivados» (con error, de prueba o
@@ -103,6 +104,7 @@ export function StudioEpisodeCard({ episode, canArchive }: { episode: StudioList
       {closedByDefault && !opened && <Button type="button" variant="secondary" size="sm" className="mt-2" data-testid={`studio-abrir-${episode.id}`} onClick={() => setOpened(true)}>Ver episodio</Button>}
       {closedByDefault && opened && <p className="mt-1 text-xs text-ink-muted" data-testid={`studio-abierto-${episode.id}`}>{openError ?? `Estado actual: ${STATUS[status] ?? status}. Abrirlo no lo saca de «Archivados» ni cambia nada.`}</p>}
       {canArchive && !episode.autoNote && status !== "authorized" && status !== "generating" && <LibraryArchiveButton kind="studio" id={episode.id} title={episode.title} archived={!!episode.archived} />}
+      {status === "failed" && <DeleteFailedButton id={episode.id} title={episode.title} />}
     </li>
   );
 }

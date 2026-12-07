@@ -58,7 +58,7 @@ export default async function NewLongFormVideoPage({
     <div className="mx-auto max-w-2xl">
       <h1 className="text-2xl font-bold text-ink">Nuevo video de YouTube</h1>
       <p className="mt-1 text-sm text-ink-muted">
-        Escribe la idea. ATOMIVID investiga, escribe el guion y te lo muestra antes de producir nada.
+        Escribe la idea. ATOMICVID investiga, escribe el guion y te lo muestra antes de producir nada.
       </p>
 
       {error && (

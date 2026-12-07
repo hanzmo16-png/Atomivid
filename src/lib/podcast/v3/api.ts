@@ -19,6 +19,8 @@ import { STUDIO_RUNNER_MAX_MS, type StudioEpisodeRow } from "./store";
 export { STUDIO_RUNNER_MAX_MS } from "./store";
 import { ledgerActivity, type LedgerOp } from "./progress";
 import { requireProvider, ProviderUnavailableError, visualProviders, lipTimeline, shotCoverage } from "./studio";
+import { heygenShortfall, type HeygenToday } from "./readiness";
+import type { EditorialPlan } from "./editorial";
 
 /** Proveedores de PLANIFICACIÓN (sin red, sin costo): solo para estimar; nunca generan medios. */
 export function planningProviders(): Providers {
@@ -56,10 +58,21 @@ export type ApiDeps = {
   env?: Record<string, string | undefined>;
   /** Motivo por el que Recraft no puede producir hoy (null = listo). Solo lectura; sin él no se comprueba. */
   recraftBlocker?: () => Promise<string | null>;
+  /** Llamadas/USD de HeyGen que quedan hoy bajo la política interna (solo lectura). Sin él no se comprueba. */
+  heygenToday?: () => Promise<HeygenToday | null>;
 };
 type Out = { status: number; body: Record<string, unknown> };
 export const STUDIO_MAX_AUTHORIZED_USD = 50;
 const DISABLED: Out = { status: 503, body: { error: "Los modos de estudio (avatar y conversación) se activan tras autorizar la migración y PODCAST_V3_ENABLED. La narración sigue disponible." } };
+
+/** Avatar del plan: clips (llamadas), segundos facturables y visibles, límite elegido y lo que HeyGen admite hoy. */
+async function avatarSummary(spec: Spec, pf: { plan: EditorialPlan; estimate: { lines: { concept: string; usd: number }[] } }, d: ApiDeps) {
+  const clips = pf.plan.avatarClips ?? 0;
+  const usd = pf.estimate.lines.find((l) => l.concept === "avatar")?.usd ?? 0;
+  const today = spec.output === "video" && clips > 0 && d.heygenToday ? await d.heygenToday() : null;
+  return { clips, billableSeconds: Math.round(pf.plan.avatarBillableSeconds ?? 0), visibleSeconds: Math.round(pf.plan.avatarVisibleSeconds ?? 0), usd,
+    capSeconds: spec.visual.avatar_total_seconds ?? null, heygen: today, shortfall: heygenShortfall({ clips, usd }, today) };
+}
 
 export async function studioAction(d: ApiDeps, body: Record<string, unknown> | null): Promise<Out> {
   const b = body ?? {};
@@ -106,10 +119,12 @@ export async function studioAction(d: ApiDeps, body: Record<string, unknown> | n
     providers: visualProviders(d.env ?? process.env, recraftBlock), lipTimeline: lipTimeline(pf.plan).slice(0, 40), coverage: shotCoverage(pf.plan),
     turnList: pf.turns.slice(0, 60).map((t) => ({ id: t.id, speaker: t.speaker, kind: t.kind, text: t.text.slice(0, 140) })),
     // Duración estimada del guion frente a la pedida (incidente 8f05fc37): la pantalla Producir la muestra antes de cobrar.
-    duration: scriptDuration(stored) };
+    duration: scriptDuration(stored),
+    avatar: await avatarSummary(stored, pf, d) };
   if (b.action === "estimate") return { status: 200, body: { estimate } };
   if (b.action === "create") {
     if (!d.enabled) return DISABLED;
+    if (estimate.avatar.shortfall) return { status: 409, body: { error: estimate.avatar.shortfall, code: "HEYGEN_HOY", estimate } };
     if (estimate.overBudget) return { status: 402, body: { error: `El costo estimado (USD ${estimate.totalUsd.toFixed(2)}) supera tu presupuesto máximo (USD ${spec.budget_usd.toFixed(2)}). Sube el presupuesto o reduce apariciones del avatar.`, estimate } };
     // Episodio largo cuyo guion no alcanza lo pedido: no se promete una duración que no cabe. Sin aceptar la duración real
     // no se crea; al aceptarla, lo prometido (target_minutes) pasa a ser lo que el guion da y se guarda lo que se pidió.
@@ -118,6 +133,9 @@ export async function studioAction(d: ApiDeps, body: Record<string, unknown> | n
       if (b.acceptDuration !== true) return { status: 409, body: { error: `${estimate.duration.message} Alarga el guion en «Contenido» o acepta esa duración para continuar.`, code: "DURACION", duration: estimate.duration } };
       toStore = { ...stored, requested_minutes: stored.target_minutes, target_minutes: acceptedMinutes(estimate.duration) };
     }
+    // Con límite de avatar, el máximo de clips queda fijado al del plan estimado: el plan definitivo (duraciones reales de
+    // la voz) nunca pide más llamadas a HeyGen de las comprobadas aquí y en la verificación previa del worker.
+    if (toStore.visual.avatar_total_seconds !== undefined && toStore.visual.avatar_clips_max === undefined) toStore = { ...toStore, visual: { ...toStore.visual, avatar_clips_max: estimate.avatar.clips } };
     const row = await d.insert({ user_id: d.userId, title: toStore.title, mode: toStore.mode, spec: toStore, status: "draft", estimate, estimated_usd: estimate.totalUsd });
     if (row === "missing") return DISABLED;
     if (!row) return { status: 500, body: { error: "No se pudo guardar el episodio." } };

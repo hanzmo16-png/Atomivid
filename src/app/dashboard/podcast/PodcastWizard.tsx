@@ -20,12 +20,16 @@ import { SavedAvatarPicker } from "@/components/podcast/SavedAvatarPicker";
 import { CONSENT_TEXT, INTENSITY_DB, MODALITIES, MODALITY_LABEL, SCREENS, SCREEN_SECTIONS, STEP, STUDIO_BUDGET_MAX_USD, screenErrors, screenOf, screenStart, withFormat, WIZARD_STORAGE_KEY, bindEpisode, defaultDraft, syncScriptNames, withOwnAvatar, withSavedAvatar, avatarSummary, draftToSpec, releaseEpisode, specKey, draftToV2, durationFit, estimateMinutes, shortScriptNotice, loadDraft, modalityToMode, voiceKindFor, withHost, withoutHost, withVoiceKinds, type Modality, type WizardDraft } from "@/lib/podcast/v3/wizard";
 import type { VisualProvider } from "@/lib/podcast/v3/studio";
 
+import { AvatarControl } from "./AvatarControl";
+import type { HeygenToday } from "@/lib/podcast/v3/readiness";
 export type WizardVoice = { voiceId: string; name: string; available: boolean; note: string | null; kind: "sintetica" | "clonada" };
 export type WizardAvatar = { id: string; name: string; photoUrl?: string | null };
 type LipSeg = { start: number; end: number; shot: string; speaker: "A" | "B" | null; lips: { A: string; B: string } };
 type Estimate = { lines: { concept: string; detail: string; usd: number; provider: string }[]; totalUsd: number; assumptions: string[]; turns: number; mood: string; shots: Record<string, number>; overBudget: boolean; byProvider?: Record<string, number>; lipTimeline?: LipSeg[]; coverage?: Record<string, boolean>; turnList?: { id: string; speaker: "A" | "B"; kind: string; text: string }[];
   /** Duración que da el guion frente a la pedida (incidente 8f05fc37); en un episodio largo muy corto, hay que aceptarla. */
-  duration?: { needsAcceptance: boolean; short: boolean; message: string | null; estimatedMinutes: number; targetMinutes: number } };
+  duration?: { needsAcceptance: boolean; short: boolean; message: string | null; estimatedMinutes: number; targetMinutes: number };
+  /** Avatar del plan exacto: clips (llamadas a HeyGen), segundos facturables y visibles, límite y lo que HeyGen admite hoy. */
+  avatar?: { clips: number; billableSeconds: number; visibleSeconds: number; usd: number; capSeconds: number | null; heygen: HeygenToday | null; shortfall: string | null } };
 type Status = { episode: { id?: string; title?: string; status: string; progress: unknown; updated_at?: string | null; error: string | null; cost_usd: number | null; output?: "audio" | "video"; audio_path?: string | null }; activity?: LedgerActivity | null; video_url: string | null; audio_url: string | null };
 /** Anfitrión del catálogo con lo que la página necesita: tarjeta (foto, muestra de voz) y recorte para la vista previa. */
 export type WizardHost = HostCard & { cutout: PreviewHost };
@@ -40,7 +44,7 @@ const MODE_HELP: Record<Modality, string> = {
 const SHOT_LABEL: Record<string, string> = { avatar_a: "Primer plano A", avatar_b: "Primer plano B", two_shot: "Plano general (los dos)", over_shoulder: "Sobre el hombro", imagen: "Imagen", recreacion: "Recreación", archivo: "Archivo", transicion: "Transición", titulo: "Título", estudio_quieto: "Anfitriones en el estudio (plano fijo)" };
 const KIND_LABEL: Record<string, string> = { pregunta: "pregunta", respuesta: "respuesta", comentario: "comentario", reaccion: "reacción", desacuerdo: "desacuerdo", transicion: "transición", apertura: "apertura", cierre: "cierre", narracion: "narración" };
 
-export function PodcastWizard({ voices, avatars, v2Enabled, v3Enabled, generationEnabled = v3Enabled, providers = [], previewNotice = null, hosts = [] }: { voices: WizardVoice[]; avatars: WizardAvatar[]; v2Enabled: boolean; v3Enabled: boolean; generationEnabled?: boolean; providers?: VisualProvider[]; previewNotice?: string | null; hosts?: WizardHost[] }) {
+export function PodcastWizard({ voices, avatars, v2Enabled, v3Enabled, generationEnabled = v3Enabled, providers = [], previewNotice = null, hosts = [], heygen = null }: { voices: WizardVoice[]; avatars: WizardAvatar[]; v2Enabled: boolean; v3Enabled: boolean; generationEnabled?: boolean; providers?: VisualProvider[]; previewNotice?: string | null; hosts?: WizardHost[]; heygen?: HeygenToday | null }) {
   const router = useRouter();
   const [raw, setRawState] = useState<WizardDraft>(defaultDraft);
   // Cualquier cambio del borrador mantiene el guion al día con los nombres de los participantes (syncScriptNames).
@@ -61,7 +65,11 @@ export function PodcastWizard({ voices, avatars, v2Enabled, v3Enabled, generatio
   /** Borrador retomado al entrar (si tenía trabajo): se avisa con claridad y se ofrece empezar uno nuevo sin borrarlo. */
   const [resumed, setResumed] = useState<{ label: string; minutes: number } | null>(null);
   const [recoverable, setRecoverable] = useState(false);
-  const [estimate, setEstimate] = useState<Estimate | null>(null);
+  // Una estimación solo vale para los avatares, la duración y el guion con que se calculó: si cambian, se vuelve a calcular.
+  const estimateInputs = `${d.avatarMinutes}|${d.avatarFrequency}|${d.avatarMaxSeconds}|${d.minutes}|${d.script.length}|${d.mode}|${d.count}`;
+  const [estimateState, setEstimateState] = useState<{ key: string; value: Estimate } | null>(null);
+  const estimate = estimateState && estimateState.key === estimateInputs ? estimateState.value : null;
+  const setEstimate = (e: Estimate | null) => setEstimateState(e ? { key: estimateInputs, value: e } : null);
   // Aceptación explícita de la duración real (episodio largo cuyo guion no alcanza lo pedido). Se reinicia con cada estimación.
   const [acceptDuration, setAcceptDuration] = useState(false);
   const mustAcceptDuration = !!estimate?.duration?.needsAcceptance;
@@ -402,11 +410,7 @@ export function PodcastWizard({ voices, avatars, v2Enabled, v3Enabled, generatio
               )}
             </fieldset>
           ))}
-          {d.mode !== "narracion" && (<details className="rounded border border-border p-2"><summary className="cursor-pointer text-ink-muted">Opciones avanzadas de avatar</summary><div className="mt-2 grid gap-2">
-            <label>Frecuencia del avatar: {Math.round(d.avatarFrequency * 100)}% de los turnos<input aria-label="Frecuencia del avatar" type="range" min={0.1} max={1} step={0.1} value={d.avatarFrequency} onChange={(e) => set({ avatarFrequency: Number(e.target.value) })} className="w-full" /></label>
-            <label>Duración máxima por aparición: {d.avatarMaxSeconds} s<input aria-label="Duración máxima del avatar" type="range" min={5} max={60} step={5} value={d.avatarMaxSeconds} onChange={(e) => set({ avatarMaxSeconds: Number(e.target.value) })} className="w-full" /></label>
-            <p className="text-xs text-ink-muted">Segmentos cortos de avatar = menor costo. Solo mueve los labios quien habla; el otro queda en reposo. Cada avatar se genera por separado y se reutiliza.</p>
-          </div></details>)}
+          {d.mode !== "narracion" && <AvatarControl d={d} set={set} heygen={heygen} />}
         </div>
       )}
 
@@ -490,6 +494,11 @@ export function PodcastWizard({ voices, avatars, v2Enabled, v3Enabled, generatio
                 <tr className="font-semibold"><td colSpan={3}>Total estimado</td><td className="text-right">{USD(estimate.totalUsd)}</td></tr>
               </tbody></table></div>
               {estimate.byProvider && <ul className="text-xs" data-testid="costo-por-proveedor" aria-label="Costo por proveedor">{Object.entries(estimate.byProvider).map(([k, v]) => <li key={k}>{k}: {USD(v)}</li>)}</ul>}
+              {estimate.avatar && estimate.avatar.clips > 0 && (
+                <p className="text-xs" data-testid="avatar-plan">Avatar: <b>{estimate.avatar.clips}</b> clips (llamadas a HeyGen) · <b>{estimate.avatar.billableSeconds} s facturables</b>{estimate.avatar.capSeconds !== null ? ` de un límite de ${estimate.avatar.capSeconds} s` : ""} · {estimate.avatar.visibleSeconds} s visibles · {USD(estimate.avatar.usd)}.
+                  {estimate.avatar.heygen ? ` HeyGen hoy: ${estimate.avatar.heygen.callsLeft} de ${estimate.avatar.heygen.maxDailyCalls} llamadas y USD ${estimate.avatar.heygen.usdLeft.toFixed(2)} disponibles.` : ""}</p>
+              )}
+              {estimate.avatar?.shortfall && <p role="alert" className="text-xs text-danger" data-testid="avatar-insuficiente">{estimate.avatar.shortfall}</p>}
               <p className="text-xs text-ink-muted">{estimate.turns} turnos · música: {estimate.mood}. Supuestos: {estimate.assumptions.join(" ")}</p>
             </>
           )}
@@ -529,8 +538,8 @@ export function PodcastWizard({ voices, avatars, v2Enabled, v3Enabled, generatio
               checked={acceptDuration} onChange={setAcceptDuration} />}
             <p>Se generará «{d.title}» ({d.modality ? MODALITY_LABEL[d.modality] : MODE_LABEL[d.mode ?? "narracion"]}). Costo estimado: <b>{estimate ? USD(estimate.totalUsd) : "—"}</b>. Nunca se cobrará más de <b>{USD(d.budgetUsd)}</b>.</p>
             <label><input type="checkbox" aria-label="Autorizo el cargo" checked={d.authorized} onChange={(e) => set({ authorized: e.target.checked })} /> Autorizo generar este episodio con un cargo máximo de {USD(d.budgetUsd)}.</label>
-            <Button type="button" onClick={authorizeAndGenerate} loading={busy} disabled={!d.authorized || (estimate?.totalUsd ?? 0) > d.budgetUsd || (mustAcceptDuration && !acceptDuration)}>Generar episodio</Button>
-            {(!d.authorized || (estimate?.totalUsd ?? 0) > d.budgetUsd) && <p className="text-xs text-ink-muted" data-testid="motivo-generar">{(estimate?.totalUsd ?? 0) > d.budgetUsd ? "El costo estimado supera tu presupuesto máximo: súbelo o reduce las apariciones del avatar." : "Marca la casilla de autorización para poder generar."}</p>}
+            <Button type="button" onClick={authorizeAndGenerate} loading={busy} disabled={!d.authorized || (estimate?.totalUsd ?? 0) > d.budgetUsd || (mustAcceptDuration && !acceptDuration) || !!estimate?.avatar?.shortfall}>Generar episodio</Button>
+            {(!d.authorized || (estimate?.totalUsd ?? 0) > d.budgetUsd || !!estimate?.avatar?.shortfall) && <p className="text-xs text-ink-muted" data-testid="motivo-generar">{estimate?.avatar?.shortfall ? "HeyGen no alcanza hoy para este plan de avatar: ajusta los minutos de avatar en «Estilo»." : (estimate?.totalUsd ?? 0) > d.budgetUsd ? "El costo estimado supera tu presupuesto máximo: súbelo o reduce las apariciones del avatar." : "Marca la casilla de autorización para poder generar."}</p>}
           </>))}
           {started && foreign && (
             <div data-testid="wizard-episodio-anterior" className="grid gap-2">

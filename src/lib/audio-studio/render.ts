@@ -16,7 +16,7 @@ import { musicPlan, scriptLines, type AudioProject, type AudioResult, type Gener
 import { assertBlobPath, projectDir, type BlobStore, type ProjectStore } from "./store";
 import { segmentKey, settingsFor, type StudioVoice } from "./voice";
 import { assertAudioSegmentSupplyAdmission, AudioPaidSupplyBlockedError } from "./paid-supply-adapter";
-import { audioDemand, audioSegmentIdentity, type AudioPaidSupply } from "./paid-supply-port";
+import { audioCreditUnits, audioDemand, audioSegmentIdentity, type AudioPaidSupply } from "./paid-supply-port";
 
 /** Ambiente del estudio → pista CC0 de la biblioteca propia. */
 export const MOOD_TRACK: Record<MusicMood, Mood> = { calma: "relajante", reflexiva: "nostalgico", inspiradora: "inspirador", intensa: "tension" };
@@ -94,7 +94,7 @@ export async function renderProject(deps: RenderDeps, ownerId: string, id: strin
         if (!voiceId) throw new RenderError("La voz elegida no está configurada.");
         const key = segmentKey(provider.name, snap.ttsModel, voiceId, line.text, settings);
         if (!await store.hasBlob(assertBlobPath(`${dir}/tts/${key}.mp3`, ownerId, id)))
-          missing.set(key, audioDemand(snap, key, line.text.length, provider.usdFor(line.text.length)));
+          missing.set(key, audioDemand(snap, key, audioCreditUnits(snap.ttsModel, line.text.length), provider.usdFor(line.text.length)));
       }
       if (missing.size) await paid.reserve(snap, [...missing.values()]);
     }
@@ -133,7 +133,7 @@ export async function renderProject(deps: RenderDeps, ownerId: string, id: strin
           return readFile(local);
         };
         if (paid) {
-          const bytes = await paid.synth(snap, audioDemand(snap, key, line.text.length, cost), blob, store, produce);
+          const bytes = await paid.synth(snap, audioDemand(snap, key, audioCreditUnits(snap.ttsModel, line.text.length), cost), blob, store, produce);
           await writeFile(local, bytes);
           await syncUsage();
         } else {

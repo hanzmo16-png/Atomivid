@@ -179,7 +179,7 @@ export function AvatarFields({
         <div className="rounded-md border border-border-strong bg-surface-raised p-3 text-xs text-ink-muted">
           <p className="font-medium text-ink">Voz de narración</p>
           <p className="mt-1">
-            Usaremos la voz configurada en ATOMIVID para {language === "es" ? "español" : "inglés"}. La selección
+            Usaremos la voz configurada en ATOMICVID para {language === "es" ? "español" : "inglés"}. La selección
             individual de voz todavía no está habilitada; no se enviará una opción provisional al render.
           </p>
         </div>
