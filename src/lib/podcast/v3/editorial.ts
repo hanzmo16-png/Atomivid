@@ -31,8 +31,83 @@ export type PlanInput = {
   introSeconds?: number;
   /** Términos del tema: un turno sin imagen propia usa una imagen NO usada del tema antes que un plano vacío. */
   topicTerms?: string[];
+  /**
+   * Límite ACUMULADO de segundos FACTURABLES de avatar (HeyGen cobra el clip de quien habla; el oyente de un plano
+   * compartido es una foto fija sin costo). Ausente = sin límite total (episodios anteriores). 0 = sin avatar.
+   */
+  avatarTotalSeconds?: number;
+  /** Máximo de clips de avatar (llamadas a HeyGen) del episodio. Ausente = sin límite de clips. */
+  avatarClipsMax?: number;
 };
-export type EditorialPlan = { shots: Shot[]; issues: string[]; avatarSeconds: { A: number; B: number }; assetsUsed: string[] };
+export type EditorialPlan = { shots: Shot[]; issues: string[]; avatarSeconds: { A: number; B: number }; assetsUsed: string[];
+  /** Segundos de clips de HeyGen (lo que se factura) y número de clips (llamadas). */
+  avatarBillableSeconds?: number; avatarClips?: number;
+  /** Segundos con algún avatar en pantalla (incluye al oyente fijo de un plano compartido, que no se factura). */
+  avatarVisibleSeconds?: number };
+
+/** Duración mínima útil de una aparición del avatar: por debajo no se genera un clip (se cubre con imagen). */
+export const MIN_AVATAR_CLIP_SECONDS = 3;
+
+/**
+ * Reparto del límite acumulado de avatar: qué turnos llevan avatar y cuántos segundos. Determinista.
+ * - Candidatos: los turnos que la frecuencia ya elegía (mismo acumulador por hablante que el plan).
+ * - Equilibrio: con dos avatares, cada presentador recibe la mitad de los segundos y de los clips.
+ * - Reparto uniforme: se eligen apariciones espaciadas a lo largo del episodio (no se gasta todo al principio).
+ * - Cada clip ≤ duración máxima por aparición y ≥ MIN_AVATAR_CLIP_SECONDS; nunca se pasa del total ni de los clips.
+ * Devuelve null si no hay límite total ni de clips (comportamiento anterior).
+ */
+export function allocateAvatar(input: PlanInput): Map<string, number> | null {
+  if (input.avatarTotalSeconds === undefined && input.avatarClipsMax === undefined) return null;
+  const out = new Map<string, number>();
+  const total = Math.max(0, input.avatarTotalSeconds ?? Infinity), clipsMax = Math.max(0, Math.floor(input.avatarClipsMax ?? Infinity));
+  if (input.mode === "narracion" || input.avatarFrequency <= 0 || total < MIN_AVATAR_CLIP_SECONDS || clipsMax < 1) return out;
+  const acc = { A: 1 - input.avatarFrequency, B: 1 - input.avatarFrequency };
+  const cands: Record<"A" | "B", { id: string; len: number }[]> = { A: [], B: [] };
+  for (const turn of input.turns) {
+    acc[turn.speaker] += input.avatarFrequency;
+    if (acc[turn.speaker] >= 1 - 1e-9 && input.hasAvatar[turn.speaker]) {
+      acc[turn.speaker] -= 1;
+      const len = Math.min(turn.seconds ?? estimateSeconds(turn.text), input.avatarMaxSeconds);
+      if (len >= MIN_AVATAR_CLIP_SECONDS) cands[turn.speaker].push({ id: turn.id, len });
+    }
+  }
+  const speakers = (["A", "B"] as const).filter((x) => cands[x].length > 0);
+  if (!speakers.length) return out;
+  // Reparto entre presentadores: mitad y mitad; lo que uno no puede usar pasa al otro.
+  const shareSec: Record<"A" | "B", number> = { A: 0, B: 0 }, shareClips: Record<"A" | "B", number> = { A: 0, B: 0 };
+  if (speakers.length === 1) { shareSec[speakers[0]] = total; shareClips[speakers[0]] = clipsMax; }
+  else {
+    shareClips.A = Math.ceil(clipsMax / 2); shareClips.B = Math.floor(clipsMax / 2);
+    if (clipsMax === Infinity) { shareClips.A = Infinity; shareClips.B = Infinity; }
+    shareSec.A = total / 2; shareSec.B = total / 2;
+    for (const [x, y] of [["A", "B"], ["B", "A"]] as const) {
+      const need = cands[x].reduce((n, c) => n + c.len, 0);
+      if (need < shareSec[x]) { shareSec[y] += shareSec[x] - need; shareSec[x] = need; }
+      if (cands[x].length < shareClips[x]) { shareClips[y] += shareClips[x] - cands[x].length; shareClips[x] = cands[x].length; }
+    }
+  }
+  for (const x of speakers) {
+    const list = cands[x];
+    const maxK = Math.min(list.length, shareClips[x]);
+    if (!(maxK >= 1) || shareSec[x] < MIN_AVATAR_CLIP_SECONDS) continue;
+    // k apariciones espaciadas uniformemente; A empieza por el principio y B termina al final, así el avatar se reparte
+    // por todo el episodio aunque cada uno tenga una sola aparición. Se toma el menor k que agota los segundos.
+    const spaced = (k: number) => [...new Set(k <= 1 ? [x === "A" || speakers.length === 1 ? 0 : list.length - 1]
+      : Array.from({ length: k }, (_, j) => Math.round(j * (list.length - 1) / (k - 1))))];
+    let pick = spaced(1);
+    for (let k = 1; k <= maxK; k++) {
+      pick = spaced(k);
+      if (pick.reduce((n, i) => n + list[i].len, 0) >= shareSec[x] - 1e-9) break;
+    }
+    let left = shareSec[x];
+    for (const i of pick) {
+      const len = Math.min(list[i].len, left);
+      if (len < MIN_AVATAR_CLIP_SECONDS) break;
+      out.set(list[i].id, Math.round(len * 100) / 100); left -= len;
+    }
+  }
+  return out;
+}
 
 const STOP = new Set("de la el los las un una y o que en a por para con se su sus es son lo al del como más pero sus este esta eso esa muy ya no sí si le les me te nos hay fue era ser hace hoy aquí allí the of and to in is".split(" "));
 export const keywords = (text: string) => [...new Set(text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/[^a-z0-9ñ]+/).filter((w) => w.length > 3 && !STOP.has(w)))];
@@ -72,6 +147,8 @@ export function planEpisode(input: PlanInput): EditorialPlan {
   // apariciones al mismo hablante (prueba real 2026-10-28, episodio 0a482791: Valeria nunca habló a cámara).
   // Arranca de modo que el primer turno de cada uno lo presente su avatar.
   const acc = { A: 1 - input.avatarFrequency, B: 1 - input.avatarFrequency };
+  // Límite acumulado: los turnos con avatar y sus segundos se deciden antes (reparto uniforme y equilibrado).
+  const allocation = allocateAvatar(input);
   // Turno sin avatar ni imagen (p. ej. «Solo estudio y anfitriones»): los anfitriones siguen sentados en el estudio en
   // un plano fijo (foto, sin labios ni costo de avatar). Antes quedaba el estudio VACÍO (prueba real 2026-10-31,
   // episodio ba27b6f7: ~25 de 54 s sin nadie en pantalla).
@@ -84,8 +161,10 @@ export function planEpisode(input: PlanInput): EditorialPlan {
     const start = t, end = t + dur;
     acc[turn.speaker] += input.avatarFrequency;
     // Frecuencia 0 = sin avatar (el acumulador arranca en 1 y daba igualmente el primer turno).
-    const wantsAvatar = input.mode !== "narracion" && input.avatarFrequency > 0 && acc[turn.speaker] >= 1 - 1e-9 && input.hasAvatar[turn.speaker];
-    if (wantsAvatar) acc[turn.speaker] -= 1;
+    const byFrequency = input.mode !== "narracion" && input.avatarFrequency > 0 && acc[turn.speaker] >= 1 - 1e-9 && input.hasAvatar[turn.speaker];
+    if (byFrequency) acc[turn.speaker] -= 1;
+    const wantsAvatar = allocation ? allocation.has(turn.id) : byFrequency;
+    const allocated = allocation?.get(turn.id);
     const visual = () => {
       // Ilustración propia del turno (Recraft): describe ESTA intervención; nunca se reparte entre turnos.
       const own = input.assets.find((a) => a.forTurn === turn.id && !used.has(a.id));
@@ -113,7 +192,7 @@ export function planEpisode(input: PlanInput): EditorialPlan {
     if (input.mode === "narracion") {
       shot = visual() ?? { kind: "transicion", reason: "Sin imagen relacionada sin repetir: se usa un plano de transición (no una imagen ajena)." };
     } else if (wantsAvatar) {
-      const capped = Math.min(dur, input.avatarMaxSeconds);
+      const capped = Math.min(dur, input.avatarMaxSeconds, allocated ?? Infinity);
       if (input.mode === "dialogo" && input.hasAvatar.A && input.hasAvatar.B) {
         // Estudio compartido (2026-10-28): plano general de los dos sentados a la mesa para abrir, cerrar, cambiar de bloque,
         // reaccionar o discrepar; el resto, primer plano de quien habla en su asiento (misma posición que en el general).
@@ -122,12 +201,14 @@ export function planEpisode(input: PlanInput): EditorialPlan {
         shot = { kind, facing: turn.speaker, reason: kind === "two_shot" ? "Plano general: los dos en el mismo estudio, a cada lado de la mesa." : "Primer plano de quien habla, en su asiento." };
       } else shot = { kind: turn.speaker === "A" ? "avatar_a" : "avatar_b", reason: "El avatar presenta este turno." };
       // Duración máxima por aparición: el resto del turno pasa a imagen relacionada (la voz sigue).
-      if (capped < dur - 0.05) {
+      // Con límite acumulado el corte es exacto (nunca se factura de más); sin él, la tolerancia de siempre.
+      if (capped < dur - (allocated !== undefined ? 1e-6 : 0.05)) {
         shots.push({ turn_id: turn.id, speaker: turn.speaker, start, end: start + capped, ...shot });
         avatarSeconds[turn.speaker] += capped;
         if (shot.kind === "two_shot") avatarSeconds[turn.speaker === "A" ? "B" : "A"] += capped;
         const rest = visual() ?? still("Resto del turno sin imagen relacionada");
-        shots.push({ turn_id: turn.id, speaker: turn.speaker, start: start + capped, end, ...rest, reason: `Límite de ${input.avatarMaxSeconds}s por aparición; ${rest.reason}` });
+        const why = allocated !== undefined && allocated < Math.min(dur, input.avatarMaxSeconds) - 0.05 ? "Límite acumulado de avatar del episodio" : `Límite de ${input.avatarMaxSeconds}s por aparición`;
+        shots.push({ turn_id: turn.id, speaker: turn.speaker, start: start + capped, end, ...rest, reason: `${why}; ${rest.reason}` });
         t = end; return;
       }
       avatarSeconds[turn.speaker] += dur;
@@ -143,8 +224,16 @@ export function planEpisode(input: PlanInput): EditorialPlan {
   });
   const ids = shots.filter((s) => s.asset_id).map((s) => s.asset_id!);
   if (new Set(ids).size !== ids.length) issues.push("Imagen repetida en el plan.");
-  return { shots, issues, avatarSeconds, assetsUsed: ids };
+  const onCamera = shots.filter((s) => isAvatarShot(s.kind));
+  const avatarBillableSeconds = Math.round(onCamera.reduce((n, s) => n + (s.end - s.start), 0) * 100) / 100;
+  if (input.avatarTotalSeconds !== undefined && avatarBillableSeconds > input.avatarTotalSeconds + 0.01) issues.push("El plan supera el límite acumulado de avatar.");
+  if (input.avatarClipsMax !== undefined && onCamera.length > input.avatarClipsMax) issues.push("El plan supera el máximo de clips de avatar.");
+  return { shots, issues, avatarSeconds, assetsUsed: ids, avatarBillableSeconds, avatarClips: onCamera.length,
+    avatarVisibleSeconds: Math.round((avatarSeconds.A + avatarSeconds.B) * 100) / 100 };
 }
+
+/** Plano con clip de avatar hablando (lo que HeyGen genera y cobra). */
+export const isAvatarShot = (k: ShotKind) => k === "avatar_a" || k === "avatar_b" || k === "two_shot" || k === "over_shoulder";
 
 /** Comprobaciones del plan (pruebas y QC): continuidad temporal, etiquetas de recreación, sin repeticiones. */
 export function planIssues(plan: EditorialPlan): string[] {
