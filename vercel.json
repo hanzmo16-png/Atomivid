@@ -10,6 +10,8 @@
       "claude/pilot-budget-total": false,
       "claude/orchestrator-v1": false,
       "automation/quality-loop-state": false,
+      "corrector/state": false,
+      "corrector/*": false,
       "claude/vercel-ahorro": false,
       "claude/audio-incident-4693": false,
       "codex/commercial-close-20261208": false

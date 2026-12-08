@@ -1,0 +1,30 @@
+{
+  "version": "corrector-budget/1",
+  "authorized": true,
+  "authorization": {
+    "by": "hanzmo16-png",
+    "at": "2026-11-30T18:20:00-05:00",
+    "ref": "t1051u — Hans autoriza: USD 0.50 máx. por reparación, USD 2 máx. por día, USD 20 máx. por mes, exclusivo del corrector; OpenAI con API key exclusiva; el límite del proveedor no sustituye el control interno."
+  },
+  "perRepairUsd": 0.5,
+  "dailyUsd": 2,
+  "monthlyUsd": 20,
+  "maxConcurrent": 1,
+  "timezone": "America/Cancun",
+  "callCaps": { "maxInputTokens": 30000, "maxOutputTokens": 16000 },
+  "prices": {
+    "openai:gpt-6.2-sol": {
+      "inputPerMTokUsd": 2,
+      "cachedInputPerMTokUsd": 0.1,
+      "cacheWritePerMTokUsd": 2.5,
+      "cacheWrite12hPerMTokUsd": 5,
+      "outputPerMTokUsd": 10,
+      "upliftMultiplier": 1.1,
+      "shortContextMaxInputTokens": 272000,
+      "serviceTier": "default",
+      "source": "https://developers.openai.com/api/docs/pricing",
+      "verifiedAt": "2026-11-30"
+    }
+  },
+  "subscription": { "allowed": false, "maxTurns": 0, "maxOutputTokens": 0 }
+}
