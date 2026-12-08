@@ -1,0 +1,21 @@
+{
+  "name": "atomivid-detector",
+  "url": "https://github.com/hanzmo16-png/Atomivid",
+  "public": false,
+  "hook_attributes": {
+    "url": "https://github.com/hanzmo16-png/Atomivid",
+    "active": false
+  },
+  "redirect_url": "https://atomivid-git-grok-corrector-v2-atomivid.vercel.app/corrector-setup/callback.html",
+  "default_permissions": {
+    "metadata": "read",
+    "actions": "read",
+    "checks": "read",
+    "contents": "read",
+    "deployments": "read",
+    "issues": "read",
+    "pull_requests": "read"
+  },
+  "default_events": [],
+  "description": "ATOMIVID DETECTOR: solo lectura (Actions, checks, despliegues, issues, PR). Sin escritura, sin merge, sin administración."
+}

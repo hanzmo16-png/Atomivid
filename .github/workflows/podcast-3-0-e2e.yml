@@ -95,10 +95,19 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - name: ffmpeg, espeak-ng y fuentes
-        timeout-minutes: 12
+        timeout-minutes: 20
+        # El espejo de Ubuntu de los runners a veces se atasca descargando (3 timeouts de 12 min el 8-dic-2026). Cada intento de
+        # descarga se corta a los 4 min, se reintenta hasta 3 veces y apt aborta una conexión sin datos a los 30 s.
         run: |
+          set -euo pipefail
           sudo rm -f /var/lib/man-db/auto-update
-          sudo apt-get -o Acquire::Retries=3 update -q && sudo apt-get -o Acquire::Retries=3 install -yq --no-install-recommends ffmpeg espeak-ng fonts-dejavu-core
+          APT="-o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
+          sudo apt-get $APT update -q
+          for i in 1 2 3; do
+            if sudo timeout 240 apt-get $APT install -yq --no-install-recommends ffmpeg espeak-ng fonts-dejavu-core; then break; fi
+            echo "::warning::apt intento $i falló o se atascó; reintentando"; sudo dpkg --configure -a || true
+            [ "$i" = 3 ] && exit 1
+          done
       - run: npm ci --no-audit --no-fund
       - name: Pruebas Podcast 3.0 (sin omisiones)
         run: |
