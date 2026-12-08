@@ -1,0 +1,23 @@
+{
+  "version": "corrector-policy/1",
+  "phase": 1,
+  "approvedBy": "hanzmo16-png",
+  "limits": { "maxFilesCeiling": 1, "maxLinesCeiling": 20, "maxMinutesCeiling": 20 },
+  "categories": [
+    {
+      "id": "onboarding-pure-regression",
+      "tier": "GREEN",
+      "description": "Fase 1: regresión reproducible o error de tipos en la lógica pura del recorrido de bienvenida (sin datos, red ni dinero).",
+      "match": { "origins": ["github-actions"], "sources": ["/src/lib/onboarding/steps\\.test\\.ts$"] },
+      "allow": ["src/lib/onboarding/steps.ts"],
+      "maxFiles": 1,
+      "maxLines": 20,
+      "maxMinutes": 20,
+      "tests": ["node --import tsx --test src/lib/onboarding/steps.test.ts"]
+    }
+  ],
+  "yellow": [
+    { "id": "dependencies", "paths": ["^package(-lock)?\\.json$"] },
+    { "id": "workflows-infra", "paths": ["^\\.github/", "\\.ya?ml$"] }
+  ]
+}
