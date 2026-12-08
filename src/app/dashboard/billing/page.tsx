@@ -54,11 +54,25 @@ export default async function BillingPage({
     );
   }
 
-  const { data } = await supabase
+  const { data, error: subscriptionError } = await supabase
     .from("subscriptions")
     .select("status, price_id, current_period_end, cancel_at_period_end")
     .eq("user_id", user?.id ?? "")
     .maybeSingle();
+
+  // A failed verification is not proof of an absent subscription. Never offer
+  // another checkout (or claim payment success) while the read is uncertain.
+  if (subscriptionError) {
+    return (
+      <div className="mx-auto max-w-3xl">
+        <h1 className="text-2xl font-bold text-ink">Facturación</h1>
+        <Alert tone="danger">No pudimos verificar tu suscripción. No vuelvas a pagar; tu plan no se ha modificado. Intenta consultar el estado de nuevo.</Alert>
+        <Link href="/dashboard/billing" className="mt-4 inline-flex min-h-11 items-center font-semibold text-accent underline">
+          Volver a consultar
+        </Link>
+      </div>
+    );
+  }
 
   const subscription = data as SubscriptionRow | null;
   const status = subscription?.status ?? "none";
