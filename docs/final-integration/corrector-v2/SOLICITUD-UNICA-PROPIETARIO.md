@@ -48,7 +48,7 @@ Quedan **8 acciones tuyas** (antes eran 17). Todo lo demás lo hace Grok por la 
   (solo NOMBRES; nunca lee valores). Permisos, dueño e instalación «solo Atomivid» no se pueden leer con el token de Hans (las Apps son privadas):
   los comprueba el humo del Paso 0 con el token de cada App.
 - **G2 (antes de tu paso 5):** confirma que las suites de #391 y #392 están en verde sobre el último SHA.
-- **G3 (solo con tu frase del paso 7):** `CORRECTOR_RUNNER_ENABLED` = `false` (apaga el runner viejo de #390), `CORRECTOR_V2_ENABLED` = `true`,
+- **G3 (solo con tu frase del paso 7):** `CORRECTOR_RUNNER_ENABLED` = `false` (apagaba el runner viejo de #390; ese runner ya se retiró del repositorio y la variable quedó sin uso, pero no se borró), `CORRECTOR_V2_ENABLED` = `true`,
   y lanza el humo a USD 0 (Paso 0 de PRIMERA-REPARACION-REAL.md). Te pasa el id del run.
 
 ## Por qué estos 8 no los puede hacer nadie más que tú

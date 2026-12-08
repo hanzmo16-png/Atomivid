@@ -132,3 +132,5 @@ Motivos verificables:
 - El corrector sigue en HOLD sin credenciales.
 
 La cadena AQL funciona: un ciclo por franja, sin duplicados, gasto USD 0, 0 FAIL. Gasto de esta sesión: **USD 0**.
+
+> **Nota (8-dic-2026):** el runner aislado de #390 (`.github/workflows/corrector-isolated-runner.yml` y `docs/final-integration/corrector-isolated-runner.md`) se retiró del repositorio porque lo reemplaza el Corrector 2.0. `scripts/corrector/scope-check*` se conserva: viene de #382 y lo sigue corriendo `e2e-fixture-evidence.yml`. El environment `corrector-hold` también se conserva porque lo usa el Corrector 2.0.

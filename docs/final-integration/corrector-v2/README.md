@@ -27,7 +27,7 @@ Puntos de contacto indirectos: la rama `automation/quality-loop-state` (el corre
 - **Revisión independiente:**
   - `@codex review` se volvió a pedir el 2-dic.
   - Como vía independiente, se corrió **zizmor v1.33.1** (auditor de seguridad de GitHub Actions) sobre los workflows del corrector.
-    Su único hallazgo alto, `workflow_run`, queda mitigado por el gate y anotado. En el runner viejo de #390 hay 2 hallazgos bajos.
+    Su único hallazgo alto, `workflow_run`, queda mitigado por el gate y anotado. En el runner viejo de #390 había 2 hallazgos bajos (ese runner se retiró después del repositorio).
 - Documentos: [SOLICITUD-UNICA-PROPIETARIO.md](SOLICITUD-UNICA-PROPIETARIO.md) y [PRIMERA-REPARACION-REAL.md](PRIMERA-REPARACION-REAL.md).
 
 ## Actualización t1051u (2026-11-30): presupuesto autorizado, OpenAI, jobs aislados
