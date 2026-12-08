@@ -17,7 +17,7 @@ export function deliveredDurationSeconds(state: unknown): number | null {
 
 /** Texto de la ficha. Solo sustituye la duración pedida cuando la medición difiere. */
 export function longFormDurationLabel(requestedSeconds: number, measuredSeconds: number | null): string {
-  if (measuredSeconds === null || Math.abs(measuredSeconds - requestedSeconds) <= 1) return `${requestedSeconds}s`;
+  if (measuredSeconds === null || Math.abs(measuredSeconds - requestedSeconds) <= 1) return formatClock(requestedSeconds);
   return `${formatClock(measuredSeconds)} (pedido ${formatClock(requestedSeconds)})`;
 }
 

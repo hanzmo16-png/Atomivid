@@ -44,7 +44,7 @@ export function HeroVisual() {
 
         {/* Subtítulo quemado, como el que produce el pipeline real */}
         <div className="absolute inset-x-4 bottom-16 rounded-md bg-black/55 px-3 py-1.5 text-center text-xs font-medium text-white backdrop-blur-sm">
-          &ldquo;...listo para publicar en minutos.&rdquo;
+          &ldquo;...listo para publicar.&rdquo;
         </div>
 
         {/* Barra de progreso */}

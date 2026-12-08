@@ -79,3 +79,20 @@ test("los niveles de música nunca exceden el nivel de voz (protección contra c
     assert.ok(musicLevel <= AUDIO_MIX.VOICE_VOLUME);
   }
 });
+
+// Auditoría Reels 2026-12-07: un Reel de duración exacta (30 s) con narración de 27 s sostiene el último plano 3 s.
+// Sin un hueco final, la música seguía al nivel «bajo voz» (-20 dB) en ese cierre sin voz: casi silencio.
+import { withClosingSilence } from "./audio-mix";
+test("withClosingSilence: tras la última palabra la música sube al nivel de silencio y luego hace fade-out", () => {
+  const words = [{ startSeconds: 0.2, endSeconds: 13 }, { startSeconds: 13.1, endSeconds: 27 }];
+  const plain = computeNarrationGaps(words);
+  assert.equal(musicVolumeAtSeconds(28, 30, plain), AUDIO_MIX.MUSIC_VOLUME_UNDER_VOICE, "estado anterior: cierre casi mudo");
+  const gaps = withClosingSilence(plain, words, 30);
+  assert.deepEqual(gaps.at(-1), { startSeconds: 27, endSeconds: 30 });
+  assert.equal(musicVolumeAtSeconds(28, 30, gaps), AUDIO_MIX.MUSIC_VOLUME_DURING_SILENCE);
+  assert.ok(musicVolumeAtSeconds(29.9, 30, gaps) < 0.05, "el fade-out final se mantiene");
+  assert.equal(musicVolumeAtSeconds(20, 30, gaps), AUDIO_MIX.MUSIC_VOLUME_UNDER_VOICE, "bajo la voz no cambia nada");
+  // Cola mínima (0,5 s) o sin palabras: sin hueco nuevo, mismo comportamiento de siempre.
+  assert.deepEqual(withClosingSilence(plain, words, 27.5), plain);
+  assert.deepEqual(withClosingSilence([], [], 30), []);
+});

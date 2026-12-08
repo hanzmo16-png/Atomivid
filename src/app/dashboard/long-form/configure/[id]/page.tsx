@@ -20,7 +20,7 @@ import { fluxAllowedFor } from "@/lib/video/flux-images";
 import { createServiceClient } from "@/lib/supabase/service";
 import { canCurateAssets } from "@/lib/video/long-form/asset-curation";
 import type { ProductionPlanBeatInput } from "@/lib/video/long-form/production-plan";
-import { strategyPreflight, visualBlockMessage, visualCheck, type StrategyPreflight, type VisualCheck } from "@/lib/video/long-form/production-preflight";
+import { strategyPreflight, visualBlockMessage, visualCheck, VISUAL_CHECK_UNAVAILABLE, type StrategyPreflight, type VisualCheck } from "@/lib/video/long-form/production-preflight";
 import { budgetsForPlans, loadScriptSpentUsd } from "@/lib/video/long-form/worker-budget-preview";
 
 /** Las búsquedas gratuitas de material (material-plan.ts) tienen su propio plazo, por debajo de este. */
@@ -96,7 +96,7 @@ export default async function ConfigureLongFormProductionPage({ params }: { para
     recraftPlans && recraftWithMaterial ? check(recraftPlans, recraftWithMaterial.material) : Promise.resolve(undefined),
     fluxPlans && fluxWithMaterial ? check(fluxPlans, fluxWithMaterial.material) : Promise.resolve(undefined)]);
   const visual = await visualCheck(service, { requestId: id, plan: plans.balanced, beats: beats as ProductionPlanBeatInput[], topic: script.topic || data.topic })
-    .catch((): VisualCheck => ({ applies: true, ready: false, codes: ["VISUAL_CHECK_UNAVAILABLE"], missingHeroIdentities: 0, missingHeroEvidence: 0, textCardRatio: null, maxTextCardRatio: 0.25, verifiedAssets: 0 }));
+    .catch((): VisualCheck => ({ applies: true, ready: false, codes: [VISUAL_CHECK_UNAVAILABLE], missingHeroIdentities: 0, missingHeroEvidence: 0, textCardRatio: null, maxTextCardRatio: 0.25, verifiedAssets: 0 }));
   // Datos originales del formulario (lectura del propio dueño, RLS) para «Cambiar duración»; sin ellos, solo el tema.
   const { data: sourceJob } = await supabase.from("documentary_script_jobs").select("input").eq("request_id", id).eq("user_id", user.id).maybeSingle();
   const formFields = (sourceJob?.input as { fields?: Record<string, unknown> } | null)?.fields ?? null;

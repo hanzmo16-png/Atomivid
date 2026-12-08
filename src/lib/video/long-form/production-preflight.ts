@@ -152,14 +152,22 @@ export async function visualCheck(service: SupabaseClient, input: { requestId: s
   };
 }
 
+/** Code the Configure page records when visualCheck itself could not run. */
+export const VISUAL_CHECK_UNAVAILABLE = "VISUAL_CHECK_UNAVAILABLE";
+
 /** One user-facing sentence for a visual block (used by the server guards and the page). */
 export function visualBlockMessage(v: VisualCheck): string {
   if (v.codes.includes(DATED_EVENT_EVIDENCE_REQUIRED)) return datedEventBlockMessage(1);
+  // The check itself failed (e.g. a database read): nothing is known to be missing, so never ask to curate.
+  if (v.codes.length === 1 && v.codes[0] === VISUAL_CHECK_UNAVAILABLE) {
+    return "No se pudo comprobar el material visual en este momento. Recarga la página en unos minutos; no se confirmó, reservó ni cobró nada.";
+  }
   const parts: string[] = [];
   if (v.missingHeroIdentities) parts.push(`${v.missingHeroIdentities} identidad(es) de la apertura sin material verificado`);
   if (v.missingHeroEvidence) parts.push(`${v.missingHeroEvidence} prueba(s) de la apertura sin material verificado`);
   if (v.textCardRatio !== null && v.textCardRatio > v.maxTextCardRatio) parts.push(`${Math.round(v.textCardRatio * 100)} % de escenas acabarían en tarjeta de texto (máximo ${Math.round(v.maxTextCardRatio * 100)} %)`);
   if (v.codes.includes("OPENING_TEXT_CARD_RUN")) parts.push("3 o más tarjetas seguidas en los primeros 30 s");
-  const detail = parts.length ? parts.join("; ") : v.codes.join(", ");
+  // Internal codes (SEQUENCE_CONTRACT, CLASSIFICATION_INTEGRITY_GAP_IN_HERO…) stay in the logs, never in the customer text.
+  const detail = parts.length ? parts.join("; ") : "hay escenas clave sin material verificado";
   return `Esta producción no puede iniciar todavía: ${detail}. Falta curar material verificado; no se confirmó, reservó ni cobró nada.`;
 }

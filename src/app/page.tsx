@@ -59,7 +59,7 @@ const FAQ = [
   },
   {
     q: "¿En qué formato se genera el video?",
-    a: "Vertical 1080×1920 (9:16), el formato nativo de Reels, TikTok Shorts y YouTube Shorts.",
+    a: "Vertical 1080×1920 (9:16), el formato nativo de Reels, TikTok y YouTube Shorts.",
   },
   {
     q: "¿Puedo revisar el guion antes de generar el video final?",
@@ -324,15 +324,16 @@ function Faq() {
           {FAQ.map((item) => (
             <details
               key={item.q}
-              className="group rounded-lg border border-border bg-surface px-5 py-4 open:border-accent-border"
+              className="group rounded-lg border border-border bg-surface open:border-accent-border"
             >
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-sm font-medium text-ink marker:content-none">
+              {/* El relleno va en <summary>: toda la tarjeta cerrada es zona táctil (antes solo el texto, ~20 px de alto). */}
+              <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-4 px-5 py-4 text-sm font-medium text-ink marker:content-none">
                 {item.q}
                 <span className="shrink-0 text-ink-faint transition-transform group-open:rotate-45" aria-hidden="true">
                   +
                 </span>
               </summary>
-              <p className="mt-3 text-sm leading-relaxed text-ink-muted">{item.a}</p>
+              <p className="px-5 pb-4 text-sm leading-relaxed text-ink-muted">{item.a}</p>
             </details>
           ))}
         </div>

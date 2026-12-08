@@ -22,7 +22,7 @@ import type { GeneratedScript, MusicResult, ScriptLanguage } from "@/lib/provide
 import { alignScenesToWords } from "./scene-timings";
 import type { RenderStage } from "@/lib/video/stages";
 import type { Caption, Scene } from "../../../remotion/VerticalReel";
-import { computeNarrationGaps, type NarrationGap } from "../../../remotion/audio-mix";
+import { computeNarrationGaps, withClosingSilence, type NarrationGap } from "../../../remotion/audio-mix";
 import { recordVideoGeneration } from "@/lib/billing/usage";
 import { splitIntoBeats } from "@/lib/video/scene-beats";
 import { createFootageSelectionState, selectFootageForScene } from "@/lib/video/footage-select";
@@ -661,7 +661,8 @@ export async function generateVideoFromScript({
   const emphasisSet = buildEmphasisSet(scriptEmphasisWords);
   // Por escena: un subtítulo nunca cruza un corte de escena (texto viejo sobre imagen nueva).
   const captions = buildSceneCaptions(voice.words, script.segments.map((s) => s.text), emphasisSet);
-  const narrationGaps = computeNarrationGaps(voice.words);
+  // The held last shot after the narration (exact-duration Reel) is a real silence: the music rises there too.
+  const narrationGaps = withClosingSilence(computeNarrationGaps(voice.words), voice.words, finalDurationSeconds);
 
   // 6b. Director cinematográfico (solo si el worker lo decidió: CINEMATIC_DIRECTOR_RENDER_ENABLED + cuenta piloto + Reel visual;
   // en cualquier otro caso, flujo idéntico al anterior).

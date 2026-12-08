@@ -29,3 +29,20 @@ test("confirmed long-form, short scripts and other states keep their own behavio
   assert.ok(render({ mode: "faceless" }).includes(`href="/dashboard/review/${base.id}"`));
   for (const status of ["pending", "processing", "failed"]) assert.ok(!render({ mode: "long_form", status }).includes("Revisar y configurar producción"));
 });
+
+/** Regression (auditoría Reels 2026-12-07): a Reel stuck in «processing» (no progress for > 15 min, attempts left)
+ * showed only «Revisa su estado antes de reintentar» on its detail page, with no action at all, while the history
+ * card already offered the review-and-retry path (same canReviewReelRetry rule). */
+test("stalled Reel with attempts left offers the review-and-retry path on its detail page", () => {
+  const reel = { mode: "visual", aspect_ratio: "9:16", duration_seconds: 30, status: "processing", render_attempts: 1,
+    render_started_at: new Date(0).toISOString(), script_json: { title: "Reel", segments: [{ text: "Texto", visualQuery: "escena" }] } } as Partial<VideoRequestSummary>;
+  const stalled = renderToStaticMarkup(<AppRouterContext.Provider value={router}><ResultView request={{ ...base, ...reel }} nowMs={16 * 60 * 1000} /></AppRouterContext.Provider>);
+  assert.ok(stalled.includes("dejó de reportar avances"));
+  assert.ok(stalled.includes(`href="/dashboard/review/${base.id}"`), "the stalled Reel must not be a dead end");
+  assert.ok(stalled.includes("Revisar y reintentar"));
+  // Still running (not stale): no retry link; attempts exhausted: no retry link either.
+  const running = renderToStaticMarkup(<AppRouterContext.Provider value={router}><ResultView request={{ ...base, ...reel }} nowMs={60 * 1000} /></AppRouterContext.Provider>);
+  assert.ok(!running.includes(`href="/dashboard/review/${base.id}"`));
+  const exhausted = renderToStaticMarkup(<AppRouterContext.Provider value={router}><ResultView request={{ ...base, ...reel, render_attempts: 3 }} nowMs={16 * 60 * 1000} /></AppRouterContext.Provider>);
+  assert.ok(!exhausted.includes(`href="/dashboard/review/${base.id}"`));
+});
