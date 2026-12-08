@@ -13,7 +13,9 @@
       "corrector/state": false,
       "corrector/*": false,
       "claude/vercel-ahorro": false,
-      "claude/audio-incident-4693": false
+      "claude/audio-incident-4693": false,
+      "**": false,
+      "claude/atomivid-mvp-setup-0079jv": true
     }
   },
   "crons": [
