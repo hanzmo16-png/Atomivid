@@ -202,7 +202,7 @@ export async function preflight(spec: StudioSpec, providers: Providers, rates?: 
   const { turns, names } = turnsFor(spec);
   const audioOnly = spec.output === "audio";
   const assets = audioOnly || spec.visual.provider === "solo_set" ? [] : await gatherAssets(turns, providers.images, spec.title, spec.visual.recreations, spec.topic);
-  const plan = planEpisode({ mode: spec.mode, turns, assets, topicTerms: topicTermsFor(spec, turns), avatarFrequency: spec.mode === "narracion" ? 0 : spec.visual.avatar_frequency, avatarMaxSeconds: spec.visual.avatar_max_seconds,
+  const plan = planEpisode({ mode: spec.mode, turns, assets, topicTerms: topicTermsFor(spec, turns), avatarFrequency: spec.mode === "narracion" ? 0 : spec.visual.avatar_frequency, avatarMaxSeconds: spec.visual.avatar_max_seconds, ...avatarLimits(spec),
     recreations: spec.visual.recreations, hasAvatar: { A: hasAvatar(spec, "A"), B: hasAvatar(spec, "B") }, introSeconds: INTRO_SECONDS });
   const ttsChars = turns.reduce((n, t) => n + t.text.length, 0);
   const seconds = INTRO_SECONDS + OUTRO_SECONDS + turns.reduce((n, t) => n + estimateSeconds(t.text) + 0.4, 0);
@@ -215,6 +215,21 @@ export async function preflight(spec: StudioSpec, providers: Providers, rates?: 
   const mood = spec.music.mood === "auto" ? autoMood(spec.script) : spec.music.mood;
   return { turns, names, plan, estimate, mood, ttsChars, assets };
 }
+/** Límites acumulados del episodio para el planificador (los mismos al estimar y al producir). */
+export function avatarLimits(spec: StudioSpec): { avatarTotalSeconds?: number; avatarClipsMax?: number } {
+  return { ...(spec.visual.avatar_total_seconds !== undefined ? { avatarTotalSeconds: spec.visual.avatar_total_seconds } : {}),
+    ...(spec.visual.avatar_clips_max !== undefined ? { avatarClipsMax: spec.visual.avatar_clips_max } : {}) };
+}
+/** Error ANTES de cualquier cargo: el plan pide más avatar del autorizado (segundos facturables o clips). */
+export class AvatarLimitError extends Error { constructor(m: string) { super(m); this.name = "AvatarLimitError"; } }
+export function assertAvatarLimits(spec: StudioSpec, plan: EditorialPlan): void {
+  const onCamera = plan.shots.filter((s) => isAvatarShotKind(s.kind));
+  const billable = onCamera.reduce((n, s) => n + (s.end - s.start), 0);
+  const cap = spec.visual.avatar_total_seconds, clips = spec.visual.avatar_clips_max;
+  if (cap !== undefined && billable > cap + 0.01) throw new AvatarLimitError(`El plan pide ${Math.round(billable)} s de avatar y el límite del episodio es ${Math.round(cap)} s. No se hizo ningún cargo.`);
+  if (clips !== undefined && onCamera.length > clips) throw new AvatarLimitError(`El plan pide ${onCamera.length} clips de avatar y el máximo del episodio es ${clips}. No se hizo ningún cargo.`);
+}
+const isAvatarShotKind = (k: string) => k === "avatar_a" || k === "avatar_b" || k === "two_shot" || k === "over_shoulder";
 /** Avatares que pueden aparecer como oyentes (foto fija): ambos en «diálogo» con dos avatares y algún plano de avatar. */
 export function stillListeners(spec: StudioSpec, plan: EditorialPlan): ("A" | "B")[] {
   const isAv = (k: string) => k === "avatar_a" || k === "avatar_b" || k === "two_shot" || k === "over_shoulder";
@@ -250,6 +265,8 @@ export async function runEpisode(spec: StudioSpec, ctx: { owner: string; episode
     const line = (c: string) => pf.estimate.lines.find((l) => l.concept === c)?.usd ?? 0;
     const providerUsd = Math.round((pf.estimate.totalUsd - line("render")) * 1e4) / 1e4;
     if (providerUsd > budget + 1e-9) throw new BudgetExceededError(providerUsd, budget);
+    // Límite acumulado de avatar (worker): el plan nunca pide más segundos facturables ni más clips que el episodio.
+    assertAvatarLimits(spec, pf.plan);
     // Saldo/credenciales de los proveedores ANTES de la primera llamada de pago (verificación gratuita).
     if (ctx.providers.readiness) {
       // Calls still to make: what is already settled in the ledger is reused, never called again (P2 real 2026-10-28: the
@@ -257,8 +274,11 @@ export async function runEpisode(spec: StudioSpec, ctx: { owner: string; episode
       const settledRows = (await ctx.ledger.byEpisode(ctx.episode)).filter((r) => r.state === "settled");
       const settled = new Set(settledRows.map((r) => r.key));
       const voiceFor = (s: "A" | "B") => spec.participants.find((p) => p.id === s)?.voice_id ?? spec.participants[0].voice_id;
-      const ttsCalls = pf.turns.filter((t) => !settled.has(opKey({ owner: ctx.owner, episode: ctx.episode, provider: ctx.providers.tts.name, op: "tts",
-        payload: { voice: voiceFor(t.speaker), model: ctx.providers.tts.model, text: t.text } }))).length;
+      const pendingTts = new Map(pf.turns.map((t) => [opKey({ owner: ctx.owner, episode: ctx.episode, provider: ctx.providers.tts.name, op: "tts",
+        payload: { voice: voiceFor(t.speaker), model: ctx.providers.tts.model, text: t.text } }), t] as const).filter(([key]) => !settled.has(key)));
+      const ttsCalls = pendingTts.size;
+      const ttsChars = [...pendingTts.values()].reduce((n,t) => n + t.text.length,0);
+      const ttsUsd = Math.round([...pendingTts.values()].reduce((n,t) => n + ctx.providers.tts.usdFor(t.text.length),0)*1e4)/1e4;
       // Avatar clips of the preliminary plan (the definitive plan is re-checked by the cap trigger before each call) plus
       // the photo preparations, minus those already settled.
       const count = (op: string) => settledRows.filter((r) => r.op === op).length;
@@ -267,7 +287,7 @@ export async function runEpisode(spec: StudioSpec, ctx: { owner: string; episode
       const avatarCalls = spec.output === "audio" ? 0 : Math.max(0, onCamera.length - count("avatar_clip")) + Math.max(0, prepares - count("avatar_prepare"));
       const illustrations = pf.plan.shots.filter((x) => x.asset_id && assetKind(pf.assets, x.asset_id) === "ilustracion").length;
       const imagesCalls = spec.output === "audio" ? 0 : Math.max(0, illustrations + imageRetries(illustrations) - count("ilustracion"));
-      const why = await ctx.providers.readiness({ ttsChars: pf.ttsChars, ttsUsd: line("voz"), avatarUsd: line("avatar"), imagesUsd: line("imagenes"), ttsCalls, avatarCalls, imagesCalls });
+      const why = await ctx.providers.readiness({ ttsChars, ttsUsd, avatarUsd: line("avatar"), imagesUsd: line("imagenes"), ttsCalls, avatarCalls, imagesCalls });
       if (why) throw new ProviderNotReadyError(why);
     }
     // Foto fija de quien escucha en los planos de conversación: se comprueba ANTES del primer cargo (P2 real: se leía
@@ -340,8 +360,9 @@ export async function runEpisode(spec: StudioSpec, ctx: { owner: string; episode
     const voice = await assembleVoice(ctx.dir, turnAudio, INTRO_SECONDS, OUTRO_SECONDS);
     // 2) Plan definitivo con duraciones reales.
     const realTurns = pf.turns.map((t, i) => ({ ...t, seconds: (i + 1 < voice.timeline.length ? voice.timeline[i + 1].start : voice.duration) - voice.timeline[i].start }));
-    const plan = planEpisode({ mode: spec.mode, turns: realTurns, assets: pf.assets, topicTerms: topicTermsFor(spec, pf.turns), avatarFrequency: spec.mode === "narracion" ? 0 : spec.visual.avatar_frequency, avatarMaxSeconds: spec.visual.avatar_max_seconds,
+    const plan = planEpisode({ mode: spec.mode, turns: realTurns, assets: pf.assets, topicTerms: topicTermsFor(spec, pf.turns), avatarFrequency: spec.mode === "narracion" ? 0 : spec.visual.avatar_frequency, avatarMaxSeconds: spec.visual.avatar_max_seconds, ...avatarLimits(spec),
       recreations: spec.visual.recreations, hasAvatar: { A: hasAvatar(spec, "A"), B: hasAvatar(spec, "B") }, introSeconds: voice.timeline[0]?.start ?? INTRO_SECONDS });
+    assertAvatarLimits(spec, plan);
     const issues = planIssues(plan);
     if (issues.length) throw new Error(`Plan editorial inválido: ${issues.join("; ")}`);
     // Segundo control con duraciones REALES: si los clips de avatar ya no caben en el tope, se para ANTES de pedirlos

@@ -38,7 +38,7 @@ export type TtsModel = {
   verified: boolean; fallback: boolean;
 };
 export const TTS_MODELS: readonly TtsModel[] = [
-  { id: "eleven_multilingual_v2", label: "Multilingual v2 (estándar)", description: "Modelo actual de Atomivid. Máxima estabilidad en narraciones largas.",
+  { id: "eleven_multilingual_v2", label: "Multilingual v2 (estándar)", description: "Modelo actual de Atomicvid. Máxima estabilidad en narraciones largas.",
     listUsdPer1k: 0.08, maxCharsPerRequest: 10_000, voiceSettings: ["stability", "similarity_boost", "style", "use_speaker_boost"], verified: true, fallback: true },
   { id: "eleven_v4_turbo", label: "V4 Turbo (preferido)", description: "Voces en español e inglés. El costo se estima de forma conservadora.",
     listUsdPer1k: 0.04, maxCharsPerRequest: 10_000, voiceSettings: ["stability", "similarity_boost"], verified: false, fallback: false },
@@ -142,6 +142,7 @@ export type Generation = {
   progress: { done: number; total: number } | null;
   error: string | null;
   /** Llamadas al proveedor de voz y caracteres sintetizados en total (la caché evita repetirlas). */
+  /** charsSynthesized: créditos del proveedor consumidos (= caracteres en Multilingual v2; la mitad en V4 Turbo). */
   providerCalls: number; charsSynthesized: number;
 };
 export const IDLE_GENERATION: Generation = { status: "inactiva", authorization: null, kind: null, startedAt: null, heartbeatAt: null, finishedAt: null, progress: null, error: null, providerCalls: 0, charsSynthesized: 0 };

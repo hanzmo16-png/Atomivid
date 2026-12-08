@@ -5,7 +5,7 @@
  *  - se pausa al salir de la portada y con la pestaña oculta, y vuelve a sonar al volver;
  *  - «reducir movimiento» → póster fijo (sin <video>); video que falla → póster (recuperación);
  *  - hero, CTA a #crear, estudios con rutas reales, galería con duración MEDIDA del archivo;
- *  - dock móvil < 640 px (Inicio, Estudios, Crear, Biblioteca, Perfil) y ausente en escritorio y dentro de un estudio;
+ *  - dock móvil < 640 px (Inicio, Estudios, Crear, Biblioteca, Mi plan) y ausente en escritorio y dentro de un estudio;
  *  - sin desbordamiento horizontal, sin errores de consola, sin POST desde la portada, CLS medido;
  *  - capturas por resolución y una grabación del fondo en movimiento.
  *
@@ -113,7 +113,7 @@ async function login(p) {
     const dockVisible = await dock.isVisible().catch(() => false);
     if (mobile) {
       const labels = await dock.locator("a").evaluateAll((as) => as.map((a) => (a.getAttribute("aria-label") || a.innerText).trim()));
-      check(`[${dev}] dock inferior: ${labels.join(" · ")}`, dockVisible && JSON.stringify(labels) === JSON.stringify(["Inicio", "Estudios", "Crear", "Biblioteca", "Perfil"]), labels);
+      check(`[${dev}] dock inferior: ${labels.join(" · ")}`, dockVisible && JSON.stringify(labels) === JSON.stringify(["Inicio", "Estudios", "Crear", "Biblioteca", "Mi plan"]), labels);
       const sizes = await dock.locator("a").evaluateAll((as) => as.map((a) => { const r = a.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; }));
       check(`[${dev}] dock: áreas táctiles ≥ 48 px`, sizes.every(([w, h]) => w >= 48 && h >= 48), sizes);
       const box = await dock.boundingBox();

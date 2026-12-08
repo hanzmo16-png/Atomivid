@@ -341,7 +341,7 @@ export function AudioEditor({ initial, synthesis: initialSynthesis = null, scrip
                 </ol>
               </details>
             )}
-            <p className="text-xs text-ink-muted">Música de la biblioteca propia de Atomivid (CC0). No usa proveedores de pago.</p>
+            <p className="text-xs text-ink-muted">Música de la biblioteca propia de Atomicvid (CC0). No usa proveedores de pago.</p>
           </>
         )}
       </Card>

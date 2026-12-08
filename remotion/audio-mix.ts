@@ -105,3 +105,19 @@ export function voiceVolumeAtSeconds(t: number, durationSeconds: number): number
 
   return AUDIO_MIX.VOICE_VOLUME * Math.min(fadeIn, fadeOut, 1);
 }
+
+/**
+ * Reel de duración exacta: cuando la narración termina antes del final, el último plano se sostiene con la música.
+ * Ese cierre sin voz es un silencio real de narración, así que se añade como hueco final (misma regla de umbral):
+ * la música sube al nivel de silencio en vez de quedarse a -20 dB, y el fade-out global sigue cerrando el video.
+ */
+export function withClosingSilence(
+  gaps: NarrationGap[],
+  words: { startSeconds: number; endSeconds: number }[],
+  durationSeconds: number,
+  minGapSeconds: number = AUDIO_MIX.MIN_NARRATION_GAP_SECONDS,
+): NarrationGap[] {
+  const lastEnd = words.at(-1)?.endSeconds;
+  if (lastEnd === undefined || !(durationSeconds - lastEnd >= minGapSeconds)) return gaps;
+  return [...gaps, { startSeconds: lastEnd, endSeconds: durationSeconds }];
+}
