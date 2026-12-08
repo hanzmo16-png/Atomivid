@@ -9,7 +9,13 @@
       "claude/pilot-deploy": false,
       "claude/pilot-budget-total": false,
       "claude/orchestrator-v1": false,
-      "automation/quality-loop-state": false
+      "automation/quality-loop-state": false,
+      "codex/**": false,
+      "grok/**": false,
+      "chatgpt/**": false,
+      "cursor/**": false,
+      "automation/**": false,
+      "claude/!(atomivid-mvp-setup-0079jv)": false
     }
   },
   "crons": [
