@@ -204,3 +204,17 @@ test("avatar guardado: catálogo ↔ avatar propio sin perder el episodio; el mi
   assert.equal(avatarSummary(ok2.participants[0], [hans, val]), "avatar guardado «Hans Estudio»");
   assert.equal(avatarSummary(back, [hans, val]), "anfitrión del catálogo");
 });
+
+test("worker readiness counts native Studio spend once and still refuses exhausted global caps",async()=>{
+ const {ensureJobSupplyReady}=await import("../../supply/readiness");
+ const {readFileSync}=await import("node:fs");
+ const source=readFileSync("scripts/podcast-3-0/studio-worker.ts","utf8");
+ assert.match(source,/studioSupplyDemands\(needs, \{\}\)/);
+ assert.doesNotMatch(source,/studioSpendByProvider|data: recent/);
+ const service=(cap:number)=>({from:()=>({select:()=>({in:async()=>({error:null,data:[{provider:"__global__",enabled:true,daily_cap_usd:cap,monthly_cap_usd:cap,timezone:"UTC",evidence:"fixture"},{provider:"heygen",enabled:true,unit:"usd",unit_cost_usd:1,daily_cap_usd:cap,monthly_cap_usd:cap,max_daily_calls:100,timezone:"UTC",evidence:"fixture"}]})})}),rpc:async(name:string)=>({error:null,data:name==="pi_supply_state"?{level:"GREEN",free:100,todayCalls:0}:3})});
+ const pending=studioSupplyDemands(needs({ttsChars:0,ttsUsd:0,avatarUsd:2}),{});
+ assert.equal((await ensureJobSupplyReady(service(6) as never,pending,{refresh:false})).ready,true,"native historical spend3 plus pending2 is5, not8");
+ assert.equal((await ensureJobSupplyReady(service(4) as never,pending,{refresh:false})).ready,false,"actual spend remains subject to funded caps");
+ const double=studioSupplyDemands(needs({ttsChars:0,ttsUsd:0,avatarUsd:2}),{heygen:3});
+ assert.equal((await ensureJobSupplyReady(service(6) as never,double,{refresh:false})).ready,false,"regression oracle reproduces old double counting");
+});

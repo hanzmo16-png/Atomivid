@@ -8,7 +8,7 @@ const ITEMS = [
   { href: "/dashboard#estudios", label: "Estudios", d: "M3 4a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1H4a1 1 0 01-1-1V4zm8 0a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1V4zm-8 8a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1H4a1 1 0 01-1-1v-4zm8 0a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1v-4z" },
   null, // botón central «Crear»
   { href: "/dashboard#proyectos", label: "Biblioteca", d: "M4 3a2 2 0 00-2 2v10a2 2 0 002 2h12a2 2 0 002-2V7a2 2 0 00-2-2h-5.6L8.7 3.3A1 1 0 008 3H4z" },
-  { href: "/dashboard/billing", label: "Perfil", d: "M10 10a4 4 0 100-8 4 4 0 000 8zm-7 8a7 7 0 1114 0H3z" },
+  { href: "/dashboard/billing", label: "Mi plan", d: "M10 10a4 4 0 100-8 4 4 0 000 8zm-7 8a7 7 0 1114 0H3z" },
 ] as const;
 
 /** Pantallas de navegación donde aparece el dock. Dentro de un estudio no: sus barras de acción fijas (p. ej. «Generar
@@ -18,7 +18,8 @@ export function dockVisibleOn(pathname: string): boolean {
 }
 
 /**
- * Navegación inferior flotante del teléfono (< 640 px): Inicio, Estudios, Crear (central), Biblioteca y Perfil.
+ * Navegación inferior flotante del teléfono (< 640 px): Inicio, Estudios, Crear (central), Biblioteca y Mi plan (la misma página de
+ * facturación que el enlace «Mi plan» de la cabecera; no hay pantalla de perfil).
  * Solo rutas que ya existen. Respeta la zona segura inferior (barra de gestos) y deja áreas táctiles de 48 px.
  * Es `sticky` (no `fixed`) y va último en la página: flota pegado abajo mientras se desplaza y, al llegar al final, ocupa
  * su propio sitio, así que nunca deja tapado el último contenido ni el botón de ayuda.

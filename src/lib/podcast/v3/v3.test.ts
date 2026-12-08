@@ -349,8 +349,13 @@ test("guard del worker: solo toma un episodio con autorización vigente (o runne
   assert.equal(second, false, "un segundo worker no gana la carrera");
   const failed = fake({ status: "failed", run_started_at: "2026-10-27T02:00:00Z" });
   assert.equal(await supabaseRunGuard(failed.client as never).acquire("e", "c".repeat(40)), false); assert.equal(failed.updates, 0); assert.equal(failed.db.status, "failed");
-  const lost = fake({ status: "generating", run_started_at: new Date(Date.now() - 3 * 3600_000).toISOString() });
+  const lost = fake({ status: "generating", run_started_at: new Date(Date.now() - 5 * 3600_000).toISOString() });
   assert.equal(await supabaseRunGuard(lost.client as never).acquire("e", "d".repeat(40)), true, "runner perdido (marca vieja) se puede retomar");
+  for(const minutes of [46,180,200]) {
+    const stillRunning=fake({status:"generating",run_started_at:new Date(Date.now()-minutes*60_000).toISOString()});
+    assert.equal(await supabaseRunGuard(stillRunning.client as never).acquire("e","f".repeat(40)),false,`runner may still be alive at ${minutes} minutes`);
+    assert.equal(stillRunning.updates,0);
+  }
   const live = fake({ status: "generating", run_started_at: new Date().toISOString() });
   assert.equal(await supabaseRunGuard(live.client as never).acquire("e", "e".repeat(40)), false);
 });

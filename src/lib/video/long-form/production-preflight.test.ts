@@ -139,3 +139,17 @@ test("ruta de actualización: solo dueño, solo consulta saldos, nunca reserva n
   assert.match(ui, /setCooldownUntil\(started \+ 60_000\)/);
   assert.match(ui, /disabled=\{refresh\.cooldownSeconds > 0\}/);
 });
+
+test("bloqueo visual: el cliente nunca ve códigos internos; una comprobación caída no pide curar material", () => {
+  const base: VisualCheck = { applies: true, ready: false, codes: [], missingHeroIdentities: 0, missingHeroEvidence: 0, textCardRatio: null, maxTextCardRatio: 0.25, verifiedAssets: 0 };
+  const unavailable = visualBlockMessage({ ...base, codes: ["VISUAL_CHECK_UNAVAILABLE"] });
+  assert.doesNotMatch(unavailable, /VISUAL_CHECK_UNAVAILABLE|[A-Z]{3,}_[A-Z_]+/);
+  assert.doesNotMatch(unavailable, /curar/i, "un fallo temporal de la comprobación no es material sin curar");
+  assert.match(unavailable, /no se pudo comprobar/i);
+  assert.match(unavailable, /no se confirmó, reservó ni cobró nada/);
+  for (const code of ["SEQUENCE_CONTRACT", "CLASSIFICATION_INTEGRITY_GAP_IN_HERO", "SOMETHING_NEW"]) {
+    const m = visualBlockMessage({ ...base, codes: [code] });
+    assert.doesNotMatch(m, /[A-Z]{3,}_[A-Z_]+/, `${code} → ${m}`);
+    assert.match(m, /no se confirmó, reservó ni cobró nada/);
+  }
+});

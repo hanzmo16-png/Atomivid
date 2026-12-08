@@ -220,6 +220,12 @@ export function ResultView({
               : canReviewReelRetry(request, nowMs) ? "Revisar y reintentar" : "Revisar guion"}</LinkButton>
           </div>
         )}
+        {/* A stalled Reel with attempts left gets the same review-and-retry path as the history card (never a dead end). */}
+        {request.status !== "failed" && stalled && !isLongForm && canReviewReelRetry(request, nowMs) && (
+          <div className="mt-4 flex justify-center">
+            <LinkButton href={`/dashboard/review/${request.id}`}>{request.recorded_audio_path ? "Revisar grabación" : "Revisar y reintentar"}</LinkButton>
+          </div>
+        )}
         {longFormRetry && (needsSupport ? (
           // Only an operator can fix this cause: no retry is offered until support resolves it.
           <p role="status" className="mt-4 text-center text-sm text-ink-muted">{SUPPORT_HOLD_TEXT}</p>

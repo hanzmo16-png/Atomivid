@@ -152,7 +152,11 @@ export function refusedAuthorization(reason: string): WorkerAuthorization {
 /** Script/research already on the ledger for this request. No row means USD 0, same as the worker. */
 export async function loadScriptSpentUsd(service: SupabaseClient, requestId: string): Promise<number> {
   const { data, error } = await service.from("documentary_script_jobs").select("user_id,input").eq("request_id", requestId).maybeSingle();
-  if (error) throw new Error(`No se pudo leer el gasto del guion (${error.message})`);
+  if (error) {
+    // The database detail goes to the server log only; this text reaches the Configure page.
+    console.error("[long-form] loadScriptSpentUsd", requestId, error.message);
+    throw new Error("No se pudo leer el gasto del guion");
+  }
   if (!data) return 0;
   const scope = documentaryLedgerScopeFor(data);
   if (!scope) throw new Error("El guion de este pedido no permite localizar su gasto en el ledger");

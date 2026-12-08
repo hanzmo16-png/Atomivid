@@ -87,7 +87,8 @@ test("YouTube completado: duración medida, subtítulos y descarga del historial
   assert.match(page, /download=atomicvid-video\.mp4/);
   assert.doesNotMatch(page, /300s/);
   const same = wrap(<ResultView request={done} videoUrl={videoUrl} deliveredDurationSeconds={300} nowMs={NOW} />);
-  assert.match(same, /300s/);
+  assert.match(same, /5 min/);
+  assert.doesNotMatch(same, /300s/);
   assert.doesNotMatch(same, /Descargar subtítulos/);
   const card = wrap(<RequestCard request={done} videoUrl={videoUrl} nowMs={NOW} />);
   assert.match(card, /download=atomicvid-video\.mp4/);

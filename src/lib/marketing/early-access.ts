@@ -16,7 +16,7 @@ export function validateEarlyAccess(input: EarlyAccessInput): { ok: true; email:
   if (typeof input.website === "string" && input.website.trim() !== "") return { ok: false, error: "No se pudo registrar la solicitud.", bot: true };
   const email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
   if (!email || email.length > 254 || !EMAIL.test(email)) return { ok: false, error: "Escribe un correo válido." };
-  if (input.consent !== "on") return { ok: false, error: "Marca la casilla para aceptar que te contactemos sobre el acceso anticipado." };
+  if (input.consent !== "on") return { ok: false, error: "Marca la casilla para aceptar que te escribamos." };
   return { ok: true, email };
 }
 

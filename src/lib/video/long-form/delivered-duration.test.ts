@@ -21,8 +21,11 @@ test("la duración medida sale del estado de salida, no de la duración pedida",
 
 test("la ficha dice la duración del archivo cuando no es la pedida, y no inventa una si falta", () => {
   assert.equal(longFormDurationLabel(300, 272.085), "4 min 32 s (pedido 5 min)");
-  assert.equal(longFormDurationLabel(300, 300.4), "300s");
-  assert.equal(longFormDurationLabel(300, null), "300s");
+  assert.equal(longFormDurationLabel(300, 300.4), "5 min");
+  assert.equal(longFormDurationLabel(300, null), "5 min");
+  // 30 min en minutos, como la tarjeta del historial (RequestCard): nunca «1800s».
+  assert.equal(longFormDurationLabel(1800, null), "30 min");
+  assert.equal(longFormDurationLabel(60, null), "60s", "Reel conserva sus segundos");
   assert.equal(longFormDurationLabel(90, 40), "40s (pedido 90s)");
   assert.equal(measuredDurationNote(300, 272.085), "Duración del archivo: 4 min 32 s (pedido 5 min)");
   assert.equal(measuredDurationNote(300, 300.4), null);

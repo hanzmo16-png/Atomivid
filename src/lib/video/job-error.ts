@@ -1,4 +1,8 @@
 import { decodeStoredFailure, type FailureAction } from "./failure-action";
+import { EXHAUSTED_ATTEMPT_CLOSED, STALE_ATTEMPT_CLOSED, STALE_LONG_FORM_ATTEMPT_CLOSED, SUPPLY_WAIT_EXPIRED } from "./start-outcome";
+
+/** Final customer text the server itself stores when it closes an attempt (start-outcome.ts): shown as is. */
+const SERVER_AUTHORED = new Set([EXHAUSTED_ATTEMPT_CLOSED, STALE_ATTEMPT_CLOSED, STALE_LONG_FORM_ATTEMPT_CLOSED, SUPPLY_WAIT_EXPIRED]);
 
 /** Provider details stay in the owner's private request, never rendered as raw HTML/text. */
 export function renderFailureMessage(detail: string): string {
@@ -32,6 +36,7 @@ function classifyStoredText(detail: string): string {
   // le pasó a un usuario real: vio "No se pudo completar este intento..."
   // en vez del mensaje específico que el servidor ya había producido).
   if (/\(Código: [0-9a-f]{8}\)$/.test(detail)) return detail;
+  if (SERVER_AUTHORED.has(detail)) return detail;
 
   if (/timeout|timed? out|no terminó a tiempo|tiempo de espera/i.test(detail)) {
     return "El video no terminó dentro del tiempo disponible. Tu solicitud y guion siguen guardados. Revisa el estado antes de iniciar otro intento.";

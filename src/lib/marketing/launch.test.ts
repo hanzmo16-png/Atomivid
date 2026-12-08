@@ -52,6 +52,9 @@ test("events: one row per dedupe key, unknown events refused, a storage error ne
 test("early access: needs a valid email and consent; a bot is silently ignored; a repeat is not duplicated", async () => {
   assert.equal(validateEarlyAccess({ email: "x", consent: "on", website: "" }).ok, false);
   assert.equal(validateEarlyAccess({ email: "a@b.co", consent: null, website: "" }).ok, false);
+  // The same validation serves the Reels/Shorts launch list (/avisame): its message must not name another product.
+  const noConsent = validateEarlyAccess({ email: "a@b.co", consent: null, website: "" });
+  assert.ok(!noConsent.ok && !/acceso anticipado|documental/i.test(noConsent.error), "consent error is product-neutral");
   const db = fakeDb();
   assert.deepEqual(await joinEarlyAccess(db as never, "documentales", { email: "spam@bot.io", consent: "on", website: "http://spam" }, ctx), { ok: true, already: false });
   assert.equal(db.tables.early_access_requests.length, 0, "the honeypot stores nothing");
@@ -81,6 +84,13 @@ test("the offer only lists what a customer can use: no avatar in plans, duration
 test("landing copy: no free trial or speed promise; early access and 'Próximamente' are labelled as such", () => {
   const page = readFileSync("src/app/page.tsx", "utf8");
   for (const banned of [/cuenta gratis/i, /listo hoy/i, /en minutos/i, /sin excepciones/i, /ya es real y funcional/i]) assert.doesNotMatch(page, banned);
+  // Same promises banned where the landing shows or describes itself outside page.tsx: the hero mockup and the
+  // site metadata (search results and link previews).
+  for (const file of ["src/components/ui/HeroVisual.tsx", "src/app/layout.tsx"]) {
+    const src = readFileSync(file, "utf8");
+    for (const banned of [/listo hoy/i, /en minutos/i]) assert.doesNotMatch(src, banned, file);
+  }
+  assert.doesNotMatch(page, /TikTok Shorts/, "TikTok has no «Shorts»");
   assert.match(page, /Podcast Creator/);
   assert.match(page, /Próximamente/);
   assert.match(page, /Acceso anticipado/);

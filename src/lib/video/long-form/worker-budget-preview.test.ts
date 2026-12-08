@@ -7,6 +7,8 @@ import {
   LONG_FORM_RENDER_JOB_TIMEOUT_MIN,
   longFormRenderCeilingUsd,
   previewWorkerAuthorization,
+  loadScriptSpentUsd,
+  refusedAuthorization,
 } from "./worker-budget-preview";
 import type { ProductionPlan } from "./production-plan-types";
 
@@ -115,4 +117,21 @@ test("matriz offline 10/15/20/30 min con tope 12, guion 0, música 0 (USD 0)", (
   for (const row of rows) assert.equal(row.render, expectedRenderUsd[Number(row.minutes)]);
   const economical = rows.filter((r) => r.strategy === "economical" && r.aiVideo === false);
   assert.ok(economical.every((r) => r.admits === true), JSON.stringify(economical));
+});
+
+test("gasto del guion ilegible: el texto que ve el cliente no lleva el error crudo de la base de datos", async () => {
+  const raw = "permission denied for table documentary_script_jobs";
+  const service = { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: { message: raw, code: "42501" } }) }) }) }) } as never;
+  const originalError = console.error;
+  console.error = () => {};
+  try {
+    await assert.rejects(loadScriptSpentUsd(service, "req-1"), (error: Error) => {
+      assert.doesNotMatch(error.message, /permission denied|42501|documentary_script_jobs/);
+      assert.match(error.message, /No se pudo leer el gasto del guion/);
+      assert.doesNotMatch(refusedAuthorization(error.message).userMessage, /permission denied/);
+      return true;
+    });
+  } finally {
+    console.error = originalError;
+  }
 });

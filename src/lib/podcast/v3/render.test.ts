@@ -186,8 +186,8 @@ test("cuota diaria de llamadas: la verificación previa recibe solo las llamadas
   // ahora cuenta las llamadas nuevas por proveedor; en un reintento descuenta las ya liquidadas.
   const { ProviderNotReadyError } = await import("./pipeline");
   const ledger = new MemoryLedger();
-  const seen: { ttsCalls?: number; avatarCalls?: number }[] = [];
-  const capture = (p: ReturnType<typeof mockProviders>) => ({ ...p, readiness: async (n: { ttsCalls?: number; avatarCalls?: number }) => { seen.push(n); return "elevenlabs: daily request quota"; } });
+  const seen: { ttsCalls?: number; avatarCalls?: number;ttsChars:number;ttsUsd:number }[] = [];
+  const capture = (p: ReturnType<typeof mockProviders>) => ({ ...p, readiness: async (n: { ttsCalls?: number; avatarCalls?: number;ttsChars:number;ttsUsd:number }) => { seen.push(n); return "elevenlabs: daily request quota"; } });
   await assert.rejects(render(B, { providers: capture(mockProviders({ tonesOnly: true })) as never, ledger, episode: "ep-cuota" }), ProviderNotReadyError);
   const turns = seen[0].ttsCalls!;
   assert.ok(turns > 2, `una llamada por turno (${turns})`); assert.ok(seen[0].avatarCalls! > 0, "los clips de avatar cuentan");
@@ -196,6 +196,8 @@ test("cuota diaria de llamadas: la verificación previa recibe solo las llamadas
   await assert.rejects(render(B, { providers: mockProviders({ tonesOnly: true, rejectTtsCall: 3 }), ledger, episode: "ep-cuota" }));
   await assert.rejects(render(B, { providers: capture(mockProviders({ tonesOnly: true })) as never, ledger, episode: "ep-cuota" }), ProviderNotReadyError);
   assert.equal(seen[1].ttsCalls, turns - 2);
+  assert.ok(seen[1].ttsChars < seen[0].ttsChars,"settled voices must not request prepaid characters again");
+  assert.ok(seen[1].ttsUsd < seen[0].ttsUsd,"settled voices must not request their synthesis cost again");
 });
 
 /** Almacén de lo pagado en disco (en el worker real: Supabase Storage). Simula que el runner siguiente es OTRA máquina. */

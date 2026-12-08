@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { renderFailureMessage, splitSupportCode } from "./job-error";
+import { describeStoredFailure, renderFailureMessage, splitSupportCode } from "./job-error";
 test("provider URLs, tokens and arbitrary raw details do not reach the UI",()=>{
   for (const raw of ["failed https://private.test/photo?token=secret", "HTTP 403 private-key-secret", "timeout private-key-secret"]) {
     const message=renderFailureMessage(raw);
@@ -57,4 +57,17 @@ test("splitSupportCode separa el código de diagnóstico sin cambiar el mensaje"
   assert.deepEqual(splitSupportCode("No se pudo generar el guion. (Código: 0a1b2c3d)"), { text: "No se pudo generar el guion.", code: "0a1b2c3d" });
   assert.deepEqual(splitSupportCode("Sin código"), { text: "Sin código", code: null });
   assert.deepEqual(splitSupportCode("Código en medio (Código: 0a1b2c3d) y más"), { text: "Código en medio (Código: 0a1b2c3d) y más", code: null });
+});
+
+// Auditoría Reels 2026-12-07: the server closes stalled/expired attempts with its own final customer text (start-outcome.ts).
+// Re-classifying it replaced the real next step («crea una nueva solicitud», «pulsa Reintentar») with the generic
+// «contacta al soporte».
+import { EXHAUSTED_ATTEMPT_CLOSED, STALE_ATTEMPT_CLOSED, STALE_LONG_FORM_ATTEMPT_CLOSED, SUPPLY_WAIT_EXPIRED } from "./start-outcome";
+import { encodeStoredFailure } from "./failure-action";
+test("los cierres de intento redactados por el servidor se muestran tal cual, con su siguiente paso", () => {
+  for (const message of [EXHAUSTED_ATTEMPT_CLOSED, STALE_ATTEMPT_CLOSED, STALE_LONG_FORM_ATTEMPT_CLOSED, SUPPLY_WAIT_EXPIRED]) {
+    assert.equal(renderFailureMessage(encodeStoredFailure(message, "retry")), message);
+    assert.equal(describeStoredFailure(message).action, "retry");
+  }
+  assert.match(renderFailureMessage(EXHAUSTED_ATTEMPT_CLOSED), /crea una nueva solicitud/);
 });

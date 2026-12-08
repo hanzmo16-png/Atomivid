@@ -86,7 +86,7 @@ export function ReelImageSourcePicker({ format = "reel", disabled = false, onSou
         Imágenes IA con FLUX
       </label>}
       {source === "flux" && (
-        <p className="rounded-md border border-line p-3 text-sm text-ink-muted">
+        <p className="rounded-md border border-border p-3 text-sm text-ink-muted">
           {format === "reel"
             ? "Una imagen FLUX por escena (vertical 9:16, 720×1280), creada a partir de la escena del guion. Costo estimado: USD 0,025 por escena."
             : "Las imágenes IA del plan (horizontal 16:9, 1280×720) se crean con FLUX a partir de cada escena. Costo estimado: USD 0,025 por imagen; el plan de abajo ya lo incluye. El material de archivo y los clips de video previstos no cambian. Cada imagen se marca como recreación IA, nunca como registro histórico."}
@@ -94,7 +94,7 @@ export function ReelImageSourcePicker({ format = "reel", disabled = false, onSou
         </p>
       )}
       {source === "recraft" && recraftAvailable && (
-        <div className="space-y-2 rounded-md border border-line p-3 text-sm">
+        <div className="space-y-2 rounded-md border border-border p-3 text-sm">
           <p className="text-ink-muted">
             {format === "reel"
               ? "Una imagen por escena con un estilo único para este video. Costo estimado: USD 0,035 por escena (+ USD 0,005 una vez si el estilo se crea desde tus imágenes)."
@@ -106,7 +106,7 @@ export function ReelImageSourcePicker({ format = "reel", disabled = false, onSou
           </p>
           <label className="block">
             <span>Identificador de estilo guardado</span>
-            <input ref={styleRef} name="recraft_style_id" type="text" autoComplete="off" placeholder="Pega el identificador del estilo guardado" aria-describedby={inlineMessage ? `${ruleId} ${alertId}` : ruleId} className="mt-1 w-full rounded border border-line px-2 py-1" onChange={() => publish(false)} onBlur={() => publish(true)} onInvalid={() => publish(true)} />
+            <input ref={styleRef} name="recraft_style_id" type="text" autoComplete="off" placeholder="Pega el identificador del estilo guardado" aria-describedby={inlineMessage ? `${ruleId} ${alertId}` : ruleId} className="mt-1 w-full rounded border border-border px-2 py-1" onChange={() => publish(false)} onBlur={() => publish(true)} onInvalid={() => publish(true)} />
             <span className="mt-1 block text-xs text-ink-muted">Un identificador de solicitud del proveedor no es un estilo guardado.</span>
           </label>
           <label className="block">
@@ -116,7 +116,7 @@ export function ReelImageSourcePicker({ format = "reel", disabled = false, onSou
           {inlineMessage && <p id={alertId} role="alert" className="text-sm text-danger">{inlineMessage}</p>}
           <label className="block">
             <span>Ajuste del estilo</span>
-            <select name="recraft_style_match" defaultValue="" className="mt-1 block w-full min-w-0 max-w-full rounded border border-line px-2 py-1">
+            <select name="recraft_style_match" defaultValue="" className="mt-1 block w-full min-w-0 max-w-full rounded border border-border px-2 py-1">
               <option value="">Predeterminado</option>
               <option value="precise">Preciso</option>
               <option value="flexible">Flexible</option>
@@ -124,14 +124,14 @@ export function ReelImageSourcePicker({ format = "reel", disabled = false, onSou
           </label>
           <label className="block">
             <span>Si Recraft crea el estilo pero no devuelve su identificador</span>
-            <select name="recraft_style_missing" defaultValue="stop" className="mt-1 block w-full min-w-0 max-w-full rounded border border-line px-2 py-1">
+            <select name="recraft_style_missing" defaultValue="stop" className="mt-1 block w-full min-w-0 max-w-full rounded border border-border px-2 py-1">
               <option value="stop">Detener y conservar la imagen pagada (recomendado)</option>
               <option value="same_references">Continuar con las mismas referencias (hasta USD 0,005 más por imagen; el plan ya lo cubre)</option>
             </select>
           </label>
           <label className="block">
             <span>Nota de estilo (opcional, tus palabras)</span>
-            <input name="recraft_style_note" type="text" maxLength={300} className="mt-1 w-full rounded border border-line px-2 py-1" />
+            <input name="recraft_style_note" type="text" maxLength={300} className="mt-1 w-full rounded border border-border px-2 py-1" />
           </label>
         </div>
       )}

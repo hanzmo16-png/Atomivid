@@ -33,6 +33,7 @@ export type RealCtx = {
   readAudioProject?: (id: string) => Promise<{ script?: string; voiceCount?: number; targetMinutes?: number; budgetUsd?: number; voices?: string[]; spentUsd?: number } | null>;
   readAudioSynthesis?: () => Promise<string | null>;
   readReelCap?: (requestId: string) => Promise<number | null>;
+  readVideoPodcastQuote?: () => Promise<import("./video-podcast-mission").StudioQuote | null>;
   ffprobe?: string; ffmpeg?: string;
 };
 

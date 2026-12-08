@@ -60,7 +60,7 @@ function Card({ item }: { item: ShowcaseItem }) {
 export function Showcase({ items }: { items: ShowcaseItem[] }) {
   return (
     <section id="producciones" aria-labelledby="producciones-titulo" className="scroll-mt-24" data-testid="cinematic-showcase">
-      <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-champagne/80">ATOMIVID Cinematic Showcase</p>
+      <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-champagne/80">ATOMICVID Cinematic Showcase</p>
       <h2 id="producciones-titulo" className="mt-2 text-2xl font-semibold tracking-tight text-ink sm:text-3xl">Tus producciones</h2>
       {items.length === 0 ? (
         <div className="glass mt-6 rounded-2xl p-6 text-sm text-ink-muted" data-testid="showcase-empty">

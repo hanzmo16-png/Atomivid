@@ -316,7 +316,7 @@ function LogoBadge({ accentColor }: { accentColor: string }) {
             textShadow: "0 1px 4px rgba(0,0,0,0.6)",
           }}
         >
-          Atomivid
+          Atomicvid
         </span>
       </div>
     </AbsoluteFill>
