@@ -2,7 +2,7 @@
 // Sin webhooks, privadas, permisos mínimos. Fuente de verdad: src/lib/corrector/identities.ts (una prueba verifica que coinciden).
 window.CORRECTOR_APPS = {
   detector: {
-    env: "corrector-detector", variable: "CORRECTOR_DETECTOR_CLIENT_ID", secret: "CORRECTOR_DETECTOR_PRIVATE_KEY",
+    env: "corrector-detector", variable: "CORRECTOR_DETECTOR_APP_ID", secret: "CORRECTOR_DETECTOR_PRIVATE_KEY",
     manifest: {
       name: "atomivid-detector", url: "https://github.com/hanzmo16-png/Atomivid", public: false,
       hook_attributes: { url: "https://github.com/hanzmo16-png/Atomivid", active: false },
@@ -13,7 +13,7 @@ window.CORRECTOR_APPS = {
     }
   },
   corrector: {
-    env: "corrector-writer", variable: "CORRECTOR_CORRECTOR_CLIENT_ID", secret: "CORRECTOR_CORRECTOR_PRIVATE_KEY",
+    env: "corrector-writer", variable: "CORRECTOR_CORRECTOR_APP_ID", secret: "CORRECTOR_CORRECTOR_PRIVATE_KEY",
     manifest: {
       name: "atomivid-corrector", url: "https://github.com/hanzmo16-png/Atomivid", public: false,
       hook_attributes: { url: "https://github.com/hanzmo16-png/Atomivid", active: false },
@@ -24,7 +24,7 @@ window.CORRECTOR_APPS = {
     }
   },
   reviewer: {
-    env: "corrector-reviewer", variable: "CORRECTOR_REVIEWER_CLIENT_ID", secret: "CORRECTOR_REVIEWER_PRIVATE_KEY",
+    env: "corrector-reviewer", variable: "CORRECTOR_REVIEWER_APP_ID", secret: "CORRECTOR_REVIEWER_PRIVATE_KEY",
     manifest: {
       name: "atomivid-reviewer", url: "https://github.com/hanzmo16-png/Atomivid", public: false,
       hook_attributes: { url: "https://github.com/hanzmo16-png/Atomivid", active: false },

@@ -23,7 +23,7 @@ Puntos de contacto indirectos: la rama `automation/quality-loop-state` (el corre
 
 ## Maratón de cierre t1142u (2026-12-02)
 - Se integró la rama por defecto `6cf4538` sin conflictos. El AQL nuevo de Codex quedó cubierto con un snapshot real de `automation/quality-loop-state@460411b`.
-- **Corregido:** `assertAppToken` ahora exige el slug exacto de la App de cada job, tomado de la salida de `create-github-app-token`. Un Client ID cruzado entre environments se detiene con `IDENTITY:APP_SLUG_MISMATCH`.
+- **Corregido:** `assertAppToken` ahora exige el slug exacto de la App de cada job, tomado de la salida de `create-github-app-token`. Un App ID cruzado entre environments se detiene con `IDENTITY:APP_SLUG_MISMATCH`.
 - **Revisión independiente:**
   - `@codex review` se volvió a pedir el 2-dic.
   - Como vía independiente, se corrió **zizmor v1.33.1** (auditor de seguridad de GitHub Actions) sobre los workflows del corrector.
@@ -162,7 +162,7 @@ Hazlo desde la computadora, no desde el teléfono (hay que descargar archivos `.
 1. **Crear las 3 GitHub Apps.** Abre `docs/final-integration/corrector-v2/apps/create-apps.html` en el navegador con tu sesión
    y pulsa los tres botones (flujo de manifiesto). Alternativa manual: https://github.com/settings/apps/new con nombre y permisos
    exactos de `apps/*.manifest.json`, webhook desactivado, "Only on this account". En cada App:
-   a) anota el **Client ID**; b) "Generate a private key" (descarga `.pem`); c) "Install App" → Only select repositories → `Atomivid`.
+   a) anota el **App ID**; b) "Generate a private key" (descarga `.pem`); c) "Install App" → Only select repositories → `Atomivid`.
    Si GitHub rechaza un nombre por estar ocupado, avísame: el slug está fijado en `identities.ts` (cambiarlo requiere PR).
 2. **Guardar las claves** (Settings → Environments → https://github.com/hanzmo16-png/Atomivid/settings/environments):
    - `corrector-detector` → secreto `CORRECTOR_DETECTOR_PRIVATE_KEY` (contenido del `.pem` del detector).
@@ -173,7 +173,7 @@ Hazlo desde la computadora, no desde el teléfono (hay que descargar archivos `.
      `claude/atomivid-mvp-setup-0079jv`; `corrector-hold` con *Required reviewers* = hanzmo16-png. Sin esto, un workflow de otra
      rama podría pedir esas claves.
    - `corrector-reviewer` → secreto `CORRECTOR_REVIEWER_PRIVATE_KEY`.
-   Los Client IDs no son secretos: pásamelos y los pongo como variables `CORRECTOR_{DETECTOR,CORRECTOR,REVIEWER}_CLIENT_ID`.
+   Los App IDs no son secretos: pásamelos y los pongo como variables `CORRECTOR_{DETECTOR,CORRECTOR,REVIEWER}_APP_ID`.
 3. **Elegir el modelo** (recomendado: API medida). Crea una clave NUEVA solo para el corrector en Anthropic (https://console.anthropic.com/settings/keys)
    u OpenAI (https://platform.openai.com/api-keys), pon en la consola del proveedor un límite mensual duro (≤ USD 20) y guárdala en
    `corrector-hold` como `CORRECTOR_MODEL_API_KEY`. Dime el modelo exacto (`anthropic:<modelo>` u `openai:<modelo>`).

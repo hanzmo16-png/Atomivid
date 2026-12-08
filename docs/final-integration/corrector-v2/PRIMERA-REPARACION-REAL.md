@@ -17,7 +17,7 @@ Refs.: t1142u, t1144u. Requisito: completar [SOLICITUD-UNICA-PROPIETARIO.md](SOL
 2. Esperado:
    - `gate` arma; `detect` (App detector) y `claim` (App corrector) corren y terminan en `NO_SIGNAL`.
    - **No** aparece el job «Modelo…» ni pide aprobación. Costo USD 0.
-3. Si falla con `IDENTITY:APP_SLUG_MISMATCH` o `IDENTITY:INSTALLATION_NOT_SCOPED_TO_ATOMIVID`: revisa que el Client ID esté en su environment y que la App esté instalada solo en Atomivid. Corrige y repite.
+3. Si falla con `IDENTITY:APP_SLUG_MISMATCH` o `IDENTITY:INSTALLATION_NOT_SCOPED_TO_ATOMIVID`: revisa que el App ID esté en su environment y que la App esté instalada solo en Atomivid. Corrige y repite.
 4. Guarda el id del run como evidencia.
 
 ## Paso 1 — disparo real

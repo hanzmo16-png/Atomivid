@@ -103,7 +103,7 @@ jobs:
       - id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: ${{ vars.CORRECTOR_DETECTOR_CLIENT_ID }}
+          app-id: ${{ vars.CORRECTOR_DETECTOR_APP_ID }}
           private-key: ${{ secrets.CORRECTOR_DETECTOR_PRIVATE_KEY }}
           permission-actions: read
           permission-contents: read
@@ -141,7 +141,7 @@ jobs:
       - id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: ${{ vars.CORRECTOR_CORRECTOR_CLIENT_ID }}
+          app-id: ${{ vars.CORRECTOR_CORRECTOR_APP_ID }}
           private-key: ${{ secrets.CORRECTOR_CORRECTOR_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: read
@@ -247,7 +247,7 @@ jobs:
       - id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: ${{ vars.CORRECTOR_REVIEWER_CLIENT_ID }}
+          app-id: ${{ vars.CORRECTOR_REVIEWER_APP_ID }}
           private-key: ${{ secrets.CORRECTOR_REVIEWER_PRIVATE_KEY }}
           permission-contents: read
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -288,7 +288,7 @@ jobs:
       - id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: ${{ vars.CORRECTOR_CORRECTOR_CLIENT_ID }}
+          app-id: ${{ vars.CORRECTOR_CORRECTOR_APP_ID }}
           private-key: ${{ secrets.CORRECTOR_CORRECTOR_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
@@ -334,7 +334,7 @@ jobs:
       - id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: ${{ vars.CORRECTOR_REVIEWER_CLIENT_ID }}
+          app-id: ${{ vars.CORRECTOR_REVIEWER_APP_ID }}
           private-key: ${{ secrets.CORRECTOR_REVIEWER_PRIVATE_KEY }}
           permission-pull-requests: write
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

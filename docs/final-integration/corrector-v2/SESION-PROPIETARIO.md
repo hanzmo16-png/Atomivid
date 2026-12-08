@@ -14,22 +14,22 @@ Ref.: t1051u (presupuesto de USD 0.50 por reparación, USD 2 al día y USD 20 al
 2. Pulsa **«1 · atomivid-detector»**. GitHub muestra *Create GitHub App for hanzmo16-png*. Revisa los permisos y pulsa **Create GitHub App**.
 3. GitHub te regresa a la página de resultado, que hace esto:
    - Se descarga `atomivid-detector.private-key.pem`. La clave no se muestra en pantalla.
-   - Ves el **Client ID** (empieza con `Iv`). Anótalo.
+   - Ves el **App ID** (número). Anótalo.
    - Tienes **1 hora** desde la creación para que la página canjee el código, y ocurre en automático.
      Si falla, ve a *Settings → Developer settings → GitHub Apps → la App → Private keys → Generate a private key* (plan B).
 4. Pulsa **Instalar en Atomivid** → **Only select repositories** → **hanzmo16-png/Atomivid** → *Install*.
    No elijas «All repositories».
 5. Regresa a la página y repite con **«2 · atomivid-corrector»** y **«3 · atomivid-reviewer»**.
 
-## 2. Guardar Client ID y clave en su environment (unos 10 min)
+## 2. Guardar App ID y clave en su environment (unos 10 min)
 Ve a *Atomivid → Settings → Environments*. Para cada environment, agrega la variable en **Environment variables**
 y el secreto en **Environment secrets**. Para el secreto, pega el contenido completo del `.pem`, incluyendo las líneas BEGIN y END.
 
-| App | Environment | Variable (Client ID) | Secreto (contenido del .pem) |
+| App | Environment | Variable (App ID) | Secreto (contenido del .pem) |
 |---|---|---|---|
-| atomivid-detector | `corrector-detector` | `CORRECTOR_DETECTOR_CLIENT_ID` | `CORRECTOR_DETECTOR_PRIVATE_KEY` |
-| atomivid-corrector | `corrector-writer` | `CORRECTOR_CORRECTOR_CLIENT_ID` | `CORRECTOR_CORRECTOR_PRIVATE_KEY` |
-| atomivid-reviewer | `corrector-reviewer` | `CORRECTOR_REVIEWER_CLIENT_ID` | `CORRECTOR_REVIEWER_PRIVATE_KEY` |
+| atomivid-detector | `corrector-detector` | `CORRECTOR_DETECTOR_APP_ID` | `CORRECTOR_DETECTOR_PRIVATE_KEY` |
+| atomivid-corrector | `corrector-writer` | `CORRECTOR_CORRECTOR_APP_ID` | `CORRECTOR_CORRECTOR_PRIVATE_KEY` |
+| atomivid-reviewer | `corrector-reviewer` | `CORRECTOR_REVIEWER_APP_ID` | `CORRECTOR_REVIEWER_PRIVATE_KEY` |
 
 Después **borra los 3 `.pem`** de Descargas, o guárdalos en tu gestor de contraseñas.
 **No los pongas como secretos del repositorio**: tienen que ir en su environment para que cada job vea solo el suyo.

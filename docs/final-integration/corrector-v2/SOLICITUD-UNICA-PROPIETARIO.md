@@ -23,7 +23,7 @@ Quedan **8 acciones tuyas** (antes eran 17). Todo lo demás lo hace Grok por la 
      `corrector-detector`, `corrector-writer`, `corrector-hold` y `corrector-reviewer`: *Deployment branches and tags* →
      *Selected branches* → solo `claude/atomivid-mvp-setup-0079jv`. En `corrector-hold`, además, *Required reviewers* =
      hanzmo16-png. Sin esto, un workflow escrito en otra rama podría pedir esas claves o saltarse tu aprobación del modelo.
-   - Avísale a Grok: él pone las 3 variables `*_CLIENT_ID` y verifica todo (paso G1).
+   - Ya no tienes que copiar el Client ID: Grok pone las 3 variables `*_APP_ID` y verifica todo (paso G1).
 4. 💻 **OpenAI (clave exclusiva con tope duro):**
    - Proyecto `atomivid-corrector`: https://platform.openai.com/settings/organization/projects (el límite de USD 20/mes ahí es **solo alerta**).
    - Tope duro: saldo prepagado **sin recarga automática**: https://platform.openai.com/settings/organization/billing/overview
@@ -43,9 +43,10 @@ Quedan **8 acciones tuyas** (antes eran 17). Todo lo demás lo hace Grok por la 
 
 ## Lo que hace Grok (sin secretos, por la API oficial de GitHub)
 - **G0 (hecho el 2-dic-2026):** variable de repo `CORRECTOR_MODEL` = `openai:gpt-6.2-sol`. No arma nada: el gate solo mira `CORRECTOR_V2_ENABLED`.
-- **G1 (tras tu paso 3):** `./preparar-variables.sh --apply`: lee el Client ID público de cada App y crea `CORRECTOR_DETECTOR_CLIENT_ID`,
-  `CORRECTOR_CORRECTOR_CLIENT_ID` y `CORRECTOR_REVIEWER_CLIENT_ID` en su environment; comprueba que los permisos de cada App
-  son idénticos al manifiesto, sin eventos, dueño hanzmo16-png, y que los secretos existen (solo NOMBRES; nunca lee valores).
+- **G1 (tras tu paso 3):** `./preparar-variables.sh --apply`: pone el App ID público (6118832, 6118957, 6119069) y crea `CORRECTOR_DETECTOR_APP_ID`,
+  `CORRECTOR_CORRECTOR_APP_ID` y `CORRECTOR_REVIEWER_APP_ID` en su environment; comprueba que los secretos existen
+  (solo NOMBRES; nunca lee valores). Permisos, dueño e instalación «solo Atomivid» no se pueden leer con el token de Hans (las Apps son privadas):
+  los comprueba el humo del Paso 0 con el token de cada App.
 - **G2 (antes de tu paso 5):** confirma que las suites de #391 y #392 están en verde sobre el último SHA.
 - **G3 (solo con tu frase del paso 7):** `CORRECTOR_RUNNER_ENABLED` = `false` (apaga el runner viejo de #390), `CORRECTOR_V2_ENABLED` = `true`,
   y lanza el humo a USD 0 (Paso 0 de PRIMERA-REPARACION-REAL.md). Te pasa el id del run.
@@ -56,7 +57,7 @@ Quedan **8 acciones tuyas** (antes eran 17). Todo lo demás lo hace Grok por la 
 - Frase y aprobación del job del modelo: son tus dos puntos de control humano.
 
 ## Quitado de tu lista (t1147u)
-Variables de Client ID (×3), `CORRECTOR_MODEL`, `CORRECTOR_V2_ENABLED`, `CORRECTOR_RUNNER_ENABLED`, lanzar el humo y el token
+Variables de App ID (×3), `CORRECTOR_MODEL`, `CORRECTOR_V2_ENABLED`, `CORRECTOR_RUNNER_ENABLED`, lanzar el humo y el token
 opcional de Vercel (`VERCEL_LOGS_READ_TOKEN`, no hace falta para la fase 1; si algún día lo quieres: https://vercel.com/account/settings/tokens).
 
 ## Apagado de emergencia (📱)
