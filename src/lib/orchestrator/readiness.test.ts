@@ -204,11 +204,16 @@ function isExactCron(entry: unknown, expected: { path: string; schedule: string 
     && (entry as Record<string, unknown>).path === expected.path
     && (entry as Record<string, unknown>).schedule === expected.schedule;
 }
+// Hans 8-dic (saneamiento de costos): Vercel omite la compilación si el commit solo toca documentación o workflows.
+// Solo se admite este comando exacto (sin rutas a la app ni ejecución de scripts del repositorio).
+const DOCS_ONLY_IGNORE =
+  "git diff --quiet HEAD^ HEAD -- . ':(exclude)docs' ':(exclude)ops' ':(exclude)artifacts' ':(exclude).github' ':(exclude,glob)*.md'";
 function vercelConfigProblems(cfg: unknown): string[] {
   const p: string[] = [];
   if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) return ["not an object"];
   const c = cfg as Record<string, unknown>;
-  for (const k of Object.keys(c)) if (k !== "git" && k !== "crons") p.push(`unexpected key ${k}`);
+  for (const k of Object.keys(c)) if (k !== "git" && k !== "crons" && k !== "ignoreCommand") p.push(`unexpected key ${k}`);
+  if ("ignoreCommand" in c && c.ignoreCommand !== DOCS_ONLY_IGNORE) p.push("ignoreCommand may only skip docs-only builds");
   const git = c.git as { deploymentEnabled?: Record<string, unknown> } | undefined;
   if (!git || Object.keys(git).join() !== "deploymentEnabled" || !git.deploymentEnabled ||
       !Object.values(git.deploymentEnabled).every((v) => v === false)) p.push("git must only disable branch previews");
@@ -224,6 +229,7 @@ test("vercel.json: solo supply observe; el reloj AQL retirado y cualquier otro d
   const git = { deploymentEnabled: { "claude/orchestrator-v1": false } };
   assert.deepEqual(vercelConfigProblems({ git }), []);
   assert.deepEqual(vercelConfigProblems({ git, crons: [SUPPLY_CRON] }), []);
+  assert.deepEqual(vercelConfigProblems({ git, crons: [SUPPLY_CRON], ignoreCommand: DOCS_ONLY_IGNORE }), []);
   for (const bad of [
     { git, crons: [AQL_CRON] },
     { git, crons: [AQL_CRON, SUPPLY_CRON] },
@@ -237,6 +243,8 @@ test("vercel.json: solo supply observe; el reloj AQL retirado y cualquier otro d
     { git, crons: AQL_CRON },
     { git, functions: { "src/app/api/**": { memory: 3009 } } },
     { git, rewrites: [{ source: "/x", destination: "/api/orchestrator" }] },
+    { git, ignoreCommand: "node scripts/orchestrator/run.mjs" },
+    { git, ignoreCommand: "exit 0" },
     { git: { deploymentEnabled: { "claude/orchestrator-v1": true } } },
     { crons: [AQL_CRON, SUPPLY_CRON] },
   ]) assert.notDeepEqual(vercelConfigProblems(bad), [], JSON.stringify(bad));
