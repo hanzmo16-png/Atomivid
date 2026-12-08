@@ -406,7 +406,7 @@ test("verify en el workflow: modo por defecto, sin token de escritura, comprueba
 // Regression for deployment admission only; no corrector or production state is executed.
 function docsIgnoreFixture(run: (f: { commit: (path: string, text: string) => string; skip: (previous: string) => boolean }) => void) {
   const cwd = mkdtempSync(join(tmpdir(), "atomivid-ignore-"));
-  const env = { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  const env = { PATH: process.env.PATH, NODE_ENV: "test" as const, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
   const git = (...args: string[]) => {
     const r = spawnSync("git", args, { cwd, env, encoding: "utf8" });
     assert.equal(r.status, 0, r.stderr);
