@@ -80,6 +80,9 @@ test("regresión Bigfoot 2c686020: creativeDirection.weakness de 307–312 carac
   const weak = prompt.properties.creativeDirection.properties.weakness;
   const max = weak.maxLength ?? prompt.$defs?.[String(weak.$ref).split("/").pop()!]?.maxLength;
   assert.equal(max, 300);
-  // Fields that are not explanatory metadata keep their acceptance limit.
-  assert.equal(CreativeDirectionSchema.shape.audience.safeParse("x".repeat(301)).success, false);
+  // 2026-12-08 (documental de 30 min): todos los campos breves descriptivos se aceptan hasta 1600 y se siguen PIDIENDO a 300
+  // (ver plan-fragment-regression.test.ts); lo que no es texto descriptivo conserva su límite.
+  assert.equal(CreativeDirectionSchema.shape.audience.safeParse("x".repeat(301)).success, true);
+  assert.equal(CreativeDirectionSchema.shape.audience.safeParse("x".repeat(1601)).success, false);
+  assert.equal(CreativeDirectionPromptSchema.shape.audience.safeParse("x".repeat(301)).success, false);
 });
