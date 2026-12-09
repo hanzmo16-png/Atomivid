@@ -15,7 +15,9 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci --no-audit --no-fund
-      - run: npx tsx scripts/long-form-watch.ts && grep -o '"alert": [a-z]*' long-form-watch.json | head -1
+      - run: |
+          npx tsx scripts/long-form-watch.ts
+          grep -o '"alert": [a-z]*' long-form-watch.json | head -1
         env:
           LONG_FORM_WATCH_WINDOW_HOURS: "48"
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
