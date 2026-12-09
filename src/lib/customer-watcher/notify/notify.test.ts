@@ -256,10 +256,10 @@ test("webhook POST: firma mala/ausente → 401 sin aplicar nada; firma buena →
   assert.equal((await handleWebhookPost(body + " ", sign(body), env, apply)).status, 401, "cuerpo alterado");
   assert.equal(store.rows[0].status, "accepted");
   const ok = await handleWebhookPost(body, sign(body), env, apply);
-  assert.equal(ok.status, 200); assert.deepEqual(JSON.parse(ok.body), { received: 1, applied: 1 });
+  assert.equal(ok.status, 200); assert.deepEqual(JSON.parse(ok.body), { received: 1, applied: 1, errors: 0 });
   assert.equal(store.rows[0].status, "delivered");
   const replay = await handleWebhookPost(body, sign(body), env, apply);
-  assert.deepEqual(JSON.parse(replay.body), { received: 1, applied: 0 }, "reentrega idempotente");
+  assert.deepEqual(JSON.parse(replay.body), { received: 1, applied: 0, errors: 0 }, "reentrega idempotente");
   assert.equal((await handleWebhookPost(body, sign(body), {}, apply)).status, 404, "sin secreto: inerte");
   assert.equal((await handleWebhookPost("{nojson", sign("{nojson"), env, apply)).status, 400);
   assert.equal(verifySignature(body, sign(body).toUpperCase().replace("SHA256=", "sha256="), SECRET), true);
@@ -444,4 +444,59 @@ test("workflow: notify sin permisos de GitHub y solo sus secretos; fallback sin 
   assert.deepEqual(wf.jobs.fallback.permissions, { issues: "write", "pull-requests": "write" });
   for (const j of ["notify", "fallback"]) assert.match(wf.jobs[j].if!, /vars\.WHATSAPP_ALERTS_ENABLED == 'true'/);
   assert.ok(!JSON.stringify(wf).includes("CUSTOMER_WATCHER_CORRECTOR: true"), "el corrector no se enciende aquí");
+});
+
+test("webhook POST: la firma se verifica sobre los BYTES crudos (Buffer), incluidos escapes \\u y UTF-8 no ASCII", async () => {
+  // Meta escapa caracteres no ASCII como \uXXXX en minúsculas; una re-serialización cambiaría los bytes y rompería la firma.
+  const raw = `{"object":"whatsapp_business_account","entry":[],"x":"\\u00f3 ñ \\ud83d\\ude00 \u00e9"}`;
+  const buf = Buffer.from(raw, "utf8");
+  const env = { WHATSAPP_APP_SECRET: SECRET };
+  const apply = async () => true;
+  const good = "sha256=" + createHmac("sha256", SECRET).update(buf).digest("hex");
+  assert.equal((await handleWebhookPost(buf, good, env, apply)).status, 200);
+  assert.equal((await handleWebhookPost(raw, good, env, apply)).status, 200, "string y Buffer equivalentes");
+  const reser = JSON.stringify(JSON.parse(raw));
+  assert.notEqual(reser, raw);
+  assert.equal((await handleWebhookPost(Buffer.from(reser), good, env, apply)).status, 401, "re-serializar invalida la firma");
+});
+
+test("webhook POST: tras firma válida SIEMPRE 200 aunque la base falle (sin tormenta de reintentos); el resto sí se procesa", async () => {
+  const env = { WHATSAPP_APP_SECRET: SECRET, WHATSAPP_PHONE_NUMBER_ID: "1234567890" };
+  const body = statusPayload([
+    { id: "wamid.PRIMERO0001", status: "delivered", timestamp: "1765292400" },
+    { id: "wamid.SEGUNDO0002", status: "delivered", timestamp: "1765292400" },
+  ]);
+  const seen: string[] = [];
+  const logs: unknown[][] = [];
+  const orig = { log: console.log, error: console.error, warn: console.warn };
+  console.log = console.error = console.warn = (...a: unknown[]) => { logs.push(a); };
+  try {
+    const r = await handleWebhookPost(Buffer.from(body), sign(body), env, async u => { seen.push(u.messageId); if (u.messageId.startsWith("wamid.PRIMERO")) throw new Error("WA_WEBHOOK_STORE 5219980000000 secreto"); return true; });
+    assert.equal(r.status, 200);
+    assert.deepEqual(JSON.parse(r.body), { received: 2, applied: 1, errors: 1 });
+    assert.deepEqual(seen, ["wamid.PRIMERO0001", "wamid.SEGUNDO0002"]);
+    assert.ok(!r.body.includes("5219980000000") && !r.body.includes("secreto"), "la respuesta no filtra detalles del error");
+  } finally { Object.assign(console, orig); }
+  assert.equal(logs.length, 0, "el manejador no escribe nada en el log (ni secretos ni teléfonos)");
+});
+
+test("webhook POST: tope de estados por lote y cuerpo enorme firmado → 413", async () => {
+  const env = { WHATSAPP_APP_SECRET: SECRET, WHATSAPP_PHONE_NUMBER_ID: "1234567890" };
+  const many = statusPayload(Array.from({ length: 80 }, (_, n) => ({ id: `wamid.MASIVO${String(n).padStart(6, "0")}`, status: "sent", timestamp: "1765292400" })));
+  const r = await handleWebhookPost(Buffer.from(many), sign(many), env, async () => true);
+  assert.deepEqual(JSON.parse(r.body), { received: 50, applied: 50, errors: 0 });
+  const big = "x".repeat(1_000_001);
+  assert.equal((await handleWebhookPost(Buffer.from(big), sign(big), env, async () => true)).status, 413);
+});
+
+test("webhook GET: challenge como texto plano; token comparado en tiempo constante; 403 sin modo/token/challenge válidos", () => {
+  const env = { WHATSAPP_VERIFY_TOKEN: "una frase larga y aleatoria que Hans inventa" };
+  const q = (o: Record<string, string>) => new URLSearchParams(o);
+  const ok = verifySubscription(q({ "hub.mode": "subscribe", "hub.verify_token": env.WHATSAPP_VERIFY_TOKEN, "hub.challenge": "1158201444" }), env);
+  assert.deepEqual(ok, { status: 200, body: "1158201444", contentType: "text/plain" });
+  assert.equal(verifySubscription(q({ "hub.mode": "subscribe", "hub.verify_token": env.WHATSAPP_VERIFY_TOKEN + "x", "hub.challenge": "1" }), env).status, 403);
+  assert.equal(verifySubscription(q({ "hub.mode": "unsubscribe", "hub.verify_token": env.WHATSAPP_VERIFY_TOKEN, "hub.challenge": "1" }), env).status, 403);
+  assert.equal(verifySubscription(q({ "hub.mode": "subscribe", "hub.verify_token": env.WHATSAPP_VERIFY_TOKEN, "hub.challenge": "<script>" }), env).status, 403);
+  assert.equal(verifySubscription(q({ "hub.mode": "subscribe", "hub.verify_token": env.WHATSAPP_VERIFY_TOKEN }), env).status, 403, "sin challenge (GET inofensivo)");
+  assert.equal(verifySubscription(q({}), env).status, 403);
 });

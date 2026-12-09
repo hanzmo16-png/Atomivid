@@ -94,12 +94,17 @@ WhatsApp pero Meta lo marca entregado, no llega correo. Si se quiere redundancia
 ## 5. Webhook (confirmación de entrega)
 
 Ruta `src/app/api/webhooks/whatsapp/route.ts` (Next.js en Vercel; ya hay `SUPABASE_SERVICE_ROLE_KEY` del lado del
-servidor). **No desplegado a Producción.**
+servidor). Está en Producción desde el despliegue de #428 (`339756fd`), pero **inerte (404)** mientras no existan los secretos.
+Guía de configuración en Meta y lista de variables: [`whatsapp-webhook-meta-setup.md`](whatsapp-webhook-meta-setup.md).
 - `GET` verificación: `hub.mode=subscribe` y `hub.verify_token == WHATSAPP_VERIFY_TOKEN` → responde `hub.challenge`.
 - `POST`: `X-Hub-Signature-256` = `sha256=` HMAC-SHA256 del cuerpo crudo con `WHATSAPP_APP_SECRET`, comparación en
   tiempo constante. Firma ausente o mala → 401 sin procesar. Solo procesa `statuses` del propio `phone_number_id`;
   ignora mensajes entrantes (no se guardan). Estados monótonos: sent < delivered < read; `failed` solo antes de
-  `delivered`. Error de BD → 500 (Meta reintenta).
+  `delivered`. Tras firma válida **siempre responde 200**, también si la BD falla o falta la migración (cuerpo
+  `{received, applied, errors}`): Meta reintenta los no-2xx durante días. Un estado que no se guardó no se pierde en
+  silencio: sin `delivered`/`read` en el plazo, el vigilante manda el correo de respaldo. Máximo 50 estados por POST.
+- La firma se calcula sobre los **bytes crudos** del cuerpo (`request.arrayBuffer()`), antes de cualquier `JSON.parse`.
+- `src/proxy.ts` deja pasar `/api/webhooks/*` sin consultar Supabase Auth (no hay sesión; se autentican solos).
 - Sin `WHATSAPP_VERIFY_TOKEN`/`WHATSAPP_APP_SECRET` la ruta responde 404.
 
 ## 6. Plantillas para aprobación de Meta (categoría UTILITY, idioma Spanish (MEX) `es_MX`)

@@ -20,7 +20,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const raw = await request.text();
+  // Bytes crudos ANTES de cualquier JSON.parse: la firma de Meta se calcula sobre ellos (no sobre una re-serialización).
+  const raw = Buffer.from(await request.arrayBuffer());
   try {
     return out(await handleWebhookPost(raw, request.headers.get("x-hub-signature-256"), env(), async (u: WebhookUpdate) => {
       const { data, error } = await createServiceClient().rpc("notification_webhook_status", {

@@ -63,16 +63,27 @@ export function parseStatuses(payload: unknown, phoneNumberId?: string): Webhook
   return out;
 }
 
-export async function handleWebhookPost(rawBody: string, signatureHeader: string | null, env: WebhookEnv, apply: (u: WebhookUpdate) => Promise<boolean>): Promise<HttpResult> {
+/** Tope de estados por POST (Meta manda pocos por lote): acota el tiempo de respuesta ante un cuerpo firmado enorme. */
+export const MAX_UPDATES_PER_POST = 50;
+
+/**
+ * `rawBody` son los BYTES crudos tal como llegaron (la firma se calcula sobre ellos, antes de cualquier JSON.parse).
+ * Tras validar la firma, SIEMPRE responde 200 (también si la base falla o falta la migración): Meta reintenta los
+ * no-2xx durante días y eso sería una tormenta de reintentos. Un estado que no se pudo guardar no se pierde en
+ * silencio: sin «delivered/read» dentro del plazo el vigilante manda el correo de respaldo (not_confirmed).
+ */
+export async function handleWebhookPost(rawBody: string | Buffer, signatureHeader: string | null, env: WebhookEnv, apply: (u: WebhookUpdate) => Promise<boolean>): Promise<HttpResult> {
   const secret = (env.WHATSAPP_APP_SECRET ?? "").trim();
   if (!secret) return text(404, "not found");
   if (rawBody.length > 1_000_000) return text(413, "too large");
   if (!verifySignature(rawBody, signatureHeader, secret)) return text(401, "invalid signature");
   let payload: unknown;
-  try { payload = JSON.parse(rawBody); } catch { return text(400, "bad json"); }
-  const updates = parseStatuses(payload, (env.WHATSAPP_PHONE_NUMBER_ID ?? "").trim() || undefined);
-  let applied = 0;
-  for (const u of updates) if (await apply(u)) applied++;
-  // 200 aunque no aplique: Meta reintenta los no-2xx y un estado desconocido no debe convertirse en tormenta de reintentos.
-  return json(200, { received: updates.length, applied });
+  try { payload = JSON.parse(typeof rawBody === "string" ? rawBody : rawBody.toString("utf8")); } catch { return text(400, "bad json"); }
+  const updates = parseStatuses(payload, (env.WHATSAPP_PHONE_NUMBER_ID ?? "").trim() || undefined).slice(0, MAX_UPDATES_PER_POST);
+  let applied = 0, errors = 0;
+  // En orden y una por una: un fallo de la base no debe impedir procesar las demás ni cambiar el código de respuesta.
+  for (const u of updates) {
+    try { if (await apply(u)) applied++; } catch { errors++; }
+  }
+  return json(200, { received: updates.length, applied, errors });
 }

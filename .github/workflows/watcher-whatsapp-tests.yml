@@ -6,6 +6,8 @@ on:
     paths:
       - 'src/lib/customer-watcher/**'
       - 'src/app/api/webhooks/whatsapp/**'
+      - 'src/proxy.ts'
+      - 'src/proxy.test.ts'
       - 'supabase/migrations/*notification_deliveries.sql'
       - 'supabase/migrations/verify/notification_deliveries.sql'
       - 'scripts/qa/notification-deliveries-db.sh'
@@ -31,7 +33,7 @@ jobs:
         timeout-minutes: 6
       - name: Unitarias + integración con Meta/GitHub/Supabase simulados (incluye regresión #426/#427)
         timeout-minutes: 4
-        run: node --import tsx --test --test-reporter=spec src/lib/customer-watcher/notify/notify.test.ts src/lib/customer-watcher/watch.test.ts src/app/api/webhooks/whatsapp/route.test.ts
+        run: node --import tsx --test --test-reporter=spec src/lib/customer-watcher/notify/notify.test.ts src/lib/customer-watcher/watch.test.ts src/app/api/webhooks/whatsapp/route.test.ts src/proxy.test.ts
       - name: Migración notification_deliveries en Postgres desechable (topes, dedupe, permisos, concurrencia)
         timeout-minutes: 4
         run: |

@@ -29,6 +29,6 @@ test("ruta: GET devuelve hub.challenge con el token correcto; POST con firma mal
     assert.equal((await POST(new Request(URL_, { method: "POST", body, headers: { "x-hub-signature-256": "sha256=" + "0".repeat(64) } }))).status, 401);
     const sig = "sha256=" + createHmac("sha256", "sec-FAKE").update(body).digest("hex");
     const ok = await POST(new Request(URL_, { method: "POST", body, headers: { "x-hub-signature-256": sig } }));
-    assert.equal(ok.status, 200); assert.deepEqual(await ok.json(), { received: 0, applied: 0 });
+    assert.equal(ok.status, 200); assert.deepEqual(await ok.json(), { received: 0, applied: 0, errors: 0 });
   });
 });
