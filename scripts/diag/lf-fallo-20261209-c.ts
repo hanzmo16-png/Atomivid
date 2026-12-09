@@ -36,8 +36,8 @@ async function main() {
       }
       try { JSON.parse(text); } catch (pe) { const pm = String((pe as Error).message).match(/position (\d+)/); if (pm) { const P = Number(pm[1]); out.ctxOrig = mask(text.slice(Math.max(0, P - 50), P + 30)); } }
     }
-    for (const raw of text.split("\n")) { try { const v = JSON.parse(raw); const t = (v?.storyPlan?.sections ?? []).map((x: { tension?: unknown }) => x.tension); const bad = t.filter((x: unknown) => !["rise", "release", "reflection"].includes(String(x))); if (bad.length) out.badTension = [...new Set(bad.map((x: unknown) => /^[a-z_ -]{1,24}$/i.test(String(x)) ? String(x) : "?"))]; } catch { /* */ } }
-    try { const v = JSON.parse(repairJsonSyntax(text).text); const t = (v?.storyPlan?.sections ?? []).map((x: { tension?: unknown }) => x.tension); const bad = t.filter((x: unknown) => !["rise", "release", "reflection"].includes(String(x))); if (bad.length) out.badTension2 = [...new Set(bad.map((x: unknown) => /^[a-z_ -]{1,24}$/i.test(String(x)) ? String(x) : "?"))]; } catch { /* */ }
+    for (const raw of text.split("\n")) { try { const v = JSON.parse(raw); const t = (v?.storyPlan?.sections ?? []).map((x: { tension?: unknown }) => x.tension); const bad = t.filter((x: unknown) => !["rise", "release", "reflection"].includes(String(x))); if (bad.length) out.badTension = [...new Set(bad.map((x: unknown) => /^[\p{L}_ -]{1,24}$/u.test(String(x)) ? String(x) : "?"))]; } catch { /* */ } }
+    try { const v = JSON.parse(repairJsonSyntax(text).text); const t = (v?.storyPlan?.sections ?? []).map((x: { tension?: unknown }) => x.tension); const bad = t.filter((x: unknown) => !["rise", "release", "reflection"].includes(String(x))); if (bad.length) out.badTension2 = [...new Set(bad.map((x: unknown) => /^[\p{L}_ -]{1,24}$/u.test(String(x)) ? String(x) : "?"))]; } catch { /* */ }
     console.log("FIX", JSON.stringify(out));
   }
 }

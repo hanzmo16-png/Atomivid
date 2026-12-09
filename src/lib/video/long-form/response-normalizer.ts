@@ -231,13 +231,58 @@ export function repairJsonSyntax(src: string): { text: string; rules: string[] }
   ] };
 }
 
+const errorPosition = (e: unknown): number | null => {
+  const m = String((e as Error)?.message ?? "").match(/position (\d+)/);
+  return m ? Number(m[1]) : null;
+};
+/**
+ * Second pass for bare quotes the local rule cannot decide (`… "word", then …` inside a narration, job c2e24d3c
+ * n17 and job 26919d06 n3): JSON.parse reports where it got lost; one of the quotes just before that point is the
+ * model's quotation mark. Try escaping each candidate (nearest first) and keep the one that moves the error furthest
+ * (or makes the document valid). Only `\` is ever inserted before an existing `"`: no character is removed, added
+ * to the text or reordered. Bounded (steps × candidates) and deterministic; a document that does not become valid
+ * keeps the original error.
+ */
+export function escapeQuotesByParseFeedback(text: string, maxSteps = 16, window = 40): { text: string; escaped: number } | null {
+  let t = text, escaped = 0;
+  for (let step = 0; step <= maxSteps; step++) {
+    let pos: number | null;
+    try { JSON.parse(t); return escaped ? { text: t, escaped } : null; } catch (e) { pos = errorPosition(e); }
+    if (pos === null || step === maxSteps) return null;
+    let best: { t: string; pos: number } | null = null;
+    let seen = 0;
+    for (let q = Math.min(pos, t.length - 1); q > 0 && seen < window; q--) {
+      if (t[q] !== '"' || t[q - 1] === "\\") continue;
+      seen++;
+      // A quote in structural position (after `{ [ , :` or before `:`) is a key or a value boundary: escaping it
+      // could merge two fields into one string (`{"a":"x" "b":"y"}`). Never a candidate.
+      let a = q - 1; while (a >= 0 && /\s/.test(t[a])) a--;
+      let b = q + 1; while (b < t.length && /\s/.test(t[b])) b++;
+      if ("{[,:".includes(t[a] ?? "") || t[b] === ":") continue;
+      const candidate = `${t.slice(0, q)}\\${t.slice(q)}`;
+      try { JSON.parse(candidate); return { text: candidate, escaped: escaped + 1 }; }
+      catch (e) { const p = errorPosition(e); if (p !== null && p > pos + 1 && (!best || p > best.pos)) best = { t: candidate, pos: p }; }
+    }
+    if (!best) return null;
+    t = best.t; escaped++;
+  }
+  return null;
+}
+
 /** Parse ONE JSON document: as is, or after the lossless syntax repairs above, never with a duplicate key. */
 export function parseJsonWithRepair(doc: string): unknown {
   try { return JSON.parse(doc); }
   catch (error) {
-    const repaired = repairJsonSyntax(doc);
+    const syntax = repairJsonSyntax(doc);
+    let repaired = syntax;
+    try { JSON.parse(syntax.text); }
+    catch {
+      const fed = escapeQuotesByParseFeedback(syntax.text);
+      if (fed) repaired = { text: fed.text, rules: [...syntax.rules, `quote_by_parse_feedback*${fed.escaped}`] };
+    }
     if (!repaired.rules.length) throw error;
-    const value = JSON.parse(repaired.text); // still invalid → the original rejection stands (caller maps it)
+    let value: unknown;
+    try { value = JSON.parse(repaired.text); } catch { throw error; } // still invalid → the original rejection stands
     // Audit of PR #199: `{"supported":false,supported:true}` must not become valid JSON whose last key silently
     // wins. A repaired document with a duplicate key in the same object is refused with the original error.
     const dup = duplicateJsonKey(repaired.text);
