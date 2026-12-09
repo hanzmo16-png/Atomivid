@@ -156,7 +156,7 @@ export function retryPatch(job:Pick<RetryRow,"status"|"failure_kind"|"retry_coun
 
 /** Entrada exacta que fija el proyecto del ledger del guion/investigación (misma que usa runScriptJob). */
 export function documentaryScopeInput(input:ScriptJobInput,fields:ReturnType<typeof ScriptJobFieldsSchema.parse>) {
- return {...fields,editorialVersion:EDITORIAL_VERSION,researchVersion:RESEARCH_VERSION,creativeHistory:input.creativeHistory,...(input.referenceContract?{referenceContract:input.referenceContract}:{})};
+ return {...fields,editorialVersion:EDITORIAL_VERSION,researchVersion:RESEARCH_VERSION,creativeHistory:input.creativeHistory,...(input.referenceContract?{referenceContract:input.referenceContract}:{}),...(input.freshStart?{freshStart:input.freshStart}:{})};
 }
 /** ADVANCE 2: proyecto del ledger donde quedó el gasto de investigación+guion de un pedido Long Form. */
 export function documentaryLedgerScopeFor(job:{user_id:string;input:unknown}):string|null {

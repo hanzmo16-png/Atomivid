@@ -1,0 +1,61 @@
+// Vigilancia Long Form: sin red ni proveedores. Las formas de las respuestas son las reales del 9-dic (enmascaradas).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { analyzeCanary, analyzeJobs, classifyStoredResponse, failureSignature, renderSummary, type JobRow } from "./analyze";
+
+const NOW = Date.parse("2026-12-09T18:00:00Z");
+const row = (status: string, minutesAgo: number, extra: Partial<JobRow> = {}): JobRow => ({
+  status, failure_kind: status === "failed" ? "technical" : null, error_message: null, stage: "En cola",
+  updated_at: new Date(NOW - minutesAgo * 60_000).toISOString(), created_at: new Date(NOW - (minutesAgo + 30) * 60_000).toISOString(), ...extra });
+
+test("9-dic: dos guiones de 30 min con la misma familia de fallo en 24 h → ALERTA (antes nadie lo señaló)", () => {
+  const rows = [
+    row("failed", 600, { error_message: "El guion no avanzó: la continuación no aportó fragmentos nuevos válidos (faltan el plan). Se detuvo sin repetir la misma respuesta guardada. (Código: 3fa2c1d9)", stage: "Escribiendo la historia" }),
+    row("failed", 90, { error_message: "El guion no avanzó: la continuación no aportó fragmentos nuevos válidos (faltan los bloques 3, 4). Se detuvo sin repetir la misma respuesta guardada. (Código: 77aa0b12)", stage: "Continuando el guion: bloques 3, 4" }),
+    row("completed", 2000),
+  ];
+  const f = analyzeJobs(rows, NOW);
+  assert.equal(f.failed, 2);
+  assert.equal(f.signatures.length, 1, "misma firma aunque cambien el código y los números");
+  assert.equal(f.signatures[0].count, 2);
+  assert.equal(f.alert, true);
+  assert.ok(f.reasons.some(r => r.includes("se repitió 2 veces")));
+});
+
+test("un fallo aislado no alerta; tres distintos sí; guiones colgados sí", () => {
+  assert.equal(analyzeJobs([row("failed", 60, { error_message: "A." }), row("completed", 30), row("completed", 20)], NOW).alert, false);
+  assert.equal(analyzeJobs([row("failed", 60, { error_message: "A." }), row("failed", 50, { error_message: "B." }), row("failed", 40, { error_message: "C." }),
+    row("completed", 1), row("completed", 2), row("completed", 3), row("completed", 4)], NOW).alert, true);
+  const stuck = analyzeJobs([row("running", 45)], NOW);
+  assert.equal(stuck.stuckRunning, 1); assert.equal(stuck.alert, true);
+  assert.equal(analyzeJobs([row("failed", 60 * 30, { error_message: "A." }), row("failed", 60 * 29, { error_message: "A." })], NOW).alert, false, "fuera de la ventana");
+});
+
+test("la firma nunca lleva temas, ids, códigos ni textos citados", () => {
+  const s = failureSignature({ failure_kind: "technical", error_message: "Falló «El pozo de Nazca» en 3fa2c1d9-1111-4111-8111-111111111111 tras 3 intentos. (Código: abcdef12)" });
+  assert.equal(/Nazca|3fa2c1d9|abcdef12|\d/.test(s), false, s);
+});
+
+const text = (t: string, stop = "end_turn") => ({ stop_reason: stop, content: [{ type: "thinking" }, { type: "text", text: t }] });
+test("canario: clasifica las formas reales sin devolver contenido", () => {
+  assert.equal(classifyStoredResponse({ stop_reason: "end_turn", content: [{ type: "server_tool_use" }, { type: "text", text: "# Notas" }] }).kind, "research");
+  assert.deepEqual(classifyStoredResponse({ stop_reason: "max_tokens", content: [{ type: "thinking" }] }), { kind: "truncated", labels: ["stop:thinking_only"] });
+  assert.equal(classifyStoredResponse(text('{"a":"El \"pozo\" seco"}')).kind, "readable");
+  assert.equal(classifyStoredResponse(text('{"sections":[1],"x":2]}')).kind, "readable", "cierre cruzado reparado");
+  assert.equal(classifyStoredResponse(text("Aquí tienes el guion: lo siento")).kind, "unreadable");
+  const frag = classifyStoredResponse(text('{"fragment":"beat","index":0,"type":"banana","purpose":"p","narration":"n","claims":[]}'));
+  assert.equal(frag.kind, "rejected", "leída pero rechazada por el esquema (n4 del 9-dic)");
+  assert.equal(classifyStoredResponse(text('{"fragment":"beat","index":0,"narration":"a" "b"}')).kind, "unreadable");
+  assert.ok(frag.labels.some(l => l.startsWith("beat:invalid_value@type")), JSON.stringify(frag.labels));
+  assert.equal(JSON.stringify(frag).includes("banana"), false, "nunca el valor");
+});
+
+test("canario: alerta ante una respuesta pagada ilegible o rechazos de esquema repetidos; silencio si todo se lee", () => {
+  const ok = analyzeCanary([{ kind: "readable", labels: [] }, { kind: "fragments", labels: [] }, { kind: "research", labels: [] }, { kind: "truncated", labels: [] }]);
+  assert.equal(ok.alert, false);
+  assert.equal(analyzeCanary([{ kind: "unreadable", labels: ["document:unreadable"] }]).alert, true);
+  assert.equal(analyzeCanary([{ kind: "fragments", labels: ["plan:invalid_value@storyPlan.sections.4.tension"] }, { kind: "fragments", labels: ["beat:invalid_value@type"] }]).alert, true);
+  assert.equal(analyzeCanary([{ kind: "truncated", labels: ["stop:thinking_only"] }, { kind: "truncated", labels: ["stop:thinking_only"] }]).alert, true);
+  const md = renderSummary(analyzeJobs([], NOW), ok);
+  assert.match(md, /sin alertas · USD 0/);
+});
