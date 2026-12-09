@@ -1,4 +1,4 @@
-/** Solo lectura: re-lee las respuestas guardadas de los guiones fallidos con el parser corregido (sin imprimir contenido). */
+/** Solo lectura (v5, cierres cruzados): re-lee las respuestas guardadas de los guiones fallidos con el parser corregido (sin imprimir contenido). */
 import { createHash } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { supabaseResultStore } from "../../src/lib/paid-calls/result-store";
