@@ -9,7 +9,7 @@
  */
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import {
-  correctorEligible, existingKeys, failureRef, issueBody, issueTitle, overflowBody, parseRows, planAlerts, sinceIso,
+  correctorEligible, existingKeys, failureRef, issueBody, issueTitle, overflowBody, parseRows, parseScanFile, planAlerts, sinceIso,
   DEFAULT_WINDOW_HOURS, MAX_CORRECTOR_DISPATCH_PER_RUN, OWNER_LOGIN, WATCH_LABEL, type CorrectorNote, type Failure,
 } from "./watch";
 
@@ -111,7 +111,9 @@ async function main() {
     console.log(`scan: ${failures.length} fallas en la ventana de ${windowHours} h`);
     summary([`### Vigilante: ${failures.length} fallas de clientes en las últimas ${windowHours} h (antes de deduplicar)`]);
   } else if (cmd === "alert") {
-    const failures = parseRows(JSON.parse(readFileSync("failures.json", "utf8")));
+    const raw = JSON.parse(readFileSync("failures.json", "utf8")) as unknown;
+    const failures = parseScanFile(raw);
+    console.log(`alert: archivo de scan con ${Array.isArray(raw) ? raw.length : "?"} entradas → ${failures.length} fallas válidas`);
     const gh = githubClient(need("GITHUB_REPOSITORY"), need("GITHUB_TOKEN"));
     const runUrl = `https://github.com/${need("GITHUB_REPOSITORY")}/actions/runs/${need("GITHUB_RUN_ID")}`;
     const r = await alert({ gh, failures, nowMs: Date.now(), runUrl, correctorEnabled: process.env.CUSTOMER_WATCHER_CORRECTOR === "true", windowHours });

@@ -78,6 +78,24 @@ export function parseRows(rows: unknown): Failure[] {
 }
 
 /**
+ * Lee `failures.json`, que escribe `scan` con las fallas YA normalizadas (camelCase: table, jobId, failedAt…).
+ * Bug del run 48292754470: `alert` las releía con `parseRows` (que espera la forma snake_case de la base) y las
+ * descartaba TODAS en silencio → «0 avisos nuevos» aunque scan encontró 1. Aquí se acepta la forma normalizada y se
+ * vuelve a validar con las mismas reglas; si alguna entrada no pasa, se falla en rojo (nunca se pierde una falla sin aviso).
+ */
+export function parseScanFile(entries: unknown): Failure[] {
+  if (!Array.isArray(entries)) throw new Error("WATCH_SCAN_FILE_NOT_ARRAY");
+  return entries.map((e, i) => {
+    const x = e as Record<string, unknown> | null;
+    if (!x || typeof x !== "object") throw new Error(`WATCH_SCAN_FILE_INVALID:${i}`);
+    const snake = "job_table" in x || "job_id" in x;
+    const f = parseRow(snake ? x : { job_table: x.table, job_id: x.jobId, stage: x.stage, failure_kind: x.failureKind, error_code: x.errorCode, attempt: x.attempt, created_at: x.createdAt, failed_at: x.failedAt });
+    if (!f) throw new Error(`WATCH_SCAN_FILE_INVALID:${i}`);
+    return f;
+  });
+}
+
+/**
  * Identidad de UNA falla: el mismo trabajo, el mismo intento y el mismo código avisan una sola vez.
  * Si Hans pulsa «Reanudar» y vuelve a fallar, cambia el intento/código y llega un aviso nuevo.
  * Se publica hasheada para no exponer el id completo en un repo público.
