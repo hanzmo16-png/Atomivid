@@ -57,7 +57,8 @@ async function main() {
         const beats = await generateDocumentaryScript({ researchPack, creativeHistory: input.creativeHistory, referenceContract: input.referenceContract, writerContract: input.writerContract,
           extraEditorialRounds: v.rounds, mode: "curiosity_documentary", language: fields.language, targetDurationSeconds: Number(fields.durationMinutes) * 60,
           cinematicV6: cinematicV6Enabled(owner?.user), allowVisualSceneRepair: v.retry > 0, writerAttempt: v.retry,
-          onStage: async s => { stage = s.replace(/\d+/g, "N"); }, onDraft: async () => {}, onEditorialApproved: () => {}, send: send as never });
+          onStage: async s => { stage = s.replace(/\d+/g, "N"); }, onDraft: async () => {}, onEditorialApproved: () => {}, send: send as never,
+          replayPaid: (async (params: Record<string, unknown>) => { const ref = byShot.get(`script:documentary:${stableHash(params, 16)}`); if (!ref) return null; replayed++; return await store.getJson(ref); }) as never });
         const words = beats.reduce((s, b) => s + b.narration.split(/\s+/).filter(Boolean).length, 0);
         console.log("REPLAY", JSON.stringify({ job: short, variant: v.name, outcome: "COMPLETED_FREE", replayed, beats: beats.length, words, visualsPerBeatMin: Math.min(...beats.map(b => (b.visuals ?? []).length)) }));
       } catch (e) {
@@ -70,7 +71,7 @@ async function main() {
   // Read-only: Anthropic supply state (policy caps, last capacity snapshot). Only states and shapes, never amounts.
   const pol = await db.from("pi_supply_policies").select("*").eq("provider", "anthropic").maybeSingle();
   console.log("POLICY", JSON.stringify(pol.error ? { error: pol.error.code } : { keys: Object.keys(pol.data ?? {}).slice(0, 30), enabled: (pol.data as { enabled?: unknown } | null)?.enabled ?? null, state: (pol.data as { state?: unknown } | null)?.state ?? null }));
-  const snap = await db.from("pi_capacity_snapshots").select("*").eq("provider", "anthropic").order("observed_at", { ascending: false }).limit(1).maybeSingle();
+  const snap = await db.from("pi_capacity_snapshots").select("*").eq("provider", "anthropic").limit(1).maybeSingle();
   console.log("CAPACITY", JSON.stringify(snap.error ? { error: snap.error.code } : { keys: Object.keys(snap.data ?? {}).slice(0, 30), observedAt: (snap.data as { observed_at?: string } | null)?.observed_at ?? null, state: (snap.data as { state?: unknown } | null)?.state ?? null }));
   const c = scriptCostCeiling(30);
   console.log("CEILING_CALLS", c.callCount);
