@@ -26,8 +26,7 @@ async function main() {
     try { const doc = readDocumentaryJson({ stop_reason: r?.stop_reason ?? null, content: r?.content ?? [] }); out.wholeDoc = true; out.docKeys = doc && typeof doc === "object" ? Object.keys(doc as object).slice(0, 20) : typeof doc; }
     catch (e) {
       out.wholeDoc = false; out.wholeDocError = e instanceof Error ? e.message : "?";
-      try { JSON.parse(text.trim().replace(/^```(?:json)?\s*/, "").replace(/```\s*$/, "")); } catch (pe) { const m = String((pe as Error).message).match(/position (\d+)|column (\d+)|line (\d+)/g); out.parseAt = m; out.parseKind = String((pe as Error).message).split(/[:,(]/)[0].slice(0, 60); }
-      { const pm = String((pe as Error).message).match(/position (\d+)/); if (pm) { const P = Number(pm[1]); const t = text.trim(); out.around = [...t.slice(Math.max(0, P - 6), P + 4)].map((c) => /[\p{L}\p{N}]/u.test(c) ? 'a' : c).join(''); } }
+      try { JSON.parse(text.trim().replace(/^```(?:json)?\s*/, "").replace(/```\s*$/, "")); } catch (pe) { const m = String((pe as Error).message).match(/position (\d+)|column (\d+)|line (\d+)/g); out.parseAt = m; out.parseKind = String((pe as Error).message).split(/[:,(]/)[0].slice(0, 60); const pm = String((pe as Error).message).match(/position (\d+)/); if (pm) { const P = Number(pm[1]); const t = text.trim(); out.around = [...t.slice(Math.max(0, P - 6), P + 4)].map((c) => /[\p{L}\p{N}]/u.test(c) ? "a" : c).join(""); } }
       out.startsWith = text.trimStart().slice(0, 1); out.endsWith = text.trimEnd().slice(-1); out.fences = (text.match(/```/g) ?? []).length;
     }
     const objs = topLevelObjects(text);
