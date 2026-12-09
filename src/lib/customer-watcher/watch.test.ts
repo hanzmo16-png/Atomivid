@@ -4,10 +4,14 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, mkdtempSync, writeFileSync as wf, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
 import {
-  cancunTime, cleanStage, correctorEligible, dedupeKey, existingKeys, failureRef, FAILURE_REF_RE, issueBody, issueTitle,
+  cancunTime, parseScanFile, cleanStage, correctorEligible, dedupeKey, existingKeys, failureRef, FAILURE_REF_RE, issueBody, issueTitle,
   overflowBody, parseRow, parseRows, planAlerts, sinceIso, stageKey, type Failure,
 } from "./watch";
 import { alert, rpcUrl, scan, githubClient, CORRECTOR_WORKFLOW, DEFAULT_BRANCH } from "./cli";
@@ -210,4 +214,45 @@ test("workflow del vigilante: apagado por variable, secretos solo en scan, sin s
   const cli = readFileSync("src/lib/customer-watcher/cli.ts", "utf8");
   for (const f of ["src/lib/customer-watcher/watch.ts", "src/lib/customer-watcher/cli.ts", ".github/workflows/customer-failure-watcher.yml", "supabase/migrations/20261209042448_customer_failure_watcher.sql"]) assert.equal(floorTier(f)?.tier, "RED", `el corrector no puede tocar ${f}`);
   assert.ok(!/\/merges?\b|\/pulls\/\d|"merge"/.test(cli), "el vigilante nunca une PRs");
+});
+
+test("regresión run 48292754470: lo que escribe scan (camelCase) lo lee alert sin perder fallas", () => {
+  const fromDb = parseRows([row()]);            // lo que devuelve la función de la base (snake_case)
+  const artifact = JSON.parse(JSON.stringify(fromDb)); // failures.json tal como lo escribe scan
+  assert.equal(parseRows(artifact).length, 0, "el lector antiguo descartaba la falla (bug)");
+  assert.deepEqual(parseScanFile(artifact), fromDb);
+  assert.deepEqual(parseScanFile([row()]), fromDb, "también acepta la forma de la base");
+  assert.deepEqual(parseScanFile([]), []);
+  assert.throws(() => parseScanFile({}), /WATCH_SCAN_FILE_NOT_ARRAY/);
+  assert.throws(() => parseScanFile([...artifact, { table: "subscriptions" }]), /WATCH_SCAN_FILE_INVALID:1/, "una entrada inválida falla en rojo, no se ignora");
+});
+
+test("regresión run 48292754470: el CLI alert completo abre el issue con el artefacto real de scan", () => {
+  const dir = mkdtempSync(join(tmpdir(), "cw-"));
+  try {
+    // Ruta absoluta: el proceso hijo corre en un directorio temporal y no encontraría el paquete «tsx».
+    const nodeLoader = process.env.TS_TEST_LOADER ? ["--import", process.env.TS_TEST_LOADER] : ["--import", pathToFileURL(resolve("node_modules/tsx/dist/loader.mjs")).href];
+    wf(join(dir, "failures.json"), JSON.stringify(parseRows([row()])));
+    // Servidor GitHub falso vía NODE_OPTIONS? No: se ejecuta el CLI con un fetch sustituido por un preload mínimo.
+    const preload = join(dir, "fake-gh.mjs");
+    const log = join(dir, "calls.jsonl");
+    wf(preload, `import { appendFileSync } from "node:fs";
+const issues = [];
+globalThis.fetch = async (url, init = {}) => {
+  const u = String(url); const m = init.method ?? "GET"; const body = init.body ? JSON.parse(String(init.body)) : null;
+  appendFileSync(${JSON.stringify(log)}, JSON.stringify({ u: u.replace("https://api.github.com/repos/hanzmo16-png/Atomivid", ""), m }) + "\\n");
+  if (m === "GET" && u.includes("/issues?")) return new Response("[]", { status: 200 });
+  if (m === "GET" && u.includes("/labels/")) return new Response("{}", { status: 200 });
+  if (m === "POST" && u.endsWith("/issues")) { issues.push(body); return new Response(JSON.stringify({ number: issues.length }), { status: 201 }); }
+  return new Response("{}", { status: 500 });
+};`);
+    const r = spawnSync(process.execPath, ["--experimental-transform-types", "--import", preload, ...nodeLoader, join(process.cwd(), "src/lib/customer-watcher/cli.ts"), "alert"], {
+      cwd: dir, encoding: "utf8",
+      env: { ...process.env, CUSTOMER_WATCHER_ENABLED: "true", CUSTOMER_WATCHER_CORRECTOR: "", GITHUB_REPOSITORY: "hanzmo16-png/Atomivid", GITHUB_TOKEN: "fake", GITHUB_RUN_ID: "1", GITHUB_STEP_SUMMARY: "" },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /archivo de scan con 1 entradas → 1 fallas válidas/);
+    assert.match(r.stdout, /alert: 1 avisos nuevos/);
+    assert.match(readFileSync(log, "utf8"), /"u":"\/issues","m":"POST"/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
