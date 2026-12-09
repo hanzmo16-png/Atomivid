@@ -12,7 +12,7 @@ import type { IncidentKind } from "./config";
 import type { Incident } from "./templates";
 
 export type Channel = "whatsapp" | "email";
-export type DeliveryStatus = "claimed" | "sending" | "accepted" | "sent" | "delivered" | "read" | "failed" | "uncertain" | "queued" | "suppressed" | "blocked";
+export type DeliveryStatus = "claimed" | "sending" | "accepted" | "sent" | "delivered" | "read" | "failed" | "uncertain" | "queued" | "posted" | "suppressed" | "blocked";
 export type Caps = { day: number; month: number; budgetUsd: number };
 export type ClaimRequest = {
   incidentKey: string; channel: Channel; kind: IncidentKind; ref: Incident["ref"]; template: string | null; costUsd: number; caps: Caps; timezone: string;
@@ -32,8 +32,9 @@ export type IngestResult = { stored: number; duplicates: number; invalid: number
 
 /** Arrendamiento de un envío (s): mayor que el peor caso de sendTemplateMessage (3 × 10 s + esperas ≤ 8 s). */
 export const LEASE_SECONDS = 120;
-/** Correos pendientes se re-entregan al job fallback durante este plazo (el marcador evita duplicados). */
-export const EMAIL_REDELIVERY_MS = 24 * 3_600_000;
+/** Correos 'queued' se re-entregan (en rotación) al job fallback durante este plazo, hasta que fallback-confirm los
+ * marca 'posted'. El marcador en GitHub evita duplicados entre tanto. */
+export const EMAIL_REDELIVERY_MS = 7 * 24 * 3_600_000;
 
 export interface DeliveryStore {
   /** WhatsApp → 'claimed' con arrendamiento; correo → 'queued' (o 'suppressed'). Topes en la misma transacción. */
@@ -46,8 +47,10 @@ export interface DeliveryStore {
   reap(): Promise<number>;
   /** WhatsApp fallido (inmediato) o sin confirmación pasada la ventana, y SIN registro de correo todavía. */
   unconfirmed(cutoffIso: string, limit: number): Promise<PendingFallback[]>;
-  /** Correos 'queued' creados desde sinceIso (se re-entregan; el job fallback deduplica con marcador). */
+  /** Correos 'queued' creados desde sinceIso, en rotación (nunca entregados primero; marca emitted_at). */
   emailPending(sinceIso: string, limit: number): Promise<PendingEmail[]>;
+  /** Confirmación durable: 'queued' → 'posted' para las claves publicadas (o ya publicadas) por el job fallback. */
+  confirmEmails(keys: string[]): Promise<number>;
   /** Bandeja durable: guarda (idempotente) y aplica en línea. Lanza si no pudo GUARDAR (→ 503 en la ruta). */
   ingest(updates: WebhookUpdate[], bodySha256: string | null): Promise<IngestResult>;
   /** Reaplica eventos pendientes (huérfanos / errores tras una caída). */
@@ -76,7 +79,7 @@ export function periodStarts(nowMs: number, timezone: string): { day: number; mo
   return { day: Date.UTC(+parts.year, +parts.month - 1, +parts.day) - offset, month: Date.UTC(+parts.year, +parts.month - 1, 1) - offset };
 }
 
-type Row = { id: number; incidentKey: string; channel: Channel; kind: IncidentKind; ref: Incident["ref"]; idempotencyKey: string; status: DeliveryStatus; costUsd: number; createdAt: number; messageId: string | null; errorCode: string | null; attempts: number; reason: string | null; leaseExpiresAt: number | null; fallbackReason: string | null };
+type Row = { id: number; incidentKey: string; channel: Channel; kind: IncidentKind; ref: Incident["ref"]; idempotencyKey: string; status: DeliveryStatus; costUsd: number; createdAt: number; messageId: string | null; errorCode: string | null; attempts: number; reason: string | null; leaseExpiresAt: number | null; fallbackReason: string | null; emittedAt: number | null; emitCount: number };
 type InboxEvent = WebhookUpdate & { id: number; eventKey: string; receivedAt: number; appliedAt: number | null; outcome: ApplyOutcome | "expired" | null; attempts: number };
 const MSG = /^[A-Za-z0-9._=:+/-]{8,200}$/;
 
@@ -108,7 +111,7 @@ export class MemoryStore implements DeliveryStore {
     const status: DeliveryStatus = reason ? "blocked" : r.channel === "whatsapp" ? "claimed" : r.suppressed ? "suppressed" : "queued";
     const row: Row = { id: this.rows.length + 1, incidentKey: r.incidentKey, channel: r.channel, kind: r.kind, ref: r.ref, idempotencyKey: idempotencyKeyFor(r.incidentKey, r.channel, r.kind),
       status, costUsd: reason || r.channel === "email" ? 0 : r.costUsd, createdAt: this.now(), messageId: null, errorCode: null, attempts: 0, reason,
-      leaseExpiresAt: status === "claimed" ? this.now() + LEASE_SECONDS * 1000 : null, fallbackReason: r.channel === "email" ? r.fallbackReason ?? null : null };
+      leaseExpiresAt: status === "claimed" ? this.now() + LEASE_SECONDS * 1000 : null, fallbackReason: r.channel === "email" ? r.fallbackReason ?? null : null, emittedAt: null, emitCount: 0 };
     this.rows.push(row);
     return reason ? { claimed: false, reason, id: row.id } : { claimed: true, id: row.id, idempotencyKey: row.idempotencyKey };
   }
@@ -156,8 +159,18 @@ export class MemoryStore implements DeliveryStore {
   async emailPending(sinceIso: string, limit: number): Promise<PendingEmail[]> {
     this.check("other");
     const since = Date.parse(sinceIso);
-    return this.rows.filter(x => x.channel === "email" && x.status === "queued" && x.createdAt >= since).slice(0, limit)
+    const pick = this.rows.filter(x => x.channel === "email" && x.status === "queued" && x.createdAt >= since)
+      .sort((a, b) => (a.emittedAt ?? -Infinity) - (b.emittedAt ?? -Infinity) || a.id - b.id).slice(0, limit);
+    for (const x of pick) { x.emittedAt = this.now(); x.emitCount++; }
+    return pick.sort((a, b) => a.createdAt - b.createdAt || a.id - b.id)
       .map(x => ({ id: x.id, incidentKey: x.incidentKey, kind: x.kind, ref: x.ref, idempotencyKey: x.idempotencyKey, reason: x.fallbackReason ?? "not_confirmed" }));
+  }
+  async confirmEmails(keys: string[]): Promise<number> {
+    this.check("other");
+    if (keys.length > 1000 || keys.some(k => !/^atv-[a-f0-9]{24}$/.test(k))) throw new Error("NOTIFICATION_POSTED_INVALID");
+    let n = 0;
+    for (const x of this.rows) if (x.channel === "email" && x.status === "queued" && keys.includes(x.idempotencyKey)) { x.status = "posted"; n++; }
+    return n;
   }
   /** Igual que whatsapp_apply_event. */
   private applyEvent(e: InboxEvent): ApplyOutcome {
@@ -202,7 +215,9 @@ export class MemoryStore implements DeliveryStore {
     this.check("other");
     let n = 0;
     for (const e of this.inbox) if (e.appliedAt === null && this.now() - e.receivedAt > 7 * 86_400_000) { e.outcome = "expired"; e.appliedAt = this.now(); }
-    for (const e of this.inbox.filter(x => x.appliedAt === null).slice(0, limit)) if (["applied", "ignored", "conflict"].includes(this.applyEvent(e))) n++;
+    const linkable = (e: InboxEvent) => e.outcome === null || e.outcome === "error"
+      || this.rows.some(d => d.channel === "whatsapp" && (d.messageId === e.messageId || (e.idempotencyKey !== null && d.idempotencyKey === e.idempotencyKey)));
+    for (const e of this.inbox.filter(x => x.appliedAt === null && linkable(x)).slice(0, limit)) if (["applied", "ignored", "conflict"].includes(this.applyEvent(e))) n++;
     return n;
   }
   /** Atajo de pruebas: un solo estado por la bandeja. true = cambió el estado. */
@@ -257,6 +272,7 @@ export class SupabaseRpcStore implements DeliveryStore {
   async ingest(updates: WebhookUpdate[], bodySha256: string | null): Promise<IngestResult> {
     return parseIngestResult(await this.rpc<unknown>("whatsapp_webhook_ingest", { p_events: toIngestEvents(updates), p_body_sha256: bodySha256 }));
   }
+  async confirmEmails(keys: string[]): Promise<number> { return Number(await this.rpc<number>("notification_email_posted", { p_keys: keys })) || 0; }
   async replayInbox(limit: number): Promise<number> { return Number(await this.rpc<number>("whatsapp_inbox_replay", { p_limit: limit })) || 0; }
 }
 

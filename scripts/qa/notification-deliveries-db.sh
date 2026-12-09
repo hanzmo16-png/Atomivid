@@ -38,6 +38,7 @@ for role in anon authenticated; do
   if "${PS[@]}" -c "set role $role; select count(*) from public.whatsapp_webhook_events;" >/dev/null 2>&1; then echo "FALLO: $role leyó la bandeja"; exit 1; fi
   if "${PS[@]}" -c "set role $role; select public.whatsapp_webhook_ingest('[]'::jsonb, null);" >/dev/null 2>&1; then echo "FALLO: $role ejecutó whatsapp_webhook_ingest"; exit 1; fi
   if "${PS[@]}" -c "set role $role; select public.notification_email_pending(now(), 1);" >/dev/null 2>&1; then echo "FALLO: $role leyó correos pendientes"; exit 1; fi
+  if "${PS[@]}" -c "set role $role; select public.notification_email_posted(array[]::text[]);" >/dev/null 2>&1; then echo "FALLO: $role confirmó correos"; exit 1; fi
 done
 CL="select public.notification_claim(%s,'whatsapp','customer_failure','issue',%s,null,0.0085,3,100,1,'America/Cancun',120,null,false);"
 # Concurrencia v2: 8 reclamos simultáneos, tope 3 → 3 claimed + 5 blocked

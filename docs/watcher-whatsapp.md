@@ -95,7 +95,11 @@ WhatsApp pero Meta lo marca entregado, no llega correo. Si se quiere redundancia
   correo inmediato); `sending` vencido → `uncertain` (pudo salir → correo tras la ventana). Nunca vuelve a `claimed`.
 - Correo de respaldo (F2/F3): fila `email` con su `idempotency_key` y motivo, registrada (`queued`) ANTES de publicar;
   `suppressed` si GitHub ya mandó el correo al abrir el issue. `notification_email_pending` la re-entrega al job
-  `fallback` durante 24 h (por si la corrida murió antes de escribir `fallback.json`). El job publica con el marcador
+  `fallback` en rotación (primero las nunca entregadas) durante 7 días, hasta que el job `fallback-confirm` (solo
+  Supabase, sin permisos de GitHub) la marca `posted` con `notification_email_posted` (por si la corrida murió antes
+  de escribir `fallback.json`). Si la BD falla justo después de llamar a Meta, no se envía otro WhatsApp en esa
+  corrida y los incidentes restantes van a correo (o, si la BD sigue caída, notify falla y el job fallback usa el
+  respaldo completo). El job publica con el marcador
   oculto `<!-- atv-fallback:<idempotency_key> -->` y antes busca ese marcador en el issue/PR: re-ejecutar el job, la
   re-entrega o el respaldo completo (notify caído; misma clave determinista) nunca publican dos veces. Las corridas
   del vigilante están serializadas (`concurrency: customer-failure-watcher`).
@@ -113,7 +117,8 @@ Guía de configuración en Meta y lista de variables: [`whatsapp-webhook-meta-se
   `whatsapp_webhook_events` (idempotente por `sha256(wamid:estado)`; sin cuerpo ni teléfono) ANTES de responder 200.
   Si no se puede guardar (Supabase caído, migración ausente) responde **503** y Meta reintenta hasta 7 días; la
   reentrega es idempotente. Aplicar el estado es aparte: en línea (mejor esfuerzo) y, lo pendiente, con
-  `whatsapp_inbox_replay` desde el job notify → recuperación automática tras una caída.
+  `whatsapp_inbox_replay` desde el job notify (solo eventos enlazables: los huérfanos ajenos no ocupan el lote) →
+  recuperación automática tras una caída.
 - Carrera webhook→mark (F4): el webhook enlaza por `biz_opaque_callback_data` aunque `mark` no haya guardado el wamid;
   sin él, el evento queda «huérfano» en la bandeja y `notification_mark` lo aplica al guardar el wamid. `mark` no
   retrocede un estado que el webhook ya avanzó. Un callback cuyo `idempotency_key` apunta a un registro ya enlazado a

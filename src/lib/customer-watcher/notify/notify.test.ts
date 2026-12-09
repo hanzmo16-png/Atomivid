@@ -18,7 +18,7 @@ import { idempotencyKeyFor, INGEST_ZERO, MemoryStore, periodStarts, SupabaseRpcS
 import { fallbackComment, fallbackMarker, notifyIncidents, parseFallbackFile } from "./notifier";
 import { handleWebhookPost, parseStatuses, verifySignature, verifySubscription } from "./webhook";
 import { collectExtraIncidents, customerIncidents, parseSupplyAlerts, providerSpendAnomalies, PROVIDER_SPEND_SOURCE, scanSupplyAlerts } from "./sources";
-import { alert, fullFallback, githubClient, parseIncidentsFile, postFallbacks, type IncidentsFile } from "../cli";
+import { alert, fullFallback, githubClient, parseIncidentsFile, parsePostedFile, postFallbacks, postFallbacksDetailed, type IncidentsFile } from "../cli";
 import { dedupeKey, issueBody, parseRow, parseRows, parseScanFile, type Failure } from "../watch";
 
 const ENV_OK = { WHATSAPP_ALERTS_ENABLED: "true", WHATSAPP_ACCESS_TOKEN: "tok-FAKE", WHATSAPP_PHONE_NUMBER_ID: "1234567890", WHATSAPP_RECIPIENT: "+5219980000000" };
@@ -453,8 +453,10 @@ test("workflow: notify sin permisos de GitHub y solo sus secretos; fallback sin 
   assert.deepEqual(wf.jobs.notify.permissions, {});
   assert.equal(secretsIn("notify"), "SUPABASE_SERVICE_ROLE_KEY,SUPABASE_URL,WHATSAPP_ACCESS_TOKEN,WHATSAPP_PHONE_NUMBER_ID,WHATSAPP_RECIPIENT");
   assert.equal(secretsIn("fallback"), "");
+  assert.equal(secretsIn("fallback-confirm"), "SUPABASE_SERVICE_ROLE_KEY,SUPABASE_URL", "confirmación: solo Supabase");
+  assert.deepEqual(wf.jobs["fallback-confirm"].permissions, {}, "confirmación sin permisos de GitHub");
   assert.deepEqual(wf.jobs.fallback.permissions, { issues: "write", "pull-requests": "write" });
-  for (const j of ["notify", "fallback"]) assert.match(wf.jobs[j].if!, /vars\.WHATSAPP_ALERTS_ENABLED == 'true'/);
+  for (const j of ["notify", "fallback", "fallback-confirm"]) assert.match(wf.jobs[j].if!, /vars\.WHATSAPP_ALERTS_ENABLED == 'true'/);
   assert.ok(!JSON.stringify(wf).includes("CUSTOMER_WATCHER_CORRECTOR: true"), "el corrector no se enciende aquí");
 });
 
@@ -546,6 +548,45 @@ test("codex#429-F1: Supabase caído al recibir 'delivered' → 503 (no 200); Met
   assert.equal(later.replayed, 1); assert.equal(waRow(s2).status, "read");
   const after = await notifyIncidents({ cfg: cfgOk(), store: s2, incidents: [], nowMs: NOW + 60 * 60_000 });
   assert.equal(after.fallbacks.length, 0, "confirmado por replay: sin correo falso");
+  // Codex r1 P2: 250 huérfanos ajenos (otros envíos del mismo número) no bloquean el replay de una confirmación.
+  const s3 = new MemoryStore(() => NOW); const m3 = metaMock([ok200("wamid.F1000000003")]);
+  await notifyIncidents({ cfg: cfgOk(), store: s3, incidents: [INC], nowMs: NOW, deps: { fetcher: m3.fetcher } });
+  await post(s3, Array.from({ length: 250 }, (_, n) => ({ id: `wamid.AJENO${String(n).padStart(6, "0")}`, status: "sent", timestamp: "1765292400" })));
+  assert.equal(s3.inbox.filter(e => e.outcome === "orphan").length, 250);
+  s3.down.add("apply");
+  await post(s3, [{ id: "wamid.F1000000003", status: "delivered", timestamp: "1765292400" }]);
+  s3.down.delete("apply");
+  const rp = await notifyIncidents({ cfg: cfgOk(), store: s3, incidents: [], nowMs: NOW + 5 * 60_000 });
+  assert.equal(rp.replayed, 1); assert.equal(waRow(s3).status, "delivered", "la confirmación se aplica pese a los huérfanos");
+});
+
+test("codex#429-r1-P1: si mark falla y la BD sigue caída, notify FALLA (no termina en éxito perdiendo incidentes) → respaldo completo", async () => {
+  const store = new MemoryStore(() => NOW); const m = metaMock([ok200("wamid.R1P1000001"), ok200("wamid.R1P1000002")]);
+  const fetcher = (async (...a: Parameters<typeof fetch>) => { const r = await m.fetcher(...a); store.down.add("all"); return r; }) as unknown as typeof fetch;
+  await assert.rejects(notifyIncidents({ cfg: cfgOk(), store, incidents: [INC, inc(8)], nowMs: NOW, deps: { fetcher } }), /WA_STORE_HTTP_503/);
+  assert.equal(m.calls.length, 1, "un solo WhatsApp");
+  const full = fullFallback({ version: "watcher-incidents/1", quiet: true, incidents: [INC, inc(8)] });
+  assert.deepEqual(full.map(f => f.incidentKey), [INC.key, inc(8).key], "el job fallback avisa de todos por correo");
+});
+
+test("codex#429-r1-P2: correos pendientes en rotación (lote > límite) y confirmación durable 'posted' desde fallback-confirm", async () => {
+  const store = new MemoryStore(() => NOW);
+  const caps = { day: 10, month: 100, budgetUsd: 1 };
+  for (let n = 0; n < 5; n++) await store.claim({ incidentKey: inc(n).key, channel: "email", kind: "customer_failure", ref: inc(n).ref, template: null, costUsd: 0, caps, timezone: "America/Cancun", fallbackReason: "not_confirmed" });
+  const since = new Date(NOW - 86_400_000).toISOString();
+  const seen = new Set<string>();
+  for (let round = 0; round < 3; round++) for (const e of await store.emailPending(since, 2)) seen.add(e.idempotencyKey);
+  assert.equal(seen.size, 5, "con límite 2, en 3 rondas se entregan los 5 (nadie queda fuera)");
+  const g = fakeGh();
+  const all = (await store.emailPending(since, 200)).map(e => ({ incidentKey: e.incidentKey, kind: e.kind, ref: e.ref, reason: "not_confirmed" as const, idempotencyKey: e.idempotencyKey }));
+  const d = await postFallbacksDetailed(g.gh, all);
+  assert.equal(d.posted, 5); assert.deepEqual(parsePostedFile(JSON.parse(JSON.stringify(d.confirmed))), all.map(f => f.idempotencyKey));
+  assert.equal(await store.confirmEmails(d.confirmed), 5);
+  assert.equal((await store.emailPending(since, 200)).length, 0, "confirmados: salen de la re-entrega");
+  assert.equal(await store.confirmEmails(d.confirmed), 0, "idempotente");
+  const again = await postFallbacksDetailed(g.gh, all);
+  assert.equal(again.posted, 0); assert.equal(again.confirmed.length, 5, "ya publicados también se confirman");
+  assert.throws(() => parsePostedFile(["cliente@correo.com"]), /WA_POSTED_FILE_INVALID/);
 });
 
 test("codex#429-F2: re-ejecutar el job fallback (o re-entregar el pendiente, o el respaldo completo) nunca publica dos veces", async () => {
@@ -595,6 +636,7 @@ test("codex#429-F3: caída tras reclamar el correo (sin fallback.json) → la si
   s4.down.add("mark");
   const r4 = await notifyIncidents({ cfg: cfgOk(), store: s4, incidents: [INC, inc(9)], nowMs: NOW, deps: { fetcher: m4.fetcher } });
   assert.deepEqual(r4.codes, ["MARK_STORE_ERROR"]); assert.equal(m4.calls.length, 1, "se detiene: no sigue enviando con la BD caída");
+  assert.deepEqual(r4.fallbacks.map(f => [f.incidentKey, f.reason]), [[inc(9).key, "notify_failed"]], "el incidente restante NO se pierde: va a correo (Codex r1 P1)");
   s4.down.delete("mark");
   await post(s4, [{ id: "wamid.F3000000004", status: "delivered", timestamp: "1765292400", biz_opaque_callback_data: waRow(s4).idempotencyKey }]);
   assert.equal(waRow(s4).status, "delivered"); assert.equal(waRow(s4).messageId, "wamid.F3000000004");

@@ -48,7 +48,12 @@ export async function notifyIncidents(i: { cfg: WhatsAppConfig; store: DeliveryS
     res.reaped = await store.reap();
   }
   let attemptedThisRun = 0;
+  let storeBroken = false;
   for (const inc of i.incidents) {
+    // Tras un fallo de la BD justo después de llamar a Meta no se envía ningún WhatsApp más en esta corrida, pero los
+    // incidentes restantes NO se pierden: van a correo (fila email). Si la BD sigue caída, toEmail lanza → notify falla
+    // y el job fallback usa el respaldo completo de incidents.json (misma clave determinista, sin duplicar).
+    if (storeBroken) { await toEmail(inc, "notify_failed"); continue; }
     if (!cfg.usable) { await toEmail(inc, "wa_not_configured"); continue; }
     if (!cfg.kinds.has(inc.kind)) { await toEmail(inc, "kind_disabled"); continue; }
     if (attemptedThisRun >= cfg.perRunCap) { await toEmail(inc, "run_cap"); continue; }
@@ -74,7 +79,7 @@ export async function notifyIncidents(i: { cfg: WhatsAppConfig; store: DeliveryS
     } catch {
       // La BD cayó DESPUÉS de llamar a Meta: la fila queda 'sending' con arrendamiento → reap → uncertain → correo tras
       // la ventana (o el webhook la confirma por biz_opaque_callback_data). No se envía nada más en esta corrida.
-      res.uncertain++; res.codes.push("MARK_STORE_ERROR"); break;
+      res.uncertain++; res.codes.push("MARK_STORE_ERROR"); storeBroken = true; continue;
     }
     if (out.outcome === "accepted") {
       if (marked === "ok") res.sent++; else { res.uncertain++; res.codes.push("MARK_CONFLICT"); }
@@ -89,7 +94,8 @@ export async function notifyIncidents(i: { cfg: WhatsAppConfig; store: DeliveryS
     const cutoff = new Date(i.nowMs - cfg.confirmTimeoutMin * 60_000).toISOString();
     for (const p of await store.unconfirmed(cutoff, 50)) await toEmail({ key: p.incidentKey, kind: p.kind, ref: p.ref }, reasonFor(p), false);
   }
-  // Re-entrega de correos pendientes (p. ej. la corrida anterior cayó después de reclamarlos y antes de publicarlos).
+  // Re-entrega en rotación de correos aún no confirmados como publicados (p. ej. la corrida anterior cayó después de
+  // reclamarlos y antes de publicarlos). Los de esta corrida también pasan por emailPending para avanzar la rotación.
   const fresh = new Set(res.fallbacks.map(f => f.idempotencyKey));
   for (const e of await store.emailPending(new Date(i.nowMs - EMAIL_REDELIVERY_MS).toISOString(), 200)) {
     if (fresh.has(e.idempotencyKey) || !(e.reason in REASON_ES)) continue;

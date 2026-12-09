@@ -16,16 +16,20 @@
 -- Deshacer: drop function public.whatsapp_webhook_ingest(jsonb,text); drop function public.whatsapp_inbox_replay(integer);
 --   drop function public.whatsapp_apply_event(bigint); drop function public.notification_begin_send(bigint,integer);
 --   drop function public.notification_reap(); drop function public.notification_email_pending(timestamptz,integer);
+--   drop function public.notification_email_posted(text[]);
 --   drop function public.notification_claim(text,text,text,text,integer,text,numeric,integer,integer,numeric,text,integer,text,boolean);
 --   drop function public.notification_mark(bigint,text,text,text,integer); drop table public.whatsapp_webhook_events;
---   alter table public.notification_deliveries drop column lease_expires_at, drop column fallback_reason;
+--   alter table public.notification_deliveries drop column lease_expires_at, drop column fallback_reason,
+--     drop column emitted_at, drop column emit_count;
 --   y volver a correr 20261209150000 para restaurar las funciones originales.
 
 alter table public.notification_deliveries add column if not exists lease_expires_at timestamptz;
 alter table public.notification_deliveries add column if not exists fallback_reason text;
+alter table public.notification_deliveries add column if not exists emitted_at timestamptz;
+alter table public.notification_deliveries add column if not exists emit_count integer not null default 0;
 alter table public.notification_deliveries drop constraint if exists notification_deliveries_status_check;
 alter table public.notification_deliveries add constraint notification_deliveries_status_check
-  check (status in ('claimed', 'sending', 'accepted', 'sent', 'delivered', 'read', 'failed', 'uncertain', 'queued', 'suppressed', 'blocked'));
+  check (status in ('claimed', 'sending', 'accepted', 'sent', 'delivered', 'read', 'failed', 'uncertain', 'queued', 'posted', 'suppressed', 'blocked'));
 alter table public.notification_deliveries drop constraint if exists notification_deliveries_fallback_reason_check;
 alter table public.notification_deliveries add constraint notification_deliveries_fallback_reason_check
   check (fallback_reason is null or fallback_reason ~ '^[a-z_]{3,32}$');
@@ -279,7 +283,14 @@ declare ev record; n integer := 0; v_out text;
 begin
   update public.whatsapp_webhook_events set outcome = 'expired', applied_at = now()
    where applied_at is null and received_at < now() - interval '7 days';
-  for ev in select id from public.whatsapp_webhook_events where applied_at is null order by id limit least(greatest(coalesce(p_limit, 200), 1), 1000) loop
+  -- Solo eventos aplicables: nuevos/errores, o huérfanos que YA tienen registro enlazable. Los huérfanos sin registro
+  -- (p. ej. otros envíos del mismo número) no ocupan el lote y no pueden bloquear confirmaciones (Codex #429 r1).
+  for ev in select x.id from public.whatsapp_webhook_events x
+             where x.applied_at is null
+               and (x.outcome is null or x.outcome = 'error'
+                    or exists (select 1 from public.notification_deliveries d where d.channel = 'whatsapp'
+                                and (d.provider_message_id = x.message_id or (x.idempotency_key is not null and d.idempotency_key = x.idempotency_key))))
+             order by x.id limit least(greatest(coalesce(p_limit, 200), 1), 1000) loop
     begin
       v_out := public.whatsapp_apply_event(ev.id);
     exception when others then
@@ -307,16 +318,45 @@ language sql stable security definer set search_path = '' as $$
    limit least(greatest(coalesce(p_limit, 50), 1), 200);
 $$;
 
--- Correos de respaldo pendientes de publicar (para el job fallback). Se re-entregan en cada revisión durante 24 h:
--- el job publica con marcador oculto <!-- atv-fallback:<idempotency_key> --> y omite los ya publicados.
+-- Correos de respaldo pendientes de publicar (para el job fallback), en ROTACIÓN: primero los nunca entregados y luego
+-- los entregados hace más tiempo (emitted_at), así un lote grande no deja a nadie fuera (Codex #429 r1). Ventana: p_since
+-- (7 días). El job publica con marcador oculto <!-- atv-fallback:<idempotency_key> --> y omite los ya publicados; el job
+-- fallback-confirm marca 'posted' con notification_email_posted (confirmación durable).
+drop function if exists public.notification_email_pending(timestamptz, integer);
 create or replace function public.notification_email_pending(p_since timestamptz, p_limit integer)
 returns table (id bigint, incident_key text, kind text, ref_type text, ref_number integer, idempotency_key text, fallback_reason text)
-language sql stable security definer set search_path = '' as $$
-  select e.id, e.incident_key, e.kind, e.ref_type, e.ref_number, e.idempotency_key, e.fallback_reason
-    from public.notification_deliveries e
-   where e.channel = 'email' and e.status = 'queued' and e.created_at >= p_since
-   order by e.created_at
-   limit least(greatest(coalesce(p_limit, 50), 1), 200);
+language plpgsql volatile security definer set search_path = '' as $$
+begin
+  return query
+  with pick as (
+    select e.id from public.notification_deliveries e
+     where e.channel = 'email' and e.status = 'queued' and e.created_at >= p_since
+     order by e.emitted_at nulls first, e.id
+     limit least(greatest(coalesce(p_limit, 50), 1), 200)
+     for update skip locked
+  ), upd as (
+    update public.notification_deliveries d set emitted_at = now(), emit_count = d.emit_count + 1, updated_at = now()
+      from pick where d.id = pick.id
+    returning d.id, d.incident_key, d.kind, d.ref_type, d.ref_number, d.idempotency_key, d.fallback_reason, d.created_at
+  )
+  select u.id, u.incident_key, u.kind, u.ref_type, u.ref_number, u.idempotency_key, u.fallback_reason from upd u order by u.created_at, u.id;
+end;
+$$;
+
+-- Confirmación durable: el job fallback-confirm (solo Supabase) marca 'posted' las claves que el job fallback publicó o
+-- encontró ya publicadas (marcador). Idempotente.
+create or replace function public.notification_email_posted(p_keys text[])
+returns integer language plpgsql volatile security definer set search_path = '' as $$
+declare n integer;
+begin
+  if p_keys is null or cardinality(p_keys) > 1000 or exists (select 1 from unnest(p_keys) k where k !~ '^atv-[a-f0-9]{24}$') then
+    raise exception 'NOTIFICATION_POSTED_INVALID';
+  end if;
+  update public.notification_deliveries set status = 'posted', updated_at = now(), status_at = now()
+   where channel = 'email' and status = 'queued' and idempotency_key = any (p_keys);
+  get diagnostics n = row_count;
+  return n;
+end;
 $$;
 
 do $grants$
@@ -327,7 +367,8 @@ begin
     'public.notification_begin_send(bigint,integer)', 'public.notification_reap()',
     'public.whatsapp_apply_event(bigint)', 'public.notification_mark(bigint,text,text,text,integer)',
     'public.whatsapp_webhook_ingest(jsonb,text)', 'public.whatsapp_inbox_replay(integer)',
-    'public.notification_unconfirmed(timestamptz,integer)', 'public.notification_email_pending(timestamptz,integer)'] loop
+    'public.notification_unconfirmed(timestamptz,integer)', 'public.notification_email_pending(timestamptz,integer)',
+    'public.notification_email_posted(text[])'] loop
     execute format('revoke all on function %s from public, anon, authenticated', f);
     execute format('grant execute on function %s to service_role', f);
   end loop;

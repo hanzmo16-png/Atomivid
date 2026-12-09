@@ -84,6 +84,35 @@ begin
   select count(*) into n from public.notification_email_pending(now() - interval '24 hours', 50); assert n = 1, 'pendiente solo el queued';
   select fallback_reason into s from public.notification_email_pending(now() - interval '24 hours', 50); assert s = 'send_failed', 'motivo guardado';
 
+  -- r1: rotación de pendientes (lote grande) y confirmación durable 'posted'
+  for n in 10..14 loop
+    perform public.notification_claim(lpad(to_hex(n), 24, '0'), 'email', 'customer_failure', 'issue', n, null, 0, 10, 100, 1, 'America/Cancun', 120, 'not_confirmed', false);
+  end loop;
+  select count(*) into n from public.notification_email_pending(now() - interval '7 days', 2); assert n = 2, 'lote 1';
+  select string_agg(idempotency_key, ',') into s from public.notification_email_pending(now() - interval '7 days', 2);
+  select count(*) into n from public.notification_deliveries where channel = 'email' and status = 'queued' and emit_count = 0; assert n = 1, 'la rotación avanza: queda 1 sin entregar, fueron ' || n;
+  select count(*) into n from public.notification_email_pending(now() - interval '7 days', 2);
+  select count(*) into n from public.notification_deliveries where channel = 'email' and status = 'queued' and emit_count = 0; assert n = 0, 'todos entregados al menos una vez';
+  n := public.notification_email_posted(string_to_array(s, ','));
+  assert n = 2, 'posted = 2';
+  assert public.notification_email_posted(string_to_array(s, ',')) = 0, 'posted idempotente';
+  select count(*) into n from public.notification_deliveries where channel = 'email' and status = 'queued'; assert n = 4, 'los publicados salen de la cola, quedan ' || n;
+  begin perform public.notification_email_posted(array['x']); ok := false; exception when others then ok := true; end;
+  assert ok, 'claves inválidas rechazadas';
+  -- r1: huérfanos sin registro no monopolizan el replay
+  for n in 1..5 loop
+    perform public.whatsapp_webhook_ingest(jsonb_build_array(jsonb_build_object('message_id', 'wamid.NOISE' || lpad(n::text, 5, '0'), 'status', 'sent')), null);
+  end loop;
+  r := public.notification_claim(repeat('7', 24), 'whatsapp', 'customer_failure', 'issue', 7, null, 0.0085, 10, 100, 1, 'America/Cancun', 120, null, false);
+  perform public.notification_begin_send((r->>'id')::bigint, 120);
+  perform public.notification_mark((r->>'id')::bigint, 'accepted', 'wamid.LATE700001', null, 1);
+  perform public.whatsapp_webhook_ingest(jsonb_build_array(jsonb_build_object('message_id', 'wamid.LATE700001', 'status', 'delivered')), null);
+  update public.whatsapp_webhook_events set applied_at = null, outcome = 'error' where message_id = 'wamid.LATE700001';
+  update public.notification_deliveries set status = 'accepted' where id = (r->>'id')::bigint;
+  n := public.whatsapp_inbox_replay(1);
+  select status into s from public.notification_deliveries where id = (r->>'id')::bigint;
+  assert s = 'delivered', 'replay con lote 1 no queda bloqueado por 5 huérfanos (quedó ' || s || ')';
+
   -- Topes intactos: claimed cuenta para el tope; validación de entradas
   begin perform public.notification_claim(repeat('6', 24), 'whatsapp', 'customer_failure', 'issue', 6, null, 0.0085, 10, 100, 1, 'America/Cancun', 5, null, false); ok := false;
   exception when others then ok := true; end;

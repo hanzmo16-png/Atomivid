@@ -137,17 +137,25 @@ export async function fallbackAlreadyPosted(gh: Gh, f: FallbackEntry): Promise<b
  * publicar se busca el marcador en el issue/PR. Re-ejecutar el job, la re-entrega de pendientes o el respaldo completo
  * (notify caído; misma clave determinista) nunca publican dos veces. Las corridas están serializadas (concurrency).
  */
-export async function postFallbacks(gh: Gh, entries: FallbackEntry[]): Promise<number> {
-  let n = 0;
-  const seen = new Set<string>();
+export async function postFallbacksDetailed(gh: Gh, entries: FallbackEntry[]): Promise<{ posted: number; confirmed: string[] }> {
+  let posted = 0;
+  const confirmed: string[] = [];
   for (const f of entries) {
-    if (seen.has(f.idempotencyKey)) continue;
-    seen.add(f.idempotencyKey);
-    if (await fallbackAlreadyPosted(gh, f)) continue;
-    await ok(gh(`/issues/${f.ref.number}/comments`, { method: "POST", body: JSON.stringify({ body: `${fallbackComment(f, OWNER_LOGIN)}\n\n${fallbackMarker(f.idempotencyKey)}` }) }), "fallback-comment");
-    n++;
+    if (confirmed.includes(f.idempotencyKey)) continue;
+    if (!(await fallbackAlreadyPosted(gh, f))) {
+      await ok(gh(`/issues/${f.ref.number}/comments`, { method: "POST", body: JSON.stringify({ body: `${fallbackComment(f, OWNER_LOGIN)}\n\n${fallbackMarker(f.idempotencyKey)}` }) }), "fallback-comment");
+      posted++;
+    }
+    confirmed.push(f.idempotencyKey); // publicado ahora o ya estaba: el job fallback-confirm lo marca 'posted' en la BD
   }
-  return n;
+  return { posted, confirmed };
+}
+export async function postFallbacks(gh: Gh, entries: FallbackEntry[]): Promise<number> { return (await postFallbacksDetailed(gh, entries)).posted; }
+
+/** fallback-posted.json: solo claves `atv-…` (sin datos de clientes). */
+export function parsePostedFile(x: unknown): string[] {
+  if (!Array.isArray(x) || x.length > 1000 || x.some(k => typeof k !== "string" || !/^atv-[a-f0-9]{24}$/.test(k))) throw new Error("WA_POSTED_FILE_INVALID");
+  return x as string[];
 }
 
 /** Si el job `notify` no terminó, nadie sabe qué salió por WhatsApp: se avisa por correo de lo NUEVO de esta revisión
@@ -208,8 +216,15 @@ async function main() {
     let entries: FallbackEntry[];
     if (process.env.NOTIFY_RESULT === "success" && existsSync("fallback.json")) entries = parseFallbackFile(JSON.parse(readFileSync("fallback.json", "utf8")));
     else entries = existsSync("incidents.json") ? fullFallback(parseIncidentsFile(JSON.parse(readFileSync("incidents.json", "utf8")))) : [];
-    const n = await postFallbacks(gh, entries);
-    console.log(`fallback: ${n} avisos por correo de respaldo (notify=${process.env.NOTIFY_RESULT ?? "?"})`);
+    const { posted: n, confirmed } = await postFallbacksDetailed(gh, entries);
+    writeFileSync("fallback-posted.json", JSON.stringify(confirmed) + "\n");
+    console.log(`fallback: ${n} avisos por correo de respaldo · ${confirmed.length - n} ya publicados (notify=${process.env.NOTIFY_RESULT ?? "?"})`);
+  } else if (cmd === "confirm-fallback") {
+    // Job fallback-confirm (solo Supabase, sin permisos de GitHub): confirmación durable 'queued' → 'posted'.
+    if (process.env.WHATSAPP_ALERTS_ENABLED !== "true") { console.log("confirm-fallback: WhatsApp apagado"); return; }
+    const keys = existsSync("fallback-posted.json") ? parsePostedFile(JSON.parse(readFileSync("fallback-posted.json", "utf8"))) : [];
+    const n = keys.length ? await new SupabaseRpcStore(need("SUPABASE_URL"), need("SUPABASE_SERVICE_ROLE_KEY")).confirmEmails(keys) : 0;
+    console.log(`confirm-fallback: ${n} correos confirmados como publicados (de ${keys.length})`);
     summary([`### Vigilante · correo de respaldo: ${n}`]);
   } else throw new Error(`WATCH_UNKNOWN_COMMAND:${cmd}`);
 }
