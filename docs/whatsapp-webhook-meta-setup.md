@@ -9,8 +9,9 @@ autorización de Hans. Los secretos los pega Hans; **nunca** se escriben en el c
 
 - Es el dominio propio del proyecto Vercel `atomivid`. Hoy apunta al despliegue `dpl_67nWerixSXEm6GB2ZXDCxZcjxxeW`
   (commit `339756fd`, #428), que **ya contiene la ruta**.
-- `atomivid.vercel.app` también apunta ahí, pero el proyecto tiene Vercel Authentication (SSO) para dominios
-  `*.vercel.app` de vista previa. Para Meta se usa **atomicvid.app** (dominio propio, sin SSO).
+- `atomivid.vercel.app` también apunta ahí y hoy respondió sin pantalla de SSO, pero el proyecto tiene Vercel
+  Authentication (SSO) activa para todo excepto dominios propios (`all_except_custom_domains`), así que los despliegues
+  de vista previa sí están protegidos. Para Meta se usa **atomicvid.app** (dominio propio, fuera de esa protección).
 - Qué responde hoy (GET sin parámetros, inofensivo): `404` con cuerpo `not found`, `text/plain` y `cache-control:
   no-store`. Eso significa «ruta presente pero inerte porque faltan `WHATSAPP_VERIFY_TOKEN` y `WHATSAPP_APP_SECRET`».
   Un POST sin firma también da `404`.
