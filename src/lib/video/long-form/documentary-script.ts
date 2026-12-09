@@ -1,6 +1,6 @@
 import { validateOrRepairOpeningReview } from "./editorial-opening-repair";
 import { narrationCatalog, ReferencedEditorialReviewSchema, LenientReferencedReviewSchema, resolveReviewReferences, applyReferenceRepairs, ReferenceRepairSchema, REFERENCE_REVIEW_RULES } from './narration-catalog';
-import { FRAGMENT_CONTRACT, fragmentOutputContract, writeFragmentDraft } from './narrative-fragments';
+import { FRAGMENT_CONTRACT, fragmentIssueLabels, fragmentOutputContract, writeFragmentDraft } from './narrative-fragments';
 import { locateNormalized } from './text-locate';
 import { CitationRepairSchema, canonicalizeEditorialCitations, invalidEditorialCitations, applyEditorialCitationRepairs, EditorialEvidenceError } from "./editorial-evidence";
 /** Documentary writer with a separate evidence-based editorial review.
@@ -320,6 +320,8 @@ export async function generateDocumentaryScript(input: {
   extraEditorialRounds?: number;
   /** Explicit retry may repair one malformed visual scene through the existing spend gate. */
   allowVisualSceneRepair?: boolean;
+  /** Owner «Reanudar» number (job retry_count): lets a stalled fragment draft ask for ONE different continuation per retry. */
+  writerAttempt?: number;
   /** Test/replay port: replaces the provider call (same params, no network). */
   send?: (params: { model: string; max_tokens: number } & Record<string, unknown>) => Promise<WriterMessage>;
   /** Solo pruebas: sustituye la llamada a Claude. */
@@ -401,12 +403,12 @@ No añadas notas de producción, listas de tomas ni indicaciones visuales a la n
   const writeFragments = async (args: { system: string; prompt: string }) => {
     const system = `${args.system}\n${fragmentOutputContract(PlanFragmentPromptSchema, BeatFragmentSchema)}`;
     const draft = await writeFragmentDraft({ prompt: args.prompt, planSchema: PlanFragmentSchema, beatSchema: BeatFragmentSchema,
-      send: prompt => send(writerParams(system, prompt)),
+      send: prompt => send(writerParams(system, prompt)), attempt: input.writerAttempt,
       onContinuation: async missing => input.onStage?.(missing.plan ? "Continuando el guion: plan narrativo"
         : `Continuando el guion: bloques ${missing.beats.map(i => i + 1).join(", ")}`) });
     // Fragment markers are transport only; the assembled document is validated whole (unknown keys are stripped).
     const assembled = DocumentaryNarrativeSchema.safeParse({ ...draft.plan, beats: draft.beats });
-    if (!assembled.success) throw new DocumentaryResponseError("El guion ensamblado no cumple el formato editorial requerido.");
+    if (!assembled.success) throw new DocumentaryResponseError("El guion ensamblado no cumple el formato editorial requerido.", fragmentIssueLabels("assembled", assembled.error));
     return withoutVisuals(assembled.data);
   };
   const parse: ScriptParse =

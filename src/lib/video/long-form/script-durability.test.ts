@@ -146,10 +146,13 @@ test("8: double submit and double retry create one job and one requeue; replays 
     assert.deepEqual([a, b].sort(), ["queued", "refused"]);
     assert.equal(h.row().retry_count, 1);
     await h.work();
-    assert.equal(h.provider.state.paid, paid, "the retry replays saved requests; nothing is paid twice");
-    // Bounded: retries stop at the cap.
+    // Saved requests replay free. The writer's answer was unusable (prose, no plan), so the stalled draft does not
+    // replay it forever: the owner's retry makes exactly ONE different continuation request (2026-12-08 incident).
+    assert.equal(h.provider.state.paid, paid + 1, "the retry replays saved requests and asks once, differently; nothing is paid twice");
+    // Bounded: retries stop at the cap, at most one new request each.
     for (let i = 0; i < 5; i++) { await retryScriptJob(owner.id, h.job.id, h.db); await h.work(); }
     assert.equal(h.row().retry_count, 3);
+    assert.equal(h.provider.state.paid, paid + 3, "one different request per owner retry, never more");
     assert.equal(scriptJobView(h.row(), Date.now()).action, null);
   } finally { h.restore(); }
 });

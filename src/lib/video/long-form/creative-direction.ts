@@ -28,12 +28,18 @@ export const CreativeDirectionPromptSchema = promptSchema(passageUpTo(LONG_FORM_
 export const LegacyCreativeDirectionPromptSchema = promptSchema(passageUpTo(10));
 // Generation stays concise (300 chars); acceptance allows complete editorial
 // explanations. These are metadata, never narration, evidence or approval.
+// Every short descriptive field (audience, promises, angle premises/hooks/risks, clone test, selection reason,
+// weakness...) is accepted up to 1600 characters while the REQUEST (CreativeDirectionPromptSchema) keeps asking for
+// 300, so the writer prompt, its fingerprint and every saved paid response are unchanged. Counts (7 angles, 3 finalists,
+// 3 protected moments), enums, indexes and the literal quotes (verified against the narration) stay strict.
 const explanation = z.string().min(1).max(1600);
 export const CreativeDirectionSchema = CreativeDirectionPromptSchema.extend({
+  audience: explanation, emotionalPromise: explanation, beliefToChallenge: explanation, finalFeeling: explanation,
+  angles: z.array(z.object({ premise: explanation, device: z.enum(NARRATIVE_DEVICES), hook: explanation, genericRisk: explanation })).length(7),
   selectionReason: explanation,
-  cloneTest: CreativeDirectionPromptSchema.shape.cloneTest.extend({ whyThisStoryBreaks: explanation }),
-  // Same rule for the other explanatory metadata (Bigfoot 2c686020: weakness came back at 307–312 chars and the
-  // whole plan fragment was refused, deterministically on every replay). Still requested at 300; never narration.
+  cloneTest: z.object({ substitutedTopic: explanation, whyThisStoryBreaks: explanation }),
+  // Bigfoot 2c686020: weakness came back at 307–312 chars and the whole plan fragment was refused,
+  // deterministically on every replay. Still requested at 300; never narration.
   weakness: explanation,
   evidenceThatWouldHelp: explanation,
 });

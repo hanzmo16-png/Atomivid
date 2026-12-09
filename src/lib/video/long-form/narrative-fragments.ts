@@ -14,7 +14,19 @@ export const MAX_CONTINUATIONS = 3;
 type Message = { stop_reason: string | null; content: Array<{ type: string; text?: string }> };
 type AnyObject = z.ZodObject<z.ZodRawShape>;
 
-export type FragmentSet<P, B> = { plan?: P; beats: Map<number, B>; rejected: number };
+/** `issues`: structural diagnostics of the LAST response only ("code@path", never values or text). */
+export type FragmentSet<P, B> = { plan?: P; beats: Map<number, B>; rejected: number; issues?: string[] };
+
+/** Diagnostics are labels, never content: a path segment is a schema field name or an index; anything else is «other». */
+const SAFE_SEGMENT = /^[A-Za-z0-9_]{1,40}$/;
+const MAX_ISSUES_PER_RESPONSE = 12;
+export function fragmentIssueLabels(kind: "plan" | "beat" | "assembled", error: z.ZodError): string[] {
+  return error.issues.slice(0, MAX_ISSUES_PER_RESPONSE).map(i => {
+    const path = i.path.map(k => typeof k === "number" ? String(k) : SAFE_SEGMENT.test(String(k)) ? String(k) : "other").join(".");
+    const bound = (i as { maximum?: unknown }).maximum ?? (i as { minimum?: unknown }).minimum;
+    return `${kind}:${i.code}@${path}${typeof bound === "number" || typeof bound === "bigint" ? `(${String(bound)})` : ""}`;
+  });
+}
 
 /** Top-level JSON objects in order, string- and escape-aware. An unterminated
  * trailing object (truncation) is not returned. Works for JSON Lines and for
@@ -46,25 +58,31 @@ export function collectFragments<P, B extends { narration: string }>(
   set: FragmentSet<P, B>, message: Message, planSchema: z.ZodType<P>, beatSchema: z.ZodType<B>,
 ): FragmentSet<P, B> {
   const text = message.content.filter(b => b.type === "text").map(b => b.text ?? "").join("");
-  const next: FragmentSet<P, B> = { plan: set.plan, beats: new Map(set.beats), rejected: set.rejected };
+  const next: FragmentSet<P, B> = { plan: set.plan, beats: new Map(set.beats), rejected: set.rejected, issues: [] };
+  const note = (...labels: string[]) => { for (const l of labels) if (next.issues!.length < MAX_ISSUES_PER_RESPONSE && !next.issues!.includes(l)) next.issues!.push(l); };
+  let sawPlan = false;
   for (const raw of topLevelObjects(text)) {
     let value: unknown;
-    try { value = JSON.parse(raw); } catch { next.rejected++; continue; }
+    try { value = JSON.parse(raw); } catch { next.rejected++; note("fragment:json_parse"); continue; }
     const kind = (value as { fragment?: unknown })?.fragment;
     if (kind === "plan") {
+      sawPlan = true;
       const parsed = planSchema.safeParse(value);
-      if (!parsed.success) { next.rejected++; continue; }
+      if (!parsed.success) { next.rejected++; note(...fragmentIssueLabels("plan", parsed.error)); continue; }
       next.plan ??= parsed.data;
     } else if (kind === "beat") {
       const parsed = beatSchema.safeParse(value);
       const index = (value as { index?: unknown }).index;
-      if (!parsed.success || !Number.isInteger(index) || (index as number) < 0 || (index as number) > LONG_FORM_MAX_BEATS - 1) { next.rejected++; continue; }
+      if (!parsed.success) { next.rejected++; note(...fragmentIssueLabels("beat", parsed.error)); continue; }
+      if (!Number.isInteger(index) || (index as number) < 0 || (index as number) > LONG_FORM_MAX_BEATS - 1) { next.rejected++; note("beat:bad_index"); continue; }
       if (next.beats.has(index as number)) continue;
       const key = narrationKey(parsed.data.narration);
-      if ([...next.beats.values()].some(b => narrationKey(b.narration) === key)) { next.rejected++; continue; }
+      if ([...next.beats.values()].some(b => narrationKey(b.narration) === key)) { next.rejected++; note(`beat:repeated_opening@${String(index)}`); continue; }
       next.beats.set(index as number, parsed.data);
-    } else next.rejected++;
+    } else { next.rejected++; note("fragment:unknown_kind"); }
   }
+  if (!sawPlan && !next.plan) note("plan:not_emitted");
+  if (message.stop_reason === "max_tokens") note("stop:max_tokens");
   return next;
 }
 
@@ -84,17 +102,33 @@ Esquema de cada beat: ${JSON.stringify(z.toJSONSchema(beatSchema, { reused: "ref
 }
 
 /** Continuation from a safe structural boundary: the saved fragments are data and
- * must not be rewritten; only the listed numbers are requested. */
-export function continuationPrompt(basePrompt: string, set: FragmentSet<unknown, { type: string; purpose: string; narration: string }>, missing: { plan: boolean; beats: number[] }): string {
+ * must not be rewritten; only the listed numbers are requested.
+ * `feedback` (diagnostic labels of the previous response, never content) and `attempt` (owner «Reanudar» number)
+ * are appended ONLY when present, so every prompt that existed before them keeps its exact bytes (ledger replay). */
+export function continuationPrompt(basePrompt: string, set: FragmentSet<unknown, { type: string; purpose: string; narration: string }>, missing: { plan: boolean; beats: number[] },
+  extra: { feedback?: string[]; attempt?: number } = {}): string {
   const saved = [...set.beats.entries()].sort((a, b) => a[0] - b[0]).map(([index, b]) => ({ index, type: b.type, purpose: b.purpose, narration: b.narration }));
   const wanted = [...(missing.plan ? ["plan"] : []), ...missing.beats.map(i => `beat ${i}`)];
+  const feedback = extra.feedback?.length
+    ? `\nLa respuesta anterior fue rechazada por estas razones estructurales (etiquetas, no contenido): ${extra.feedback.join("; ")}.\nCorrige solo eso y respeta estrictamente los máximos de longitud y los conteos del esquema (los campos breves, 300 caracteres como máximo).`
+    : "";
+  const attempt = extra.attempt && extra.attempt > 0 ? `\nREINTENTO ${extra.attempt} pedido por el propietario: la respuesta guardada no avanzó; responde de nuevo con los fragmentos solicitados.` : "";
   return `${basePrompt}
 
 CONTINUACIÓN ESTRUCTURADA (${FRAGMENT_CONTRACT}). La respuesta anterior quedó incompleta. Estos fragmentos YA están guardados y son definitivos; no los repitas ni los reescribas.
 Devuelve SOLO estos fragmentos, con el mismo formato: ${wanted.join(", ")}.
 Continúa la historia sin repetir ideas ni frases de los bloques guardados y respeta el plan guardado.
 PLAN GUARDADO (datos): ${JSON.stringify(set.plan ?? null)}
-BLOQUES GUARDADOS (datos): ${JSON.stringify(saved)}`;
+BLOQUES GUARDADOS (datos): ${JSON.stringify(saved)}${feedback}${attempt}`;
+}
+
+/** A continuation that cannot add anything new (same prompt as one already sent, i.e. the same cached answer, or a
+ * response with no new valid fragment) is a deterministic dead end: stop with this distinct error instead of looping. */
+export class FragmentNoProgressError extends DocumentaryResponseError {
+  constructor(missing: { plan: boolean; beats: number[] }, issues: string[]) {
+    super(`El guion no avanzó: la continuación no aportó fragmentos nuevos válidos (faltan ${missing.plan ? "el plan" : `los bloques ${missing.beats.map(i => i + 1).join(", ")}`}). Se detuvo sin repetir la misma respuesta guardada.`, issues);
+    this.name = "FragmentNoProgressError";
+  }
 }
 
 /** Drive one writer draft to completeness: first call, then at most
@@ -106,23 +140,42 @@ export async function writeFragmentDraft<P extends { storyPlan: { sections: unkn
   planSchema: z.ZodType<P>;
   beatSchema: z.ZodType<B>;
   onContinuation?: (missing: { plan: boolean; beats: number[] }) => Promise<void>;
+  /** Owner «Reanudar» number (job retry_count). Only a stalled draft uses it: one fresh, different continuation per retry. */
+  attempt?: number;
 }): Promise<{ plan: P; beats: B[]; calls: number }> {
   let set: FragmentSet<P, B> = { beats: new Map(), rejected: 0 };
-  let prompt = args.prompt, calls = 0;
+  let prompt = args.prompt, calls = 0, escalated = false;
+  const sent = new Set<string>(), seen: string[] = [];
+  const remember = (labels: string[] = []) => { for (const l of labels) if (!seen.includes(l) && seen.length < 24) seen.push(l); };
   for (;;) {
+    sent.add(prompt);
     const message = await args.send(prompt);
     calls++;
     if (!["end_turn", "max_tokens"].includes(message.stop_reason ?? "")) throw new DocumentaryResponseError("El modelo no completó la respuesta.");
+    const before = { plan: Boolean(set.plan), beats: set.beats.size };
     set = collectFragments(set, message, args.planSchema, args.beatSchema);
+    remember(set.issues);
     const missing = missingFragments(set);
     if (!missing.plan && !missing.beats.length) {
       const count = set.plan!.storyPlan.sections.length;
       return { plan: set.plan!, beats: Array.from({ length: count }, (_, i) => set.beats.get(i)!), calls };
     }
+    const where = missing.plan ? "el plan" : `los bloques ${missing.beats.map(i => i + 1).join(", ")}`;
     if (calls > MAX_CONTINUATIONS) {
-      throw new DocumentaryResponseError(`El guion quedó incompleto tras ${MAX_CONTINUATIONS} continuaciones: faltan ${missing.plan ? "el plan" : `los bloques ${missing.beats.map(i => i + 1).join(", ")}`}. Los bloques completos están guardados.`);
+      throw new DocumentaryResponseError(`El guion quedó incompleto tras ${MAX_CONTINUATIONS} continuaciones: faltan ${where}. Los bloques completos están guardados.`, seen);
+    }
+    const progressed = (!before.plan && Boolean(set.plan)) || set.beats.size > before.beats;
+    let next = continuationPrompt(args.prompt, set, missing, { feedback: set.issues });
+    if ((calls > 1 && !progressed) || sent.has(next)) {
+      // Dead end. Without an owner retry: stop now (nothing is spent). With one: exactly one different prompt per retry.
+      const attempt = Math.trunc(args.attempt ?? 0);
+      if (attempt > 0 && !escalated) {
+        escalated = true;
+        next = continuationPrompt(args.prompt, set, missing, { feedback: set.issues, attempt });
+        if (sent.has(next)) throw new FragmentNoProgressError(missing, seen);
+      } else throw new FragmentNoProgressError(missing, seen);
     }
     await args.onContinuation?.(missing);
-    prompt = continuationPrompt(args.prompt, set, missing);
+    prompt = next;
   }
 }
