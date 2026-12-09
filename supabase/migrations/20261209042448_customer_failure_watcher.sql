@@ -14,11 +14,15 @@ returns table (
   created_at timestamptz,
   failed_at timestamptz
 )
-language sql
+language plpgsql
 stable
 security definer
 set search_path = ''
 as $$
+begin
+  -- plpgsql (no sql): el cuerpo se valida al ejecutarse, así que la migración se crea también en las bases de prueba
+  -- de CI que no tienen todas las tablas de Producción (p. ej. tts_jobs, avatars, user_voices).
+  return query
   select f.* from (
     select 'documentary_script_jobs'::text, d.id, left(d.stage, 120), d.failure_kind, d.error_code,
            coalesce(d.retry_count, 0), d.created_at, d.updated_at
@@ -58,6 +62,7 @@ as $$
   ) f(job_table, job_id, stage, failure_kind, error_code, attempt, created_at, failed_at)
   order by f.failed_at desc
   limit least(greatest(coalesce(p_limit, 50), 1), 200);
+end;
 $$;
 
 revoke all on function public.watcher_customer_failures(timestamptz, integer) from public;
