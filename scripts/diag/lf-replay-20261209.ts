@@ -47,7 +47,9 @@ async function main() {
       const send = async (params: Record<string, unknown> & { max_tokens: number }) => {
         const shot = `script:documentary:${stableHash(params, 16)}`;
         const ref = byShot.get(shot);
-        if (!ref) throw new WouldPay({ stage, maxTokens: params.max_tokens, thinking: (params as { thinking?: unknown }).thinking ? "disabled" : "default", replayedBefore: replayed });
+        const content = String(((params as { messages?: Array<{ content?: unknown }> }).messages ?? [])[0]?.content ?? "");
+        const wanted = (content.match(/Devuelve SOLO estos fragmentos, con el mismo formato: ([^\n.]*)/) ?? [])[1]?.replace(/[^a-z0-9, ]/gi, "").slice(0, 120) ?? null;
+        if (!ref) throw new WouldPay({ stage, wanted, feedback: /rechazada por estas razones estructurales/.test(content), attemptText: /REINTENTO \d+/.test(content), maxTokens: params.max_tokens, thinking: (params as { thinking?: unknown }).thinking ? "disabled" : "default", replayedBefore: replayed });
         used.add(shot); replayed++;
         return await store.getJson(ref) as never;
       };
@@ -57,8 +59,8 @@ async function main() {
         const beats = await generateDocumentaryScript({ researchPack, creativeHistory: input.creativeHistory, referenceContract: input.referenceContract, writerContract: input.writerContract,
           extraEditorialRounds: v.rounds, mode: "curiosity_documentary", language: fields.language, targetDurationSeconds: Number(fields.durationMinutes) * 60,
           cinematicV6: cinematicV6Enabled(owner?.user), allowVisualSceneRepair: v.retry > 0, writerAttempt: v.retry,
-          onStage: async s => { stage = s.replace(/\d+/g, "N"); }, onDraft: async () => {}, onEditorialApproved: () => {}, send: send as never,
-          replayPaid: (async (params: Record<string, unknown>) => { const ref = byShot.get(`script:documentary:${stableHash(params, 16)}`); if (!ref) return null; replayed++; return await store.getJson(ref); }) as never });
+          onStage: async s => { stage = s.replace(/\d+/g, "N"); console.log("STAGE", JSON.stringify({ job: short, v: v.name, stage, replayed })); }, onDraft: async () => {}, onEditorialApproved: () => {}, send: send as never,
+          replayPaid: (async (params: Record<string, unknown>) => { const ref = byShot.get(`script:documentary:${stableHash(params, 16)}`); console.log("REPLAY_PAID_LOOKUP", JSON.stringify({ job: short, hit: Boolean(ref) })); if (!ref) return null; replayed++; used.add(`script:documentary:${stableHash(params, 16)}`); return await store.getJson(ref); }) as never });
         const words = beats.reduce((s, b) => s + b.narration.split(/\s+/).filter(Boolean).length, 0);
         console.log("REPLAY", JSON.stringify({ job: short, variant: v.name, outcome: "COMPLETED_FREE", replayed, beats: beats.length, words, visualsPerBeatMin: Math.min(...beats.map(b => (b.visuals ?? []).length)) }));
       } catch (e) {
