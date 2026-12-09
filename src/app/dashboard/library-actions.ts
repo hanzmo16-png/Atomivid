@@ -38,5 +38,7 @@ export async function startFreshScriptJobAction(formData: FormData) {
   const result = await startFreshScriptJob(user.id, id, createServiceClient());
   if (result.outcome === "refused") redirect(`/dashboard?${libraryResultQuery([{ id, outcome: "refused", reason: result.reason }])}#proyectos`);
   if (result.status === "queued") after(() => dispatchScriptJob(result.id));
-  redirect(`/dashboard?script_job=${encodeURIComponent(result.id)}&fresh=1`);
+  // fresh=1: the failed attempt was removed; fresh=2: it stays visible (open charge, recovery budget, concurrent change).
+  const kept = result.previous.outcome !== "deleted" ? `&fresh=2&${libraryResultQuery([result.previous])}` : "&fresh=1";
+  redirect(`/dashboard?script_job=${encodeURIComponent(result.id)}${kept}`);
 }

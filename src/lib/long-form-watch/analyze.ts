@@ -1,0 +1,117 @@
+/**
+ * Vigilancia permanente de Long Form (P0 2026-12-09). USD 0: no llama a ningún proveedor ni genera videos.
+ * Dos señales, ambas sin contenido del cliente (solo conteos, etiquetas y firmas normalizadas):
+ *  1. Trabajos de guion (`documentary_script_jobs`): fallos en la ventana, firmas repetidas y tasa de fallo.
+ *     El 9-dic dos guiones de 30 min fallaron por la misma familia de causas y nada lo señaló.
+ *  2. Canario del parser: las respuestas YA PAGADAS y guardadas se vuelven a leer con el código actual. Una
+ *     respuesta completa que el código no puede leer, o fragmentos rechazados por el esquema, indican un formato
+ *     nuevo del modelo o una regresión del parser antes de que un cliente vuelva a pagar por ello.
+ */
+import { z } from "zod";
+import { readDocumentaryJson } from "@/lib/video/long-form/json-response";
+import { readEditorialJson } from "@/lib/video/long-form/editorial-json";
+import { collectFragments } from "@/lib/video/long-form/narrative-fragments";
+import { PlanFragmentSchema, BeatFragmentSchema } from "@/lib/video/long-form/documentary-script";
+
+export const WATCH_VERSION = "long-form-watch-v1" as const;
+
+export type JobRow = { status: string; failure_kind: string | null; error_message: string | null; stage: string | null; updated_at: string; created_at: string };
+export type StoredMessage = { stop_reason?: string | null; content?: Array<{ type: string; text?: string }> };
+
+/** Firma estable de un fallo: tipo + mensaje sin códigos, números ni identificadores (nunca el tema ni texto libre). */
+export function failureSignature(row: Pick<JobRow, "failure_kind" | "error_message">): string {
+  const msg = (row.error_message ?? "sin mensaje")
+    .replace(/\(Código:[^)]*\)/gi, "")
+    .replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, "#")
+    .replace(/\b[0-9a-f]{6,}\b/gi, "#")
+    .replace(/\d+/g, "N")
+    .replace(/«[^»]*»|"[^"]*"/g, "«…»")
+    .replace(/\([^)]*\)/g, "(…)")
+    .replace(/\s+/g, " ").trim();
+  // Solo la primera frase: los mensajes de cliente empiezan por la causa.
+  const first = msg.split(/(?<=\.)\s/)[0].slice(0, 90);
+  return `${row.failure_kind ?? "technical"}: ${first}`;
+}
+
+export type JobFinding = { windowHours: number; total: number; failed: number; completed: number; failureRate: number;
+  signatures: Array<{ signature: string; count: number; stages: string[] }>; stuckRunning: number; alert: boolean; reasons: string[] };
+
+export const JOB_THRESHOLDS = { repeatedSignature: 2, failuresInWindow: 3, rateWithAtLeast: { rate: 0.5, failures: 2 }, stuckMinutes: 30 } as const;
+
+export function analyzeJobs(rows: JobRow[], now: number, windowHours = 24): JobFinding {
+  const since = now - windowHours * 3600_000;
+  const inWindow = rows.filter(r => Date.parse(r.updated_at) >= since || Date.parse(r.created_at) >= since);
+  const failed = inWindow.filter(r => r.status === "failed");
+  const completed = inWindow.filter(r => r.status === "completed").length;
+  const finished = failed.length + completed;
+  const bySig = new Map<string, { count: number; stages: Set<string> }>();
+  for (const r of failed) {
+    const s = failureSignature(r);
+    const e = bySig.get(s) ?? { count: 0, stages: new Set<string>() };
+    e.count++; if (r.stage) e.stages.add(r.stage.replace(/\d+/g, "N").slice(0, 40));
+    bySig.set(s, e);
+  }
+  const signatures = [...bySig].map(([signature, v]) => ({ signature, count: v.count, stages: [...v.stages].slice(0, 5) })).sort((a, b) => b.count - a.count);
+  const stuckRunning = rows.filter(r => r.status === "running" && now - Date.parse(r.updated_at) > JOB_THRESHOLDS.stuckMinutes * 60_000).length;
+  const failureRate = finished ? failed.length / finished : 0;
+  const reasons: string[] = [];
+  for (const s of signatures) if (s.count >= JOB_THRESHOLDS.repeatedSignature) reasons.push(`El mismo fallo se repitió ${s.count} veces en ${windowHours} h: ${s.signature}`);
+  if (failed.length >= JOB_THRESHOLDS.failuresInWindow) reasons.push(`${failed.length} guiones fallidos en ${windowHours} h`);
+  if (failed.length >= JOB_THRESHOLDS.rateWithAtLeast.failures && failureRate >= JOB_THRESHOLDS.rateWithAtLeast.rate)
+    reasons.push(`Tasa de fallo ${Math.round(failureRate * 100)} % (${failed.length} de ${finished} terminados) en ${windowHours} h`);
+  if (stuckRunning) reasons.push(`${stuckRunning} guion(es) «en curso» sin avance hace más de ${JOB_THRESHOLDS.stuckMinutes} min`);
+  return { windowHours, total: inWindow.length, failed: failed.length, completed, failureRate, signatures, stuckRunning, alert: reasons.length > 0, reasons };
+}
+
+export type ResponseClass = "research" | "truncated" | "readable" | "fragments" | "rejected" | "unreadable" | "unknown";
+/** Cómo lee HOY el código una respuesta guardada. Nunca devuelve texto de la respuesta. */
+export function classifyStoredResponse(message: StoredMessage): { kind: ResponseClass; labels: string[] } {
+  const content = Array.isArray(message.content) ? message.content : [];
+  const msg = { stop_reason: message.stop_reason ?? null, content };
+  if (content.some(b => b.type === "server_tool_use" || b.type === "web_search_tool_result")) return { kind: "research", labels: [] };
+  if (msg.stop_reason === "max_tokens") {
+    // Truncation is expected and continued; a truncation WITHOUT any text means the whole budget went to reasoning.
+    const text = content.some(b => b.type === "text" && (b.text ?? "").trim());
+    return { kind: "truncated", labels: text ? [] : ["stop:thinking_only"] };
+  }
+  if (msg.stop_reason !== "end_turn") return { kind: "unknown", labels: [`stop:${String(msg.stop_reason).slice(0, 20)}`] };
+  const fragments = collectFragments({ beats: new Map(), rejected: 0 }, msg, PlanFragmentSchema, BeatFragmentSchema);
+  const looksLikeFragments = content.some(b => b.type === "text" && /"fragment"\s*:\s*"(plan|beat)"/.test(b.text ?? ""));
+  if (looksLikeFragments) {
+    const labels = (fragments.issues ?? []).filter(l => l !== "plan:not_emitted");
+    const ok = Boolean(fragments.plan) || fragments.beats.size > 0;
+    // Read but refused by the schema (e.g. an out-of-contract value) is "rejected", not a parser failure.
+    const unreadable = labels.some(l => l === "fragment:json_parse" || l === "fragment:duplicate_key") || !labels.length;
+    return { kind: ok ? "fragments" : unreadable ? "unreadable" : "rejected", labels: ok ? labels : ["fragments:none_valid", ...labels] };
+  }
+  try { readDocumentaryJson(msg); return { kind: "readable", labels: [] }; } catch { /* try the editorial reader */ }
+  try { readEditorialJson(msg, z.any()); return { kind: "readable", labels: ["editorial:orphan_close"] }; } catch { /* unreadable */ }
+  return { kind: "unreadable", labels: ["document:unreadable"] };
+}
+
+export type CanaryFinding = { responses: number; byKind: Record<ResponseClass, number>; labels: Array<{ label: string; count: number }>; alert: boolean; reasons: string[] };
+export function analyzeCanary(classes: Array<{ kind: ResponseClass; labels: string[] }>): CanaryFinding {
+  const byKind = { research: 0, truncated: 0, readable: 0, fragments: 0, rejected: 0, unreadable: 0, unknown: 0 } as Record<ResponseClass, number>;
+  const counts = new Map<string, number>();
+  for (const c of classes) { byKind[c.kind]++; for (const l of c.labels) counts.set(l, (counts.get(l) ?? 0) + 1); }
+  const labels = [...counts].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count).slice(0, 20);
+  const reasons: string[] = [];
+  if (byKind.unreadable) reasons.push(`${byKind.unreadable} respuesta(s) pagada(s) completas que el código actual no puede leer`);
+  const schemaRejections = labels.filter(l => /^(plan|beat):/.test(l.label) && !l.label.startsWith("beat:repeated_opening")).reduce((s, l) => s + l.count, 0);
+  if (schemaRejections >= 2) reasons.push(`${schemaRejections} fragmento(s) pagados rechazados por el esquema (formato nuevo del modelo)`);
+  const thinkingOnly = counts.get("stop:thinking_only") ?? 0;
+  if (thinkingOnly >= 2) reasons.push(`${thinkingOnly} respuestas sin texto: todo el límite se fue en razonamiento`);
+  return { responses: classes.length, byKind, labels, alert: reasons.length > 0, reasons };
+}
+
+export function renderSummary(jobs: JobFinding, canary: CanaryFinding): string {
+  const lines = [`## Vigilancia Long Form (${WATCH_VERSION})`, "",
+    `**Estado:** ${jobs.alert || canary.alert ? "ALERTA" : "sin alertas"} · USD 0 (solo lectura)`, "",
+    `### Guiones (últimas ${jobs.windowHours} h)`, `- Terminados: ${jobs.completed} · Fallidos: ${jobs.failed} · Tasa de fallo: ${Math.round(jobs.failureRate * 100)} % · En curso sin avance: ${jobs.stuckRunning}`,
+    ...jobs.signatures.slice(0, 8).map(s => `- ${s.count}× ${s.signature}${s.stages.length ? ` (etapa: ${s.stages.join(", ")})` : ""}`),
+    "", "### Canario del parser (respuestas pagadas re-leídas con el código actual)",
+    `- Respuestas: ${canary.responses} · legibles: ${canary.byKind.readable} · fragmentos: ${canary.byKind.fragments} · truncadas: ${canary.byKind.truncated} · investigación: ${canary.byKind.research} · rechazadas por esquema: ${canary.byKind.rejected} · ilegibles: ${canary.byKind.unreadable}`,
+    ...canary.labels.slice(0, 10).map(l => `- ${l.count}× \`${l.label}\``),
+    "", ...(jobs.reasons.length || canary.reasons.length ? ["### Motivos de la alerta", ...[...jobs.reasons, ...canary.reasons].map(r => `- ${r}`)] : [])];
+  return lines.join("\n");
+}

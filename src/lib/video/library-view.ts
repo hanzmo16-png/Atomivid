@@ -16,7 +16,7 @@ export function scriptJobLibraryActions(job: Pick<ScriptJobSummary, "status">) {
 }
 
 export function requestLibraryActions(req: Pick<VideoRequestSummary, "status" | "video_path">) {
-  return { deletable: ["failed", "pending", "script_ready"].includes(req.status) && !req.video_path, deleteConfirm };
+  return { deletable: ["failed", "pending"].includes(req.status) && !req.video_path, deleteConfirm };
 }
 
 /** One clear next step under a failed or stuck preparation (P0: «el error no decía qué hacer»). */

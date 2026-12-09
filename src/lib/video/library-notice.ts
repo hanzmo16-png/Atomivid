@@ -15,6 +15,10 @@ export function libraryResultQuery(results: ItemOutcome[], special?: "empty"): s
 export type LibraryNotice = { tone: "success" | "warning" | "info"; text: string } | null;
 /** Visible message for /dashboard?library=… Only counts and fixed messages are ever shown. */
 export function libraryNotice(params: { library?: string; deleted?: string; refused?: string; reason?: string; fresh?: string }): LibraryNotice {
+  if (params.fresh === "2") {
+    const reason = params.reason && params.reason in LIBRARY_MESSAGES ? ` Motivo: ${LIBRARY_MESSAGES[params.reason as keyof typeof LIBRARY_MESSAGES]}` : "";
+    return { tone: "info", text: `Se empezó un guion nuevo desde cero: no reutiliza nada del intento que falló. El intento anterior sigue en tu biblioteca.${reason}` };
+  }
   if (params.fresh === "1") return { tone: "info", text: "Se empezó un guion nuevo desde cero: no reutiliza nada del intento que falló. El intento anterior se eliminó de tu biblioteca (el registro de gasto se conserva)." };
   if (params.library === "empty") return { tone: "info", text: "No seleccionaste ningún proyecto." };
   if (params.library !== "done") return null;

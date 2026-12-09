@@ -19,7 +19,8 @@ import type { ScriptJobInput } from "./long-form/script-job-types";
 
 export const OPEN_LEDGER_STATUSES = ["RESERVED", "SUBMITTED", "PROVIDER_JOB_RECORDED", "RECONCILIATION_REQUIRED"] as const;
 export const DELETABLE_SCRIPT_JOB_STATUSES = ["failed", "queued"] as const;
-export const DELETABLE_REQUEST_STATUSES = ["failed", "pending", "script_ready"] as const;
+// `script_ready` is NOT deletable: for Long Form it holds the approved, paid script (finish_documentary_script_job).
+export const DELETABLE_REQUEST_STATUSES = ["failed", "pending"] as const;
 export const MAX_BULK_DELETE = 50;
 const BUCKET = "videos";
 
@@ -36,6 +37,8 @@ export const LIBRARY_MESSAGES = {
   storage: "Se eliminó el proyecto, pero no se pudieron limpiar todos sus archivos temporales; no afecta a nada más.",
   freshNotFailed: "Solo se puede empezar desde cero un guion que falló.",
   freshFailed: "No se pudo crear el trabajo nuevo. No se cobró nada; inténtalo de nuevo.",
+  costRecord: "Tiene costos registrados: se conserva para que la contabilidad de lo gastado no se pierda.",
+  unverifiable: "No se pudo verificar su estado de cobro o sus archivos; no se eliminó nada. Inténtalo más tarde.",
 } as const;
 
 async function hasOpenCharge(service: SupabaseClient, projectId: string): Promise<boolean | "unknown"> {
@@ -56,10 +59,9 @@ export async function deleteScriptJobs(userId: string, ids: string[], service: S
     if (job.status === "running") { out.push({ id, outcome: "refused", reason: LIBRARY_MESSAGES.running }); continue; }
     if (!(DELETABLE_SCRIPT_JOB_STATUSES as readonly string[]).includes(job.status)) { out.push({ id, outcome: "refused", reason: LIBRARY_MESSAGES.completed }); continue; }
     const scope = documentaryLedgerScopeFor(job);
-    if (scope) {
-      const open = await hasOpenCharge(service, scope);
-      if (open !== false) { out.push({ id, outcome: "refused", reason: LIBRARY_MESSAGES.openCharge }); continue; }
-    }
+    if (!scope) { out.push({ id, outcome: "refused", reason: LIBRARY_MESSAGES.unverifiable }); continue; }
+    const open = await hasOpenCharge(service, scope);
+    if (open !== false) { out.push({ id, outcome: "refused", reason: open === "unknown" ? LIBRARY_MESSAGES.unverifiable : LIBRARY_MESSAGES.openCharge }); continue; }
     const { data: removed, error } = await service.from("documentary_script_jobs").delete()
       .eq("id", id).eq("user_id", userId).eq("status", job.status).eq("updated_at", job.updated_at).select("id");
     if (error) { out.push({ id, outcome: "refused", reason: error.code === "23503" ? LIBRARY_MESSAGES.budgetBound : LIBRARY_MESSAGES.changed }); continue; }
@@ -75,13 +77,17 @@ export async function requestOwnedFiles(service: SupabaseClient, prefix: string,
   const queue = [prefix];
   while (queue.length) {
     const dir = queue.shift()!;
-    const { data, error } = await service.storage.from(BUCKET).list(dir, { limit: 1000 });
-    if (error) return null;
-    for (const entry of (data ?? []) as StorageEntry[]) {
-      const path = `${dir}/${entry.name}`;
-      if (entry.id === null) { if (path !== `${prefix}/paid`) queue.push(path); continue; }
-      files.push(path);
-      if (files.length > cap) return null;
+    for (let offset = 0; ; offset += 1000) {
+      const { data, error } = await service.storage.from(BUCKET).list(dir, { limit: 1000, offset });
+      if (error) return null;
+      const page = (data ?? []) as StorageEntry[];
+      for (const entry of page) {
+        const path = `${dir}/${entry.name}`;
+        if (entry.id === null) { if (path !== `${prefix}/paid`) queue.push(path); continue; }
+        files.push(path);
+        if (files.length > cap) return null;
+      }
+      if (page.length < 1000) break;
     }
   }
   return files;
@@ -102,17 +108,23 @@ export async function deleteVideoRequests(userId: string, ids: string[], service
     if (req.status === "processing") { out.push({ id, outcome: "refused", reason: LIBRARY_MESSAGES.running }); continue; }
     if (!(DELETABLE_REQUEST_STATUSES as readonly string[]).includes(req.status) || req.video_path) { out.push({ id, outcome: "refused", reason: LIBRARY_MESSAGES.completed }); continue; }
     const open = await hasOpenCharge(service, id);
-    if (open !== false) { out.push({ id, outcome: "refused", reason: LIBRARY_MESSAGES.openCharge }); continue; }
+    if (open !== false) { out.push({ id, outcome: "refused", reason: open === "unknown" ? LIBRARY_MESSAGES.unverifiable : LIBRARY_MESSAGES.openCharge }); continue; }
+    // generation_costs cascades with the row: a request with recorded spend is kept so its cost history survives.
+    const { data: cost, error: costError } = await service.from("generation_costs").select("estimated_cost_usd").eq("request_id", id).maybeSingle();
+    if (costError) { out.push({ id, outcome: "refused", reason: LIBRARY_MESSAGES.unverifiable }); continue; }
+    if (cost && Number(cost.estimated_cost_usd) > 0) { out.push({ id, outcome: "refused", reason: LIBRARY_MESSAGES.costRecord }); continue; }
     const files = await requestOwnedFiles(service, id);
-    if (files?.some(f => /(^|\/)final\.mp4$/.test(f))) { out.push({ id, outcome: "refused", reason: LIBRARY_MESSAGES.hasVideo }); continue; }
+    // Unknown storage (listing failed or too large) → nothing is deleted: a final.mp4 could not be ruled out.
+    if (files === null) { out.push({ id, outcome: "refused", reason: LIBRARY_MESSAGES.unverifiable }); continue; }
+    if (files.some(f => /(^|\/)final\.mp4$/.test(f))) { out.push({ id, outcome: "refused", reason: LIBRARY_MESSAGES.hasVideo }); continue; }
     // Row first (compare-and-set): if a retry took the request meanwhile, nothing is deleted at all.
     // (video_requests has no updated_at: the version is status + render_attempts + no video.)
     let q = service.from("video_requests").delete().eq("id", id).eq("user_id", userId).eq("status", req.status).is("video_path", null);
     q = req.render_attempts == null ? q.is("render_attempts", null) : q.eq("render_attempts", req.render_attempts);
     const { data: removed, error } = await q.select("id");
     if (error || removed?.length !== 1) { out.push({ id, outcome: "refused", reason: LIBRARY_MESSAGES.changed }); continue; }
-    const removable = (files ?? []).filter(f => !isProtectedPath(id, f));
-    let removedFiles = 0, storageOk = files !== null;
+    const removable = files.filter(f => !isProtectedPath(id, f));
+    let removedFiles = 0, storageOk = true;
     for (let i = 0; i < removable.length; i += 100) {
       const chunk = removable.slice(i, i + 100);
       const { error: rmError } = await service.storage.from(BUCKET).remove(chunk);
@@ -143,8 +155,14 @@ export async function startFreshScriptJob(userId: string, id: string, service: S
   if (job.status !== "failed") return { outcome: "refused", reason: LIBRARY_MESSAGES.freshNotFailed };
   const input = job.input as ScriptJobInput | null;
   if (!input?.fields) return { outcome: "refused", reason: LIBRARY_MESSAGES.freshFailed };
+  // A charge of the failed attempt still open (reserved, sent, in reconciliation): starting again now could pay twice
+  // for the same work while that charge is unresolved. Refuse until it settles.
+  const oldScope = documentaryLedgerScopeFor(job);
+  const open = oldScope ? await hasOpenCharge(service, oldScope) : "unknown";
+  if (open !== false) return { outcome: "refused", reason: open === "unknown" ? LIBRARY_MESSAGES.unverifiable : LIBRARY_MESSAGES.openCharge };
   const freshStart = freshStartSalt(job);
-  const fresh: ScriptJobInput = { ...input, freshStart };
+  // recoverLegacyOperator=false: the internal legacy pool (operator-script) must not replay into a fresh start either.
+  const fresh: ScriptJobInput = { ...input, recoverLegacyOperator: false, freshStart };
   const inputHash = stableHash({ fields: input.fields, version: "durable-documentary-v1", freshStart }, 32);
   const { error } = await service.from("documentary_script_jobs").upsert({ user_id: userId, input_hash: inputHash, topic: job.topic, input: fresh },
     { onConflict: "user_id,input_hash", ignoreDuplicates: true });

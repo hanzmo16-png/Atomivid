@@ -177,9 +177,13 @@ export function repairJsonSyntax(src: string, mismatch: "convert" | "drop" = "co
     const m = skipWs(k + 1);
     return m >= src.length || (top === "{" ? keyAt(m) || src[m] === "}" : /["{[\-0-9tfn\]]/.test(src[m]));
   };
+  const prevSignificant = (i: number) => { let a = i - 1; while (a >= 0 && /\s/.test(src[a])) a--; return a >= 0 ? src[a] : ""; };
   const closes = (i: number) => {
     if (isKey) return true;
     const top = stack[stack.length - 1];
+    // Inside an array, a quote right after `,` opens the NEXT element (`["a" x,"b"]`): escaping it would merge two
+    // elements into one string. Keep the original error instead.
+    if (top === "[" && prevSignificant(i) === ",") return true;
     const k = skipWs(i + 1);
     if (k >= src.length) return true;
     const n = src[k];
@@ -263,11 +267,11 @@ export function escapeQuotesByParseFeedback(text: string, maxSteps = 16, window 
     for (let q = Math.min(pos, t.length - 1); q > 0 && seen < window; q--) {
       if (t[q] !== '"' || t[q - 1] === "\\") continue;
       seen++;
-      // A quote in structural position (after `{ [ , :` or before `:`) is a key or a value boundary: escaping it
-      // could merge two fields into one string (`{"a":"x" "b":"y"}`). Never a candidate.
+      // A quote in structural position (after `{ [ , : "` or before `:` / `"`) is a key or a value boundary:
+      // escaping it could merge two fields or two array elements into one string (`{"a":["x" "b"]}`). Never a candidate.
       let a = q - 1; while (a >= 0 && /\s/.test(t[a])) a--;
       let b = q + 1; while (b < t.length && /\s/.test(t[b])) b++;
-      if ("{[,:".includes(t[a] ?? "") || t[b] === ":") continue;
+      if ("{[,:\"".includes(t[a] ?? "") || t[b] === ":" || t[b] === '"') continue;
       const candidate = `${t.slice(0, q)}\\${t.slice(q)}`;
       try { JSON.parse(candidate); return { text: candidate, escaped: escaped + 1 }; }
       catch (e) { const p = errorPosition(e); if (p !== null && p > pos + 1 && (!best || p > best.pos)) best = { t: candidate, pos: p }; }

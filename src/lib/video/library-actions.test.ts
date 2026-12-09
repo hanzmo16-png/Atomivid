@@ -15,8 +15,8 @@ type Row = Record<string, unknown>;
 const U = "11111111-1111-4111-8111-111111111111", OTHER = "22222222-2222-4222-8222-222222222222";
 const uuid = (n: number) => `${String(n).padStart(8, "0")}-0000-4000-8000-000000000000`;
 
-function fakeDb(seed: { jobs?: Row[]; requests?: Row[]; ops?: Row[]; files?: string[]; budgets?: string[] }) {
-  const tables: Record<string, Row[]> = { documentary_script_jobs: seed.jobs ?? [], video_requests: seed.requests ?? [], pi_paid_operations: seed.ops ?? [] };
+function fakeDb(seed: { jobs?: Row[]; requests?: Row[]; ops?: Row[]; files?: string[]; budgets?: string[]; costs?: Row[]; listFails?: boolean }) {
+  const tables: Record<string, Row[]> = { documentary_script_jobs: seed.jobs ?? [], video_requests: seed.requests ?? [], pi_paid_operations: seed.ops ?? [], generation_costs: seed.costs ?? [] };
   const files = new Set(seed.files ?? []);
   const budgets = new Set(seed.budgets ?? []);   // job ids bound by a recovery budget (FK on delete restrict)
   const removedPaths: string[] = [];
@@ -49,7 +49,9 @@ function fakeDb(seed: { jobs?: Row[]; requests?: Row[]; ops?: Row[]; files?: str
     return q;
   }
   const storage = { from: () => ({
-    list: async (dir: string) => {
+    list: async (dir: string, opts?: { offset?: number }) => {
+      if (seed.listFails) return { data: null, error: { message: "storage down" } };
+      if ((opts?.offset ?? 0) > 0) return { data: [], error: null };
       const names = new Map<string, boolean>();
       for (const f of files) if (f.startsWith(`${dir}/`)) { const rest = f.slice(dir.length + 1); const [head, ...tail] = rest.split("/"); names.set(head, tail.length > 0 || names.get(head) === true); }
       return { data: [...names].map(([name, folder]) => ({ name, id: folder ? null : `id-${name}` })), error: null };
@@ -164,17 +166,53 @@ test("empezar desde cero: trabajo nuevo con proyecto de gasto NUEVO, sin heredar
 });
 
 test("empezar desde cero dos veces sobre la misma versión (doble clic) crea UN solo trabajo", async () => {
-  const old = job(uuid(1), "failed");
-  const db = fakeDb({ jobs: [old], ops: [{ project_id: scope, status: "SUBMITTED", idempotency_key: "k" }] }); // the old one cannot be deleted
+  const db = fakeDb({ jobs: [job(uuid(1), "failed")], budgets: [uuid(1)] }); // the old one cannot be deleted (recovery budget)
   const a = await startFreshScriptJob(U, uuid(1), db.service), b = await startFreshScriptJob(U, uuid(1), db.service);
   assert.ok(a.outcome === "created" && b.outcome === "created");
   if (a.outcome === "created" && b.outcome === "created") {
     assert.equal(a.id, b.id);
-    assert.equal(a.previous.reason, LIBRARY_MESSAGES.openCharge, "el fallido con cobro abierto se conserva");
+    assert.equal(a.previous.reason, LIBRARY_MESSAGES.budgetBound, "el fallido que no se puede borrar se conserva y se dice por qué");
   }
   assert.equal(db.tables.documentary_script_jobs.length, 2);
   assert.equal(freshStartSalt({ id: "a", updated_at: "1" }), freshStartSalt({ id: "a", updated_at: "1" }));
   assert.notEqual(freshStartSalt({ id: "a", updated_at: "1" }), freshStartSalt({ id: "a", updated_at: "2" }));
+});
+
+test("revisión independiente: empezar desde cero con un cobro abierto del intento fallido se rechaza (no pagar dos veces)", async () => {
+  const db = fakeDb({ jobs: [job(uuid(1), "failed")], ops: [{ project_id: scope, status: "SUBMITTED", idempotency_key: "k" }] });
+  assert.deepEqual(await startFreshScriptJob(U, uuid(1), db.service), { outcome: "refused", reason: LIBRARY_MESSAGES.openCharge });
+  assert.equal(db.tables.documentary_script_jobs.length, 1, "ningún trabajo nuevo");
+});
+
+test("revisión independiente: empezar desde cero no reutiliza el fondo heredado del operador", async () => {
+  const db = fakeDb({ jobs: [job(uuid(1), "failed", { input: { ...input, recoverLegacyOperator: true } })] });
+  const r = await startFreshScriptJob(U, uuid(1), db.service);
+  assert.equal(r.outcome, "created");
+  const created = db.tables.documentary_script_jobs.find(j => j.id !== uuid(1)) ?? db.tables.documentary_script_jobs[0];
+  assert.equal((created.input as { recoverLegacyOperator: boolean }).recoverLegacyOperator, false);
+});
+
+test("revisión independiente: script_ready (guion aprobado y pagado) nunca se elimina", async () => {
+  const id = uuid(7);
+  const db = fakeDb({ requests: [{ id, user_id: U, status: "script_ready", video_path: null, render_attempts: 0 }] });
+  const [r] = await deleteVideoRequests(U, [id], db.service);
+  assert.equal(r.reason, LIBRARY_MESSAGES.completed);
+  assert.equal(db.tables.video_requests.length, 1);
+  assert.equal(requestLibraryActions({ status: "script_ready", video_path: null }).deletable, false);
+});
+
+test("revisión independiente: con costos registrados, almacenamiento ilegible o estado no verificable no se elimina nada", async () => {
+  const a = uuid(7), b = uuid(8);
+  const withCost = fakeDb({ requests: [{ id: a, user_id: U, status: "failed", video_path: null, render_attempts: 1 }], costs: [{ request_id: a, estimated_cost_usd: 0.42 }], files: [`${a}/state/x.json`] });
+  assert.equal((await deleteVideoRequests(U, [a], withCost.service))[0].reason, LIBRARY_MESSAGES.costRecord);
+  assert.equal(withCost.files.size, 1);
+  const zeroCost = fakeDb({ requests: [{ id: a, user_id: U, status: "failed", video_path: null, render_attempts: 1 }], costs: [{ request_id: a, estimated_cost_usd: 0 }] });
+  assert.equal((await deleteVideoRequests(U, [a], zeroCost.service))[0].outcome, "deleted");
+  const noList = fakeDb({ requests: [{ id: b, user_id: U, status: "failed", video_path: null, render_attempts: 1 }], listFails: true });
+  assert.equal((await deleteVideoRequests(U, [b], noList.service))[0].reason, LIBRARY_MESSAGES.unverifiable);
+  assert.equal(noList.tables.video_requests.length, 1, "sin poder descartar un final.mp4 no se borra la fila");
+  const badInput = fakeDb({ jobs: [job(uuid(3), "failed", { input: { fields: { topic: "" } } })] });
+  assert.equal((await deleteScriptJobs(U, [uuid(3)], badInput.service))[0].reason, LIBRARY_MESSAGES.unverifiable);
 });
 
 test("empezar desde cero solo sobre un guion fallido y propio", async () => {
@@ -196,7 +234,10 @@ test("mensajes claros: solo conteos y mensajes fijos (nunca texto libre de la UR
   assert.match(n!.text, /Se eliminó 1 proyecto\. 1 no se eliminó: Tiene un cobro del proveedor sin cerrar/);
   assert.equal(libraryNotice({ library: "done", deleted: "0", refused: "1", reason: "<script>alert(1)</script>" })?.text, "1 no se eliminó.");
   assert.equal(libraryNotice({ library: "done", deleted: "2", refused: "0" })?.tone, "success");
-  assert.match(libraryNotice({ fresh: "1" })!.text, /no reutiliza nada del intento que falló/);
+  assert.match(libraryNotice({ fresh: "1" })!.text, /no reutiliza nada del intento que falló.*se eliminó/);
+  const kept = libraryNotice({ fresh: "2", reason: "budgetBound" })!.text;
+  assert.match(kept, /sigue en tu biblioteca.*presupuesto de recuperación/, "no afirma que se eliminó cuando no fue así");
+  assert.equal(/se eliminó/.test(kept), false);
   assert.equal(libraryNotice({}), null);
 });
 
@@ -207,6 +248,7 @@ test("la interfaz ofrece cada acción solo donde el servidor la aceptaría", () 
   assert.equal(requestLibraryActions({ status: "failed", video_path: "x/final.mp4" }).deletable, false);
   assert.equal(requestLibraryActions({ status: "processing", video_path: null }).deletable, false);
   assert.equal(requestLibraryActions({ status: "failed", video_path: null }).deletable, true);
+  assert.equal(requestLibraryActions({ status: "pending", video_path: null }).deletable, true);
 });
 
 test("cada fallo dice qué hacer: con reintentos, y cuando se agotaron", async () => {

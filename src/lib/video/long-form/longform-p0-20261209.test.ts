@@ -157,3 +157,23 @@ test("c2e24d3c n17 real (revisión editorial con un ] huérfano en la raíz): se
     && /no cumple el formato requerido/.test(e.message) && e.issues.some(x => x.includes("firstAnswer.delivered")));
   assert.equal(repairJsonSyntax('{"a":1]').rules.includes("mismatched_close*1"), true, "la capa genérica solo convierte");
 });
+
+test("revisión independiente: una clave duplicada en un fragmento reparado nunca gana en silencio", () => {
+  const dupNarration = '{"fragment":"beat","index":0,"type":"hook","purpose":"p","narration":"Texto real","claims":[],narration:"OTRO"}';
+  const set = collectFragments({ beats: new Map(), rejected: 0 }, msg(dupNarration), PlanFragmentSchema, BeatFragmentSchema);
+  assert.equal(set.beats.size, 0);
+  assert.ok(set.issues?.includes("fragment:duplicate_key"), JSON.stringify(set.issues));
+  const swallowedIndex = '{"fragment":"beat","index":0,"type":"hook","purpose":"p","narration":"a "b", "index":1,"claims":[]}';
+  const set2 = collectFragments({ beats: new Map(), rejected: 0 }, msg(swallowedIndex), PlanFragmentSchema, BeatFragmentSchema);
+  assert.equal(set2.beats.has(1), false, "el índice tragado por una comilla no cambia el número del bloque");
+});
+
+test("revisión independiente: nunca se fusionan elementos de un arreglo", () => {
+  for (const bad of ['{"a":["x" "b"]}', '{"a":["rejected"x,"approved"]}', '{"sources":["Smith" et al, "Title"]}']) {
+    let v: unknown = null;
+    try { v = extractJsonDocument(bad); } catch { continue; }
+    assert.fail(`${bad} → ${JSON.stringify(v)}`);
+  }
+  // Las comillas internas dentro de UN elemento siguen reparándose.
+  assert.deepEqual(extractJsonDocument('{"a":["El "pozo" seco","otro"]}'), { a: ['El "pozo" seco', "otro"] });
+});
