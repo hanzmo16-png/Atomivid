@@ -24,7 +24,7 @@
       "maxFiles": 1,
       "maxLines": 20,
       "maxMinutes": 20,
-      "tests": ["node --import tsx --test src/lib/video/long-form/script-durability.test.ts src/lib/video/long-form/documentary-script.test.ts"]
+      "tests": ["node --import tsx --test src/lib/video/long-form/documentary-script.test.ts"]
     }
   ],
   "yellow": [

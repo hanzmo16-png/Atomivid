@@ -45,7 +45,7 @@ issue de resumen. La ventana es de 72 horas (`CUSTOMER_WATCHER_WINDOW_HOURS`).
 - Máximo 1 envío por revisión. Además, el corrector deduplica por tabla + etapa + tipo: la misma falla repetida no
   gasta otro intento.
 - La categoría `documentary-script-failure` permite tocar **un** archivo (`narrative-fragments.ts`) y hasta 20 líneas, con
-  las pruebas `script-durability.test.ts` y `documentary-script.test.ts`. El resultado siempre es un **PR borrador**.
+  la prueba `documentary-script.test.ts`. `script-durability.test.ts` quedó fuera porque, con el arreglo de #424, la petición pasaría el tope de 30,000 tokens de entrada (lo comprueba una prueba). El resultado siempre es un **PR borrador**.
 - Siguen los mismos topes de gasto (USD 0.50 por reparación, 2 al día, 20 al mes; `budget.json`). La llamada al modelo
   espera tu aprobación en `corrector-hold`. Nada se une ni se despliega solo.
 - `documentary-script.ts` (≈44 KB) **no** está en la lista permitida: no cabe en el tope de 30,000 tokens de entrada por
