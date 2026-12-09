@@ -1,0 +1,36 @@
+import { NextResponse } from "next/server";
+import { createServiceClient } from "@/lib/supabase/service";
+import { handleWebhookPost, verifySubscription, type HttpResult } from "@/lib/customer-watcher/notify/webhook";
+import type { WebhookUpdate } from "@/lib/customer-watcher/notify/store";
+
+/**
+ * Webhook de la WhatsApp Business Cloud API (confirmación de entrega del vigilante).
+ * GET = verificación de suscripción (hub.challenge); POST = estados firmados con X-Hub-Signature-256.
+ * Sin WHATSAPP_VERIFY_TOKEN / WHATSAPP_APP_SECRET responde 404 (inerte hasta que Hans lo active).
+ * La lógica vive en src/lib/customer-watcher/notify/webhook.ts (probada sin Next.js ni Supabase reales).
+ */
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+const env = () => ({ WHATSAPP_VERIFY_TOKEN: process.env.WHATSAPP_VERIFY_TOKEN, WHATSAPP_APP_SECRET: process.env.WHATSAPP_APP_SECRET, WHATSAPP_PHONE_NUMBER_ID: process.env.WHATSAPP_PHONE_NUMBER_ID });
+const out = (r: HttpResult) => new NextResponse(r.body, { status: r.status, headers: { "content-type": r.contentType, "cache-control": "no-store" } });
+
+export async function GET(request: Request) {
+  return out(verifySubscription(new URL(request.url).searchParams, env()));
+}
+
+export async function POST(request: Request) {
+  const raw = await request.text();
+  try {
+    return out(await handleWebhookPost(raw, request.headers.get("x-hub-signature-256"), env(), async (u: WebhookUpdate) => {
+      const { data, error } = await createServiceClient().rpc("notification_webhook_status", {
+        p_message_id: u.messageId, p_idempotency_key: u.idempotencyKey, p_status: u.status, p_at: u.at, p_error_code: u.errorCode,
+      });
+      if (error) throw new Error("WA_WEBHOOK_STORE");
+      return data === true;
+    }));
+  } catch {
+    // 500 → Meta reintenta la entrega del webhook más tarde. Sin detalles en la respuesta ni en el log.
+    return out({ status: 500, body: "error", contentType: "text/plain" });
+  }
+}
