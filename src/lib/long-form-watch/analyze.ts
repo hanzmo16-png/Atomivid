@@ -63,7 +63,7 @@ export function analyzeJobs(rows: JobRow[], now: number, windowHours = 24): JobF
   return { windowHours, total: inWindow.length, failed: failed.length, completed, failureRate, signatures, stuckRunning, alert: reasons.length > 0, reasons };
 }
 
-export type ResponseClass = "research" | "truncated" | "readable" | "fragments" | "unreadable" | "unknown";
+export type ResponseClass = "research" | "truncated" | "readable" | "fragments" | "rejected" | "unreadable" | "unknown";
 /** Cómo lee HOY el código una respuesta guardada. Nunca devuelve texto de la respuesta. */
 export function classifyStoredResponse(message: StoredMessage): { kind: ResponseClass; labels: string[] } {
   const content = Array.isArray(message.content) ? message.content : [];
@@ -80,7 +80,9 @@ export function classifyStoredResponse(message: StoredMessage): { kind: Response
   if (looksLikeFragments) {
     const labels = (fragments.issues ?? []).filter(l => l !== "plan:not_emitted");
     const ok = Boolean(fragments.plan) || fragments.beats.size > 0;
-    return { kind: ok ? "fragments" : "unreadable", labels: ok ? labels : ["fragments:none_valid", ...labels] };
+    // Read but refused by the schema (e.g. an out-of-contract value) is "rejected", not a parser failure.
+    const unreadable = labels.some(l => l === "fragment:json_parse" || l === "fragment:duplicate_key") || !labels.length;
+    return { kind: ok ? "fragments" : unreadable ? "unreadable" : "rejected", labels: ok ? labels : ["fragments:none_valid", ...labels] };
   }
   try { readDocumentaryJson(msg); return { kind: "readable", labels: [] }; } catch { /* try the editorial reader */ }
   try { readEditorialJson(msg, z.any()); return { kind: "readable", labels: ["editorial:orphan_close"] }; } catch { /* unreadable */ }
@@ -89,7 +91,7 @@ export function classifyStoredResponse(message: StoredMessage): { kind: Response
 
 export type CanaryFinding = { responses: number; byKind: Record<ResponseClass, number>; labels: Array<{ label: string; count: number }>; alert: boolean; reasons: string[] };
 export function analyzeCanary(classes: Array<{ kind: ResponseClass; labels: string[] }>): CanaryFinding {
-  const byKind = { research: 0, truncated: 0, readable: 0, fragments: 0, unreadable: 0, unknown: 0 } as Record<ResponseClass, number>;
+  const byKind = { research: 0, truncated: 0, readable: 0, fragments: 0, rejected: 0, unreadable: 0, unknown: 0 } as Record<ResponseClass, number>;
   const counts = new Map<string, number>();
   for (const c of classes) { byKind[c.kind]++; for (const l of c.labels) counts.set(l, (counts.get(l) ?? 0) + 1); }
   const labels = [...counts].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count).slice(0, 20);
@@ -108,7 +110,7 @@ export function renderSummary(jobs: JobFinding, canary: CanaryFinding): string {
     `### Guiones (últimas ${jobs.windowHours} h)`, `- Terminados: ${jobs.completed} · Fallidos: ${jobs.failed} · Tasa de fallo: ${Math.round(jobs.failureRate * 100)} % · En curso sin avance: ${jobs.stuckRunning}`,
     ...jobs.signatures.slice(0, 8).map(s => `- ${s.count}× ${s.signature}${s.stages.length ? ` (etapa: ${s.stages.join(", ")})` : ""}`),
     "", "### Canario del parser (respuestas pagadas re-leídas con el código actual)",
-    `- Respuestas: ${canary.responses} · legibles: ${canary.byKind.readable} · fragmentos: ${canary.byKind.fragments} · truncadas: ${canary.byKind.truncated} · investigación: ${canary.byKind.research} · ilegibles: ${canary.byKind.unreadable}`,
+    `- Respuestas: ${canary.responses} · legibles: ${canary.byKind.readable} · fragmentos: ${canary.byKind.fragments} · truncadas: ${canary.byKind.truncated} · investigación: ${canary.byKind.research} · rechazadas por esquema: ${canary.byKind.rejected} · ilegibles: ${canary.byKind.unreadable}`,
     ...canary.labels.slice(0, 10).map(l => `- ${l.count}× \`${l.label}\``),
     "", ...(jobs.reasons.length || canary.reasons.length ? ["### Motivos de la alerta", ...[...jobs.reasons, ...canary.reasons].map(r => `- ${r}`)] : [])];
   return lines.join("\n");

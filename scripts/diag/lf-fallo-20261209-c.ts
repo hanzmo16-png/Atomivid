@@ -1,4 +1,4 @@
-/** Solo lectura (v6, revisión editorial): re-lee las respuestas guardadas de los guiones fallidos con el parser corregido (sin imprimir contenido). */
+/** Solo lectura (v7, código final e51d3b81): re-lee las respuestas guardadas de los guiones fallidos con el parser corregido (sin imprimir contenido). */
 import { createHash } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { supabaseResultStore } from "../../src/lib/paid-calls/result-store";

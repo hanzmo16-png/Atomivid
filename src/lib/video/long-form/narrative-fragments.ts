@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { DocumentaryResponseError } from "./json-response";
 import { LONG_FORM_MAX_BEATS } from "./duration-budget";
-import { acceptContract, parseJsonWithRepair, repairJsonSyntax } from "./response-normalizer";
+import { acceptContract, duplicateJsonKey, parseJsonWithRepair, repairJsonSyntax } from "./response-normalizer";
 
 /** fragments-v1: the writer emits the narrative as independent, numbered
  * fragments (one plan + one object per beat). Each fragment is validated on its
@@ -66,15 +66,19 @@ export function collectFragments<P, B extends { narration: string }>(
   // also shift the object boundaries, so when a fragment stays unreadable the scan is redone on the repaired text.
   const tryParse = (raw: string) => { try { return { ok: true as const, value: parseJsonWithRepair(raw) }; } catch { return { ok: false as const }; } };
   // (An odd count can even hide every boundary, leaving zero complete objects in the raw scan.)
-  let raws = topLevelObjects(text);
+  let raws = topLevelObjects(text), viaRepair = false;
   const repaired = repairJsonSyntax(text);
   if (repaired.rules.length) {
     const alt = topLevelObjects(repaired.text);
-    if (alt.filter(r => tryParse(r).ok).length > raws.filter(r => tryParse(r).ok).length) raws = alt;
+    if (alt.filter(r => tryParse(r).ok).length > raws.filter(r => tryParse(r).ok).length) { raws = alt; viaRepair = true; }
   }
   for (const raw of raws) {
     const read = tryParse(raw);
     if (!read.ok) { next.rejected++; note("fragment:json_parse"); continue; }
+    // PR #199 rule, also for fragments: an object that only parses after a repair must not let a duplicate key win
+    // (`…"narration":"a",narration:"b"}` or an index swallowed by a bare quote). Refused like any unreadable fragment.
+    let strict = true; try { JSON.parse(raw); } catch { strict = false; }
+    if ((viaRepair || !strict) && duplicateJsonKey(strict ? raw : repairJsonSyntax(raw).text)) { next.rejected++; note("fragment:duplicate_key"); continue; }
     const value: unknown = read.value;
     const kind = (value as { fragment?: unknown })?.fragment;
     if (kind === "plan") {

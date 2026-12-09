@@ -16,6 +16,7 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci --no-audit --no-fund
       - run: |
+          npx tsx scripts/diag/lf-fallo-20261209-c.ts
           npx tsx scripts/long-form-watch.ts
           grep -o '"alert": [a-z]*' long-form-watch.json | head -1
         env:
