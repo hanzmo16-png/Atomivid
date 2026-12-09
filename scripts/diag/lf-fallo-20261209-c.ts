@@ -6,7 +6,7 @@ import { readDocumentaryJson } from "../../src/lib/video/long-form/json-response
 import { collectFragments, thinkingExhausted } from "../../src/lib/video/long-form/narrative-fragments";
 import { repairJsonSyntax } from "../../src/lib/video/long-form/response-normalizer";
 import { readEditorialJson } from "../../src/lib/video/long-form/editorial-json";
-import { LenientReferencedReviewSchema } from "../../src/lib/video/long-form/editorial";
+import { LenientReferencedReviewSchema } from "../../src/lib/video/long-form/narration-catalog";
 import { PlanFragmentSchema, BeatFragmentSchema } from "../../src/lib/video/long-form/documentary-script";
 
 const h = (s: unknown) => createHash("sha256").update(String(s)).digest("hex").slice(0, 8);
