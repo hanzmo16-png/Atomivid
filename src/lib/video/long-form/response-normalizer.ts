@@ -151,7 +151,7 @@ export function duplicateJsonKey(text: string): string | null {
   return null;
 }
 
-export function repairJsonSyntax(src: string): { text: string; rules: string[] } {
+export function repairJsonSyntax(src: string, mismatch: "convert" | "drop" = "convert"): { text: string; rules: string[] } {
   let out = "", inString = false, escaped = false, isKey = false, quoted = 0, commas = 0, inner = 0, mismatched = 0;
   const stack: ("{" | "[")[] = [];
   const lastSignificant = () => { for (let k = out.length - 1; k >= 0; k--) if (!/\s/.test(out[k])) return out[k]; return ""; };
@@ -214,10 +214,11 @@ export function repairJsonSyntax(src: string): { text: string; rules: string[] }
     if (c === "}" || c === "]") {
       // P0 2026-12-09 (26919d06 n3, c2e24d3c n17): an object opened with `{` and closed with `]` (or the reverse).
       // The closer is replaced by the one that matches its opener; no text changes. Anything still unbalanced fails.
-      const top = stack.pop();
+      // `drop` variant (c2e24d3c n17): the closer is a stray extra one — it is removed and its opener stays open.
+      const top = stack[stack.length - 1];
       const want = top === "{" ? "}" : top === "[" ? "]" : c;
-      if (want !== c) mismatched++;
-      out += want; continue;
+      if (want !== c) { mismatched++; if (mismatch === "drop") continue; }
+      stack.pop(); out += want; continue;
     }
     if (c === ",") {
       const k = skipWs(i + 1);
@@ -235,7 +236,7 @@ export function repairJsonSyntax(src: string): { text: string; rules: string[] }
     ...(quoted ? [`unquoted_key*${quoted}`] : []),
     ...(commas ? [`trailing_comma*${commas}`] : []),
     ...(inner ? [`unescaped_inner_quote*${inner}`] : []),
-    ...(mismatched ? [`mismatched_close*${mismatched}`] : []),
+    ...(mismatched ? [`${mismatch === "drop" ? "stray_close" : "mismatched_close"}*${mismatched}`] : []),
   ] };
 }
 
@@ -281,6 +282,8 @@ export function escapeQuotesByParseFeedback(text: string, maxSteps = 16, window 
 export function parseJsonWithRepair(doc: string): unknown {
   try { return JSON.parse(doc); }
   catch (error) {
+    // A crossed closer is only ever CONVERTED here. A stray root `]` stays with the editorial reader
+    // (editorial-json.ts), which accepts exactly one and only behind the full review schema.
     const syntax = repairJsonSyntax(doc);
     let repaired = syntax;
     try { JSON.parse(syntax.text); }

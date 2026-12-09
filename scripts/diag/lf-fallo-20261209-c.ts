@@ -1,10 +1,12 @@
-/** Solo lectura (v5, cierres cruzados): re-lee las respuestas guardadas de los guiones fallidos con el parser corregido (sin imprimir contenido). */
+/** Solo lectura (v6, revisión editorial): re-lee las respuestas guardadas de los guiones fallidos con el parser corregido (sin imprimir contenido). */
 import { createHash } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { supabaseResultStore } from "../../src/lib/paid-calls/result-store";
 import { readDocumentaryJson } from "../../src/lib/video/long-form/json-response";
 import { collectFragments, thinkingExhausted } from "../../src/lib/video/long-form/narrative-fragments";
 import { repairJsonSyntax } from "../../src/lib/video/long-form/response-normalizer";
+import { readEditorialJson } from "../../src/lib/video/long-form/editorial-json";
+import { LenientReferencedReviewSchema } from "../../src/lib/video/long-form/editorial";
 import { PlanFragmentSchema, BeatFragmentSchema } from "../../src/lib/video/long-form/documentary-script";
 
 const h = (s: unknown) => createHash("sha256").update(String(s)).digest("hex").slice(0, 8);
@@ -23,6 +25,10 @@ async function main() {
     const msg = { stop_reason: r?.stop_reason ?? null, content: r?.content ?? [] };
     const out: Record<string, unknown> = { n: i, project: h(op.project_id), stop: msg.stop_reason, thinkingExhausted: thinkingExhausted(msg) };
     try { readDocumentaryJson(msg); out.wholeDoc = "readable"; } catch (e) { out.wholeDoc = e instanceof Error ? e.message.slice(0, 70) : "?"; }
+    if (out.wholeDoc !== "readable" && msg.stop_reason === "end_turn") {
+      try { readEditorialJson(msg, LenientReferencedReviewSchema); out.editorial = "ok"; }
+      catch (e) { out.editorial = e instanceof Error ? e.message.slice(0, 60) : "?"; out.editorialIssues = (e as { issues?: string[] }).issues?.slice(0, 8); }
+    }
     const set = collectFragments({ beats: new Map(), rejected: 0 }, msg, PlanFragmentSchema, BeatFragmentSchema);
     out.plan = Boolean(set.plan); out.beats = [...set.beats.keys()].sort((a, b) => a - b); out.rejected = set.rejected; out.issues = set.issues;
     const text = msg.content.filter((b) => b.type === "text").map((b) => b.text ?? "").join("").trim().replace(/^```(?:json)?\s*/, "").replace(/```\s*$/, "");
