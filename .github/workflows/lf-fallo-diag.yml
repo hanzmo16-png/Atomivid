@@ -2,7 +2,7 @@ name: Long Form fallo 9 dic — diagnóstico (solo lectura)
 on:
   push:
     branches: [claude/lf-diag-20261209]
-    paths: [scripts/long-form-watch.ts, scripts/diag/lf-fallo-20261209-c.ts, scripts/diag/lf-fallo-20261209.ts, .github/workflows/lf-fallo-diag.yml]
+    paths: [scripts/diag/lf-replay-20261209.ts, scripts/long-form-watch.ts, scripts/diag/lf-fallo-20261209-c.ts, scripts/diag/lf-fallo-20261209.ts, .github/workflows/lf-fallo-diag.yml]
 permissions:
   contents: read
 jobs:
@@ -16,9 +16,7 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci --no-audit --no-fund
       - run: |
-          npx tsx scripts/diag/lf-fallo-20261209-c.ts
-          npx tsx scripts/long-form-watch.ts
-          grep -o '"alert": [a-z]*' long-form-watch.json | head -1
+          npx tsx scripts/diag/lf-replay-20261209.ts
         env:
           LONG_FORM_WATCH_WINDOW_HOURS: "48"
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
