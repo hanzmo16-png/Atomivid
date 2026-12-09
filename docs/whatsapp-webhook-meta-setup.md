@@ -39,8 +39,9 @@ el GET no toca la base.
 - Variables: `WHATSAPP_ALERTS_ENABLED=true` **al final** (sin definir = apagado) y, si quiere, los topes de
   `docs/watcher-whatsapp.md` §7.
 
-**Migración** ⚠️: `20261209150000_notification_deliveries.sql` **todavía no está aplicada**. Sin ella la verificación
-de Meta funciona, pero los estados `sent/delivered/read/failed` no se guardan (la ruta responde 200 con `errors>0`) y el
+**Migraciones** ⚠️: `20261209150000_notification_deliveries.sql` y `20261209170000_whatsapp_webhook_inbox.sql`
+**todavía no están aplicadas** (en ese orden). Sin ellas la verificación de Meta funciona, pero los estados
+`sent/delivered/read/failed` no se pueden guardar: la ruta responde `503` y Meta los reintenta (hasta 7 días), y el
 vigilante no puede reclamar envíos. Hay que aplicarla antes de encender `WHATSAPP_ALERTS_ENABLED`.
 
 ## 3. Orden recomendado
@@ -114,8 +115,9 @@ copia el secreto de Meta al final, justo antes de pegarlo. Copiar un enlace entr
   coincide, o falta modo/challenge, o el challenge tiene caracteres raros → `403`; sin variables → `404`.
 - POST: `X-Hub-Signature-256` = HMAC-SHA256 del cuerpo **crudo** (bytes) con `WHATSAPP_APP_SECRET`, tiempo constante;
   ausente o mala → `401`; sin secreto → `404`; cuerpo > 1 MB → `413`; JSON inválido firmado → `400`.
-- Tras firma válida siempre `200` (también con la base caída); se procesan todos los estados del lote; nunca escribe en el log ni
-  devuelve teléfonos, secretos ni detalles de error.
+- Tras firma válida, los estados se guardan en la bandeja durable `whatsapp_webhook_events` antes del `200`; si no se
+  pueden guardar → `503` (Meta reintenta; la reentrega es idempotente). Sin `WHATSAPP_PHONE_NUMBER_ID` → `404`. Se
+  procesan todos los estados del lote; nunca escribe en el log ni devuelve teléfonos, secretos ni detalles de error.
 - Estados idempotentes: `sent < delivered < read`, `failed` solo antes de `delivered`; una reentrega no cambia nada
   (probado también en Postgres desechable).
 - Ruta `dynamic = "force-dynamic"`, `runtime = "nodejs"`, respuestas `cache-control: no-store`.

@@ -2,32 +2,51 @@
  * Orquestación del canal WhatsApp (principal) con correo de respaldo. Reutiliza los incidentes que el vigilante
  * ya produjo (issues de GitHub = registro técnico); no vigila nada por su cuenta.
  *
- * Por incidente:  reclamar fila WhatsApp (dedupe + topes en la BD) → enviar plantilla → marcar resultado.
- * Respaldo por correo (fila `email`, también deduplicada) cuando: el tipo no va por WhatsApp, WhatsApp no está
- * configurado, se alcanzó un tope (corrida/día/mes/presupuesto), el envío falló o quedó incierto, o la entrega no se
- * confirmó (delivered/read por webhook) dentro del plazo. El correo lo dispara el job `fallback` con una mención
- * a Hans en el issue/PR (GitHub envía el correo). Nunca se reintenta un WhatsApp ya reclamado.
+ * Por incidente: reclamar fila WhatsApp ('claimed' + arrendamiento; dedupe + topes en la BD) → begin_send ('sending')
+ * → enviar plantilla → marcar resultado. Una caída a mitad del envío deja el arrendamiento vencido: notification_reap
+ * lo pasa a 'uncertain' (pudo salir) o 'failed' (no salió) y termina en el correo de respaldo, NUNCA en un reenvío.
+ *
+ * Correo de respaldo (fila `email` 'queued' con su idempotency_key y motivo, registrada ANTES de publicar) cuando: el
+ * tipo no va por WhatsApp, falta configuración, se alcanzó un tope, el envío falló, o no hubo confirmación
+ * (delivered/read por webhook) dentro de la ventana — incluido el resultado INCIERTO (5xx, timeout, conexión
+ * cortada): se espera la ventana porque el webhook puede confirmar que sí llegó. El job `fallback` publica una
+ * mención a Hans en el issue/PR (GitHub manda el correo) con un marcador oculto por idempotency_key: re-ejecutar
+ * el job o re-entregar el pendiente nunca publica dos veces.
  */
 import type { WhatsAppConfig } from "./config";
 import { sendTemplateMessage, type SendDeps } from "./whatsapp";
 import { messagePayload, TEMPLATES, type Incident } from "./templates";
-import type { DeliveryStore } from "./store";
+import { EMAIL_REDELIVERY_MS, idempotencyKeyFor, type DeliveryStore, type PendingFallback } from "./store";
 
 export type FallbackReason = "kind_disabled" | "wa_not_configured" | "run_cap" | "day_cap" | "month_cap" | "budget" | "send_failed" | "send_uncertain" | "not_confirmed" | "delivery_failed" | "param_invalid" | "notify_failed";
-export type FallbackEntry = { incidentKey: string; kind: Incident["kind"]; ref: Incident["ref"]; reason: FallbackReason };
-export type NotifyResult = { sent: number; duplicates: number; failed: number; uncertain: number; fallbacks: FallbackEntry[]; codes: string[] };
+export type FallbackEntry = { incidentKey: string; kind: Incident["kind"]; ref: Incident["ref"]; reason: FallbackReason; idempotencyKey: string };
+export type NotifyResult = {
+  sent: number; duplicates: number; failed: number; uncertain: number;
+  /** Correos reclamados en ESTA corrida. */ fallbacks: FallbackEntry[];
+  /** Correos 'queued' de corridas anteriores (≤ 24 h) que se vuelven a entregar al job fallback (deduplica con marcador). */ redeliver: FallbackEntry[];
+  codes: string[]; replayed: number; reaped: number;
+};
+
+const reasonFor = (p: PendingFallback): FallbackReason =>
+  p.status === "failed" ? "delivery_failed" : ["uncertain", "claimed", "sending"].includes(p.status) ? "send_uncertain" : "not_confirmed";
 
 export async function notifyIncidents(i: { cfg: WhatsAppConfig; store: DeliveryStore; incidents: Incident[]; nowMs: number; deps?: SendDeps;
   /** El job `alert` NO estaba en modo silencioso (issues asignados/mencionados): GitHub ya mandó el correo, así que el
-   * respaldo solo se REGISTRA (fila email) y no se vuelve a mencionar a Hans (evita el correo doble). */
+   * respaldo solo se REGISTRA (fila email 'suppressed') y no se vuelve a mencionar a Hans (evita el correo doble). */
   githubAlreadyEmailed?: boolean }): Promise<NotifyResult> {
   const { cfg, store } = i;
-  const res: NotifyResult = { sent: 0, duplicates: 0, failed: 0, uncertain: 0, fallbacks: [], codes: [] };
+  const res: NotifyResult = { sent: 0, duplicates: 0, failed: 0, uncertain: 0, fallbacks: [], redeliver: [], codes: [], replayed: 0, reaped: 0 };
   const caps = { day: cfg.dayCap, month: cfg.monthCap, budgetUsd: cfg.monthBudgetUsd };
   const toEmail = async (inc: Pick<Incident, "key" | "kind" | "ref">, reason: FallbackReason, fromThisRun = true) => {
-    const c = await store.claim({ incidentKey: inc.key, channel: "email", kind: inc.kind, ref: inc.ref, template: null, costUsd: 0, caps, timezone: cfg.timezone });
-    if (c.claimed && !(fromThisRun && i.githubAlreadyEmailed)) res.fallbacks.push({ incidentKey: inc.key, kind: inc.kind, ref: inc.ref, reason });
+    const suppressed = fromThisRun && i.githubAlreadyEmailed === true;
+    const c = await store.claim({ incidentKey: inc.key, channel: "email", kind: inc.kind, ref: inc.ref, template: null, costUsd: 0, caps, timezone: cfg.timezone, fallbackReason: reason, suppressed });
+    if (c.claimed && !suppressed) res.fallbacks.push({ incidentKey: inc.key, kind: inc.kind, ref: inc.ref, reason, idempotencyKey: c.idempotencyKey });
   };
+  if (cfg.enabled) {
+    // Recuperación: eventos del webhook pendientes (huérfanos / caída de Supabase) y arrendamientos vencidos.
+    res.replayed = await store.replayInbox(200);
+    res.reaped = await store.reap();
+  }
   let attemptedThisRun = 0;
   for (const inc of i.incidents) {
     if (!cfg.usable) { await toEmail(inc, "wa_not_configured"); continue; }
@@ -44,23 +63,37 @@ export async function notifyIncidents(i: { cfg: WhatsAppConfig; store: DeliveryS
     }
     attemptedThisRun++;
     payload = messagePayload(inc, cfg.recipient, claim.idempotencyKey);
+    // claimed → sending justo antes de llamar a Meta; si el arrendamiento ya venció no se llama (reap → correo).
+    if (!(await store.beginSend(claim.id))) { res.codes.push("BEGIN_SEND_REFUSED"); continue; }
     const out = await sendTemplateMessage(cfg, payload, i.deps);
+    let marked: "ok" | "conflict";
+    try {
+      marked = out.outcome === "accepted"
+        ? await store.mark(claim.id, "accepted", { messageId: out.messageId, attempts: out.attempts })
+        : await store.mark(claim.id, out.outcome, { errorCode: out.code.slice(0, 64), attempts: out.attempts });
+    } catch {
+      // La BD cayó DESPUÉS de llamar a Meta: la fila queda 'sending' con arrendamiento → reap → uncertain → correo tras
+      // la ventana (o el webhook la confirma por biz_opaque_callback_data). No se envía nada más en esta corrida.
+      res.uncertain++; res.codes.push("MARK_STORE_ERROR"); break;
+    }
     if (out.outcome === "accepted") {
-      await store.mark(claim.id, "accepted", { messageId: out.messageId, attempts: out.attempts });
-      res.sent++;
+      if (marked === "ok") res.sent++; else { res.uncertain++; res.codes.push("MARK_CONFLICT"); }
     } else {
-      await store.mark(claim.id, out.outcome, { errorCode: out.code.slice(0, 64), attempts: out.attempts });
       res.codes.push(out.code);
       if (out.outcome === "failed") { res.failed++; await toEmail(inc, "send_failed"); }
-      else { res.uncertain++; await toEmail(inc, "send_uncertain"); }
+      else res.uncertain++; // F7: incierto = esperar confirmación del webhook; el correo sale en la conciliación.
     }
   }
-  // Conciliación: WhatsApp aceptado pero sin «entregado/leído» dentro del plazo, o marcado fallido por el webhook.
   if (cfg.enabled) {
+    // Conciliación: fallido (inmediato) o sin «entregado/leído» dentro de la ventana (incluye inciertos y vencidos).
     const cutoff = new Date(i.nowMs - cfg.confirmTimeoutMin * 60_000).toISOString();
-    for (const p of await store.unconfirmed(cutoff, 50)) {
-      await toEmail({ key: p.incidentKey, kind: p.kind, ref: p.ref }, p.status === "failed" ? "delivery_failed" : p.status === "uncertain" ? "send_uncertain" : "not_confirmed", false);
-    }
+    for (const p of await store.unconfirmed(cutoff, 50)) await toEmail({ key: p.incidentKey, kind: p.kind, ref: p.ref }, reasonFor(p), false);
+  }
+  // Re-entrega de correos pendientes (p. ej. la corrida anterior cayó después de reclamarlos y antes de publicarlos).
+  const fresh = new Set(res.fallbacks.map(f => f.idempotencyKey));
+  for (const e of await store.emailPending(new Date(i.nowMs - EMAIL_REDELIVERY_MS).toISOString(), 200)) {
+    if (fresh.has(e.idempotencyKey) || !(e.reason in REASON_ES)) continue;
+    res.redeliver.push({ incidentKey: e.incidentKey, kind: e.kind, ref: e.ref, reason: e.reason as FallbackReason, idempotencyKey: e.idempotencyKey });
   }
   return res;
 }
@@ -85,16 +118,21 @@ const KIND_ES: Record<Incident["kind"], string> = {
 };
 
 /** Comentario de respaldo: la mención hace que GitHub le mande el correo a Hans. Sin datos del cliente. */
-export function fallbackComment(f: FallbackEntry, owner: string): string {
+export function fallbackComment(f: Omit<FallbackEntry, "idempotencyKey">, owner: string): string {
   return `@${owner} aviso por correo (respaldo de WhatsApp) · ${KIND_ES[f.kind]} · INC-${f.incidentKey.slice(0, 8)}: ${REASON_ES[f.reason]}.`;
 }
+/** Marcador oculto (no visible en GitHub ni en el correo) que hace idempotente la publicación del respaldo. */
+export const fallbackMarker = (idempotencyKey: string) => `<!-- atv-fallback:${idempotencyKey} -->`;
 
 export function parseFallbackFile(x: unknown): FallbackEntry[] {
   if (!Array.isArray(x)) throw new Error("WA_FALLBACK_FILE_INVALID");
   return x.map((e, n) => {
-    const f = e as FallbackEntry;
+    const f = e as Omit<FallbackEntry, "idempotencyKey"> & { idempotencyKey?: string };
     if (!f || !/^[a-f0-9]{24}$/.test(f.incidentKey) || !(f.kind in TEMPLATES) || !(f.reason in REASON_ES)
       || !f.ref || !["issue", "pull"].includes(f.ref.type) || !Number.isInteger(f.ref.number) || f.ref.number <= 0) throw new Error(`WA_FALLBACK_FILE_INVALID:${n}`);
-    return { incidentKey: f.incidentKey, kind: f.kind, ref: { type: f.ref.type, number: f.ref.number }, reason: f.reason };
+    // Sin clave (formato anterior) = la misma fórmula determinista de la fila email en la BD.
+    const idempotencyKey = f.idempotencyKey ?? idempotencyKeyFor(f.incidentKey, "email", f.kind);
+    if (!/^atv-[a-f0-9]{24}$/.test(idempotencyKey)) throw new Error(`WA_FALLBACK_FILE_INVALID:${n}`);
+    return { incidentKey: f.incidentKey, kind: f.kind, ref: { type: f.ref.type, number: f.ref.number }, reason: f.reason, idempotencyKey };
   });
 }

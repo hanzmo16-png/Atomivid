@@ -83,13 +83,22 @@ WhatsApp pero Meta lo marca entregado, no llega correo. Si se quiere redundancia
   transacción. Una corrida repetida, un re-run del workflow o dos corridas a la vez no pueden reclamar el mismo envío.
 - `biz_opaque_callback_data` = `idempotency_key` (`atv-…`): viaja a Meta y vuelve en el webhook, así se asocia el
   estado aunque el proceso muriera antes de guardar el id del mensaje.
-- Clasificación: 2xx con id → aceptado (nunca se reintenta). **429, 5xx y códigos temporales de Meta**
-  (1, 2, 4, 80007, 130429, 131016) → reintento con espera exponencial (1 s, 2 s; respeta `Retry-After`), máx. 3
-  intentos. **4xx** (plantilla, número, permisos) → permanente, sin reintento. Error de conexión antes de enviar →
-  reintento. **Timeout o 200 sin id → incierto: no se reintenta** (Meta pudo aceptarlo) y se pasa a correo. Un
-  registro que quedó en `sending` (proceso muerto) nunca se reenvía: la conciliación lo pasa a correo.
-- Riesgo residual documentado: un 5xx de Meta que en realidad sí entregó podría duplicar en el reintento. Meta indica
-  que los 5xx no se procesaron; si se observara lo contrario, bajar `maxAttempts` a 1.
+- Clasificación (revisión Codex #429, F7): 2xx con id → aceptado (nunca se reintenta). **429 y límites de tasa de
+  Meta** (4, 80007, 130429) → rechazados sin procesar: reintento con espera exponencial (1 s, 2 s; respeta
+  `Retry-After`), máx. 3 intentos. **5xx, códigos ambiguos de Meta (1, 2, 131000, 131016), timeout, conexión cortada
+  (`ECONNRESET`) o 2xx sin id → INCIERTO: no se reintenta jamás** (el cuerpo ya salió y Meta pudo aceptarlo); se
+  espera la ventana de confirmación (`WHATSAPP_CONFIRM_TIMEOUT_MIN`) y, si el webhook no confirma, sale UN correo.
+  **4xx** (plantilla, número, permisos) → permanente: correo de inmediato. Sin conexión (DNS/rechazo) → reintento.
+- Máquina de estados con arrendamiento (F3): `claimed` (reclamo + topes, arrendamiento 120 s) → `sending`
+  (`notification_begin_send`, justo antes de llamar a Meta) → `accepted`/`failed`/`uncertain` → `sent`/`delivered`/
+  `read` por webhook. `notification_reap` (en cada corrida): `claimed` vencido → `failed` (no se llamó a Meta →
+  correo inmediato); `sending` vencido → `uncertain` (pudo salir → correo tras la ventana). Nunca vuelve a `claimed`.
+- Correo de respaldo (F2/F3): fila `email` con su `idempotency_key` y motivo, registrada (`queued`) ANTES de publicar;
+  `suppressed` si GitHub ya mandó el correo al abrir el issue. `notification_email_pending` la re-entrega al job
+  `fallback` durante 24 h (por si la corrida murió antes de escribir `fallback.json`). El job publica con el marcador
+  oculto `<!-- atv-fallback:<idempotency_key> -->` y antes busca ese marcador en el issue/PR: re-ejecutar el job, la
+  re-entrega o el respaldo completo (notify caído; misma clave determinista) nunca publican dos veces. Las corridas
+  del vigilante están serializadas (`concurrency: customer-failure-watcher`).
 
 ## 5. Webhook (confirmación de entrega)
 
@@ -100,12 +109,20 @@ Guía de configuración en Meta y lista de variables: [`whatsapp-webhook-meta-se
 - `POST`: `X-Hub-Signature-256` = `sha256=` HMAC-SHA256 del cuerpo crudo con `WHATSAPP_APP_SECRET`, comparación en
   tiempo constante. Firma ausente o mala → 401 sin procesar. Solo procesa `statuses` del propio `phone_number_id`;
   ignora mensajes entrantes (no se guardan). Estados monótonos: sent < delivered < read; `failed` solo antes de
-  `delivered`. Tras firma válida **siempre responde 200**, también si la BD falla o falta la migración (cuerpo
-  `{received, applied, errors}`): Meta reintenta los no-2xx durante días. Un estado que no se guardó no se pierde en
-  silencio: sin `delivered`/`read` en el plazo, el vigilante manda el correo de respaldo. Se procesan todos los estados válidos del POST (cuerpo ≤ 1 MB; mensajes en tandas de 10, el orden de cada mensaje se conserva).
+  `delivered`. **Bandeja durable (F1):** tras validar firma y número, todos los estados se guardan en
+  `whatsapp_webhook_events` (idempotente por `sha256(wamid:estado)`; sin cuerpo ni teléfono) ANTES de responder 200.
+  Si no se puede guardar (Supabase caído, migración ausente) responde **503** y Meta reintenta hasta 7 días; la
+  reentrega es idempotente. Aplicar el estado es aparte: en línea (mejor esfuerzo) y, lo pendiente, con
+  `whatsapp_inbox_replay` desde el job notify → recuperación automática tras una caída.
+- Carrera webhook→mark (F4): el webhook enlaza por `biz_opaque_callback_data` aunque `mark` no haya guardado el wamid;
+  sin él, el evento queda «huérfano» en la bandeja y `notification_mark` lo aplica al guardar el wamid. `mark` no
+  retrocede un estado que el webhook ya avanzó. Un callback cuyo `idempotency_key` apunta a un registro ya enlazado a
+  OTRO wamid (o viceversa) es **conflicto** y no cambia nada (F5).
+- Falla cerrado (F6): sin `WHATSAPP_PHONE_NUMBER_ID` el POST responde 404; estados sin `metadata.phone_number_id`
+  igual al configurado se descartan.
 - La firma se calcula sobre los **bytes crudos** del cuerpo (`request.arrayBuffer()`), antes de cualquier `JSON.parse`.
 - `src/proxy.ts` deja pasar `/api/webhooks/*` sin consultar Supabase Auth (no hay sesión; se autentican solos).
-- Sin `WHATSAPP_VERIFY_TOKEN`/`WHATSAPP_APP_SECRET` la ruta responde 404.
+- Sin `WHATSAPP_VERIFY_TOKEN` (GET) o sin `WHATSAPP_APP_SECRET`/`WHATSAPP_PHONE_NUMBER_ID` (POST) la ruta responde 404.
 
 ## 6. Plantillas para aprobación de Meta (categoría UTILITY, idioma Spanish (MEX) `es_MX`)
 
@@ -221,7 +238,8 @@ Un valor fuera de rango hace fallar `notify` (falla cerrado) → el job `fallbac
 
 1. **Merge** de este PR (no activa nada: todo queda apagado). *(Autorizado por Hans el 9-dic-2026 solo con CI verde y
    sin encender nada.)*
-2. **Aplicar la migración** `20261209150000_notification_deliveries.sql` con el workflow manual «Aplicar migración de
+2. **Aplicar las migraciones, en orden:** `20261209150000_notification_deliveries.sql` y luego
+   `20261209170000_whatsapp_webhook_inbox.sql` (bandeja del webhook + arrendamientos; las dos son necesarias), con el workflow manual «Aplicar migración de
    Supabase» (`migration_file` = ese archivo, `respaldo_verificado=true`). Aditiva; deshacer en la cabecera del archivo.
    **Aviso:** el filtro de `scripts/apply-supabase-migration.ts` busca `update public.` línea por línea y va a
    DETENERSE en 3 líneas (los `update` dentro de `notification_mark` y `notification_webhook_status`, que solo corren
@@ -257,8 +275,10 @@ Un valor fuera de rango hace fallar `notify` (falla cerrado) → el job `fallbac
 node --import tsx --test src/lib/customer-watcher/notify/notify.test.ts src/lib/customer-watcher/watch.test.ts src/app/api/webhooks/whatsapp/route.test.ts
 PG_BIN=$(pg_config --bindir) bash scripts/qa/notification-deliveries-db.sh /tmp/nd-db
 ```
-Cubren: éxito, 429 (con Retry-After), 5xx agotado, timeout (incierto, sin reintento), 400 permanente, corrida
+Cubren: éxito, 429 (con Retry-After), 5xx incierto sin reintento, timeout (incierto, sin reintento), 400 permanente, corrida
 duplicada, webhook con firma buena/mala y verificación GET, topes diario/mensual/por revisión, presupuesto USD,
 interruptor apagado (cero llamadas de red), respaldo por correo, privacidad de parámetros, la regresión del
 parser del #426 con el job 26919d06 del #427, y en Postgres: dedupe, topes, permisos (anon/authenticated sin
-acceso) y 8 reclamos concurrentes con tope 3 → exactamente 3.
+acceso) y 8 reclamos concurrentes con tope 3 → exactamente 3. Hallazgos de Codex en #429 como pruebas permanentes
+`codex#429-F1` … `codex#429-F7` (notify.test.ts y route.test.ts) y, en Postgres, `verify/whatsapp_webhook_inbox.sql`
++ reentregas simultáneas del mismo evento (1 fila) y reclamos simultáneos del mismo correo (1 fila).

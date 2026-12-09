@@ -10,8 +10,8 @@
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parseWhatsAppConfig, quietModeFromEnv } from "./notify/config";
 import { collectExtraIncidents, customerIncidents, parseSupplyAlerts, scanSupplyAlerts } from "./notify/sources";
-import { fallbackComment, notifyIncidents, parseFallbackFile, type FallbackEntry } from "./notify/notifier";
-import { SupabaseRpcStore } from "./notify/store";
+import { fallbackComment, fallbackMarker, notifyIncidents, parseFallbackFile, type FallbackEntry } from "./notify/notifier";
+import { idempotencyKeyFor, SupabaseRpcStore } from "./notify/store";
 import type { Incident } from "./notify/templates";
 import {
   correctorEligible, dedupeKey, existingKeys, failureRef, issueBody, issueTitle, overflowBody, parseRows, parseScanFile, planAlerts, sinceIso,
@@ -116,11 +116,35 @@ export function parseIncidentsFile(x: unknown): IncidentsFile {
   return f;
 }
 
-/** Job `fallback` (solo GITHUB_TOKEN): la mención en un comentario hace que GitHub mande el correo de respaldo. */
+/** Páginas de comentarios revisadas por issue antes de publicar (100 por página). */
+export const FALLBACK_SCAN_PAGES = 10;
+
+/** ¿Ya existe en el issue/PR un comentario con el marcador de este respaldo? Si no se puede leer, se aborta. */
+export async function fallbackAlreadyPosted(gh: Gh, f: FallbackEntry): Promise<boolean> {
+  const marker = fallbackMarker(f.idempotencyKey);
+  for (let page = 1; page <= FALLBACK_SCAN_PAGES; page++) {
+    const res = await ok(gh(`/issues/${f.ref.number}/comments?per_page=100&page=${page}`), "fallback-comments");
+    const items = await res.json() as { body?: string | null }[];
+    if (items.some(c => (c.body ?? "").includes(marker))) return true;
+    if (items.length < 100) return false;
+  }
+  throw new Error("WATCH_FALLBACK_TOO_MANY_COMMENTS"); // no se pudo comprobar: mejor no publicar que publicar doble
+}
+
+/**
+ * Job `fallback` (solo GITHUB_TOKEN): la mención en un comentario hace que GitHub mande el correo de respaldo.
+ * Idempotente (Codex #429 F2): cada comentario lleva el marcador oculto de la idempotency_key de la fila email; antes de
+ * publicar se busca el marcador en el issue/PR. Re-ejecutar el job, la re-entrega de pendientes o el respaldo completo
+ * (notify caído; misma clave determinista) nunca publican dos veces. Las corridas están serializadas (concurrency).
+ */
 export async function postFallbacks(gh: Gh, entries: FallbackEntry[]): Promise<number> {
   let n = 0;
+  const seen = new Set<string>();
   for (const f of entries) {
-    await ok(gh(`/issues/${f.ref.number}/comments`, { method: "POST", body: JSON.stringify({ body: fallbackComment(f, OWNER_LOGIN) }) }), "fallback-comment");
+    if (seen.has(f.idempotencyKey)) continue;
+    seen.add(f.idempotencyKey);
+    if (await fallbackAlreadyPosted(gh, f)) continue;
+    await ok(gh(`/issues/${f.ref.number}/comments`, { method: "POST", body: JSON.stringify({ body: `${fallbackComment(f, OWNER_LOGIN)}\n\n${fallbackMarker(f.idempotencyKey)}` }) }), "fallback-comment");
     n++;
   }
   return n;
@@ -131,7 +155,7 @@ export async function postFallbacks(gh: Gh, entries: FallbackEntry[]): Promise<n
 export function fullFallback(f: IncidentsFile): FallbackEntry[] {
   if (!f.quiet) return [];
   return f.incidents.filter(i => ["customer_failure", "critical_balance", "abnormal_spend"].includes(i.kind))
-    .map(i => ({ incidentKey: i.key, kind: i.kind, ref: i.ref, reason: "notify_failed" as const }));
+    .map(i => ({ incidentKey: i.key, kind: i.kind, ref: i.ref, reason: "notify_failed" as const, idempotencyKey: idempotencyKeyFor(i.key, "email", i.kind) }));
 }
 
 function summary(lines: string[]) { if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n"); }
@@ -175,8 +199,8 @@ async function main() {
     const cfg = parseWhatsAppConfig(process.env);
     const store = new SupabaseRpcStore(need("SUPABASE_URL"), need("SUPABASE_SERVICE_ROLE_KEY"));
     const r = await notifyIncidents({ cfg, store, incidents: file.incidents, nowMs: Date.now(), githubAlreadyEmailed: !file.quiet });
-    writeFileSync("fallback.json", JSON.stringify(r.fallbacks) + "\n");
-    const line = `notify: ${r.sent} WhatsApp aceptados · ${r.duplicates} ya enviados · ${r.failed} fallidos · ${r.uncertain} inciertos · ${r.fallbacks.length} a correo de respaldo${cfg.missing.length ? ` · faltan: ${cfg.missing.join(",")}` : ""}`;
+    writeFileSync("fallback.json", JSON.stringify([...r.fallbacks, ...r.redeliver]) + "\n");
+    const line = `notify: ${r.sent} WhatsApp aceptados · ${r.duplicates} ya enviados · ${r.failed} fallidos · ${r.uncertain} inciertos · ${r.fallbacks.length} a correo de respaldo${r.redeliver.length ? ` · ${r.redeliver.length} pendientes re-entregados` : ""}${r.replayed || r.reaped ? ` · bandeja ${r.replayed} · vencidos ${r.reaped}` : ""}${cfg.missing.length ? ` · faltan: ${cfg.missing.join(",")}` : ""}`;
     console.log(line);
     summary([`### Vigilante · WhatsApp`, line, ...r.codes.map(c => `- código: ${c}`)]);
   } else if (cmd === "fallback") {
