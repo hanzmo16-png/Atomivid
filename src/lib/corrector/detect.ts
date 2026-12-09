@@ -1,6 +1,6 @@
 /**
- * Detección → expediente. Tres orígenes: fallos de CI de GitHub Actions, errores de ejecución de Vercel y
- * defectos de Mystery Shopper / AQL (se reutiliza su fingerprint y su cola; no se crea otro detector).
+ * Detección → expediente. Orígenes: fallos de CI de GitHub Actions, errores de ejecución de Vercel,
+ * fallas de clientes (vigilante, `customer-job`) y defectos de Mystery Shopper / AQL (se reutiliza su fingerprint y su cola; no se crea otro detector).
  * Los extractos de log son datos no confiables: se sanean, se truncan y NUNCA amplían permisos.
  */
 import { createHash } from "node:crypto";
@@ -62,6 +62,24 @@ export function fromVercelError(i: { deploymentUrl: string; deploymentSha: strin
   const severity: Severity = i.level === "fatal" || i.count >= 50 ? "P1" : "P2";
   return base({ origin: "vercel-runtime", source: `route:${i.route}`, signature: i.message, sha: i.deploymentSha, severity,
     evidenceUrl: i.deploymentUrl, excerpt: `${i.message}\n${i.stack ?? ""}`, fileHints: extractFileHints(i.stack ?? ""), observedAt: i.at });
+}
+
+/** Referencia de falla de cliente: tabla:etapa:tipo:código (la arma el vigilante; sin ids ni contenido del cliente). */
+export const CUSTOMER_FAILURE_REF_RE = /^([a-z_]{3,40}):([a-z-]{1,60}):([a-z_]{1,32}):([a-z0-9]{1,16})$/;
+
+/**
+ * Vigilante de clientes: un trabajo que falló en Producción (p. ej. `documentary_script_jobs` en «plan narrativo»).
+ * La firma usa tabla + etapa + tipo (NO el código, que cambia en cada intento): la misma falla repetida cae en el mismo
+ * expediente y no gasta otro intento. El código solo va en la evidencia, para buscar el log en Vercel.
+ */
+export function fromCustomerJob(i: { repo: string; failureRef: string; issueNumber: number; baseSha: string; at: string }): Signal | null {
+  const m = CUSTOMER_FAILURE_REF_RE.exec(i.failureRef);
+  if (!m || !Number.isInteger(i.issueNumber) || i.issueNumber < 1) return null;
+  const [, table, stage, kind, code] = m;
+  return base({ origin: "customer-job", source: `customer-job:${table}/${stage}`, signature: `${table}:${stage}:${kind}`, sha: i.baseSha, severity: "P1",
+    evidenceUrl: `https://github.com/${i.repo}/issues/${i.issueNumber}`,
+    excerpt: `Falla de un cliente en Producción. Tabla ${table}; etapa «${stage}»; tipo ${kind}; código ${code} (busca [atomivid:script-job:${code}] en los logs de Vercel). Sin contenido del cliente.`,
+    fileHints: [], observedAt: i.at });
 }
 
 /** Mystery Shopper / AQL: reutiliza el defecto ya deduplicado por la cola AQL. */

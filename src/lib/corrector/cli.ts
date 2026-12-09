@@ -17,7 +17,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, existsSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
-import { fromAqlDefect, fromCiFailure, upsertDossier } from "./detect";
+import { fromAqlDefect, fromCiFailure, fromCustomerJob, upsertDossier } from "./detect";
 import { GitHubQueueStore, STATE_BRANCH } from "../mystery-shopper/quality-loop/github-store";
 import { applyDecision, classify, loadPolicyFromBase, type LoadedPolicy } from "./policy";
 import { parseBudget, reserve, settle, callPermitted, costFromUsage, maxCostUsd, BUDGET_PATH, initialLedger, type CostLedger, type BudgetConfig, type CallRequest, type Reservation } from "./cost-guard";
@@ -109,6 +109,10 @@ async function detect() {
     const host = st?.environment_url ? new URL(st.environment_url).hostname : null;
     if (st && vtoken && host) log = await vercelBuildLog(host, vtoken).catch(e => `log no disponible: ${(e as Error).message}`);
     const s = st ? fromVercelDeploymentStatus(d, st, log, at) : null;
+    signals = s ? [s] : [];
+  } else if (source === "customer-job") {
+    // Vigilante de clientes: la referencia ya viene validada por el gate; aquí se vuelve a validar (falla cerrado).
+    const s = fromCustomerJob({ repo: REPO, failureRef: process.env.FAILURE_REF ?? "", issueNumber: Number(process.env.ISSUE_NUMBER ?? "0"), baseSha: env("BASE_SHA"), at });
     signals = s ? [s] : [];
   } else if (source === "vercel-runtime") {
     if (!vtoken) { out("signals.json", []); console.log("detect(vercel-runtime): falta VERCEL_LOGS_READ_TOKEN en corrector-detector"); return; }

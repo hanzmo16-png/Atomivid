@@ -1,0 +1,73 @@
+# VIGILANTE DE FALLAS DE CLIENTES — cada ~10 min busca trabajos de clientes que fallaron y avisa a Hans.
+# scan  → SOLO la llave de Supabase, sin permisos de GitHub; llama solo a la función de lectura watcher_customer_failures.
+# alert → SOLO el GITHUB_TOKEN (issues/actions write), sin llave de Supabase; abre un issue `falla-cliente` por falla
+#         nueva (GitHub avisa por correo/app) y, si CUSTOMER_WATCHER_CORRECTOR=true, envía UNA falla elegible al Corrector 2.0.
+# Apagado hasta que el propietario ponga CUSTOMER_WATCHER_ENABLED=true. Sin modelo, sin merge, sin deploy. USD 0.
+name: Vigilante de fallas de clientes
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: customer-failure-watcher
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    name: Buscar fallas (solo lectura)
+    if: vars.CUSTOMER_WATCHER_ENABLED == 'true' && github.ref == 'refs/heads/claude/atomivid-mvp-setup-0079jv'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions: {}
+    outputs:
+      found: ${{ steps.scan.outputs.found }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        timeout-minutes: 4
+      - id: scan
+        timeout-minutes: 1
+        shell: bash
+        env:
+          CUSTOMER_WATCHER_ENABLED: ${{ vars.CUSTOMER_WATCHER_ENABLED }}
+          CUSTOMER_WATCHER_WINDOW_HOURS: ${{ vars.CUSTOMER_WATCHER_WINDOW_HOURS }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          set -euo pipefail
+          node --import tsx src/lib/customer-watcher/cli.ts scan
+          n=$(node -e 'process.stdout.write(String(JSON.parse(require("fs").readFileSync("failures.json","utf8")).length))')
+          echo "found=$n" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.scan.outputs.found != '0'
+        with: { name: failures, path: failures.json, retention-days: 7 }
+
+  alert:
+    name: Avisar a Hans (issue falla-cliente)
+    needs: scan
+    if: needs.scan.outputs.found != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      issues: write
+      actions: write # solo para workflow_dispatch del Corrector 2.0 (source=customer-job)
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        timeout-minutes: 4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: failures }
+      - run: node --import tsx src/lib/customer-watcher/cli.ts alert
+        timeout-minutes: 2
+        env:
+          CUSTOMER_WATCHER_ENABLED: ${{ vars.CUSTOMER_WATCHER_ENABLED }}
+          CUSTOMER_WATCHER_CORRECTOR: ${{ vars.CUSTOMER_WATCHER_CORRECTOR }}
+          CUSTOMER_WATCHER_WINDOW_HOURS: ${{ vars.CUSTOMER_WATCHER_WINDOW_HOURS }}
+          GITHUB_TOKEN: ${{ github.token }}

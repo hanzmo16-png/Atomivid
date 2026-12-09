@@ -3,7 +3,7 @@
  * Todo texto que viene de logs, comentarios, artefactos o proveedores es DATO NO CONFIABLE:
  * se guarda saneado en `evidence` y nunca participa en decisiones de permiso.
  */
-export type Origin = "github-actions" | "vercel-runtime" | "vercel-build" | "mystery-shopper";
+export type Origin = "github-actions" | "vercel-runtime" | "vercel-build" | "mystery-shopper" | "customer-job";
 export type Severity = "P0" | "P1" | "P2" | "P3";
 export type Tier = "GREEN" | "YELLOW" | "RED";
 export type DossierState = "DETECTED" | "CLASSIFIED" | "CLAIMED" | "DIAGNOSED" | "FIXED" | "TESTED" | "REVIEWED" | "PR_DRAFT" | "NOTIFIED" | "MERGED_BY_OWNER" | "REVALIDATED" | "BLOCKED" | "STOPPED" | "EXPIRED";

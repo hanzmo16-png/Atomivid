@@ -6,10 +6,13 @@ on:
     branches: [claude/atomivid-mvp-setup-0079jv]
     paths:
       - 'src/lib/corrector/**'
+      - 'src/lib/customer-watcher/**'
       - 'docs/final-integration/corrector-v2/**'
       - '.github/corrector/**'
       - '.github/workflows/corrector-v2*.yml'
       - '.github/workflows/corrector-green-suite.yml'
+      - '.github/workflows/customer-failure-watcher.yml'
+      - 'supabase/migrations/*customer_failure_watcher.sql'
       - 'scripts/corrector/**'
       - 'public/corrector-setup/**'
   workflow_dispatch:
@@ -36,7 +39,7 @@ jobs:
         timeout-minutes: 5
         env:
           CORRECTOR_EVIDENCE_DIR: ${{ runner.temp }}/corrector-evidence
-        run: node --import tsx --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=tap --test-reporter-destination="$RUNNER_TEMP/corrector-tests.tap" src/lib/corrector/corrector.test.ts src/lib/corrector/corrector-v2-live.test.ts src/lib/corrector/phase1.e2e.test.ts src/lib/corrector/claim.integration.test.ts
+        run: node --import tsx --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=tap --test-reporter-destination="$RUNNER_TEMP/corrector-tests.tap" src/lib/corrector/corrector.test.ts src/lib/corrector/corrector-v2-live.test.ts src/lib/corrector/phase1.e2e.test.ts src/lib/corrector/claim.integration.test.ts src/lib/customer-watcher/watch.test.ts
       - name: Sonda de aislamiento en un runner real (solo NOMBRES de variables, nunca valores)
         if: always()
         timeout-minutes: 1

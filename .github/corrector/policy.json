@@ -14,6 +14,17 @@
       "maxLines": 20,
       "maxMinutes": 20,
       "tests": ["node --import tsx --test src/lib/onboarding/steps.test.ts"]
+    },
+    {
+      "id": "documentary-script-failure",
+      "tier": "GREEN",
+      "description": "Fase 1b: falla técnica de un cliente en el guion de documental (vigilante, source=customer-job). Solo diagnóstico + PR BORRADOR con pruebas; la llamada al modelo espera la aprobación de Hans en corrector-hold; nunca une ni despliega. Mismos topes de gasto (budget.json).",
+      "match": { "origins": ["customer-job"], "sources": ["^customer-job:documentary_script_jobs/"] },
+      "allow": ["src/lib/video/long-form/narrative-fragments.ts"],
+      "maxFiles": 1,
+      "maxLines": 20,
+      "maxMinutes": 20,
+      "tests": ["node --import tsx --test src/lib/video/long-form/script-durability.test.ts src/lib/video/long-form/documentary-script.test.ts"]
     }
   ],
   "yellow": [
