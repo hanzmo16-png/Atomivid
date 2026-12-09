@@ -11,9 +11,9 @@ on:
   workflow_dispatch:
     inputs:
       source:
-        description: "ci = run fallido de Actions; aql = defectos de Mystery Shopper/AQL; vercel = despliegue fallido; vercel-runtime = errores de ejecución en Producción"
+        description: "ci = run fallido de Actions; aql = defectos de Mystery Shopper/AQL; vercel = despliegue fallido; vercel-runtime = errores de ejecución en Producción; customer-job = falla de un cliente (vigilante)"
         type: choice
-        options: [ci, aql, vercel, vercel-runtime]
+        options: [ci, aql, vercel, vercel-runtime, customer-job]
         default: ci
       source_run_id:
         description: "ID del run fallido (solo source=ci)"
@@ -21,6 +21,14 @@ on:
         default: "0"
       deployment_id:
         description: "ID del deployment de GitHub (solo source=vercel)"
+        type: string
+        default: "0"
+      failure_ref:
+        description: "tabla:etapa:tipo:código de la falla del cliente (solo source=customer-job; sin ids ni contenido)"
+        type: string
+        default: "-"
+      issue_number:
+        description: "Issue falla-cliente con el aviso (solo source=customer-job)"
         type: string
         default: "0"
   workflow_run: # zizmor: ignore[dangerous-triggers] -- el gate solo acepta push/schedule/dispatch de la rama por defecto de ESTE repo (head_repository), hace checkout del SHA de ese push y no consume artefactos del run origen
@@ -43,6 +51,8 @@ jobs:
       source_run_id: ${{ steps.g.outputs.source_run_id }}
       deployment_id: ${{ steps.g.outputs.deployment_id }}
       base_sha: ${{ steps.g.outputs.base_sha }}
+      failure_ref: ${{ steps.g.outputs.failure_ref }}
+      issue_number: ${{ steps.g.outputs.issue_number }}
     steps:
       - id: g
         timeout-minutes: 1
@@ -67,12 +77,14 @@ jobs:
           IN_SOURCE: ${{ inputs.source }}
           IN_RUN: ${{ inputs.source_run_id }}
           IN_DEP: ${{ inputs.deployment_id }}
+          IN_FREF: ${{ inputs.failure_ref }}
+          IN_ISSUE: ${{ inputs.issue_number }}
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           hold() { echo "armed=false" >> "$GITHUB_OUTPUT"; echo "### HOLD: $1" >> "$GITHUB_STEP_SUMMARY"; echo "HOLD: $1"; exit 0; }
           [[ "$ATTEMPT" == "1" ]] || { echo "::error::RERUN_FORBIDDEN_SINGLE_ATTEMPT"; exit 1; }
-          run_id=0; dep_id=0
+          run_id=0; dep_id=0; fref="-"; issue=0
           case "$EVENT" in
             workflow_run)
               [[ "$WR_CONCLUSION" == "failure" ]] || hold "source run not failed ($WR_CONCLUSION)"
@@ -84,12 +96,16 @@ jobs:
               source=vercel; dep_id="$D_ID"; base="$D_SHA" ;;
             workflow_dispatch)
               [[ "$REF" == "refs/heads/$DEFAULT_BRANCH" ]] || { echo "::error::NOT_DEFAULT_BRANCH"; exit 1; }
-              source="$IN_SOURCE"; run_id="$IN_RUN"; dep_id="$IN_DEP"; base="$SHA" ;;
+              source="$IN_SOURCE"; run_id="$IN_RUN"; dep_id="$IN_DEP"; base="$SHA"
+              if [[ "$source" == "customer-job" ]]; then fref="$IN_FREF"; issue="$IN_ISSUE"; fi ;;
             *) hold "event $EVENT" ;;
           esac
           [[ "$ENABLED" == "true" ]] || hold "CORRECTOR_V2_ENABLED != true"
-          [[ "$source" =~ ^(ci|aql|vercel|vercel-runtime)$ && "$run_id" =~ ^[0-9]{1,20}$ && "$dep_id" =~ ^[0-9]{1,20}$ && "$base" =~ ^[a-f0-9]{40}$ ]] || { echo "::error::INVALID_SOURCE"; exit 1; }
-          { echo "armed=true"; echo "source=$source"; echo "source_run_id=$run_id"; echo "deployment_id=$dep_id"; echo "base_sha=$base"; } >> "$GITHUB_OUTPUT"
+          [[ "$source" =~ ^(ci|aql|vercel|vercel-runtime|customer-job)$ && "$run_id" =~ ^[0-9]{1,20}$ && "$dep_id" =~ ^[0-9]{1,20}$ && "$base" =~ ^[a-f0-9]{40}$ ]] || { echo "::error::INVALID_SOURCE"; exit 1; }
+          if [[ "$source" == "customer-job" ]]; then
+            [[ "$fref" =~ ^[a-z_]{3,40}:[a-z-]{1,60}:[a-z_]{1,32}:[a-z0-9]{1,16}$ && "$issue" =~ ^[1-9][0-9]{0,9}$ ]] || { echo "::error::INVALID_FAILURE_REF"; exit 1; }
+          fi
+          { echo "armed=true"; echo "source=$source"; echo "source_run_id=$run_id"; echo "deployment_id=$dep_id"; echo "base_sha=$base"; echo "failure_ref=$fref"; echo "issue_number=$issue"; } >> "$GITHUB_OUTPUT"
 
   detect:
     name: Detección (DETECTOR, solo lectura)
@@ -124,6 +140,9 @@ jobs:
           SOURCE_RUN_ID: ${{ needs.gate.outputs.source_run_id }}
           DEPLOYMENT_ID: ${{ needs.gate.outputs.deployment_id }}
           DETECT_SOURCE: ${{ needs.gate.outputs.source }}
+          FAILURE_REF: ${{ needs.gate.outputs.failure_ref }}
+          ISSUE_NUMBER: ${{ needs.gate.outputs.issue_number }}
+          BASE_SHA: ${{ needs.gate.outputs.base_sha }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: signals, path: signals.json, retention-days: 30 }
 
