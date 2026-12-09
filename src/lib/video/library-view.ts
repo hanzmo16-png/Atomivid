@@ -15,8 +15,12 @@ export function scriptJobLibraryActions(job: Pick<ScriptJobSummary, "status">) {
   };
 }
 
-export function requestLibraryActions(req: Pick<VideoRequestSummary, "status" | "video_path">) {
-  return { deletable: ["failed", "pending"].includes(req.status) && !req.video_path, deleteConfirm };
+/** Same rule as the server (WRITER_QUIET_HOURS): offered only when no writer can still be alive. The ledger part is
+ * re-checked on the server; here only the row's own timestamps are known. */
+export function requestLibraryActions(req: Pick<VideoRequestSummary, "status" | "video_path"> & { created_at?: string; render_started_at?: string | null; supply_wait_started_at?: string | null }, nowMs = Date.now()) {
+  const last = Math.max(...[req.created_at, req.render_started_at, req.supply_wait_started_at].filter(Boolean).map(t => Date.parse(String(t))).filter(Number.isFinite), 0);
+  const quiet = !req.created_at || nowMs - last > 36 * 3600_000;
+  return { deletable: ["failed", "pending"].includes(req.status) && !req.video_path && quiet, deleteConfirm };
 }
 
 /** One clear next step under a failed or stuck preparation (P0: «el error no decía qué hacer»). */

@@ -22,6 +22,17 @@ export const DELETABLE_SCRIPT_JOB_STATUSES = ["failed", "queued"] as const;
 // `script_ready` is NOT deletable: for Long Form it holds the approved, paid script (finish_documentary_script_job).
 export const DELETABLE_REQUEST_STATUSES = ["failed", "pending"] as const;
 export const MAX_BULK_DELETE = 50;
+/**
+ * Auditoría Codex A2 (atomicidad frente a TODOS los escritores): la base de datos no obliga a cada escritor de
+ * pi_paid_operations a bloquear la fila de la solicitud (solo los Reels con tope lo hacen), así que un borrado no
+ * puede ser atómico con un escritor arbitrario sin una migración. En su lugar, una garantía por construcción: todo
+ * escritor de cobros de una solicitud es un proceso de vida acotada —función de Vercel (≤ 300 s) o job de GitHub
+ * Actions (≤ 6 h de ejecución; un job en cola se cancela a las 24 h)—. Si la solicitud no tuvo NINGUNA actividad
+ * (creación, inicio de render, espera de suministro, operación del registro de gasto) en más de este plazo, no
+ * puede existir ningún escritor vivo para ella. La comprobación posterior al borrado (reinserción exacta) se mantiene
+ * como segunda barrera.
+ */
+export const WRITER_QUIET_HOURS = 36;
 const BUCKET = "videos";
 
 export type ItemOutcome = { id: string; outcome: "deleted" | "refused"; reason?: string; removedFiles?: number };
@@ -39,6 +50,7 @@ export const LIBRARY_MESSAGES = {
   freshFailed: "No se pudo crear el trabajo nuevo. No se cobró nada; inténtalo de nuevo.",
   costRecord: "Tiene costos registrados: se conserva para que la contabilidad de lo gastado no se pierda.",
   unverifiable: "No se pudo verificar su estado de cobro o sus archivos; no se eliminó nada. Inténtalo más tarde.",
+  recentActivity: `Tuvo actividad hace menos de ${WRITER_QUIET_HOURS} h: se podrá eliminar pasado ese plazo, para que ningún proceso en curso pueda quedar cobrando sin su proyecto.`,
   restoreFailed: "Apareció un cobro mientras se eliminaba y no se pudo restaurar la fila automáticamente; sus archivos y el registro de gasto se conservan. Avisa al soporte.",
 } as const;
 
@@ -99,17 +111,31 @@ export function isProtectedPath(prefix: string, path: string): boolean {
 }
 
 /** Eliminar solicitudes fallidas o sin empezar (uno o varios), con su almacenamiento propio. */
-export async function deleteVideoRequests(userId: string, ids: string[], service: SupabaseClient): Promise<ItemOutcome[]> {
+/** Last moment any writer could have been started for this request, from the row and its ledger. */
+async function quietSinceWriters(service: SupabaseClient, req: { id: string; created_at?: string | null; render_started_at?: string | null; supply_wait_started_at?: string | null },
+  now: number): Promise<boolean | "unknown"> {
+  const { data, error } = await service.from("pi_paid_operations").select("created_at,updated_at").eq("project_id", req.id)
+    .order("created_at", { ascending: false }).limit(1);
+  if (error) return "unknown";
+  const stamps = [req.created_at, req.render_started_at, req.supply_wait_started_at, data?.[0]?.created_at, data?.[0]?.updated_at];
+  if (!req.created_at || stamps.some(t => t && !Number.isFinite(Date.parse(String(t))))) return "unknown";
+  const last = Math.max(...stamps.filter(Boolean).map(t => Date.parse(String(t))));
+  return now - last > WRITER_QUIET_HOURS * 3600_000;
+}
+
+export async function deleteVideoRequests(userId: string, ids: string[], service: SupabaseClient, now = Date.now()): Promise<ItemOutcome[]> {
   const out: ItemOutcome[] = [];
   for (const id of [...new Set(ids)].slice(0, MAX_BULK_DELETE)) {
     if (!/^[0-9a-f-]{36}$/i.test(id)) { out.push({ id, outcome: "refused", reason: LIBRARY_MESSAGES.notFound }); continue; }
-    const { data: req } = await service.from("video_requests").select("id,user_id,status,video_path,render_attempts")
+    const { data: req } = await service.from("video_requests").select("id,user_id,status,video_path,render_attempts,created_at,render_started_at,supply_wait_started_at")
       .eq("id", id).eq("user_id", userId).maybeSingle();
     if (!req) { out.push({ id, outcome: "refused", reason: LIBRARY_MESSAGES.notFound }); continue; }
     if (req.status === "processing") { out.push({ id, outcome: "refused", reason: LIBRARY_MESSAGES.running }); continue; }
     if (!(DELETABLE_REQUEST_STATUSES as readonly string[]).includes(req.status) || req.video_path) { out.push({ id, outcome: "refused", reason: LIBRARY_MESSAGES.completed }); continue; }
     const open = await hasOpenCharge(service, id);
     if (open !== false) { out.push({ id, outcome: "refused", reason: open === "unknown" ? LIBRARY_MESSAGES.unverifiable : LIBRARY_MESSAGES.openCharge }); continue; }
+    const quiet = await quietSinceWriters(service, req, now);
+    if (quiet !== true) { out.push({ id, outcome: "refused", reason: quiet === "unknown" ? LIBRARY_MESSAGES.unverifiable : LIBRARY_MESSAGES.recentActivity }); continue; }
     // generation_costs cascades with the row: a request with recorded spend is kept so its cost history survives.
     const { data: cost, error: costError } = await service.from("generation_costs").select("estimated_cost_usd").eq("request_id", id).maybeSingle();
     if (costError) { out.push({ id, outcome: "refused", reason: LIBRARY_MESSAGES.unverifiable }); continue; }

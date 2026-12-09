@@ -189,7 +189,7 @@ export default async function DashboardPage({
       {(() => {
         // Selección múltiple: cada tarjeta eliminable trae su casilla (atributo form); aquí el único botón que las envía.
         const anyDeletable = (scriptJobs ?? []).some(j => scriptJobLibraryActions(j).deletable)
-          || (requests ?? []).some(r => requestLibraryActions(r).deletable);
+          || (requests ?? []).some(r => requestLibraryActions(r, nowMs).deletable);
         return anyDeletable ? (
           <form id={BULK_FORM_ID} action={deleteLibraryItems} className="mt-4 flex flex-wrap items-center gap-3 text-sm text-ink-muted" data-testid="biblioteca-eliminar-varios">
             <span>Marca los proyectos fallidos o incompletos que quieras quitar.</span>
@@ -241,11 +241,11 @@ export default async function DashboardPage({
         const card = (req: (typeof visible)[number]) => (
           <li key={req.id}>
             <RequestCard request={req} videoUrl={req.video_path ? videoUrlByPath.get(req.video_path) : null} nowMs={nowMs} avatarRecovery={avatarRecoveries.get(req.id)} />
-            {requestLibraryActions(req).deletable && (
+            {requestLibraryActions(req, nowMs).deletable && (
               <div className="mt-1 flex flex-wrap items-center gap-3 px-1">
                 <SelectForDelete name="request_id" value={req.id} label={req.topic ?? "proyecto"} />
                 <form action={deleteLibraryItems}><input type="hidden" name="request_id" value={req.id} />
-                  <ConfirmSubmit message={requestLibraryActions(req).deleteConfirm(req.topic ?? "este proyecto")} className="min-h-11 rounded-md px-3 py-2 text-sm text-danger hover:bg-surface">Eliminar</ConfirmSubmit>
+                  <ConfirmSubmit message={requestLibraryActions(req, nowMs).deleteConfirm(req.topic ?? "este proyecto")} className="min-h-11 rounded-md px-3 py-2 text-sm text-danger hover:bg-surface">Eliminar</ConfirmSubmit>
                 </form>
               </div>
             )}

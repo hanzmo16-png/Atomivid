@@ -13,6 +13,7 @@ import { documentarySupplyScope } from "@/lib/supply/anthropic";
 
 type Row = Record<string, unknown>;
 const U = "11111111-1111-4111-8111-111111111111", OTHER = "22222222-2222-4222-8222-222222222222";
+const OLD = "2026-12-01T00:00:00Z"; // more than WRITER_QUIET_HOURS before any test clock
 const uuid = (n: number) => `${String(n).padStart(8, "0")}-0000-4000-8000-000000000000`;
 
 function fakeDb(seed: { jobs?: Row[]; requests?: Row[]; ops?: Row[]; files?: string[]; budgets?: string[]; costs?: Row[]; listFails?: boolean }) {
@@ -25,6 +26,7 @@ function fakeDb(seed: { jobs?: Row[]; requests?: Row[]; ops?: Row[]; files?: str
   function query(table: string) {
     const filters: ((r: Row) => boolean)[] = [];
     let op: "select" | "delete" | "upsert" | "update" | "insert" = "select", payload: Row | null = null, limit = Infinity;
+    let orderBy: { k: string; asc: boolean } | null = null;
     const run = () => {
       const rows = tables[table];
       if (op === "insert") { rows.push({ ...payload }); return { data: null, error: null }; }
@@ -39,7 +41,9 @@ function fakeDb(seed: { jobs?: Row[]; requests?: Row[]; ops?: Row[]; files?: str
         if (!dup) rows.push({ id: uuid(seq++), status: "queued", stage: "En cola", updated_at: "2026-12-09T20:00:00Z", ...payload });
         return { data: null, error: null };
       }
-      const hit = rows.filter(r => filters.every(f => f(r))).slice(0, limit);
+      const matched = rows.filter(r => filters.every(f => f(r)));
+      if (orderBy) { const { k, asc } = orderBy; matched.sort((a, b) => String(a[k] ?? "").localeCompare(String(b[k] ?? "")) * (asc ? 1 : -1)); }
+      const hit = matched.slice(0, limit);
       if (op === "delete") {
         if (table === "documentary_script_jobs" && hit.some(r => budgets.has(r.id as string))) return { data: null, error: { code: "23503" } };
         tables[table] = rows.filter(r => !hit.includes(r));
@@ -56,6 +60,7 @@ function fakeDb(seed: { jobs?: Row[]; requests?: Row[]; ops?: Row[]; files?: str
       }), q),
       update: (p: Row) => (op = "update", payload = p, q), insert: (p: Row) => (op = "insert", payload = p, q), is: (k: string, v: unknown) => (filters.push(r => (r[k] ?? null) === v), q),
       in: (k: string, vs: unknown[]) => (filters.push(r => vs.includes(r[k])), q), limit: (n: number) => (limit = n, q),
+      order: (k: string, o?: { ascending?: boolean }) => (orderBy = { k, asc: o?.ascending !== false }, q),
       delete: () => (op = "delete", q), upsert: (p: Row) => (op = "upsert", payload = p, q),
       maybeSingle: async () => { const r = run(); return { data: (r.data as Row[] | null)?.[0] ?? null, error: r.error }; },
       single: async () => { const r = run(); return { data: (r.data as Row[] | null)?.[0] ?? null, error: r.error }; },
@@ -128,7 +133,7 @@ test("eliminar varios: cada uno se decide por separado; límite de 50 por envío
 test("solicitud fallida: se borra la fila y SOLO su prefijo propio; nunca paid/, nunca recursos compartidos", async () => {
   const id = uuid(7);
   const db = fakeDb({
-    requests: [{ id, user_id: U, status: "failed", video_path: null, render_attempts: 2 }],
+    requests: [{ id, user_id: U, status: "failed", video_path: null, render_attempts: 2, created_at: OLD }],
     files: [`${id}/state/output.json`, `${id}/assets/s1.image.png`, `${id}/attempt-2/x.json`, `${id}/paid/k.json`, `long-form/${id}/ai-video/s1.mp4`, `${uuid(8)}/assets/s1.png`, "tts-cache/abc.mp3"],
   });
   const [r] = await deleteVideoRequests(U, [id], db.service);
@@ -142,11 +147,11 @@ test("solicitudes que nunca se eliminan: terminadas, en proceso, con video, con 
   const ids = [uuid(1), uuid(2), uuid(3), uuid(4), uuid(5)];
   const db = fakeDb({
     requests: [
-      { id: ids[0], user_id: U, status: "completed", video_path: `${ids[0]}/output/final.mp4`, render_attempts: 1 },
-      { id: ids[1], user_id: U, status: "processing", video_path: null, render_attempts: 1 },
-      { id: ids[2], user_id: U, status: "failed", video_path: `${ids[2]}/final.mp4`, render_attempts: 1 },
-      { id: ids[3], user_id: U, status: "failed", video_path: null, render_attempts: 1 },
-      { id: ids[4], user_id: U, status: "failed", video_path: null, render_attempts: 1 },
+      { id: ids[0], user_id: U, status: "completed", video_path: `${ids[0]}/output/final.mp4`, render_attempts: 1, created_at: OLD },
+      { id: ids[1], user_id: U, status: "processing", video_path: null, render_attempts: 1, created_at: OLD },
+      { id: ids[2], user_id: U, status: "failed", video_path: `${ids[2]}/final.mp4`, render_attempts: 1, created_at: OLD },
+      { id: ids[3], user_id: U, status: "failed", video_path: null, render_attempts: 1, created_at: OLD },
+      { id: ids[4], user_id: U, status: "failed", video_path: null, render_attempts: 1, created_at: OLD },
     ],
     files: [`${ids[3]}/output/final.mp4`],
     ops: [{ project_id: ids[4], status: "RECONCILIATION_REQUIRED", idempotency_key: "k" }],
@@ -209,7 +214,7 @@ test("revisión independiente: empezar desde cero no reutiliza el fondo heredado
 
 test("revisión independiente: script_ready (guion aprobado y pagado) nunca se elimina", async () => {
   const id = uuid(7);
-  const db = fakeDb({ requests: [{ id, user_id: U, status: "script_ready", video_path: null, render_attempts: 0 }] });
+  const db = fakeDb({ requests: [{ id, user_id: U, status: "script_ready", video_path: null, render_attempts: 0, created_at: OLD }] });
   const [r] = await deleteVideoRequests(U, [id], db.service);
   assert.equal(r.reason, LIBRARY_MESSAGES.completed);
   assert.equal(db.tables.video_requests.length, 1);
@@ -218,12 +223,12 @@ test("revisión independiente: script_ready (guion aprobado y pagado) nunca se e
 
 test("revisión independiente: con costos registrados, almacenamiento ilegible o estado no verificable no se elimina nada", async () => {
   const a = uuid(7), b = uuid(8);
-  const withCost = fakeDb({ requests: [{ id: a, user_id: U, status: "failed", video_path: null, render_attempts: 1 }], costs: [{ request_id: a, estimated_cost_usd: 0.42 }], files: [`${a}/state/x.json`] });
+  const withCost = fakeDb({ requests: [{ id: a, user_id: U, status: "failed", video_path: null, render_attempts: 1, created_at: OLD }], costs: [{ request_id: a, estimated_cost_usd: 0.42 }], files: [`${a}/state/x.json`] });
   assert.equal((await deleteVideoRequests(U, [a], withCost.service))[0].reason, LIBRARY_MESSAGES.costRecord);
   assert.equal(withCost.files.size, 1);
-  const zeroCost = fakeDb({ requests: [{ id: a, user_id: U, status: "failed", video_path: null, render_attempts: 1 }], costs: [{ request_id: a, estimated_cost_usd: 0 }] });
+  const zeroCost = fakeDb({ requests: [{ id: a, user_id: U, status: "failed", video_path: null, render_attempts: 1, created_at: OLD }], costs: [{ request_id: a, estimated_cost_usd: 0 }] });
   assert.equal((await deleteVideoRequests(U, [a], zeroCost.service))[0].outcome, "deleted");
-  const noList = fakeDb({ requests: [{ id: b, user_id: U, status: "failed", video_path: null, render_attempts: 1 }], listFails: true });
+  const noList = fakeDb({ requests: [{ id: b, user_id: U, status: "failed", video_path: null, render_attempts: 1, created_at: OLD }], listFails: true });
   assert.equal((await deleteVideoRequests(U, [b], noList.service))[0].reason, LIBRARY_MESSAGES.unverifiable);
   assert.equal(noList.tables.video_requests.length, 1, "sin poder descartar un final.mp4 no se borra la fila");
   const badInput = fakeDb({ jobs: [job(uuid(3), "failed", { input: { fields: { topic: "" } } })] });
@@ -324,7 +329,7 @@ test("empezar desde cero repetido después de completarse devuelve el MISMO trab
 
 test("auditoría Codex A2: un cobro que aparece entre la comprobación y el borrado restaura la fila exacta y no toca archivos", async () => {
   const id = uuid(7);
-  const original = { id, user_id: U, status: "failed", video_path: null, render_attempts: 2, topic: "t" };
+  const original = { id, user_id: U, status: "failed", video_path: null, render_attempts: 2, created_at: OLD, topic: "t" };
   const db = fakeDb({ requests: [{ ...original }], costs: [{ request_id: id, estimated_cost_usd: 0, script_calls: 1 }], files: [`${id}/state/output.json`, `${id}/assets/a.png`] });
   db.hooks.afterDelete = (t) => { if (t === "video_requests") db.tables.pi_paid_operations.push({ project_id: id, status: "SUBMITTED", idempotency_key: "zombie" }); };
   const [r] = await deleteVideoRequests(U, [id], db.service);
@@ -332,4 +337,43 @@ test("auditoría Codex A2: un cobro que aparece entre la comprobación y el borr
   assert.deepEqual(db.tables.video_requests, [original], "fila restaurada idéntica");
   assert.equal(db.tables.generation_costs.length, 1, "su fila de costos también");
   assert.equal(db.files.size, 2); assert.equal(db.removedPaths.length, 0, "ningún archivo borrado");
+});
+
+test("auditoría Codex A2 (todos los escritores): con actividad reciente de la fila o del registro de gasto, no se borra nada", async () => {
+  const { WRITER_QUIET_HOURS } = await import("./library-actions");
+  const NOW = Date.parse("2026-12-09T23:00:00Z"), h = (n: number) => new Date(NOW - n * 3600_000).toISOString();
+  const ids = [uuid(1), uuid(2), uuid(3), uuid(4), uuid(5)];
+  const db = fakeDb({
+    requests: [
+      { id: ids[0], user_id: U, status: "failed", video_path: null, render_attempts: 1, created_at: h(2) },                    // recién creada
+      { id: ids[1], user_id: U, status: "failed", video_path: null, render_attempts: 1, created_at: h(100), render_started_at: h(30) }, // render hace 30 h
+      { id: ids[2], user_id: U, status: "failed", video_path: null, render_attempts: 1, created_at: h(100) },                  // cobro cerrado hace 10 h
+      { id: ids[3], user_id: U, status: "failed", video_path: null, render_attempts: 1 },                                      // sin fecha: no verificable
+      { id: ids[4], user_id: U, status: "failed", video_path: null, render_attempts: 1, created_at: h(100), render_started_at: h(WRITER_QUIET_HOURS + 1) },
+    ],
+    ops: [{ project_id: ids[2], status: "COMMITTED", idempotency_key: "k", created_at: h(10), updated_at: h(10) }],
+  });
+  const res = await deleteVideoRequests(U, ids, db.service, NOW);
+  assert.deepEqual(res.map(r => r.reason ?? r.outcome), [LIBRARY_MESSAGES.recentActivity, LIBRARY_MESSAGES.recentActivity, LIBRARY_MESSAGES.recentActivity, LIBRARY_MESSAGES.unverifiable, "deleted"]);
+  assert.equal(requestLibraryActions({ status: "failed", video_path: null, created_at: h(2) }, NOW).deletable, false, "la interfaz tampoco lo ofrece");
+  assert.equal(requestLibraryActions({ status: "failed", video_path: null, created_at: h(100), render_started_at: h(WRITER_QUIET_HOURS + 1) }, NOW).deletable, true);
+});
+
+test("auditoría Codex A2: el plazo cubre la vida máxima de TODO escritor (workflows y funciones reales del repositorio)", async () => {
+  const { WRITER_QUIET_HOURS } = await import("./library-actions");
+  const { readdirSync, readFileSync } = await import("node:fs");
+  // GitHub-hosted runners: a job runs at most 360 min and a queued job is cancelled after 24 h.
+  const GITHUB_JOB_MAX_MIN = 360, GITHUB_QUEUE_MAX_MIN = 24 * 60;
+  for (const f of readdirSync(".github/workflows").filter(n => n.endsWith(".yml"))) {
+    const y = readFileSync(`.github/workflows/${f}`, "utf8");
+    if (!/repository_dispatch/.test(y)) continue;
+    for (const m of y.matchAll(/timeout-minutes:\s*(\d+)/g)) assert.ok(Number(m[1]) <= GITHUB_JOB_MAX_MIN, `${f}: ${m[1]} min`);
+    for (const m of y.matchAll(/timeout-minutes:\s*\$\{\{([^}]*)\}\}/g)) for (const n of m[1].match(/\b\d{2,}\b/g) ?? []) assert.ok(Number(n) <= GITHUB_JOB_MAX_MIN, `${f}: ${n} min`);
+  }
+  assert.ok(WRITER_QUIET_HOURS * 60 >= GITHUB_QUEUE_MAX_MIN + GITHUB_JOB_MAX_MIN, "cola máxima + ejecución máxima");
+  const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(`${d}/${e.name}`) : [`${d}/${e.name}`]);
+  for (const f of walk("src/app").filter(n => /route\.ts$|page\.tsx$/.test(n))) {
+    const m = readFileSync(f, "utf8").match(/export const maxDuration\s*=\s*(\d+)/);
+    if (m) assert.ok(Number(m[1]) <= 800, `${f}: maxDuration ${m[1]} s (Vercel ≤ 800 s)`);
+  }
 });
