@@ -13,7 +13,8 @@
       "corrector/state": false,
       "corrector/*": false,
       "claude/vercel-ahorro": false,
-      "claude/audio-incident-4693": false
+      "claude/audio-incident-4693": false,
+      "claude/lf-diag-20261209": false
     }
   },
   "crons": [
