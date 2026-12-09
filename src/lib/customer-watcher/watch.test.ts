@@ -5,7 +5,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, mkdtempSync, writeFileSync as wf, rmSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -229,7 +230,8 @@ test("regresión run 48292754470: lo que escribe scan (camelCase) lo lee alert s
 test("regresión run 48292754470: el CLI alert completo abre el issue con el artefacto real de scan", () => {
   const dir = mkdtempSync(join(tmpdir(), "cw-"));
   try {
-    const nodeLoader = process.env.TS_TEST_LOADER ? ["--import", process.env.TS_TEST_LOADER] : ["--import", "tsx"];
+    // Ruta absoluta: el proceso hijo corre en un directorio temporal y no encontraría el paquete «tsx».
+    const nodeLoader = process.env.TS_TEST_LOADER ? ["--import", process.env.TS_TEST_LOADER] : ["--import", pathToFileURL(resolve("node_modules/tsx/dist/loader.mjs")).href];
     wf(join(dir, "failures.json"), JSON.stringify(parseRows([row()])));
     // Servidor GitHub falso vía NODE_OPTIONS? No: se ejecuta el CLI con un fetch sustituido por un preload mínimo.
     const preload = join(dir, "fake-gh.mjs");
