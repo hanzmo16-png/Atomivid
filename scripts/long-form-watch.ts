@@ -2,7 +2,7 @@
 import { writeFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
 import { supabaseResultStore } from "../src/lib/paid-calls/result-store";
-import { analyzeCanary, analyzeJobs, classifyStoredResponse, renderSummary, type JobRow, type StoredMessage } from "../src/lib/long-form-watch/analyze";
+import { analyzeCanary, analyzeJobs, analyzeLedger, classifyStoredResponse, renderSummary, type JobRow, type LedgerRow, type StoredMessage } from "../src/lib/long-form-watch/analyze";
 
 async function main() {
   if (["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "ELEVENLABS_API_KEY", "RUNWAY_API_KEY"].some(k => process.env[k])) throw new Error("Provider key present: the watch never calls providers");
@@ -15,6 +15,9 @@ async function main() {
   const ops = await db.from("pi_paid_operations").select("result_ref").eq("provider", "anthropic").eq("status", "COMMITTED")
     .like("project_id", "documentary:%").gte("created_at", since).order("created_at", { ascending: false }).limit(200);
   if (ops.error) throw new Error(`ledger read failed: ${ops.error.code}`);
+  const ledgerRows = await db.from("pi_paid_operations").select("project_id,shot_id,status,created_at").eq("provider", "anthropic")
+    .like("project_id", "documentary:%").gte("created_at", since).limit(2000);
+  if (ledgerRows.error) throw new Error(`ledger rows read failed: ${ledgerRows.error.code}`);
   const store = supabaseResultStore(db);
   const classes = [];
   for (const op of ops.data ?? []) {
@@ -23,9 +26,10 @@ async function main() {
     catch { classes.push({ kind: "unknown" as const, labels: ["store:unreadable_object"] }); }
   }
   const jobFinding = analyzeJobs((jobs.data ?? []) as JobRow[], now, hours), canary = analyzeCanary(classes);
-  const report = { at: new Date(now).toISOString(), alert: jobFinding.alert || canary.alert, jobs: jobFinding, canary };
+  const ledger = analyzeLedger((ledgerRows.data ?? []) as LedgerRow[], now);
+  const report = { at: new Date(now).toISOString(), alert: jobFinding.alert || canary.alert || ledger.alert, jobs: jobFinding, canary, ledger };
   writeFileSync("long-form-watch.json", JSON.stringify(report, null, 2));
-  writeFileSync("long-form-watch.md", renderSummary(jobFinding, canary));
-  console.log(renderSummary(jobFinding, canary));
+  writeFileSync("long-form-watch.md", renderSummary(jobFinding, canary, ledger));
+  console.log(renderSummary(jobFinding, canary, ledger));
 }
 main().catch(e => { console.error("LONG_FORM_WATCH_FAILED", e instanceof Error ? e.message : String(e)); process.exit(2); });

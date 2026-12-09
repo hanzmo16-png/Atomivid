@@ -104,14 +104,41 @@ export function analyzeCanary(classes: Array<{ kind: ResponseClass; labels: stri
   return { responses: classes.length, byKind, labels, alert: reasons.length > 0, reasons };
 }
 
-export function renderSummary(jobs: JobFinding, canary: CanaryFinding): string {
+export function renderSummary(jobs: JobFinding, canary: CanaryFinding, ledger?: LedgerFinding): string {
+  const alert = jobs.alert || canary.alert || Boolean(ledger?.alert);
   const lines = [`## Vigilancia Long Form (${WATCH_VERSION})`, "",
-    `**Estado:** ${jobs.alert || canary.alert ? "ALERTA" : "sin alertas"} · USD 0 (solo lectura)`, "",
+    `**Estado:** ${alert ? "ALERTA" : "sin alertas"} · USD 0 (solo lectura)`, "",
     `### Guiones (últimas ${jobs.windowHours} h)`, `- Terminados: ${jobs.completed} · Fallidos: ${jobs.failed} · Tasa de fallo: ${Math.round(jobs.failureRate * 100)} % · En curso sin avance: ${jobs.stuckRunning}`,
     ...jobs.signatures.slice(0, 8).map(s => `- ${s.count}× ${s.signature}${s.stages.length ? ` (etapa: ${s.stages.join(", ")})` : ""}`),
     "", "### Canario del parser (respuestas pagadas re-leídas con el código actual)",
     `- Respuestas: ${canary.responses} · legibles: ${canary.byKind.readable} · fragmentos: ${canary.byKind.fragments} · truncadas: ${canary.byKind.truncated} · investigación: ${canary.byKind.research} · rechazadas por esquema: ${canary.byKind.rejected} · ilegibles: ${canary.byKind.unreadable}`,
     ...canary.labels.slice(0, 10).map(l => `- ${l.count}× \`${l.label}\``),
-    "", ...(jobs.reasons.length || canary.reasons.length ? ["### Motivos de la alerta", ...[...jobs.reasons, ...canary.reasons].map(r => `- ${r}`)] : [])];
+    ...(ledger ? ["", "### Cobros del guion (sin importes)", `- Operaciones: ${ledger.operations} · pagadas más de una vez: ${ledger.duplicatePaid} · sin cerrar > ${LEDGER_THRESHOLDS.openStaleMinutes} min: ${ledger.openStale}`] : []),
+    "", ...(alert ? ["### Motivos de la alerta", ...[...jobs.reasons, ...canary.reasons, ...(ledger?.reasons ?? [])].map(r => `- ${r}`)] : [])];
   return lines.join("\n");
+}
+
+/** Ledger rows of documentary script calls (no amounts are read or reported). */
+export type LedgerRow = { project_id: string; shot_id: string; status: string; created_at: string };
+export type LedgerFinding = { operations: number; duplicatePaid: number; openStale: number; alert: boolean; reasons: string[] };
+export const LEDGER_THRESHOLDS = { openStaleMinutes: 30 } as const;
+/**
+ * Posibles cargos duplicados: la MISMA petición (proyecto + huella exacta; los reenvíos numerados `:resubmit-N` cuentan
+ * como la misma) con más de un pago confirmado. Y cobros sin cerrar (reservado/enviado/en conciliación) más viejos que
+ * el umbral: un trabajo colgado con dinero en el aire.
+ */
+export function analyzeLedger(rows: LedgerRow[], now: number): LedgerFinding {
+  const committed = new Map<string, number>();
+  for (const r of rows) {
+    if (r.status !== "COMMITTED") continue;
+    const key = `${r.project_id}|${r.shot_id.replace(/:resubmit-\d+$/, "")}`;
+    committed.set(key, (committed.get(key) ?? 0) + 1);
+  }
+  const duplicatePaid = [...committed.values()].filter(n => n > 1).length;
+  const openStale = rows.filter(r => ["RESERVED", "SUBMITTED", "PROVIDER_JOB_RECORDED", "RECONCILIATION_REQUIRED"].includes(r.status)
+    && now - Date.parse(r.created_at) > LEDGER_THRESHOLDS.openStaleMinutes * 60_000).length;
+  const reasons: string[] = [];
+  if (duplicatePaid) reasons.push(`${duplicatePaid} petición(es) de guion pagada(s) más de una vez (posible cargo duplicado)`);
+  if (openStale) reasons.push(`${openStale} cobro(s) de guion sin cerrar hace más de ${LEDGER_THRESHOLDS.openStaleMinutes} min`);
+  return { operations: rows.length, duplicatePaid, openStale, alert: reasons.length > 0, reasons };
 }

@@ -1,7 +1,7 @@
 // Vigilancia Long Form: sin red ni proveedores. Las formas de las respuestas son las reales del 9-dic (enmascaradas).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { analyzeCanary, analyzeJobs, classifyStoredResponse, failureSignature, renderSummary, type JobRow } from "./analyze";
+import { analyzeCanary, analyzeJobs, analyzeLedger, classifyStoredResponse, failureSignature, renderSummary, type JobRow } from "./analyze";
 
 const NOW = Date.parse("2026-12-09T18:00:00Z");
 const row = (status: string, minutesAgo: number, extra: Partial<JobRow> = {}): JobRow => ({
@@ -58,4 +58,22 @@ test("canario: alerta ante una respuesta pagada ilegible o rechazos de esquema r
   assert.equal(analyzeCanary([{ kind: "truncated", labels: ["stop:thinking_only"] }, { kind: "truncated", labels: ["stop:thinking_only"] }]).alert, true);
   const md = renderSummary(analyzeJobs([], NOW), ok);
   assert.match(md, /sin alertas · USD 0/);
+});
+
+test("cobros: detecta la misma petición pagada dos veces y cobros colgados; los reenvíos numerados cuentan como la misma", () => {
+  const at = (m: number) => new Date(NOW - m * 60_000).toISOString();
+  const ok = analyzeLedger([
+    { project_id: "documentary:a", shot_id: "script:documentary:h1", status: "COMMITTED", created_at: at(100) },
+    { project_id: "documentary:a", shot_id: "script:documentary:h2", status: "COMMITTED", created_at: at(90) },
+    { project_id: "documentary:b", shot_id: "script:documentary:h1", status: "COMMITTED", created_at: at(80) },
+    { project_id: "documentary:a", shot_id: "script:documentary:h3", status: "SUBMITTED", created_at: at(5) },
+  ], NOW);
+  assert.equal(ok.alert, false, "mismo hash en otro proyecto no es duplicado; un envío reciente no está colgado");
+  const bad = analyzeLedger([
+    { project_id: "documentary:a", shot_id: "script:documentary:h1", status: "COMMITTED", created_at: at(100) },
+    { project_id: "documentary:a", shot_id: "script:documentary:h1:resubmit-1", status: "COMMITTED", created_at: at(50) },
+    { project_id: "documentary:a", shot_id: "script:documentary:h9", status: "RECONCILIATION_REQUIRED", created_at: at(45) },
+  ], NOW);
+  assert.equal(bad.duplicatePaid, 1); assert.equal(bad.openStale, 1); assert.equal(bad.alert, true);
+  assert.match(renderSummary(analyzeJobs([], NOW), analyzeCanary([]), bad), /posible cargo duplicado[\s\S]*sin cerrar/);
 });
