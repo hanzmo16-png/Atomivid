@@ -21,7 +21,7 @@ async function main() {
   if (["ANTHROPIC_API_KEY", "OPENAI_API_KEY"].some(k => process.env[k])) throw new Error("Provider key present");
   const db = createClient(process.env.SUPABASE_URL!.trim(), process.env.SUPABASE_SERVICE_ROLE_KEY!.trim(), { auth: { persistSession: false, autoRefreshToken: false } });
   const store = supabaseResultStore(db);
-  const { data: jobs, error } = await db.from("documentary_script_jobs").select("id,user_id,status,stage,failure_kind,retry_count,editorial_rounds,resubmit_allowance,input,updated_at,request_id")
+  const { data: jobs, error } = await db.from("documentary_script_jobs").select("id,user_id,status,stage,failure_kind,retry_count,editorial_rounds,resubmit_allowance,input,updated_at,request_id,editorial_checkpoint")
     .eq("status", "failed").gte("updated_at", "2026-12-08T00:00:00Z").order("updated_at");
   if (error) throw new Error(error.code);
   console.log("FAILED_JOBS", (jobs ?? []).length);
@@ -30,6 +30,9 @@ async function main() {
     const scope = documentaryLedgerScopeFor(job)!;
     const input = job.input as ScriptJobInput, fields = ScriptJobFieldsSchema.parse(input.fields);
     const { data: owner } = await db.auth.admin.getUserById(job.user_id);
+    const cp = job.editorial_checkpoint as { pass?: number; script?: { beats?: Array<{ narration?: string }> }; review?: unknown } | null;
+    console.log("DRAFT", JSON.stringify({ job: short, saved: Boolean(cp), pass: cp?.pass ?? null, beats: cp?.script?.beats?.length ?? 0,
+      words: (cp?.script?.beats ?? []).reduce((s, b) => s + String(b.narration ?? "").split(/\s+/).filter(Boolean).length, 0), reviewed: Boolean(cp?.review) }));
     console.log("JOB", JSON.stringify({ job: short, stage: job.stage, kind: job.failure_kind, retries: job.retry_count, rounds: job.editorial_rounds, resubmits: job.resubmit_allowance, minutes: fields.durationMinutes, cinematicV6: cinematicV6Enabled(owner?.user) }));
     const { data: ops } = await db.from("pi_paid_operations").select("shot_id,status,result_ref").eq("project_id", scope).eq("provider", "anthropic");
     const open = (ops ?? []).filter(o => !["COMMITTED", "REFUNDED"].includes(o.status)).length;
@@ -64,6 +67,11 @@ async function main() {
       }
     }
   }
+  // Read-only: Anthropic supply state (policy caps, last capacity snapshot). Only states and shapes, never amounts.
+  const pol = await db.from("pi_supply_policies").select("*").eq("provider", "anthropic").maybeSingle();
+  console.log("POLICY", JSON.stringify(pol.error ? { error: pol.error.code } : { keys: Object.keys(pol.data ?? {}).slice(0, 30), enabled: (pol.data as { enabled?: unknown } | null)?.enabled ?? null, state: (pol.data as { state?: unknown } | null)?.state ?? null }));
+  const snap = await db.from("pi_capacity_snapshots").select("*").eq("provider", "anthropic").order("observed_at", { ascending: false }).limit(1).maybeSingle();
+  console.log("CAPACITY", JSON.stringify(snap.error ? { error: snap.error.code } : { keys: Object.keys(snap.data ?? {}).slice(0, 30), observedAt: (snap.data as { observed_at?: string } | null)?.observed_at ?? null, state: (snap.data as { state?: unknown } | null)?.state ?? null }));
   const c = scriptCostCeiling(30);
   console.log("CEILING_CALLS", c.callCount);
 }
