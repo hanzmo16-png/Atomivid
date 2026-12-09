@@ -17,7 +17,7 @@ export function ScriptCostNote({ ceilings, initialMinutes }: { ceilings: Record<
   return (
     <p className="text-xs text-ink-muted" data-testid="costo-guion" aria-live="polite">
       {usd !== undefined
-        ? <>Costo máximo del guion para {minutes} min: <strong className="text-ink">hasta USD {usd.toFixed(2)}</strong> (peor caso; lo habitual es bastante menos). La producción audiovisual se presupuesta aparte, antes de confirmarla.</>
+        ? <>Costo máximo del guion para {minutes} min: <strong className="text-ink">hasta USD {usd.toFixed(2)}</strong> (peor caso con las tarifas configuradas del proveedor; lo habitual es bastante menos). La producción audiovisual se presupuesta aparte, antes de confirmarla.</>
         : "Escribe una duración entre 3 y 30 minutos para ver el costo máximo del guion."}
     </p>
   );

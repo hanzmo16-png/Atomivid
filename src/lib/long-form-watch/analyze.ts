@@ -18,19 +18,52 @@ export const WATCH_VERSION = "long-form-watch-v1" as const;
 export type JobRow = { status: string; failure_kind: string | null; error_message: string | null; stage: string | null; updated_at: string; created_at: string };
 export type StoredMessage = { stop_reason?: string | null; content?: Array<{ type: string; text?: string }> };
 
-/** Firma estable de un fallo: tipo + mensaje sin códigos, números ni identificadores (nunca el tema ni texto libre). */
+/**
+ * Firma PÚBLICA de un fallo (auditoría Codex A4): solo códigos de una lista cerrada. El texto del error nunca sale:
+ * lo que no coincide con un patrón conocido se publica como `otro#<hash>` (8 hex, no reversible). Las etapas, igual.
+ */
+const FAILURE_CODES: Array<[RegExp, string, string]> = [
+  [/^El guion no avanzó/, "writer:no_progress", "el guion no avanzó (continuación sin fragmentos nuevos)"],
+  [/^El guion quedó incompleto/, "writer:incomplete", "guion incompleto tras las continuaciones"],
+  [/^El modelo devolvió un documento que no se pudo leer/, "response:unreadable", "respuesta ilegible"],
+  [/^La respuesta alcanzó el límite de salida/, "response:max_tokens", "respuesta cortada por el límite de salida"],
+  [/^El modelo no completó la respuesta/, "response:incomplete", "respuesta no completada"],
+  [/^La respuesta no cumple el formato editorial/, "response:schema", "respuesta fuera del formato"],
+  [/^La revisión editorial no cumple el formato/, "review:schema", "revisión editorial fuera del formato"],
+  [/^El guion ensamblado no cumple/, "assembled:schema", "guion ensamblado fuera del formato"],
+  [/^El plan visual/, "visual:plan", "plan visual de un bloque"],
+  [/^La preparación se interrumpió/, "interrupted", "preparación interrumpida"],
+  [/fragmentos citables|investigación/i, "research", "investigación de fuentes"],
+  [/^El revisor citó/, "review:timing", "cita del revisor fuera de la apertura"],
+  [/^El revisor no pudo respaldar/, "review:evidence", "citas del revisor sin respaldo"],
+  [/^El revisor señala|^El guion mantiene observaciones editoriales/, "editorial:objection", "objeción editorial"],
+  [/duraci[oó]n/i, "editorial:duration", "duración fuera de rango"],
+  [/^No se pudo completar el guion/, "technical:generic", "fallo técnico genérico"],
+  [/proveedor|disponibilidad|capacidad|presupuesto|periodo|l[ií]mite/i, "supply", "espera de proveedor o límite de gasto"],
+];
+const STAGES: Array<[RegExp, string]> = [
+  [/^Investigando fuentes/, "investigación"], [/^Escribiendo la historia/, "escritura"], [/^Continuando el guion: plan/, "continuación: plan"],
+  [/^Continuando el guion: bloques/, "continuación: bloques"], [/^Revisando el guion/, "revisión"], [/^Corrigiendo referencias/, "referencias del revisor"],
+  [/^Comprobando calidad/, "calidad narrativa"], [/^Afinando la historia/, "corrección"], [/^Planificando imágenes/, "plan visual"],
+  [/^Esperando disponibilidad|^En espera del próximo periodo/, "espera de proveedor"], [/^Reanudando/, "reanudación"], [/^En cola/, "en cola"],
+  [/^Reemplazado/, "reemplazado"],
+];
+const hash8 = (s: string) => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(16).padStart(8, "0"); };
+const KINDS = new Set(["technical", "editorial", "interrupted"]);
+export function failureCode(message: string | null): { code: string; label: string } {
+  const msg = (message ?? "").trim();
+  for (const [re, code, label] of FAILURE_CODES) if (re.test(msg)) return { code, label };
+  return { code: `otro#${hash8(msg)}`, label: "otro fallo (texto no publicado)" };
+}
+export function stageLabel(stage: string | null): string {
+  const st = (stage ?? "").trim();
+  for (const [re, label] of STAGES) if (re.test(st)) return label;
+  return "otra";
+}
 export function failureSignature(row: Pick<JobRow, "failure_kind" | "error_message">): string {
-  const msg = (row.error_message ?? "sin mensaje")
-    .replace(/\(Código:[^)]*\)/gi, "")
-    .replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, "#")
-    .replace(/\b[0-9a-f]{6,}\b/gi, "#")
-    .replace(/\d+/g, "N")
-    .replace(/«[^»]*»|"[^"]*"/g, "«…»")
-    .replace(/\([^)]*\)/g, "(…)")
-    .replace(/\s+/g, " ").trim();
-  // Solo la primera frase: los mensajes de cliente empiezan por la causa.
-  const first = msg.split(/(?<=\.)\s/)[0].slice(0, 90);
-  return `${row.failure_kind ?? "technical"}: ${first}`;
+  const kind = row.failure_kind && KINDS.has(row.failure_kind) ? row.failure_kind : "technical";
+  const { code, label } = failureCode(row.error_message);
+  return `${kind}/${code}: ${label}`;
 }
 
 export type JobFinding = { windowHours: number; total: number; failed: number; completed: number; failureRate: number;
@@ -48,7 +81,7 @@ export function analyzeJobs(rows: JobRow[], now: number, windowHours = 24): JobF
   for (const r of failed) {
     const s = failureSignature(r);
     const e = bySig.get(s) ?? { count: 0, stages: new Set<string>() };
-    e.count++; if (r.stage) e.stages.add(r.stage.replace(/\d+/g, "N").slice(0, 40));
+    e.count++; e.stages.add(stageLabel(r.stage));
     bySig.set(s, e);
   }
   const signatures = [...bySig].map(([signature, v]) => ({ signature, count: v.count, stages: [...v.stages].slice(0, 5) })).sort((a, b) => b.count - a.count);

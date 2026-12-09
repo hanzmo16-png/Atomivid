@@ -31,9 +31,16 @@ test("un fallo aislado no alerta; tres distintos sí; guiones colgados sí", () 
   assert.equal(analyzeJobs([row("failed", 60 * 30, { error_message: "A." }), row("failed", 60 * 29, { error_message: "A." })], NOW).alert, false, "fuera de la ventana");
 });
 
-test("la firma nunca lleva temas, ids, códigos ni textos citados", () => {
-  const s = failureSignature({ failure_kind: "technical", error_message: "Falló «El pozo de Nazca» en 3fa2c1d9-1111-4111-8111-111111111111 tras 3 intentos. (Código: abcdef12)" });
-  assert.equal(/Nazca|3fa2c1d9|abcdef12|\d/.test(s), false, s);
+test("auditoría Codex A4: la firma y las etapas son códigos de lista cerrada; ningún texto libre se publica", () => {
+  const leaky = { failure_kind: "technical", error_message: "Falló el guion de juan.perez@example.com sobre El pozo de Nazca 3fa2c1d9 (Código: abcdef12)" };
+  const s = failureSignature(leaky);
+  assert.match(s, /^technical\/otro#[0-9a-f]{8}: otro fallo \(texto no publicado\)$/);
+  assert.equal(/juan|example|Nazca|pozo|3fa2c1d9|abcdef12/.test(s), false, s);
+  const f = analyzeJobs([row("failed", 10, { ...leaky, stage: "Paso secreto de juan.perez@example.com" }), row("failed", 20, { ...leaky, stage: "Revisando el guion" })], NOW);
+  const md = renderSummary(f, analyzeCanary([]));
+  assert.equal(/juan|example|Nazca|secreto/.test(md), false, md);
+  assert.match(md, /etapa: (otra, revisión|revisión, otra)/);
+  assert.equal(failureSignature({ failure_kind: "<script>", error_message: "El modelo devolvió un documento que no se pudo leer. (Código: 1)" }), "technical/response:unreadable: respuesta ilegible");
 });
 
 const text = (t: string, stop = "end_turn") => ({ stop_reason: stop, content: [{ type: "thinking" }, { type: "text", text: t }] });

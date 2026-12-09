@@ -43,11 +43,11 @@ export function scriptCallPlan(minutes: number, model = "claude-sonnet-5"): Call
   ];
 }
 
-export function scriptCostCeiling(minutes: number, rates: Rates = DEFAULT_RATES) {
-  const calls = scriptCallPlan(minutes);
+export function scriptCostCeiling(minutes: number, rates: Rates = DEFAULT_RATES, model = "claude-sonnet-5") {
+  const calls = scriptCallPlan(minutes, model);
   const lines = calls.map(c => ({ ...c, usd: usd(c, rates) }));
   const run = lines.reduce((s, l) => s + l.usd, 0);
-  const writerOut = documentaryOutputBudget("claude-sonnet-5").max_tokens;
+  const writerOut = documentaryOutputBudget(model).max_tokens;
   const beats = Math.min(20, Math.max(5, Math.round(minutes * 60 / 90)));
   // Owner actions after a failure, each bounded by the job's counters (script-jobs.ts).
   const extraRound = usd({ label: "", count: 1 + MAX_CONTINUATIONS, inputTokens: INPUT_CEILING.correctionWriter, outputTokens: writerOut }, rates)

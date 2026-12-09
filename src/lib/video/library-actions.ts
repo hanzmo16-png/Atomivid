@@ -14,7 +14,7 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { stableHash } from "@/lib/production-intelligence/canonical";
-import { documentaryLedgerScopeFor } from "./long-form/script-jobs";
+import { documentaryLedgerScopeFor, MAX_EDITORIAL_ROUNDS, MAX_RESUBMITS, MAX_SCRIPT_RETRIES } from "./long-form/script-jobs";
 import type { ScriptJobInput } from "./long-form/script-job-types";
 
 export const OPEN_LEDGER_STATUSES = ["RESERVED", "SUBMITTED", "PROVIDER_JOB_RECORDED", "RECONCILIATION_REQUIRED"] as const;
@@ -39,6 +39,7 @@ export const LIBRARY_MESSAGES = {
   freshFailed: "No se pudo crear el trabajo nuevo. No se cobró nada; inténtalo de nuevo.",
   costRecord: "Tiene costos registrados: se conserva para que la contabilidad de lo gastado no se pierda.",
   unverifiable: "No se pudo verificar su estado de cobro o sus archivos; no se eliminó nada. Inténtalo más tarde.",
+  restoreFailed: "Apareció un cobro mientras se eliminaba y no se pudo restaurar la fila automáticamente; sus archivos y el registro de gasto se conservan. Avisa al soporte.",
 } as const;
 
 async function hasOpenCharge(service: SupabaseClient, projectId: string): Promise<boolean | "unknown"> {
@@ -119,10 +120,23 @@ export async function deleteVideoRequests(userId: string, ids: string[], service
     if (files.some(f => /(^|\/)final\.mp4$/.test(f))) { out.push({ id, outcome: "refused", reason: LIBRARY_MESSAGES.hasVideo }); continue; }
     // Row first (compare-and-set): if a retry took the request meanwhile, nothing is deleted at all.
     // (video_requests has no updated_at: the version is status + render_attempts + no video.)
+    const costRow = cost ? (await service.from("generation_costs").select("*").eq("request_id", id).maybeSingle()).data : null;
     let q = service.from("video_requests").delete().eq("id", id).eq("user_id", userId).eq("status", req.status).is("video_path", null);
     q = req.render_attempts == null ? q.is("render_attempts", null) : q.eq("render_attempts", req.render_attempts);
-    const { data: removed, error } = await q.select("id");
+    const { data: removed, error } = await q.select("*");
     if (error || removed?.length !== 1) { out.push({ id, outcome: "refused", reason: LIBRARY_MESSAGES.changed }); continue; }
+    // Auditoría Codex A2: the ledger check and the DELETE are separate statements. A late worker of an earlier attempt
+    // (closed as failed while it still ran) could open a charge in between without changing status/render_attempts.
+    // Re-check AFTER the delete and BEFORE touching storage: if a charge is open now, the exact row (and its cost row)
+    // is restored and nothing else is removed. A charge opened even later still lands under `<id>/paid/` and in the
+    // ledger, which this action never deletes, so no paid evidence can be lost.
+    const late = await hasOpenCharge(service, id);
+    if (late !== false) {
+      const { error: restoreError } = await service.from("video_requests").insert(removed[0]);
+      if (!restoreError && costRow) await service.from("generation_costs").insert(costRow);
+      out.push({ id, outcome: "refused", reason: restoreError ? LIBRARY_MESSAGES.restoreFailed : late === "unknown" ? LIBRARY_MESSAGES.unverifiable : LIBRARY_MESSAGES.openCharge });
+      continue;
+    }
     const removable = files.filter(f => !isProtectedPath(id, f));
     let removedFiles = 0, storageOk = true;
     for (let i = 0; i < removable.length; i += 100) {
@@ -141,34 +155,70 @@ export function freshStartSalt(job: { id: string; updated_at: string }): string 
   return stableHash({ freshStartOf: job.id, version: job.updated_at }, 16);
 }
 
+/** error_code that fences an original replaced by «Empezar desde cero» (failure_kind has a DB CHECK: no new value). */
+export const FRESH_FENCE_PREFIX = "fresh-";
+
 /**
  * Empezar desde cero: un trabajo NUEVO con los mismos datos y un ámbito de registro de gasto nuevo (la sal entra en
  * el proyecto), así que ninguna respuesta guardada del intento fallido —ni el plan rechazado ni un borrador corrupto—
- * se reutiliza, y no hereda reintentos, rondas ni etapa. El trabajo fallido se elimina después (compare-and-set);
- * si no se puede (cobro abierto, presupuesto de recuperación), queda visible con su estado y no bloquea el nuevo.
+ * se reutiliza, y no hereda reintentos, rondas ni etapa.
+ *
+ * Auditoría Codex A1 (2026-12-09): el original se CERCA antes de crear el nuevo, con un compare-and-set sobre su
+ * versión: contadores al máximo (retryPatch ya no ofrece «Reintentar»/«Reanudar» ni otra ronda) y error_code
+ * `fresh-…` (la reanudación autorizada exige el código que vio el dueño). Si otra pestaña lo reanudó antes, el CAS
+ * falla y NO se crea nada. Tras la cerca se vuelve a mirar el registro de gasto: con un cobro abierto se retira la
+ * cerca (CAS) y no se crea nada. Solo entonces se crea el nuevo y se borra el original (CAS sobre la versión cercada).
+ * Doble clic / reintento de la acción: el trabajo nuevo se encuentra por `input.freshStartOf` y se devuelve el mismo.
  */
 export async function startFreshScriptJob(userId: string, id: string, service: SupabaseClient):
   Promise<{ outcome: "created"; id: string; status: string; previous: ItemOutcome } | { outcome: "refused"; reason: string }> {
-  const { data: job } = await service.from("documentary_script_jobs").select("id,user_id,status,updated_at,input,topic")
+  const already = await service.from("documentary_script_jobs").select("id,status").eq("user_id", userId).eq("input->>freshStartOf", id).maybeSingle();
+  if (already.error) return { outcome: "refused", reason: LIBRARY_MESSAGES.unverifiable };
+  if (already.data) {
+    const [res] = await deleteScriptJobs(userId, [id], service);
+    // Original already gone (the first click removed it): report it as removed, not as «not found».
+    const previous: ItemOutcome = res.reason === LIBRARY_MESSAGES.notFound ? { id, outcome: "deleted" } : res;
+    return { outcome: "created", id: already.data.id as string, status: already.data.status as string, previous };
+  }
+  const { data: job } = await service.from("documentary_script_jobs").select("id,user_id,status,updated_at,input,topic,retry_count,editorial_rounds,resubmit_allowance,error_code")
     .eq("id", id).eq("user_id", userId).maybeSingle();
   if (!job) return { outcome: "refused", reason: LIBRARY_MESSAGES.notFound };
   if (job.status !== "failed") return { outcome: "refused", reason: LIBRARY_MESSAGES.freshNotFailed };
   const input = job.input as ScriptJobInput | null;
   if (!input?.fields) return { outcome: "refused", reason: LIBRARY_MESSAGES.freshFailed };
-  // A charge of the failed attempt still open (reserved, sent, in reconciliation): starting again now could pay twice
-  // for the same work while that charge is unresolved. Refuse until it settles.
   const oldScope = documentaryLedgerScopeFor(job);
-  const open = oldScope ? await hasOpenCharge(service, oldScope) : "unknown";
-  if (open !== false) return { outcome: "refused", reason: open === "unknown" ? LIBRARY_MESSAGES.unverifiable : LIBRARY_MESSAGES.openCharge };
+  if (!oldScope) return { outcome: "refused", reason: LIBRARY_MESSAGES.unverifiable };
+  const refuseOpen = (open: boolean | "unknown") => ({ outcome: "refused" as const, reason: open === "unknown" ? LIBRARY_MESSAGES.unverifiable : LIBRARY_MESSAGES.openCharge });
+  const before = await hasOpenCharge(service, oldScope);
+  if (before !== false) return refuseOpen(before);
   const freshStart = freshStartSalt(job);
-  // recoverLegacyOperator=false: the internal legacy pool (operator-script) must not replay into a fresh start either.
-  const fresh: ScriptJobInput = { ...input, recoverLegacyOperator: false, freshStart };
+  // 1) Fence the original on its exact version. A concurrent «Reintentar» (it CASes the same updated_at) loses or wins
+  //    here; if it won, the row is queued/running and nothing new is created.
+  const fencedAt = new Date().toISOString();
+  const fence = { retry_count: Math.max(Number(job.retry_count) || 0, MAX_SCRIPT_RETRIES), editorial_rounds: Math.max(Number(job.editorial_rounds) || 0, MAX_EDITORIAL_ROUNDS),
+    resubmit_allowance: Math.max(Number(job.resubmit_allowance) || 0, MAX_RESUBMITS), error_code: `${FRESH_FENCE_PREFIX}${freshStart.slice(0, 8)}`,
+    stage: "Reemplazado por un guion nuevo desde cero", updated_at: fencedAt };
+  const { data: fenced, error: fenceError } = await service.from("documentary_script_jobs").update(fence)
+    .eq("id", id).eq("user_id", userId).eq("status", "failed").eq("updated_at", job.updated_at).select("id");
+  if (fenceError || fenced?.length !== 1) return { outcome: "refused", reason: LIBRARY_MESSAGES.changed };
+  // 2) Re-check money AFTER the fence: nothing new can start on the original now, but a charge opened just before must
+  //    settle first. Lift the fence (CAS on our own version) and create nothing.
+  const after = await hasOpenCharge(service, oldScope);
+  if (after !== false) {
+    await service.from("documentary_script_jobs").update({ retry_count: job.retry_count, editorial_rounds: job.editorial_rounds, resubmit_allowance: job.resubmit_allowance,
+      error_code: job.error_code ?? null, stage: "Fallo técnico", updated_at: new Date().toISOString() })
+      .eq("id", id).eq("user_id", userId).eq("status", "failed").eq("updated_at", fencedAt);
+    return refuseOpen(after);
+  }
+  // 3) Create the new job. recoverLegacyOperator=false: the internal legacy pool must not replay into it either.
+  const fresh: ScriptJobInput = { ...input, recoverLegacyOperator: false, freshStart, freshStartOf: id };
   const inputHash = stableHash({ fields: input.fields, version: "durable-documentary-v1", freshStart }, 32);
   const { error } = await service.from("documentary_script_jobs").upsert({ user_id: userId, input_hash: inputHash, topic: job.topic, input: fresh },
     { onConflict: "user_id,input_hash", ignoreDuplicates: true });
   if (error) return { outcome: "refused", reason: LIBRARY_MESSAGES.freshFailed };
   const { data: created } = await service.from("documentary_script_jobs").select("id,status").eq("user_id", userId).eq("input_hash", inputHash).maybeSingle();
   if (!created) return { outcome: "refused", reason: LIBRARY_MESSAGES.freshFailed };
+  // 4) Remove the fenced original (CAS on the fenced version inside deleteScriptJobs).
   const [previous] = await deleteScriptJobs(userId, [id], service);
   return { outcome: "created", id: created.id as string, status: created.status as string, previous };
 }

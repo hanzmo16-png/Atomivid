@@ -7,7 +7,7 @@ import { Field, INPUT_CLASS } from "@/components/ui/Field";
 import { createLongFormVideoRequest } from "./actions";
 import { SubmitButton } from "./SubmitButton";
 import { ScriptCostNote } from "./ScriptCostNote";
-import { scriptCostCeiling } from "@/lib/video/long-form/script-cost-ceiling";
+import { configuredScriptCostCeilings } from "@/lib/video/long-form/script-cost-config";
 
 // QA real (2026-09-25, "GENERAR GUION NO HACE NADA EN PRODUCTION"): sin
 // esto, el Server Action de este formulario quedaba al límite por defecto
@@ -148,7 +148,7 @@ export default async function NewLongFormVideoPage({
           </details>
 
           <ScriptCostNote
-            ceilings={Object.fromEntries(Array.from({ length: 28 }, (_, i) => [i + 3, Math.ceil(scriptCostCeiling(i + 3).run * 100) / 100]))}
+            ceilings={configuredScriptCostCeilings().ceilings}
             initialMinutes={Number(durationMinutes) || 0}
           />
           <SubmitButton />

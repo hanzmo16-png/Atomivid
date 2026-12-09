@@ -26,8 +26,24 @@ test("el formulario de Long Form muestra el costo máximo del guion según la du
   const { readFileSync } = await import("node:fs");
   const page = readFileSync("src/app/dashboard/long-form/new/page.tsx", "utf8");
   const note = readFileSync("src/app/dashboard/long-form/new/ScriptCostNote.tsx", "utf8");
-  assert.match(page, /<ScriptCostNote[\s\S]*scriptCostCeiling\(i \+ 3\)\.run/);
+  assert.match(page, /<ScriptCostNote[\s\S]*configuredScriptCostCeilings\(\)\.ceilings/);
   assert.match(note, /Costo máximo del guion para \{minutes\} min/);
   assert.match(note, /getElementById\("duration_minutes"\)/);
   assert.ok(scriptCostCeiling(3).run > 0 && scriptCostCeiling(30).run > scriptCostCeiling(10).run, "más minutos, más costo máximo");
+});
+
+test("auditoría Codex A3: el costo visible usa las tarifas y el modelo EFECTIVOS del servidor, no los valores por defecto", async () => {
+  const { configuredScriptCostCeilings } = await import("./script-cost-config");
+  const keys = ["PRICING_SCRIPT_INPUT_USD_PER_1M_TOKENS", "PRICING_SCRIPT_OUTPUT_USD_PER_1M_TOKENS", "ANTHROPIC_LONG_FORM_SCRIPT_MODEL", "ANTHROPIC_SCRIPT_MODEL"] as const;
+  const saved = Object.fromEntries(keys.map(k => [k, process.env[k]]));
+  try {
+    for (const k of keys) delete process.env[k];
+    assert.equal(configuredScriptCostCeilings().ceilings[30], 6.91);
+    process.env.PRICING_SCRIPT_INPUT_USD_PER_1M_TOKENS = "4"; process.env.PRICING_SCRIPT_OUTPUT_USD_PER_1M_TOKENS = "20";
+    const c = configuredScriptCostCeilings();
+    assert.equal(c.ceilings[30], 13.81, "fixture de Codex 4/20: 13.806 → 13.81");
+    assert.deepEqual(c.rates, { inputUsdPer1M: 4, outputUsdPer1M: 20 });
+    process.env.ANTHROPIC_LONG_FORM_SCRIPT_MODEL = "claude-haiku-4-5";
+    assert.ok(configuredScriptCostCeilings().ceilings[30] < c.ceilings[30], "otro modelo cambia el límite de salida del escritor (8 000)");
+  } finally { for (const k of keys) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } }
 });

@@ -20,12 +20,20 @@ function fakeDb(seed: { jobs?: Row[]; requests?: Row[]; ops?: Row[]; files?: str
   const files = new Set(seed.files ?? []);
   const budgets = new Set(seed.budgets ?? []);   // job ids bound by a recovery budget (FK on delete restrict)
   const removedPaths: string[] = [];
+  const hooks: { afterUpdate?: (table: string) => void; afterDelete?: (table: string) => void } = {};
   let seq = 100;
   function query(table: string) {
     const filters: ((r: Row) => boolean)[] = [];
-    let op: "select" | "delete" | "upsert" = "select", payload: Row | null = null, limit = Infinity;
+    let op: "select" | "delete" | "upsert" | "update" | "insert" = "select", payload: Row | null = null, limit = Infinity;
     const run = () => {
       const rows = tables[table];
+      if (op === "insert") { rows.push({ ...payload }); return { data: null, error: null }; }
+      if (op === "update") {
+        const hit = rows.filter(r => filters.every(f => f(r)));
+        for (const r of hit) Object.assign(r, payload);
+        hooks.afterUpdate?.(table);
+        return { data: hit.map(r => ({ id: r.id })), error: null };
+      }
       if (op === "upsert") {
         const dup = rows.find(r => r.user_id === payload!.user_id && r.input_hash === payload!.input_hash);
         if (!dup) rows.push({ id: uuid(seq++), status: "queued", stage: "En cola", updated_at: "2026-12-09T20:00:00Z", ...payload });
@@ -35,11 +43,18 @@ function fakeDb(seed: { jobs?: Row[]; requests?: Row[]; ops?: Row[]; files?: str
       if (op === "delete") {
         if (table === "documentary_script_jobs" && hit.some(r => budgets.has(r.id as string))) return { data: null, error: { code: "23503" } };
         tables[table] = rows.filter(r => !hit.includes(r));
+        // Same as the real FK: generation_costs.request_id references video_requests ON DELETE CASCADE.
+        if (table === "video_requests") tables.generation_costs = tables.generation_costs.filter(c => !hit.some(r => r.id === c.request_id));
+        hooks.afterDelete?.(table);
       }
       return { data: hit.map(r => ({ ...r })), error: null };
     };
     const q = {
-      select: () => q, eq: (k: string, v: unknown) => (filters.push(r => r[k] === v), q), is: (k: string, v: unknown) => (filters.push(r => (r[k] ?? null) === v), q),
+      select: () => q, eq: (k: string, v: unknown) => (filters.push(r => {
+        if (!k.includes("->>")) return r[k] === v;
+        const [col, key] = k.split("->>"); return String(((r[col] ?? {}) as Row)[key] ?? "") === v;
+      }), q),
+      update: (p: Row) => (op = "update", payload = p, q), insert: (p: Row) => (op = "insert", payload = p, q), is: (k: string, v: unknown) => (filters.push(r => (r[k] ?? null) === v), q),
       in: (k: string, vs: unknown[]) => (filters.push(r => vs.includes(r[k])), q), limit: (n: number) => (limit = n, q),
       delete: () => (op = "delete", q), upsert: (p: Row) => (op = "upsert", payload = p, q),
       maybeSingle: async () => { const r = run(); return { data: (r.data as Row[] | null)?.[0] ?? null, error: r.error }; },
@@ -58,7 +73,7 @@ function fakeDb(seed: { jobs?: Row[]; requests?: Row[]; ops?: Row[]; files?: str
     },
     remove: async (paths: string[]) => { for (const p of paths) { files.delete(p); removedPaths.push(p); } return { data: null, error: null }; },
   }) };
-  return { service: { from: query, storage } as unknown as SupabaseClient, tables, files, removedPaths };
+  return { service: { from: query, storage } as unknown as SupabaseClient, tables, files, removedPaths, hooks };
 }
 
 const fields = { topic: "El pozo de Nazca", durationMinutes: "30", sources: "", openQuestions: "", language: "es" as const };
@@ -256,4 +271,65 @@ test("cada fallo dice qué hacer: con reintentos, y cuando se agotaron", async (
   assert.match(scriptJobNextStep({ status: "failed" }, "Reintentar (reutiliza lo ya guardado)")!, /continúa desde lo guardado sin volver a pagar.*Empezar desde cero.*Eliminar/);
   assert.match(scriptJobNextStep({ status: "failed" }, null)!, /Se agotaron los reintentos.*Empezar desde cero/);
   assert.equal(scriptJobNextStep({ status: "running" }, null), null);
+});
+
+test("auditoría Codex A1: si otra pestaña reanuda el original entre la comprobación y la creación, NO se crea un trabajo nuevo", async () => {
+  const db = fakeDb({ jobs: [job(uuid(1), "failed", { retry_count: 1 })] });
+  // Interleaving: right after startFresh reads the row, another tab's «Reintentar» requeues it (new updated_at).
+  const realFrom = db.service.from.bind(db.service);
+  let reads = 0;
+  (db.service as unknown as { from: (t: string) => unknown }).from = (t: string) => {
+    const q = realFrom(t) as unknown as { maybeSingle: () => Promise<{ data: Row | null }> };
+    const orig = q.maybeSingle;
+    q.maybeSingle = async () => { const r = await orig(); if (t === "documentary_script_jobs" && r.data?.id === uuid(1) && reads++ === 0) Object.assign(db.tables.documentary_script_jobs[0], { status: "queued", updated_at: "2026-12-09T21:00:00Z" }); return r; };
+    return q;
+  };
+  const r = await startFreshScriptJob(U, uuid(1), db.service);
+  assert.deepEqual(r, { outcome: "refused", reason: LIBRARY_MESSAGES.changed });
+  assert.equal(db.tables.documentary_script_jobs.length, 1, "un solo trabajo: el reanudado");
+  assert.equal(db.tables.documentary_script_jobs[0].status, "queued");
+});
+
+test("auditoría Codex A1: con la cerca puesta, el original ya no admite «Reintentar» ni otra ronda", async () => {
+  const { retryPatch } = await import("./long-form/script-jobs");
+  const db = fakeDb({ jobs: [job(uuid(1), "failed", { retry_count: 0, editorial_rounds: 0, resubmit_allowance: 0, failure_kind: "technical" })], budgets: [uuid(1)] });
+  const r = await startFreshScriptJob(U, uuid(1), db.service);
+  assert.equal(r.outcome, "created");
+  const original = db.tables.documentary_script_jobs.find(j => j.id === uuid(1))!;
+  assert.match(String(original.error_code), /^fresh-/);
+  for (const kind of ["technical", "editorial", "interrupted"]) assert.equal(retryPatch({ retry_count: Number(original.retry_count), editorial_rounds: Number(original.editorial_rounds), resubmit_allowance: Number(original.resubmit_allowance), status: "failed", failure_kind: kind }), null, kind);
+});
+
+test("auditoría Codex A1: un cobro que aparece justo antes de la cerca retira la cerca y no crea nada", async () => {
+  const db = fakeDb({ jobs: [job(uuid(1), "failed", { retry_count: 1, error_code: "abc12345" })] });
+  db.hooks.afterUpdate = (t) => { if (t === "documentary_script_jobs" && !db.tables.pi_paid_operations.length) db.tables.pi_paid_operations.push({ project_id: scope, status: "SUBMITTED", idempotency_key: "late" }); };
+  const r = await startFreshScriptJob(U, uuid(1), db.service);
+  assert.deepEqual(r, { outcome: "refused", reason: LIBRARY_MESSAGES.openCharge });
+  assert.equal(db.tables.documentary_script_jobs.length, 1);
+  const original = db.tables.documentary_script_jobs[0];
+  assert.equal(original.retry_count, 1, "cerca retirada: contadores originales");
+  assert.equal(original.error_code, "abc12345");
+});
+
+test("empezar desde cero repetido después de completarse devuelve el MISMO trabajo nuevo e informa que el original ya se quitó", async () => {
+  const db = fakeDb({ jobs: [job(uuid(1), "failed")] });
+  const a = await startFreshScriptJob(U, uuid(1), db.service);
+  const b = await startFreshScriptJob(U, uuid(1), db.service);
+  assert.ok(a.outcome === "created" && b.outcome === "created");
+  if (a.outcome === "created" && b.outcome === "created") { assert.equal(a.id, b.id); assert.equal(b.previous.outcome, "deleted"); }
+  assert.equal(db.tables.documentary_script_jobs.length, 1);
+  assert.equal((db.tables.documentary_script_jobs[0].input as { freshStartOf?: string }).freshStartOf, uuid(1));
+  assert.equal(JSON.stringify(documentaryScopeInput(db.tables.documentary_script_jobs[0].input as never, fields)).includes(uuid(1)), false, "freshStartOf no entra en el proyecto de gasto");
+});
+
+test("auditoría Codex A2: un cobro que aparece entre la comprobación y el borrado restaura la fila exacta y no toca archivos", async () => {
+  const id = uuid(7);
+  const original = { id, user_id: U, status: "failed", video_path: null, render_attempts: 2, topic: "t" };
+  const db = fakeDb({ requests: [{ ...original }], costs: [{ request_id: id, estimated_cost_usd: 0, script_calls: 1 }], files: [`${id}/state/output.json`, `${id}/assets/a.png`] });
+  db.hooks.afterDelete = (t) => { if (t === "video_requests") db.tables.pi_paid_operations.push({ project_id: id, status: "SUBMITTED", idempotency_key: "zombie" }); };
+  const [r] = await deleteVideoRequests(U, [id], db.service);
+  assert.equal(r.outcome, "refused"); assert.equal(r.reason, LIBRARY_MESSAGES.openCharge);
+  assert.deepEqual(db.tables.video_requests, [original], "fila restaurada idéntica");
+  assert.equal(db.tables.generation_costs.length, 1, "su fila de costos también");
+  assert.equal(db.files.size, 2); assert.equal(db.removedPaths.length, 0, "ningún archivo borrado");
 });
