@@ -114,7 +114,7 @@ copia el secreto de Meta al final, justo antes de pegarlo. Copiar un enlace entr
   coincide, o falta modo/challenge, o el challenge tiene caracteres raros → `403`; sin variables → `404`.
 - POST: `X-Hub-Signature-256` = HMAC-SHA256 del cuerpo **crudo** (bytes) con `WHATSAPP_APP_SECRET`, tiempo constante;
   ausente o mala → `401`; sin secreto → `404`; cuerpo > 1 MB → `413`; JSON inválido firmado → `400`.
-- Tras firma válida siempre `200` (también con la base caída); máximo 50 estados por lote; nunca escribe en el log ni
+- Tras firma válida siempre `200` (también con la base caída); se procesan todos los estados del lote; nunca escribe en el log ni
   devuelve teléfonos, secretos ni detalles de error.
 - Estados idempotentes: `sent < delivered < read`, `failed` solo antes de `delivered`; una reentrega no cambia nada
   (probado también en Postgres desechable).

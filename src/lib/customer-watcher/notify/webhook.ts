@@ -63,14 +63,15 @@ export function parseStatuses(payload: unknown, phoneNumberId?: string): Webhook
   return out;
 }
 
-/** Tope de estados por POST (Meta manda pocos por lote): acota el tiempo de respuesta ante un cuerpo firmado enorme. */
-export const MAX_UPDATES_PER_POST = 50;
+/** Mensajes procesados a la vez. Los estados de UN mismo mensaje van siempre en orden, uno tras otro. */
+export const CONCURRENCY = 10;
 
 /**
  * `rawBody` son los BYTES crudos tal como llegaron (la firma se calcula sobre ellos, antes de cualquier JSON.parse).
  * Tras validar la firma, SIEMPRE responde 200 (también si la base falla o falta la migración): Meta reintenta los
  * no-2xx durante días y eso sería una tormenta de reintentos. Un estado que no se pudo guardar no se pierde en
  * silencio: sin «delivered/read» dentro del plazo el vigilante manda el correo de respaldo (not_confirmed).
+ * No se descarta ningún estado válido (revisión de Codex en #429): el cuerpo ya está acotado a 1 MB, se procesan todos.
  */
 export async function handleWebhookPost(rawBody: string | Buffer, signatureHeader: string | null, env: WebhookEnv, apply: (u: WebhookUpdate) => Promise<boolean>): Promise<HttpResult> {
   const secret = (env.WHATSAPP_APP_SECRET ?? "").trim();
@@ -79,11 +80,17 @@ export async function handleWebhookPost(rawBody: string | Buffer, signatureHeade
   if (!verifySignature(rawBody, signatureHeader, secret)) return text(401, "invalid signature");
   let payload: unknown;
   try { payload = JSON.parse(typeof rawBody === "string" ? rawBody : rawBody.toString("utf8")); } catch { return text(400, "bad json"); }
-  const updates = parseStatuses(payload, (env.WHATSAPP_PHONE_NUMBER_ID ?? "").trim() || undefined).slice(0, MAX_UPDATES_PER_POST);
+  const updates = parseStatuses(payload, (env.WHATSAPP_PHONE_NUMBER_ID ?? "").trim() || undefined);
+  // Agrupa por mensaje (orden de llegada dentro de cada grupo) y procesa los grupos en tandas concurrentes.
+  const groups = new Map<string, WebhookUpdate[]>();
+  for (const u of updates) { const g = groups.get(u.messageId); if (g) g.push(u); else groups.set(u.messageId, [u]); }
   let applied = 0, errors = 0;
-  // En orden y una por una: un fallo de la base no debe impedir procesar las demás ni cambiar el código de respuesta.
-  for (const u of updates) {
-    try { if (await apply(u)) applied++; } catch { errors++; }
-  }
+  const run = async (g: WebhookUpdate[]) => {
+    for (const u of g) {
+      try { if (await apply(u)) applied++; } catch { errors++; } // un fallo de la base no cambia el código de respuesta
+    }
+  };
+  const all = [...groups.values()];
+  for (let i = 0; i < all.length; i += CONCURRENCY) await Promise.all(all.slice(i, i + CONCURRENCY).map(run));
   return json(200, { received: updates.length, applied, errors });
 }

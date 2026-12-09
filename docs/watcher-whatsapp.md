@@ -102,7 +102,7 @@ Guía de configuración en Meta y lista de variables: [`whatsapp-webhook-meta-se
   ignora mensajes entrantes (no se guardan). Estados monótonos: sent < delivered < read; `failed` solo antes de
   `delivered`. Tras firma válida **siempre responde 200**, también si la BD falla o falta la migración (cuerpo
   `{received, applied, errors}`): Meta reintenta los no-2xx durante días. Un estado que no se guardó no se pierde en
-  silencio: sin `delivered`/`read` en el plazo, el vigilante manda el correo de respaldo. Máximo 50 estados por POST.
+  silencio: sin `delivered`/`read` en el plazo, el vigilante manda el correo de respaldo. Se procesan todos los estados válidos del POST (cuerpo ≤ 1 MB; mensajes en tandas de 10, el orden de cada mensaje se conserva).
 - La firma se calcula sobre los **bytes crudos** del cuerpo (`request.arrayBuffer()`), antes de cualquier `JSON.parse`.
 - `src/proxy.ts` deja pasar `/api/webhooks/*` sin consultar Supabase Auth (no hay sesión; se autentican solos).
 - Sin `WHATSAPP_VERIFY_TOKEN`/`WHATSAPP_APP_SECRET` la ruta responde 404.

@@ -480,11 +480,16 @@ test("webhook POST: tras firma válida SIEMPRE 200 aunque la base falle (sin tor
   assert.equal(logs.length, 0, "el manejador no escribe nada en el log (ni secretos ni teléfonos)");
 });
 
-test("webhook POST: tope de estados por lote y cuerpo enorme firmado → 413", async () => {
+test("webhook POST: no se descarta ningún estado (caso Codex #429: 50 'sent' + un 'delivered' al final) y el cuerpo enorme firmado → 413", async () => {
   const env = { WHATSAPP_APP_SECRET: SECRET, WHATSAPP_PHONE_NUMBER_ID: "1234567890" };
-  const many = statusPayload(Array.from({ length: 80 }, (_, n) => ({ id: `wamid.MASIVO${String(n).padStart(6, "0")}`, status: "sent", timestamp: "1765292400" })));
-  const r = await handleWebhookPost(Buffer.from(many), sign(many), env, async () => true);
-  assert.deepEqual(JSON.parse(r.body), { received: 50, applied: 50, errors: 0 });
+  const sts = Array.from({ length: 80 }, (_, n) => ({ id: `wamid.MASIVO${String(n).padStart(6, "0")}`, status: "sent", timestamp: "1765292400" }));
+  sts.push({ id: "wamid.MASIVO000079", status: "delivered", timestamp: "1765292401" }); // mismo mensaje que el último 'sent'
+  const many = statusPayload(sts);
+  const seen: string[] = [];
+  const r = await handleWebhookPost(Buffer.from(many), sign(many), env, async u => { seen.push(`${u.messageId}:${u.status}`); return true; });
+  assert.deepEqual(JSON.parse(r.body), { received: 81, applied: 81, errors: 0 });
+  assert.ok(seen.includes("wamid.MASIVO000079:delivered"));
+  assert.ok(seen.indexOf("wamid.MASIVO000079:sent") < seen.indexOf("wamid.MASIVO000079:delivered"), "orden por mensaje conservado");
   const big = "x".repeat(1_000_001);
   assert.equal((await handleWebhookPost(Buffer.from(big), sign(big), env, async () => true)).status, 413);
 });
