@@ -32,13 +32,19 @@ import { Showcase } from "@/components/cinematic/Showcase";
 import { studiosFor } from "@/components/cinematic/studios";
 import { showcaseItems } from "@/components/cinematic/showcase";
 import { VideoBackground } from "@/components/dashboard/VideoBackground";
+import { deleteLibraryItems } from "./library-actions";
+import { BULK_FORM_ID, ConfirmSubmit, SelectForDelete } from "@/components/library/LibraryControls";
+import { libraryNotice } from "@/lib/video/library-notice";
+import { requestLibraryActions, scriptJobLibraryActions } from "@/lib/video/library-view";
 
 export default async function DashboardPage({
   searchParams,
 }: {
-  searchParams: Promise<{ created?: string; draft?: string; existing?: string; script_job?: string; inspection?: string | string[] }>;
+  searchParams: Promise<{ created?: string; draft?: string; existing?: string; script_job?: string; inspection?: string | string[];
+    library?: string; deleted?: string; refused?: string; reason?: string; fresh?: string }>;
 }) {
-  const { created, draft, existing, script_job, inspection } = await searchParams;
+  const { created, draft, existing, script_job, inspection, library, deleted, refused, reason, fresh } = await searchParams;
+  const libNotice = libraryNotice({ library, deleted, refused, reason, fresh });
   // Simple UX 1.0: la pantalla empieza por «¿Qué quieres crear hoy?»; si se vuelve aquí a mitad de un flujo (solicitud
   // recién creada, guion en preparación), el historial va primero para no esconder la acción pendiente.
   const mid = midFlow({ created, draft, existing, script_job });
@@ -179,6 +185,19 @@ export default async function DashboardPage({
         )}
       </div>
 
+      {libNotice && <div className="mt-4"><Alert tone={libNotice.tone} role="status">{libNotice.text}</Alert></div>}
+      {(() => {
+        // Selección múltiple: cada tarjeta eliminable trae su casilla (atributo form); aquí el único botón que las envía.
+        const anyDeletable = (scriptJobs ?? []).some(j => scriptJobLibraryActions(j).deletable)
+          || (requests ?? []).some(r => requestLibraryActions(r).deletable);
+        return anyDeletable ? (
+          <form id={BULK_FORM_ID} action={deleteLibraryItems} className="mt-4 flex flex-wrap items-center gap-3 text-sm text-ink-muted" data-testid="biblioteca-eliminar-varios">
+            <span>Marca los proyectos fallidos o incompletos que quieras quitar.</span>
+            <ConfirmSubmit form={BULK_FORM_ID} message="¿Eliminar {n} proyecto(s) seleccionado(s)? No se puede deshacer. No se borra ningún video terminado ni el registro de gasto; lo que esté en curso o tenga un cobro sin cerrar se conserva."
+              className="min-h-11 rounded-md border border-border-strong px-3 py-2 text-sm text-danger hover:bg-surface">Eliminar seleccionados</ConfirmSubmit>
+          </form>
+        ) : null;
+      })()}
       {scriptJobsError && <Alert tone="danger">No se pudo consultar la preparación de guiones. No crees otra solicitud: vuelve a cargar el historial.</Alert>}
       {(() => {
         // Mismo criterio que el historial: las preparaciones de guion que fallaron hace más de 7 días se pliegan (no se
@@ -222,6 +241,14 @@ export default async function DashboardPage({
         const card = (req: (typeof visible)[number]) => (
           <li key={req.id}>
             <RequestCard request={req} videoUrl={req.video_path ? videoUrlByPath.get(req.video_path) : null} nowMs={nowMs} avatarRecovery={avatarRecoveries.get(req.id)} />
+            {requestLibraryActions(req).deletable && (
+              <div className="mt-1 flex flex-wrap items-center gap-3 px-1">
+                <SelectForDelete name="request_id" value={req.id} label={req.topic ?? "proyecto"} />
+                <form action={deleteLibraryItems}><input type="hidden" name="request_id" value={req.id} />
+                  <ConfirmSubmit message={requestLibraryActions(req).deleteConfirm(req.topic ?? "este proyecto")} className="min-h-11 rounded-md px-3 py-2 text-sm text-danger hover:bg-surface">Eliminar</ConfirmSubmit>
+                </form>
+              </div>
+            )}
           </li>
         );
         return (<>

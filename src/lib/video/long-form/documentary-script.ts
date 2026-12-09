@@ -400,10 +400,17 @@ No añadas notas de producción, listas de tomas ni indicaciones visuales a la n
       ...(outputBudget.effort ? { output_config: { effort: outputBudget.effort } } : {}),
     };
   };
+  // Only after a reasoning-only answer (no text, output limit reached): same budget, all of it for the fragments.
+  // Other calls keep their exact parameters, so every saved paid response still replays.
+  const writerParamsWithoutThinking = (system: string, prompt: string) => {
+    const { output_config: _effort, ...base } = writerParams(system, prompt) as ReturnType<typeof writerParams> & { output_config?: unknown };
+    void _effort;
+    return { ...base, thinking: { type: "disabled" as const } };
+  };
   const writeFragments = async (args: { system: string; prompt: string }) => {
     const system = `${args.system}\n${fragmentOutputContract(PlanFragmentPromptSchema, BeatFragmentSchema)}`;
     const draft = await writeFragmentDraft({ prompt: args.prompt, planSchema: PlanFragmentSchema, beatSchema: BeatFragmentSchema,
-      send: prompt => send(writerParams(system, prompt)), attempt: input.writerAttempt,
+      send: (prompt, opts) => send(opts?.thinking === false ? writerParamsWithoutThinking(system, prompt) : writerParams(system, prompt)), attempt: input.writerAttempt,
       onContinuation: async missing => input.onStage?.(missing.plan ? "Continuando el guion: plan narrativo"
         : `Continuando el guion: bloques ${missing.beats.map(i => i + 1).join(", ")}`) });
     // Fragment markers are transport only; the assembled document is validated whole (unknown keys are stripped).
