@@ -21,3 +21,13 @@ test("el plan usa los límites reales del código (si cambian, esta prueba oblig
   assert.equal(plan.find(c => c.label.startsWith("revisión editorial (pase 1)"))!.outputTokens, 12_000);
   assert.equal(plan.find(c => c.label.startsWith("plan visual"))!.count, 20);
 });
+
+test("el formulario de Long Form muestra el costo máximo del guion según la duración escrita", async () => {
+  const { readFileSync } = await import("node:fs");
+  const page = readFileSync("src/app/dashboard/long-form/new/page.tsx", "utf8");
+  const note = readFileSync("src/app/dashboard/long-form/new/ScriptCostNote.tsx", "utf8");
+  assert.match(page, /<ScriptCostNote[\s\S]*scriptCostCeiling\(i \+ 3\)\.run/);
+  assert.match(note, /Costo máximo del guion para \{minutes\} min/);
+  assert.match(note, /getElementById\("duration_minutes"\)/);
+  assert.ok(scriptCostCeiling(3).run > 0 && scriptCostCeiling(30).run > scriptCostCeiling(10).run, "más minutos, más costo máximo");
+});
