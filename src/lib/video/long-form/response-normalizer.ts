@@ -152,7 +152,7 @@ export function duplicateJsonKey(text: string): string | null {
 }
 
 export function repairJsonSyntax(src: string): { text: string; rules: string[] } {
-  let out = "", inString = false, escaped = false, isKey = false, quoted = 0, commas = 0, inner = 0;
+  let out = "", inString = false, escaped = false, isKey = false, quoted = 0, commas = 0, inner = 0, mismatched = 0;
   const stack: ("{" | "[")[] = [];
   const lastSignificant = () => { for (let k = out.length - 1; k >= 0; k--) if (!/\s/.test(out[k])) return out[k]; return ""; };
   const skipWs = (k: number) => { while (k < src.length && /\s/.test(src[k])) k++; return k; };
@@ -211,7 +211,14 @@ export function repairJsonSyntax(src: string): { text: string; rules: string[] }
       inString = true; out += c; continue;
     }
     if (c === "{" || c === "[") { stack.push(c); out += c; continue; }
-    if (c === "}" || c === "]") { stack.pop(); out += c; continue; }
+    if (c === "}" || c === "]") {
+      // P0 2026-12-09 (26919d06 n3, c2e24d3c n17): an object opened with `{` and closed with `]` (or the reverse).
+      // The closer is replaced by the one that matches its opener; no text changes. Anything still unbalanced fails.
+      const top = stack.pop();
+      const want = top === "{" ? "}" : top === "[" ? "]" : c;
+      if (want !== c) mismatched++;
+      out += want; continue;
+    }
     if (c === ",") {
       const k = skipWs(i + 1);
       if (src[k] === "}" || src[k] === "]") { commas++; continue; }
@@ -228,6 +235,7 @@ export function repairJsonSyntax(src: string): { text: string; rules: string[] }
     ...(quoted ? [`unquoted_key*${quoted}`] : []),
     ...(commas ? [`trailing_comma*${commas}`] : []),
     ...(inner ? [`unescaped_inner_quote*${inner}`] : []),
+    ...(mismatched ? [`mismatched_close*${mismatched}`] : []),
   ] };
 }
 
