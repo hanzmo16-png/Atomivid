@@ -32,12 +32,13 @@ async function main() {
       out.rules = r.rules; out.len = text.length; out.head = mask(text.slice(0, 60));
       try { JSON.parse(r.text); out.repairedParses = true; } catch (pe) {
         const pm = String((pe as Error).message).match(/position (\d+)/); out.err = String((pe as Error).message).slice(0, 60);
-        if (pm) { const P = Number(pm[1]); out.at = P; out.ctxRepaired = mask(r.text.slice(Math.max(0, P - 50), P + 30)); }
+        if (pm) { const P = Number(pm[1]); out.at = P; out.ctxRepaired = mask(r.text.slice(Math.max(0, P - 50), P + 30));
+          out.shape = mask(r.text.slice(Math.max(0, P - 1500), P + 60)).replace(/a+/g, "a").replace(/(a )+a/g, "a").replace(/ +/g, " "); }
       }
       try { JSON.parse(text); } catch (pe) { const pm = String((pe as Error).message).match(/position (\d+)/); if (pm) { const P = Number(pm[1]); out.ctxOrig = mask(text.slice(Math.max(0, P - 50), P + 30)); } }
     }
     for (const raw of text.split("\n")) { try { const v = JSON.parse(raw); const t = (v?.storyPlan?.sections ?? []).map((x: { tension?: unknown }) => x.tension); const bad = t.filter((x: unknown) => !["rise", "release", "reflection"].includes(String(x))); if (bad.length) out.badTension = [...new Set(bad.map((x: unknown) => /^[\p{L}_ -]{1,24}$/u.test(String(x)) ? String(x) : "?"))]; } catch { /* */ } }
-    try { const v = JSON.parse(repairJsonSyntax(text).text); const t = (v?.storyPlan?.sections ?? []).map((x: { tension?: unknown }) => x.tension); const bad = t.filter((x: unknown) => !["rise", "release", "reflection"].includes(String(x))); if (bad.length) out.badTension2 = [...new Set(bad.map((x: unknown) => /^[\p{L}_ -]{1,24}$/u.test(String(x)) ? String(x) : "?"))]; } catch { /* */ }
+    try { const v = JSON.parse(repairJsonSyntax(text).text); const t = (v?.storyPlan?.sections ?? []).map((x: { tension?: unknown }) => x.tension); const bad = t.filter((x: unknown) => !["rise", "release", "reflection"].includes(String(x))); if (bad.length) out.badTension2 = [...new Set(bad.map((x: unknown) => typeof x !== "string" ? `type:${x === null ? "null" : typeof x}` : /^[\p{L}_ -]{1,24}$/u.test(x) ? x : `len${x.length}:${x.replace(/\p{L}/gu, "a").slice(0, 20)}`))]; } catch { /* */ }
     console.log("FIX", JSON.stringify(out));
   }
 }
