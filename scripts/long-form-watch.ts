@@ -20,11 +20,17 @@ async function main() {
   if (ledgerRows.error) throw new Error(`ledger rows read failed: ${ledgerRows.error.code}`);
   const store = supabaseResultStore(db);
   const classes = [];
-  for (const op of ops.data ?? []) {
-    if (!op.result_ref || !String(op.result_ref).includes("/")) continue;
-    try { classes.push(classifyStoredResponse(await store.getJson(op.result_ref) as StoredMessage)); }
-    catch { classes.push({ kind: "unknown" as const, labels: ["store:unreadable_object"] }); }
-  }
+  // Auditoría Codex A6: the parser's own diagnostics must never reach the public Actions log from here. Only the
+  // classification (codes and labels) leaves this loop.
+  const { warn, error, log } = console;
+  console.warn = console.error = console.log = () => {};
+  try {
+    for (const op of ops.data ?? []) {
+      if (!op.result_ref || !String(op.result_ref).includes("/")) continue;
+      try { classes.push(classifyStoredResponse(await store.getJson(op.result_ref) as StoredMessage)); }
+      catch { classes.push({ kind: "unknown" as const, labels: ["store:unreadable_object"] }); }
+    }
+  } finally { Object.assign(console, { warn, error, log }); }
   const jobFinding = analyzeJobs((jobs.data ?? []) as JobRow[], now, hours), canary = analyzeCanary(classes);
   const ledger = analyzeLedger((ledgerRows.data ?? []) as LedgerRow[], now);
   const report = { at: new Date(now).toISOString(), alert: jobFinding.alert || canary.alert || ledger.alert, jobs: jobFinding, canary, ledger };

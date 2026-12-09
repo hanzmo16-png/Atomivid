@@ -301,7 +301,8 @@ export function parseJsonWithRepair(doc: string): unknown {
     // Audit of PR #199: `{"supported":false,supported:true}` must not become valid JSON whose last key silently
     // wins. A repaired document with a duplicate key in the same object is refused with the original error.
     const dup = duplicateJsonKey(repaired.text);
-    if (dup) { console.warn("[atomivid:documentary-format-refused]", JSON.stringify({ rules: repaired.rules, duplicateKey: dup })); throw error; }
+    // Auditoría Codex A6: the key NAME is model output (it can be any text): log only that a duplicate exists.
+    if (dup) { console.warn("[atomivid:documentary-format-refused]", JSON.stringify({ rules: repaired.rules, duplicateKey: true })); throw error; }
     console.warn("[atomivid:documentary-format-normalized]", JSON.stringify(repaired.rules));
     return value;
   }
@@ -311,6 +312,8 @@ export function parseJsonWithRepair(doc: string): unknown {
  * funciones, anclas visuales, escenas y plan visual): R1 y luego el esquema completo, sin otra tolerancia. */
 export function acceptContract<T extends z.ZodType>(schema: T, value: unknown): z.ZodSafeParseResult<z.output<T>> {
   const normalized = normalizeToContract(schema, value);
-  if (normalized.actions.length) console.warn("[atomivid:documentary-format-normalized]", JSON.stringify(normalized.actions.slice(0, 12)));
+  // Paths come from the schema's own issues; any segment that is not a plain field name or index is masked anyway.
+  if (normalized.actions.length) console.warn("[atomivid:documentary-format-normalized]", JSON.stringify(normalized.actions.slice(0, 12).map(a => ({
+    rule: a.rule, path: a.path.split(".").map(seg => /^(\d+|[A-Za-z][A-Za-z0-9_]{0,39})$/.test(seg) ? seg : "other").join(".") }))));
   return schema.safeParse(normalized.value) as z.ZodSafeParseResult<z.output<T>>;
 }

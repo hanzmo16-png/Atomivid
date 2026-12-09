@@ -84,3 +84,16 @@ test("cobros: detecta la misma petición pagada dos veces y cobros colgados; los
   assert.equal(bad.duplicatePaid, 1); assert.equal(bad.openStale, 1); assert.equal(bad.alert, true);
   assert.match(renderSummary(analyzeJobs([], NOW), analyzeCanary([]), bad), /posible cargo duplicado[\s\S]*sin cerrar/);
 });
+
+test("auditoría Codex A6: re-leer una respuesta con clave duplicada no escribe el nombre de la clave en ningún log", async () => {
+  const lines: string[] = [];
+  const { warn, error, log } = console;
+  console.warn = console.error = console.log = (...a: unknown[]) => { lines.push(a.map(String).join(" ")); };
+  try {
+    classifyStoredResponse(text('{"juan.perez@example.com":1,"juan.perez@example.com":2,}'));
+    classifyStoredResponse(text('{"fragment":"beat","index":0,"type":"hook","purpose":"p","narration":"n","claims":[],"secreto@x.com":"",}'));
+  } finally { Object.assign(console, { warn, error, log }); }
+  assert.equal(/juan|example|secreto/.test(lines.join("\n")), false, lines.join("\n"));
+  const src = (await import("node:fs")).readFileSync("scripts/long-form-watch.ts", "utf8");
+  assert.match(src, /console\.warn = console\.error = console\.log = \(\) => \{\}/, "el canario silencia el parser mientras re-lee");
+});
