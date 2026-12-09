@@ -105,9 +105,9 @@ export function dedupeKey(f: Pick<Failure, "table" | "jobId" | "attempt" | "erro
 }
 
 /** Claves ya avisadas, leídas del marcador oculto en el cuerpo de los issues existentes. */
-export function existingKeys(bodies: (string | null | undefined)[]): Set<string> {
+export function existingKeys(bodies: (string | null | undefined)[], marker: string = KEY_MARKER): Set<string> {
   const out = new Set<string>();
-  const re = new RegExp(`<!--\\s*${KEY_MARKER}:([a-f0-9]{24})\\s*-->`, "g");
+  const re = new RegExp(`<!--\\s*${marker}:([a-f0-9]{24})\\s*-->`, "g");
   for (const b of bodies) for (const m of String(b ?? "").matchAll(re)) out.add(m[1]);
   return out;
 }
@@ -172,9 +172,13 @@ const CORRECTOR_TEXT: Record<CorrectorNote, string> = {
   error: "No se pudo enviar al corrector en esta revisión; revisa el run del vigilante.",
 };
 
-export function issueBody(f: Failure, note: CorrectorNote, runUrl: string): string {
+/**
+ * `quiet` (solo con WhatsApp como canal principal): sin @mención para que GitHub no mande correo al abrirlo; si
+ * WhatsApp falla o no confirma, el job `fallback` menciona a Hans en un comentario (correo de respaldo).
+ */
+export function issueBody(f: Failure, note: CorrectorNote, runUrl: string, opts: { quiet?: boolean } = {}): string {
   return [
-    `@${OWNER_LOGIN} un cliente tuvo una falla en Atomivid.`,
+    opts.quiet ? "Un cliente tuvo una falla en Atomivid (aviso principal por WhatsApp; correo solo como respaldo)." : `@${OWNER_LOGIN} un cliente tuvo una falla en Atomivid.`,
     "",
     "| Dato | Valor |",
     "|---|---|",
@@ -196,10 +200,10 @@ export function issueBody(f: Failure, note: CorrectorNote, runUrl: string): stri
   ].join("\n");
 }
 
-export function overflowBody(rest: Failure[], runUrl: string): string {
+export function overflowBody(rest: Failure[], runUrl: string, opts: { quiet?: boolean } = {}): string {
   const lines = rest.slice(0, 50).map(f => `- ${tableLabel(f.table)} · ${f.stage} · ${f.errorCode ?? "sin código"} · ${cancunTime(f.failedAt)}`);
   const more = rest.length > 50 ? [`- … y ${rest.length - 50} más.`] : [];
   // Todas las claves quedan marcadas (también las que no se listan) para que no se vuelvan a avisar.
   const markers = rest.map(f => `<!-- ${KEY_MARKER}:${dedupeKey(f)} -->`);
-  return [`@${OWNER_LOGIN} hubo ${rest.length} fallas de clientes más en esta revisión (se agrupan para no llenarte de correos):`, "", ...lines, ...more, "", `Revisión: ${runUrl}`, "", ...markers].join("\n");
+  return [`${opts.quiet ? "" : `@${OWNER_LOGIN} `}hubo ${rest.length} fallas de clientes más en esta revisión (se agrupan para no llenarte de correos):`, "", ...lines, ...more, "", `Revisión: ${runUrl}`, "", ...markers].join("\n");
 }

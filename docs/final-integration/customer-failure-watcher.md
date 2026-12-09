@@ -70,3 +70,8 @@ Para apagarlo, pon `CUSTOMER_WATCHER_ENABLED=false` o borra la variable.
 - No detecta trabajos «atorados» que nunca llegan a `failed`. Solo detecta fallas registradas.
 - Usa la llave `service_role`, que existe hoy. El código solo llama a la función de lectura y el job no tiene permisos
   de GitHub, pero la llave es poderosa. Una mejora futura sería una llave dedicada con un rol propio.
+
+
+## WhatsApp (canal principal, apagado por defecto)
+
+Ver [docs/watcher-whatsapp.md](../watcher-whatsapp.md). Con `WHATSAPP_ALERTS_ENABLED` sin definir el vigilante funciona exactamente como se describe arriba.
