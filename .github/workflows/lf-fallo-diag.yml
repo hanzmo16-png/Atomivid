@@ -2,7 +2,7 @@ name: Long Form fallo 9 dic — diagnóstico (solo lectura)
 on:
   push:
     branches: [claude/lf-diag-20261209]
-    paths: [scripts/diag/lf-fallo-20261209.ts, .github/workflows/lf-fallo-diag.yml]
+    paths: [scripts/diag/lf-fallo-20261209-b.ts, scripts/diag/lf-fallo-20261209.ts, .github/workflows/lf-fallo-diag.yml]
 permissions:
   contents: read
 jobs:
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci --no-audit --no-fund
-      - run: npx tsx scripts/diag/lf-fallo-20261209.ts
+      - run: npx tsx scripts/diag/lf-fallo-20261209-b.ts
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
