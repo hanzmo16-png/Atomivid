@@ -16,7 +16,7 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci --no-audit --no-fund
       - run: |
-          npx tsx scripts/diag/lf-supply-20261209.ts
+          npx tsx scripts/long-form-watch.ts
         env:
           LONG_FORM_WATCH_WINDOW_HOURS: "48"
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
