@@ -15,8 +15,18 @@
 --   drop function if exists public.watcher_github_dispatch();
 --   -- (opcional) borrar el secreto: delete from vault.secrets where name = 'github_watcher_dispatch_token';
 set local lock_timeout = '3s';
-create extension if not exists pg_net with schema extensions;
-create extension if not exists pg_cron;
+
+-- Las bases desechables de CI/local no traen pg_cron/pg_net/Vault: ahí la migración crea solo la función (inofensiva, el cuerpo
+-- se valida al ejecutarse) y avisa que no programó nada. En Producción las tres extensiones ya están instaladas.
+do $$
+begin
+  if exists (select 1 from pg_available_extensions where name = 'pg_net') then
+    create extension if not exists pg_net with schema extensions;
+  end if;
+  if exists (select 1 from pg_available_extensions where name = 'pg_cron') then
+    create extension if not exists pg_cron;
+  end if;
+end $$;
 
 create or replace function public.watcher_github_dispatch() returns bigint
 language plpgsql
@@ -58,12 +68,15 @@ end $$;
 revoke all on function public.watcher_github_dispatch() from public, anon, authenticated, service_role;
 
 -- Idempotente: si ya existe un trabajo con ese nombre se retira y se vuelve a crear.
+-- Minutos 5, 15, 25, 35, 45 y 55: desfasado del cron de respaldo de GitHub (minutos 0, 10, 20...) para no chocar.
 do $$
 begin
+  if to_regclass('cron.job') is null then
+    raise notice 'watcher-github-dispatch: pg_cron no está disponible en esta base; no se programó nada';
+    return;
+  end if;
   if exists (select 1 from cron.job where jobname = 'watcher-github-dispatch') then
     perform cron.unschedule('watcher-github-dispatch');
   end if;
+  perform cron.schedule('watcher-github-dispatch', '5-55/10 * * * *', 'select public.watcher_github_dispatch()');
 end $$;
-
--- Minutos 5, 15, 25, 35, 45 y 55: desfasado del cron de respaldo de GitHub (minutos 0, 10, 20...) para no chocar.
-select cron.schedule('watcher-github-dispatch', '5-55/10 * * * *', 'select public.watcher_github_dispatch()');
