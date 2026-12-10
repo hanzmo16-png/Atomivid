@@ -272,7 +272,16 @@ Un valor fuera de rango hace fallar `notify` (falla cerrado) → el job `fallbac
   correo de GitHub en la siguiente revisión; nada más cambia.
 - Webhook: quitar `WHATSAPP_APP_SECRET`/`WHATSAPP_VERIFY_TOKEN` en Vercel → la ruta responde 404.
 - Código: revertir el commit de merge de este PR.
-- BD: `drop function …; drop table public.notification_deliveries;` (en la cabecera de la migración).
+- BD (opcional; **no es necesario para apagar**, con el interruptor apagado las tablas quedan inertes): las dos migraciones
+  son aditivas (tablas, columnas, funciones y políticas nuevas; no tocan datos de clientes ni tablas existentes). Antes de
+  borrar nada, exportar las tablas `public.notification_deliveries` y `public.whatsapp_webhook_events` (son el único registro
+  de qué mensajes se enviaron y se cobraron). Solo si están vacías o ya respaldadas, y en este orden, ejecutar con
+  autorización de Hans: primero los `drop function if exists` y el `drop table if exists public.whatsapp_webhook_events`
+  de la cabecera de `20261209170000_whatsapp_webhook_inbox.sql`, luego `alter table public.notification_deliveries drop
+  column …` (cuatro columnas) y, por último, los `drop` de la cabecera de `20261209150000_notification_deliveries.sql`
+  (`drop table if exists public.notification_deliveries`). No se borra con `cascade` ni se ejecuta mientras
+  `WHATSAPP_ALERTS_ENABLED=true`. Para volver solo a la versión 1 de las funciones, reaplicar `20261209150000` tras
+  quitar las de `20261209170000`.
 
 ## 11. Pruebas
 
