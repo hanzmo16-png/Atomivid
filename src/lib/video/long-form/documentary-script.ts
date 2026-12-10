@@ -8,7 +8,7 @@ import { CitationRepairSchema, canonicalizeEditorialCitations, invalidEditorialC
  * rewrite budget covers duration and editorial defects; no audiovisual work here.
  */
 import { CreativeDirectionPromptSchema, LegacyCreativeDirectionPromptSchema, CreativeDirectionSchema, creativeDirectionIssues, anchorCreativeDirectionQuotes, anchorCreativeDirectionSpans, CREATIVE_WRITER_RULES, CREATIVE_REVIEWER_RULES, narrativeTiming, type CreativeHistoryEntry } from "./creative-direction";
-import { supplyProtectedAnthropic } from "@/lib/supply/anthropic";
+import { replayPaidScriptCall, supplyProtectedAnthropic } from "@/lib/supply/anthropic";
 import { documentaryOutputBudget } from "./script-output-budget";
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
@@ -324,6 +324,8 @@ export async function generateDocumentaryScript(input: {
   writerAttempt?: number;
   /** Test/replay port: replaces the provider call (same params, no network). */
   send?: (params: { model: string; max_tokens: number } & Record<string, unknown>) => Promise<WriterMessage>;
+  /** Read-only lookup of an already-paid response for exact params (tests inject it; production reads the ledger). */
+  replayPaid?: <T>(params: { model: string } & Record<string, unknown>) => Promise<T | null>;
   /** Solo pruebas: sustituye la llamada a Claude. */
   parse?: ScriptParse;
   /** Test injection must provide both ports: it never silently skips editorial review. */
@@ -400,10 +402,23 @@ No añadas notas de producción, listas de tomas ni indicaciones visuales a la n
       ...(outputBudget.effort ? { output_config: { effort: outputBudget.effort } } : {}),
     };
   };
+  // Only after a reasoning-only answer (no text, output limit reached): same budget, all of it for the fragments.
+  // Other calls keep their exact parameters, so every saved paid response still replays.
+  const writerParamsWithoutThinking = (system: string, prompt: string) => {
+    const { output_config: _effort, ...base } = writerParams(system, prompt) as ReturnType<typeof writerParams> & { output_config?: unknown };
+    void _effort;
+    return { ...base, thinking: { type: "disabled" as const } };
+  };
   const writeFragments = async (args: { system: string; prompt: string }) => {
     const system = `${args.system}\n${fragmentOutputContract(PlanFragmentPromptSchema, BeatFragmentSchema)}`;
     const draft = await writeFragmentDraft({ prompt: args.prompt, planSchema: PlanFragmentSchema, beatSchema: BeatFragmentSchema,
-      send: prompt => send(writerParams(system, prompt)), attempt: input.writerAttempt,
+      send: async (prompt, opts) => {
+        if (opts?.thinking !== false) return send(writerParams(system, prompt));
+        // Never pay twice: a response already paid for the ORIGINAL parameters (thinking on) is reused as is; only a
+        // genuinely new call goes out without reasoning (real replay of job 26919d06: n3–n5 were paid with thinking).
+        const paid = await (input.replayPaid ?? replayPaidScriptCall)<WriterMessage>(writerParams(system, prompt));
+        return paid ?? send(writerParamsWithoutThinking(system, prompt));
+      }, attempt: input.writerAttempt,
       onContinuation: async missing => input.onStage?.(missing.plan ? "Continuando el guion: plan narrativo"
         : `Continuando el guion: bloques ${missing.beats.map(i => i + 1).join(", ")}`) });
     // Fragment markers are transport only; the assembled document is validated whole (unknown keys are stripped).

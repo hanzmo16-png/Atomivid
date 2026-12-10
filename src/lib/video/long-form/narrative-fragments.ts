@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { DocumentaryResponseError } from "./json-response";
 import { LONG_FORM_MAX_BEATS } from "./duration-budget";
+import { acceptContract, duplicateJsonKey, parseJsonWithRepair, repairJsonSyntax } from "./response-normalizer";
 
 /** fragments-v1: the writer emits the narrative as independent, numbered
  * fragments (one plan + one object per beat). Each fragment is validated on its
@@ -61,17 +62,32 @@ export function collectFragments<P, B extends { narration: string }>(
   const next: FragmentSet<P, B> = { plan: set.plan, beats: new Map(set.beats), rejected: set.rejected, issues: [] };
   const note = (...labels: string[]) => { for (const l of labels) if (next.issues!.length < MAX_ISSUES_PER_RESPONSE && !next.issues!.includes(l)) next.issues!.push(l); };
   let sawPlan = false;
-  for (const raw of topLevelObjects(text)) {
-    let value: unknown;
-    try { value = JSON.parse(raw); } catch { next.rejected++; note("fragment:json_parse"); continue; }
+  // Same lossless syntax repairs as a whole document (response-normalizer.ts). An odd number of bare quotes can
+  // also shift the object boundaries, so when a fragment stays unreadable the scan is redone on the repaired text.
+  const tryParse = (raw: string) => { try { return { ok: true as const, value: parseJsonWithRepair(raw) }; } catch { return { ok: false as const }; } };
+  // (An odd count can even hide every boundary, leaving zero complete objects in the raw scan.)
+  let raws = topLevelObjects(text), viaRepair = false;
+  const repaired = repairJsonSyntax(text);
+  if (repaired.rules.length) {
+    const alt = topLevelObjects(repaired.text);
+    if (alt.filter(r => tryParse(r).ok).length > raws.filter(r => tryParse(r).ok).length) { raws = alt; viaRepair = true; }
+  }
+  for (const raw of raws) {
+    const read = tryParse(raw);
+    if (!read.ok) { next.rejected++; note("fragment:json_parse"); continue; }
+    // PR #199 rule, also for fragments: an object that only parses after a repair must not let a duplicate key win
+    // (`…"narration":"a",narration:"b"}` or an index swallowed by a bare quote). Refused like any unreadable fragment.
+    let strict = true; try { JSON.parse(raw); } catch { strict = false; }
+    if ((viaRepair || !strict) && duplicateJsonKey(strict ? raw : repairJsonSyntax(raw).text)) { next.rejected++; note("fragment:duplicate_key"); continue; }
+    const value: unknown = read.value;
     const kind = (value as { fragment?: unknown })?.fragment;
     if (kind === "plan") {
       sawPlan = true;
-      const parsed = planSchema.safeParse(value);
+      const parsed = acceptContract(planSchema, value);
       if (!parsed.success) { next.rejected++; note(...fragmentIssueLabels("plan", parsed.error)); continue; }
       next.plan ??= parsed.data;
     } else if (kind === "beat") {
-      const parsed = beatSchema.safeParse(value);
+      const parsed = acceptContract(beatSchema, value);
       const index = (value as { index?: unknown }).index;
       if (!parsed.success) { next.rejected++; note(...fragmentIssueLabels("beat", parsed.error)); continue; }
       if (!Number.isInteger(index) || (index as number) < 0 || (index as number) > LONG_FORM_MAX_BEATS - 1) { next.rejected++; note("beat:bad_index"); continue; }
@@ -131,12 +147,20 @@ export class FragmentNoProgressError extends DocumentaryResponseError {
   }
 }
 
+/** A response cut by the output limit that produced no text at all: the budget went entirely to reasoning. */
+export function thinkingExhausted(message: Message): boolean {
+  return message.stop_reason === "max_tokens"
+    && !message.content.some(b => b.type === "text" && (b.text ?? "").trim().length > 0);
+}
+
 /** Drive one writer draft to completeness: first call, then at most
  * MAX_CONTINUATIONS calls for missing fragments only. Each call goes through the
  * paid-call ledger, so an interruption replays saved responses for free. */
 export async function writeFragmentDraft<P extends { storyPlan: { sections: unknown[] } }, B extends { type: string; purpose: string; narration: string }>(args: {
   prompt: string;
-  send: (prompt: string) => Promise<Message>;
+  /** `opts.thinking === false`: the previous answer spent the WHOLE output budget on reasoning (no text at all), so
+   * the next call must leave the budget to the fragments (P0 2026-12-09, job 26919d06 call 2: 16 000 tokens, 0 text). */
+  send: (prompt: string, opts?: { thinking?: false }) => Promise<Message>;
   planSchema: z.ZodType<P>;
   beatSchema: z.ZodType<B>;
   onContinuation?: (missing: { plan: boolean; beats: number[] }) => Promise<void>;
@@ -144,13 +168,14 @@ export async function writeFragmentDraft<P extends { storyPlan: { sections: unkn
   attempt?: number;
 }): Promise<{ plan: P; beats: B[]; calls: number }> {
   let set: FragmentSet<P, B> = { beats: new Map(), rejected: 0 };
-  let prompt = args.prompt, calls = 0, escalated = false;
+  let prompt = args.prompt, calls = 0, escalated = false, noThinking = false;
   const sent = new Set<string>(), seen: string[] = [];
   const remember = (labels: string[] = []) => { for (const l of labels) if (!seen.includes(l) && seen.length < 24) seen.push(l); };
   for (;;) {
     sent.add(prompt);
-    const message = await args.send(prompt);
+    const message = await (noThinking ? args.send(prompt, { thinking: false }) : args.send(prompt));
     calls++;
+    if (thinkingExhausted(message)) noThinking = true;
     if (!["end_turn", "max_tokens"].includes(message.stop_reason ?? "")) throw new DocumentaryResponseError("El modelo no completó la respuesta.");
     const before = { plan: Boolean(set.plan), beats: set.beats.size };
     set = collectFragments(set, message, args.planSchema, args.beatSchema);

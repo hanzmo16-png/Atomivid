@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { readDocumentaryJson, DocumentaryResponseError } from './json-response';
+import { readDocumentaryJson, DocumentaryResponseError, schemaIssuePaths } from './json-response';
 import { sectionFunctionRepairTargets } from './editorial-function-repair';
 
 /** A completed, whole review may contain ONE orphan ] at the root object.
@@ -31,7 +31,11 @@ export function readEditorialJson(response: Parameters<typeof readDocumentaryJso
     if(quoted||escaped||stack.length||orphan<0)throw original;
     let value:unknown;
     try{value=JSON.parse(text.slice(0,orphan)+text.slice(orphan+1));}catch{throw original;}
-    if(!schema.safeParse(value).success&&!sectionFunctionRepairTargets(value,schema))throw original;
+    // P0 2026-12-09 (c2e24d3c n17): the document WAS readable once the orphan was removed; what failed is the review
+    // contract. Say that (with field paths, never values) instead of «no se pudo leer».
+    const checked=schema.safeParse(value);
+    if(!checked.success&&!sectionFunctionRepairTargets(value,schema))
+      throw new DocumentaryResponseError('La revisión editorial no cumple el formato requerido.',schemaIssuePaths(checked.error));
     return value;
   }
 }

@@ -6,6 +6,8 @@ import { Alert } from "@/components/ui/Alert";
 import { Field, INPUT_CLASS } from "@/components/ui/Field";
 import { createLongFormVideoRequest } from "./actions";
 import { SubmitButton } from "./SubmitButton";
+import { ScriptCostNote } from "./ScriptCostNote";
+import { configuredScriptCostCeilings } from "@/lib/video/long-form/script-cost-config";
 
 // QA real (2026-09-25, "GENERAR GUION NO HACE NADA EN PRODUCTION"): sin
 // esto, el Server Action de este formulario quedaba al límite por defecto
@@ -145,6 +147,10 @@ export default async function NewLongFormVideoPage({
             </div>
           </details>
 
+          <ScriptCostNote
+            ceilings={configuredScriptCostCeilings().ceilings}
+            initialMinutes={Number(durationMinutes) || 0}
+          />
           <SubmitButton />
           <p className="text-xs text-ink-faint">
             Escribir el guion tarda unos minutos y usa créditos del proveedor. La voz y las imágenes solo se producen después de

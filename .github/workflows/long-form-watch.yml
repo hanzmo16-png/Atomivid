@@ -1,0 +1,86 @@
+# VIGILANCIA LONG FORM — cada hora, solo lectura, USD 0 (P0 2026-12-09: dos guiones de 30 min fallaron por la
+# misma familia de causas y ningún sistema lo señaló).
+# scan  → SOLO la llave de Supabase, sin permisos de GitHub y sin llaves de proveedores: lee documentary_script_jobs
+#         y re-lee con el código actual las respuestas YA PAGADAS de guiones (canario del parser). No genera nada.
+# alert → SOLO el GITHUB_TOKEN (issues: write), sin llave de Supabase: abre o actualiza UN issue `long-form-vigilancia`
+#         cuando hay fallos repetidos, tasa de fallo alta, guiones colgados o respuestas pagadas ilegibles.
+#         El informe solo lleva conteos, etiquetas y firmas normalizadas: nunca temas, textos, usuarios ni importes.
+# Encendido por defecto en la rama principal; el propietario lo apaga con la variable LONG_FORM_WATCH_ENABLED=false.
+# No toca el corrector (sigue en HOLD), no fusiona, no despliega.
+name: Vigilancia Long Form
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: long-form-watch
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    name: Revisar guiones y canario (solo lectura)
+    if: vars.LONG_FORM_WATCH_ENABLED != 'false' && github.ref == 'refs/heads/claude/atomivid-mvp-setup-0079jv'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions: {}
+    outputs:
+      alert: ${{ steps.scan.outputs.alert }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        timeout-minutes: 4
+      - id: scan
+        timeout-minutes: 3
+        shell: bash
+        env:
+          LONG_FORM_WATCH_WINDOW_HOURS: ${{ vars.LONG_FORM_WATCH_WINDOW_HOURS }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          set -euo pipefail
+          node --import tsx scripts/long-form-watch.ts
+          cat long-form-watch.md >> "$GITHUB_STEP_SUMMARY"
+          a=$(node -e 'process.stdout.write(String(JSON.parse(require("fs").readFileSync("long-form-watch.json","utf8")).alert))')
+          echo "alert=$a" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.scan.outputs.alert == 'true'
+        with:
+          name: long-form-watch
+          retention-days: 7
+          path: long-form-watch.md
+
+  alert:
+    name: Avisar (issue)
+    needs: scan
+    if: needs.scan.outputs.alert == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: long-form-watch }
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh label create long-form-vigilancia --repo "$REPO" --color B60205 --description "Alertas de la vigilancia Long Form" 2>/dev/null || true
+          num=$(gh api "repos/$REPO/issues?labels=long-form-vigilancia&state=open&per_page=1" --jq '.[0].number // empty')
+          if [ -z "$num" ]; then
+            gh api "repos/$REPO/issues" -f title="Vigilancia Long Form: fallos recurrentes detectados" -f body="$(cat long-form-watch.md)" -f "labels[]=long-form-vigilancia" --jq .html_url
+          else
+            # Una actualización por cambio de contenido (no un comentario cada hora con lo mismo).
+            last=$(gh api "repos/$REPO/issues/$num/comments?per_page=100" --jq '[.[] | select(.body | contains("<!-- lfw:"))] | last | .body // ""' | grep -o 'lfw:[0-9a-f]*' || true)
+            body="$(grep -v '^\*\*Estado' long-form-watch.md)"
+            bodysum=$(printf '%s' "$body" | sha256sum | cut -c1-16)
+            if [ "$last" != "lfw:$bodysum" ]; then
+              gh api "repos/$REPO/issues/$num/comments" -f body="$(cat long-form-watch.md)
+          <!-- lfw:$bodysum -->" --jq .html_url
+            fi
+          fi

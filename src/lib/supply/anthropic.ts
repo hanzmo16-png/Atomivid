@@ -56,6 +56,26 @@ export async function replayPaidStep<T>(projectId: string, step: string, model: 
   }
   return null;
 }
+/**
+ * P0 2026-12-09 (revisión con datos reales del job 26919d06): ¿existe YA una respuesta pagada (COMMITTED) para estos
+ * parámetros exactos en el proyecto del contexto actual? Solo lee el libro y el resultado guardado: nunca reserva ni
+ * llama al proveedor. Sin guardia de suministro, o fuera de un contexto documental, devuelve null.
+ */
+export async function replayPaidScriptCall<T>(params: { model: string } & Record<string, unknown>,
+  deps: { store?: Pick<LedgerStore, "get">; results?: Pick<PaidResultStore, "getJson">; guard?: boolean; scope?: { projectId: string; intentId: string; stepKeyed?: boolean } } = {}): Promise<T | null> {
+  if (!(deps.guard ?? supplyGuardRequired())) return null;
+  const scope = deps.scope ?? context.getStore();
+  if (!scope || (scope as { stepKeyed?: boolean }).stepKeyed) return null;
+  const service = deps.store && deps.results ? null : createServiceClient();
+  const store = deps.store ?? supabaseLedgerStore(service!), results = deps.results ?? supabaseResultStore(service!);
+  const spec: PaidCallSpec = { projectId: scope.projectId, shotId: `script:${scope.intentId}:${stableHash(params, 16)}`, provider: "anthropic",
+    model: params.model, method: "generate_script", inputFingerprint: params, reservedUsd: 0 };
+  for (let ordinal = 0; ordinal <= SCRIPT_REJECTED_RETRIES; ordinal++) {
+    const op = await store.get(paidCallKey(spec, ordinal));
+    if (op?.status === "COMMITTED" && op.resultRef) return results.getJson<T>(op.resultRef);
+  }
+  return null;
+}
 /** Every guarded script call of this video request (any intent, legacy random ones included). */
 export async function loadScriptOperations(projectId: string): Promise<ScriptOpRow[]> {
   const { data, error } = await createServiceClient().from("pi_paid_operations").select("status, shot_id, updated_at, idempotency_key")

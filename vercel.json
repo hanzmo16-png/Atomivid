@@ -2,6 +2,7 @@
   "git": {
     "deploymentEnabled": {
       "codex/provider-monitor-ready": false,
+      "claude/longform-fallo-biblioteca": false,
       "codex/internal-readiness-isolated": false,
       "claude/video-review": false,
       "claude/pilot-diag": false,
