@@ -34,6 +34,7 @@ import { showcaseItems } from "@/components/cinematic/showcase";
 import { VideoBackground } from "@/components/dashboard/VideoBackground";
 import { deleteLibraryItems } from "./library-actions";
 import { BULK_FORM_ID, ConfirmSubmit, SelectForDelete } from "@/components/library/LibraryControls";
+import { LibraryVisibility, LibraryVisibilityItem } from "@/components/library/LibraryVisibility";
 import { libraryNotice } from "@/lib/video/library-notice";
 import { requestLibraryActions, scriptJobLibraryActions } from "@/lib/video/library-view";
 
@@ -185,6 +186,7 @@ export default async function DashboardPage({
         )}
       </div>
 
+      <LibraryVisibility key={user?.id ?? "anonymous"} ownerId={user?.id ?? "anonymous"} items={[...(scriptJobs ?? []).map(j => ({ key: `script:${j.id}`, failed: j.status === "failed" })), ...(requests ?? []).map(r => ({ key: `request:${r.id}`, failed: r.status === "failed" }))]}>
       {libNotice && <div className="mt-4"><Alert tone={libNotice.tone} role="status">{libNotice.text}</Alert></div>}
       {(() => {
         // Selección múltiple: cada tarjeta eliminable trae su casilla (atributo form); aquí el único botón que las envía.
@@ -204,7 +206,7 @@ export default async function DashboardPage({
         // borra nada; siguen con su acción). La que se acaba de abrir (?script_job=) siempre queda a la vista.
         const jobs = splitHistory((scriptJobs ?? []).filter((j) => j.id !== script_job), nowMs);
         const visible = [...(scriptJobs ?? []).filter((j) => j.id === script_job), ...jobs.visible];
-        const item = (job: ScriptJobSummary) => <li key={job.id}><ScriptJobCard job={job} nowMs={nowMs}/></li>;
+        const item = (job: ScriptJobSummary) => <LibraryVisibilityItem key={job.id} itemKey={`script:${job.id}`} failed={job.status === "failed"}><ScriptJobCard job={job} nowMs={nowMs}/></LibraryVisibilityItem>;
         return (<>
           {visible.length > 0 && <ul className="mt-6 space-y-3">{visible.map(item)}</ul>}
           {jobs.old.length > 0 && (
@@ -239,7 +241,7 @@ export default async function DashboardPage({
       )) : (() => {
         const { visible, old } = splitHistory(historyState.requests, nowMs);
         const card = (req: (typeof visible)[number]) => (
-          <li key={req.id}>
+          <LibraryVisibilityItem key={req.id} itemKey={`request:${req.id}`} failed={req.status === "failed"}>
             <RequestCard request={req} videoUrl={req.video_path ? videoUrlByPath.get(req.video_path) : null} nowMs={nowMs} avatarRecovery={avatarRecoveries.get(req.id)} />
             {requestLibraryActions(req, nowMs).deletable && (
               <div className="mt-1 flex flex-wrap items-center gap-3 px-1">
@@ -249,7 +251,7 @@ export default async function DashboardPage({
                 </form>
               </div>
             )}
-          </li>
+          </LibraryVisibilityItem>
         );
         return (<>
           {visible.length > 0 && <ul className="mt-6 space-y-3">{visible.map(card)}</ul>}
@@ -262,6 +264,7 @@ export default async function DashboardPage({
           )}
         </>);
       })()}
+      </LibraryVisibility>
     </div>
   );
 }
