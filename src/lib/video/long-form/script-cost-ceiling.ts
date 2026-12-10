@@ -19,17 +19,22 @@ export const INPUT_CEILING = { research: 30_000, writer: 40_000, correctionWrite
 type Call = { label: string; count: number; inputTokens: number; outputTokens: number; webSearches?: number };
 const usd = (c: Call, r: Rates) => c.count * ((c.inputTokens * r.inputUsdPer1M + c.outputTokens * r.outputUsdPer1M) / 1e6 + (c.webSearches ?? 0) * r.webSearchUsd);
 
+/** Each repair is its own paid call: input tokens cannot be merged across calls. */
+function editorialPass(beats: number): Call[] {
+  const reviewOut = Math.max(6000, 600 * beats);
+  return [
+    { label: "revisión editorial", count: 1, inputTokens: INPUT_CEILING.review, outputTokens: reviewOut },
+    { label: "reparación de referencias del revisor", count: 1, inputTokens: INPUT_CEILING.repair, outputTokens: 2000 },
+    { label: "reparación de la apertura", count: 1, inputTokens: INPUT_CEILING.smallRepair, outputTokens: 800 },
+    { label: "reclasificación de funciones", count: 1, inputTokens: INPUT_CEILING.repair, outputTokens: FUNCTION_REPAIR_MAX_TOKENS },
+  ];
+}
+
 export function scriptCallPlan(minutes: number, model = "claude-sonnet-5"): Call[] {
   const beats = Math.min(20, Math.max(5, Math.round(minutes * 60 / 90)));
   const writerOut = documentaryOutputBudget(model).max_tokens;
   const writerCalls = 1 + MAX_CONTINUATIONS;
-  const reviewOut = Math.max(6000, 600 * beats);
-  const perPass: Call[] = [
-    { label: "revisión editorial", count: 1, inputTokens: INPUT_CEILING.review, outputTokens: reviewOut },
-    { label: "reparación de referencias del revisor", count: 1, inputTokens: INPUT_CEILING.repair, outputTokens: 1500 },
-    { label: "reparación de la apertura", count: 1, inputTokens: INPUT_CEILING.smallRepair, outputTokens: 800 },
-    { label: "reclasificación de funciones", count: 1, inputTokens: INPUT_CEILING.repair, outputTokens: FUNCTION_REPAIR_MAX_TOKENS },
-  ];
+  const perPass = editorialPass(beats);
   return [
     // Research: 1 search; extended reasoning can double the visible output, as the ledger reservation assumes.
     { label: "investigación (1 búsqueda web)", count: 1, inputTokens: INPUT_CEILING.research, outputTokens: 4000 * 2, webSearches: 1 },
@@ -51,8 +56,7 @@ export function scriptCostCeiling(minutes: number, rates: Rates = DEFAULT_RATES,
   const beats = Math.min(20, Math.max(5, Math.round(minutes * 60 / 90)));
   // Owner actions after a failure, each bounded by the job's counters (script-jobs.ts).
   const extraRound = usd({ label: "", count: 1 + MAX_CONTINUATIONS, inputTokens: INPUT_CEILING.correctionWriter, outputTokens: writerOut }, rates)
-    + usd({ label: "", count: 1, inputTokens: INPUT_CEILING.review, outputTokens: Math.max(6000, 600 * beats) }, rates)
-    + usd({ label: "", count: 1, inputTokens: INPUT_CEILING.repair, outputTokens: 1500 + 800 + FUNCTION_REPAIR_MAX_TOKENS }, rates);
+    + editorialPass(beats).reduce((sum, call) => sum + usd(call, rates), 0);
   const retry = usd({ label: "", count: 1 + MAX_CONTINUATIONS, inputTokens: INPUT_CEILING.correctionWriter, outputTokens: writerOut }, rates);
   const withAllOwnerActions = run + MAX_EDITORIAL_ROUNDS * extraRound + MAX_SCRIPT_RETRIES * retry;
   return { calls: lines, callCount: lines.reduce((s, l) => s + l.count, 0), run, extraRound, retry, withAllOwnerActions };
