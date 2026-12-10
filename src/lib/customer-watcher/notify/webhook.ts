@@ -9,8 +9,8 @@
  *         Solo se leen `statuses` (sent/delivered/read/failed) del número propio; los mensajes entrantes se ignoran
  *         (no se guardan: podrían traer datos personales). Nunca se registra el número del destinatario.
  */
-import { createHmac, timingSafeEqual } from "node:crypto";
-import type { WebhookUpdate } from "./store";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { INGEST_ZERO, type IngestResult, type WebhookUpdate } from "./store";
 
 export type WebhookEnv = { WHATSAPP_VERIFY_TOKEN?: string; WHATSAPP_APP_SECRET?: string; WHATSAPP_PHONE_NUMBER_ID?: string };
 export type HttpResult = { status: number; body: string; contentType: "text/plain" | "application/json" };
@@ -40,14 +40,15 @@ const STATUS = new Set(["sent", "delivered", "read", "failed"]);
 const MSG_ID = /^[A-Za-z0-9._=:+/-]{8,200}$/;
 const IDEM = /^atv-[a-f0-9]{24}$/;
 
-export function parseStatuses(payload: unknown, phoneNumberId?: string): WebhookUpdate[] {
+/** Solo estados del número configurado: sin phoneNumberId o sin metadata.phone_number_id no se acepta nada (F6). */
+export function parseStatuses(payload: unknown, phoneNumberId: string): WebhookUpdate[] {
   const p = payload as { object?: string; entry?: { changes?: { field?: string; value?: { metadata?: { phone_number_id?: string }; statuses?: unknown[] } }[] }[] };
-  if (!p || p.object !== "whatsapp_business_account" || !Array.isArray(p.entry)) return [];
+  if (!p || p.object !== "whatsapp_business_account" || !Array.isArray(p.entry) || typeof phoneNumberId !== "string" || !/^\d{5,32}$/.test(phoneNumberId)) return [];
   const out: WebhookUpdate[] = [];
   for (const e of p.entry) for (const c of e?.changes ?? []) {
     if (c?.field !== "messages") continue;
     const v = c.value;
-    if (phoneNumberId && v?.metadata?.phone_number_id !== phoneNumberId) continue; // otro número del mismo WABA
+    if (v?.metadata?.phone_number_id !== phoneNumberId) continue; // otro número del mismo WABA, o sin metadata: falla cerrado
     for (const s of (v?.statuses ?? []) as { id?: unknown; status?: unknown; timestamp?: unknown; biz_opaque_callback_data?: unknown; errors?: { code?: unknown }[] }[]) {
       if (typeof s?.id !== "string" || !MSG_ID.test(s.id) || typeof s.status !== "string" || !STATUS.has(s.status)) continue;
       const ts = Number(s.timestamp);
@@ -63,16 +64,40 @@ export function parseStatuses(payload: unknown, phoneNumberId?: string): Webhook
   return out;
 }
 
-export async function handleWebhookPost(rawBody: string, signatureHeader: string | null, env: WebhookEnv, apply: (u: WebhookUpdate) => Promise<boolean>): Promise<HttpResult> {
+/** Estados por llamada a la bandeja (whatsapp_webhook_ingest acepta hasta 5000). */
+export const INGEST_CHUNK = 500;
+
+export type Ingest = (updates: WebhookUpdate[], bodySha256: string) => Promise<IngestResult>;
+
+/**
+ * `rawBody` son los BYTES crudos tal como llegaron (la firma se calcula sobre ellos, antes de cualquier JSON.parse).
+ * Bandeja durable (Codex #429 F1): tras validar firma y número, TODOS los estados se guardan en
+ * `whatsapp_webhook_events` (idempotente por sha256(wamid:estado)) ANTES de responder 200. Si no se pudo guardar
+ * (Supabase caído, migración ausente, respuesta inesperada) responde 503: Meta reintenta la entrega hasta 7 días y
+ * la reentrega es idempotente. Aplicar el estado es aparte (en línea, mejor esfuerzo; lo pendiente lo reaplica
+ * whatsapp_inbox_replay desde el job notify), así un fallo al aplicar no pierde el evento.
+ * Fail-closed (F6): sin WHATSAPP_APP_SECRET o sin WHATSAPP_PHONE_NUMBER_ID → 404.
+ */
+export async function handleWebhookPost(rawBody: string | Buffer, signatureHeader: string | null, env: WebhookEnv, ingest: Ingest): Promise<HttpResult> {
   const secret = (env.WHATSAPP_APP_SECRET ?? "").trim();
-  if (!secret) return text(404, "not found");
+  const phone = (env.WHATSAPP_PHONE_NUMBER_ID ?? "").trim();
+  if (!secret || !/^\d{5,32}$/.test(phone)) return text(404, "not found");
   if (rawBody.length > 1_000_000) return text(413, "too large");
   if (!verifySignature(rawBody, signatureHeader, secret)) return text(401, "invalid signature");
   let payload: unknown;
-  try { payload = JSON.parse(rawBody); } catch { return text(400, "bad json"); }
-  const updates = parseStatuses(payload, (env.WHATSAPP_PHONE_NUMBER_ID ?? "").trim() || undefined);
-  let applied = 0;
-  for (const u of updates) if (await apply(u)) applied++;
-  // 200 aunque no aplique: Meta reintenta los no-2xx y un estado desconocido no debe convertirse en tormenta de reintentos.
-  return json(200, { received: updates.length, applied });
+  try { payload = JSON.parse(typeof rawBody === "string" ? rawBody : rawBody.toString("utf8")); } catch { return text(400, "bad json"); }
+  const updates = parseStatuses(payload, phone);
+  if (updates.length === 0) return json(200, { received: 0, ...INGEST_ZERO });
+  const sha = createHash("sha256").update(rawBody).digest("hex");
+  const total = { ...INGEST_ZERO };
+  try {
+    for (let i = 0; i < updates.length; i += INGEST_CHUNK) {
+      const r = await ingest(updates.slice(i, i + INGEST_CHUNK), sha);
+      for (const k of Object.keys(total) as (keyof IngestResult)[]) total[k] += r[k];
+    }
+  } catch {
+    // No se pudo GUARDAR: respuesta reintentable. Sin detalles en la respuesta ni en el log.
+    return { status: 503, body: "retry", contentType: "text/plain" };
+  }
+  return json(200, { received: updates.length, ...total });
 }

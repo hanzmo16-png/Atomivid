@@ -3,11 +3,13 @@
  *
  * Política anti-duplicados (un mensaje nunca debe llegar dos veces):
  *  - 2xx con messages[0].id            → aceptado (Meta lo tomó). No se reintenta jamás.
- *  - 429, 5xx, o error de Meta temporal → NO aceptado: se reintenta con espera exponencial (máx. maxAttempts).
+ *  - 429 o límite de tasa de Meta      → rechazado ANTES de procesar: se reintenta con espera (máx. maxAttempts).
+ *  - 5xx o error de Meta ambiguo       → INCIERTO (Codex #429 F7): el cuerpo ya se envió y Meta pudo haberlo
+ *    (1, 2, 131000, 131016)              aceptado antes de fallar. NO se reintenta: se espera el webhook y, si no
+ *                                        confirma dentro de la ventana, sale UN correo de respaldo.
  *  - 4xx (salvo 429)                   → permanente (plantilla, número, permisos): sin reintento.
- *  - error de red ANTES de respuesta   → si es de conexión (DNS/rechazo) no salió: se reintenta.
- *  - timeout / respuesta ilegible      → INCIERTO: Meta pudo haberlo aceptado. NO se reintenta por WhatsApp;
- *                                        el llamador pasa al correo de respaldo (otro canal, no duplica WhatsApp).
+ *  - error de red sin conexión         → DNS/rechazo/red inalcanzable: no salió → se reintenta.
+ *  - timeout / conexión cortada (ECONNRESET) / respuesta ilegible / 2xx sin id → INCIERTO, sin reintento.
  * Nunca se registra el token, el número destino ni el cuerpo de error (solo códigos).
  */
 import type { WhatsAppConfig } from "./config";
@@ -17,8 +19,10 @@ export type SendOutcome =
   | { outcome: "failed"; code: string; attempts: number }
   | { outcome: "uncertain"; code: string; attempts: number };
 
-/** Códigos de error de Meta que indican «no se procesó, intenta luego» (aunque lleguen con HTTP 400). */
-export const RETRYABLE_META_CODES = new Set([1, 2, 4, 80007, 130429, 131016]);
+/** Límites de tasa de Meta: la solicitud se rechazó sin procesarse (aunque llegue con HTTP 400) → reintentable. */
+export const RETRYABLE_META_CODES = new Set([4, 80007, 130429]);
+/** Errores «desconocido / servicio no disponible» de Meta: pudo procesarse → incierto, nunca reintento ciego. */
+export const AMBIGUOUS_META_CODES = new Set([1, 2, 131000, 131016]);
 const CONNECT_ERRORS = /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ECONNRESET_BEFORE_SEND|ENETUNREACH/;
 
 export type SendDeps = { fetcher?: typeof fetch; sleep?: (ms: number) => Promise<void>; random?: () => number };
@@ -45,7 +49,8 @@ export async function classifyResponse(r: Response): Promise<Classified> {
   const code = `HTTP_${r.status}${metaCode != null ? `_META_${metaCode}` : ""}`;
   const ra = Number(r.headers.get("retry-after"));
   const retryAfter = Number.isFinite(ra) && ra > 0 ? ra : null;
-  if (r.status === 429 || r.status >= 500 || (metaCode != null && RETRYABLE_META_CODES.has(metaCode))) return { kind: "retry", code, retryAfter };
+  if (r.status >= 500 || (metaCode != null && AMBIGUOUS_META_CODES.has(metaCode))) return { kind: "uncertain", code };
+  if (r.status === 429 || (metaCode != null && RETRYABLE_META_CODES.has(metaCode))) return { kind: "retry", code, retryAfter };
   return { kind: "permanent", code };
 }
 

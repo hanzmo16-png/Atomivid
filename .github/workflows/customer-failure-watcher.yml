@@ -155,3 +155,31 @@ jobs:
           CUSTOMER_WATCHER_ENABLED: ${{ vars.CUSTOMER_WATCHER_ENABLED }}
           NOTIFY_RESULT: ${{ needs.notify.result }}
           GITHUB_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: fallback-posted, path: fallback-posted.json, retention-days: 7 }
+
+  fallback-confirm:
+    name: Confirmar respaldos publicados (BD)
+    needs: [fallback]
+    # Confirmación durable: las claves publicadas (o ya publicadas) pasan a 'posted' y salen de la re-entrega.
+    if: always() && vars.WHATSAPP_ALERTS_ENABLED == 'true' && needs.fallback.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        timeout-minutes: 4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        continue-on-error: true # sin artefacto (vigilante apagado) = nada que confirmar
+        with: { name: fallback-posted }
+      - run: node --import tsx src/lib/customer-watcher/cli.ts confirm-fallback
+        timeout-minutes: 2
+        env:
+          CUSTOMER_WATCHER_ENABLED: ${{ vars.CUSTOMER_WATCHER_ENABLED }}
+          WHATSAPP_ALERTS_ENABLED: ${{ vars.WHATSAPP_ALERTS_ENABLED }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

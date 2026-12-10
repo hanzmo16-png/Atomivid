@@ -6,12 +6,17 @@ on:
     paths:
       - 'src/lib/customer-watcher/**'
       - 'src/app/api/webhooks/whatsapp/**'
+      - 'src/proxy.ts'
+      - 'src/proxy.test.ts'
       - 'supabase/migrations/*notification_deliveries.sql'
       - 'supabase/migrations/verify/notification_deliveries.sql'
+      - 'supabase/migrations/*whatsapp_webhook_inbox.sql'
+      - 'supabase/migrations/verify/whatsapp_webhook_inbox.sql'
       - 'scripts/qa/notification-deliveries-db.sh'
       - '.github/workflows/customer-failure-watcher.yml'
       - '.github/workflows/watcher-whatsapp-tests.yml'
       - 'docs/watcher-whatsapp.md'
+      - 'docs/whatsapp-webhook-meta-setup.md'
   workflow_dispatch:
 permissions:
   contents: read
@@ -31,8 +36,11 @@ jobs:
         timeout-minutes: 6
       - name: Unitarias + integración con Meta/GitHub/Supabase simulados (incluye regresión #426/#427)
         timeout-minutes: 4
-        run: node --import tsx --test --test-reporter=spec src/lib/customer-watcher/notify/notify.test.ts src/lib/customer-watcher/watch.test.ts src/app/api/webhooks/whatsapp/route.test.ts
-      - name: Migración notification_deliveries en Postgres desechable (topes, dedupe, permisos, concurrencia)
+        run: node --import tsx --test --test-reporter=spec src/lib/customer-watcher/notify/notify.test.ts src/lib/customer-watcher/watch.test.ts src/app/api/webhooks/whatsapp/route.test.ts src/proxy.test.ts
+      - name: Regresiones de webhooks de avatar (20, no deben cambiar)
+        timeout-minutes: 3
+        run: node --import tsx --test --test-reporter=spec src/app/api/webhooks/avatar/route.test.ts src/lib/video/avatar/webhook.test.ts
+      - name: Migraciones notification_deliveries + bandeja del webhook en Postgres desechable (topes, dedupe, F1–F7, permisos, concurrencia)
         timeout-minutes: 4
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq postgresql >/dev/null
