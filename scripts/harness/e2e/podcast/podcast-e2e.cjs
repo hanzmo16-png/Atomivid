@@ -444,7 +444,15 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
     if (!m.topic) await W().getByLabel("Guion", { exact: true }).fill(m.script);
     await next(); await advanced();
     if (m.count === 2 && (m.mode === "Solo audio" || m.mode === "Narración con imágenes")) await W().getByLabel("Dos voces que se alternan").check();
-    if (m.count === 2) { await W().getByLabel("Personalidad A").fill("Curioso, hace preguntas"); await W().getByLabel("Personalidad B").fill("Escéptica, discrepa con datos"); await W().getByLabel("Género B").selectOption("femenino"); }
+    if (m.count === 2) {
+      // Selecting two voices mounts B's optional controls after the first disclosure pass.
+      // Wait for the new participant before revealing its real fields; never fill hidden inputs forcibly.
+      await W().getByLabel("Personalidad B").waitFor({ state: "attached" });
+      await advanced();
+      await W().getByLabel("Personalidad A").fill("Curioso, hace preguntas");
+      await W().getByLabel("Personalidad B").fill("Escéptica, discrepa con datos");
+      await W().getByLabel("Género B").selectOption("femenino");
+    }
     await snap("paso01b-participantes");
     await W().getByLabel("Voz A").selectOption(m.voices[0]); if (m.count === 2) await W().getByLabel("Voz B").selectOption(m.voices[1]);
     const duroOpts = await W().locator('option[value="CeFSZuaHs4SxcBxb9nCr"]').evaluateAll((os) => os.map((o) => ({ disabled: o.disabled, text: o.textContent })));
