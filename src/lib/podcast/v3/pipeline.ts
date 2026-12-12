@@ -24,6 +24,7 @@ import { NEGATIVE_ACTUAL, keywords, salientTerms, planEpisode, planIssues, topic
 import { autoMood, ensureBundledMusic } from "./music-library";
 import { estimateSeconds, narrationTurns, parseLabeledScript, type Turn } from "./script";
 import type { Mood, StudioSpec } from "./spec";
+import { dialogueTurnsOrThrow, type DialogueSource } from "./dialogue";
 
 export type ProviderLabel = "mock" | "real adapter (untested live)";
 export type TtsProvider = { name: string; label: ProviderLabel; model: string;
@@ -97,14 +98,19 @@ export function studioRunErrorFailsEpisode(e: unknown): boolean {
   return !(e instanceof DuplicateRunError);
 }
 
-export type StudioTurns = { turns: Turn[]; names: Record<"A" | "B", string> };
-/** Turnos según el modo: guion etiquetado (diálogo) o párrafos (narración/avatar; 2 voces alternan). */
+export type StudioTurns = { turns: Turn[]; names: Record<"A" | "B", string>;
+  /** Cómo se obtuvieron los turnos de la conversación y qué se reparó (visible en la estimación). Solo en «dialogo». */
+  script?: { source: DialogueSource; repairs: string[] } };
+/**
+ * Turnos según el modo. «dialogo»: contrato de turnos A/B (dialogue.ts) con reparación determinista; si el guion no se
+ * puede convertir en conversación lanza ScriptContractError (422, con código y mensaje accionable) ANTES de cualquier
+ * gasto. Antes era un Error genérico → 500 sin JSON (incidente 2026-12-12). Narración/avatar: párrafos (2 voces alternan).
+ */
 export function turnsFor(spec: StudioSpec): StudioTurns {
   const names = { A: spec.participants[0]?.name ?? "A", B: spec.participants[1]?.name ?? "B" };
   if (spec.mode === "dialogo") {
-    const p = parseLabeledScript(spec.script, names);
-    if (!p) throw new Error("El guion de conversación necesita etiquetas de hablante (por ejemplo «Ana: …» y «Luis: …»).");
-    return { turns: p.turns, names };
+    const d = dialogueTurnsOrThrow(spec.script, names, spec.dialogue);
+    return { turns: d.turns, names, script: { source: d.source, repairs: d.repairs } };
   }
   const labeled = spec.participants.length === 2 ? parseLabeledScript(spec.script, names) : null;
   return { turns: labeled?.turns ?? narrationTurns(spec.script, spec.participants.length === 2 ? 2 : 1), names };
@@ -195,11 +201,12 @@ export const opaqueMatte: Matter = async (input, _out, still) => {
   return { fg: input, alpha: null, w: w || 480, h: h || 640, face: null, still };
 };
 
-export type Preflight = { turns: Turn[]; names: Record<"A" | "B", string>; plan: EditorialPlan; estimate: CostEstimate; mood: Mood; ttsChars: number; assets: VisualAsset[] };
+export type Preflight = { turns: Turn[]; names: Record<"A" | "B", string>; plan: EditorialPlan; estimate: CostEstimate; mood: Mood; ttsChars: number; assets: VisualAsset[];
+  script?: StudioTurns["script"] };
 
 /** Paso 9 del asistente: plan y costo ANTES de generar (sin llamadas de pago; búsqueda de imágenes gratuita). */
 export async function preflight(spec: StudioSpec, providers: Providers, rates?: StudioRates): Promise<Preflight> {
-  const { turns, names } = turnsFor(spec);
+  const { turns, names, script } = turnsFor(spec);
   const audioOnly = spec.output === "audio";
   const assets = audioOnly || spec.visual.provider === "solo_set" ? [] : await gatherAssets(turns, providers.images, spec.title, spec.visual.recreations, spec.topic);
   const plan = planEpisode({ mode: spec.mode, turns, assets, topicTerms: topicTermsFor(spec, turns), avatarFrequency: spec.mode === "narracion" ? 0 : spec.visual.avatar_frequency, avatarMaxSeconds: spec.visual.avatar_max_seconds, ...avatarLimits(spec),
@@ -213,7 +220,7 @@ export async function preflight(spec: StudioSpec, providers: Providers, rates?: 
     ...(providers.images.generate ? { illustrations: { count: illustrations, usdPerImage: providers.images.generateUsd ?? 0, styleUsd: providers.images.styleUsd ?? 0, retries: imageRetries(illustrations) } } : {}),
     ...(providers.director ? { director: { briefUsd: providers.director.briefUsd, verifyUsd: providers.director.verifyUsd, verifyBatchUsd: providers.director.verifyBatchUsd } } : {}) });
   const mood = spec.music.mood === "auto" ? autoMood(spec.script) : spec.music.mood;
-  return { turns, names, plan, estimate, mood, ttsChars, assets };
+  return { turns, names, plan, estimate, mood, ttsChars, assets, script };
 }
 /** Límites acumulados del episodio para el planificador (los mismos al estimar y al producir). */
 export function avatarLimits(spec: StudioSpec): { avatarTotalSeconds?: number; avatarClipsMax?: number } {

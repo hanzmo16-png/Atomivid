@@ -1,6 +1,7 @@
 /** Podcast 2.1 Estudio — estado del asistente de 10 pasos (puro: cliente y pruebas). Borrador persistido en localStorage
  * (y el episodio creado, en el servidor): volver atrás o recargar no pierde la configuración. */
 import type { Mood, StudioMode, StudioSet } from "./spec";
+import { normalizeDialogue } from "./dialogue";
 import { DURATION_TOLERANCE, OPEN_CLOSE_SECONDS, SPOKEN_CHARS_PER_SECOND, TURN_GAP_SECONDS } from "./script";
 import { STUDIO_IDS, legacyStudio } from "./studios";
 import { catalogHost, type CatalogHost } from "./catalog";
@@ -55,6 +56,11 @@ export type WizardDraft = {
   /** Guion con IA en curso (escaleta y bloques ya escritos): permite continuar desde el último bloque válido tras un
    *  error o una recarga. Lo valida el servidor en cada paso; null = ninguno en curso. */
   scriptJob?: unknown | null;
+  /** Turnos estructurados de la conversación que escribió Atomivid (contrato de dialogue.ts). Si el cuadro «Guion» se
+   *  edita, dejan de coincidir y manda el texto (con reparación determinista). */
+  dialogue?: { speaker: "A" | "B"; text: string }[] | null;
+  /** Clave de idempotencia del borrador que se va a crear (doble clic / reintento → el mismo borrador). */
+  createKey?: string | null;
 };
 const P = (name: string): WizardParticipant => ({ name, role: "", gender: "neutro", style: "", personality: "", voice_id: "", voice_kind: "sintetica", avatar: { kind: "ninguno" }, host: null });
 
@@ -137,7 +143,11 @@ export function stepErrors(d: WizardDraft, step: number, ctx: { unavailableVoice
   if (step === STEP.modalidad && !d.modality) e.push("Elige cómo quieres tu podcast.");
   if (step === STEP.tema) {
     if (!d.title.trim()) e.push("Escribe un título.");
-    if (d.script.trim().length < 20) e.push(d.mode === "dialogo" ? "Pega un guion con nombres (por ejemplo «Ana: …») o genera la conversación desde el tema." : "Escribe o pega el texto del episodio (mínimo 20 caracteres).");
+    // Conversación: el mismo contrato que el servidor (dialogue.ts), antes de pedir la estimación. Nunca se pide al
+    // cliente que escriba etiquetas de hablante: los mensajes llevan a «Generar conversación desde el tema».
+    const dlg = d.mode === "dialogo" ? normalizeDialogue(d.script, { A: d.participants[0].name.trim() || "A", B: d.participants[1].name.trim() || "B" }, d.dialogue) : null;
+    if (dlg && !dlg.ok) e.push(dlg.message);
+    else if (d.mode !== "dialogo" && d.script.trim().length < 20) e.push("Escribe o pega el texto del episodio (mínimo 20 caracteres).");
     else if (durationFit(d.script, d.minutes) === "largo") e.push(`El guion dura unos ${estimateMinutes(d.script).toFixed(1)} min y el objetivo es ${d.minutes} min: acórtalo o sube la duración (la voz no se acelera para que quepa).`);
   }
   if (step === STEP.participantes) for (const p of active) if (!p.name.trim()) e.push("Cada participante necesita un nombre.");
@@ -238,7 +248,18 @@ function legacySpecKey(d: WizardDraft): string {
 }
 
 /** El borrador deja de apuntar a un episodio: la próxima «Generación» crea uno nuevo (el anterior queda intacto). */
-export const releaseEpisode = (d: WizardDraft): WizardDraft => ({ ...d, episodeId: null, draftId: null, authorized: false, boundSpec: null });
+export const releaseEpisode = (d: WizardDraft): WizardDraft => ({ ...d, episodeId: null, draftId: null, authorized: false, boundSpec: null, createKey: null });
+
+/**
+ * Clave de idempotencia para «create»: la del borrador + una huella de SU configuración. Un doble clic o un reintento con
+ * la misma configuración recibe el mismo episodio; otra configuración nunca recibe el episodio de la anterior.
+ */
+export function createIdempotencyKey(d: WizardDraft, key: string): string {
+  let h = 0x811c9dc5;
+  const s = specKey(d);
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return `${key.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 60)}-${h.toString(16).padStart(8, "0")}`;
+}
 
 /**
  * Incidente 2026-10-29 (falso 0 % → 100 %): el borrador guardado en el navegador conservaba `episodeId`/`draftId` de una
@@ -258,6 +279,7 @@ export function draftToSpec(d: WizardDraft) {
   const ids = ["A", "B"] as const;
   return {
     mode: d.mode, title: d.title.trim(), topic: d.topic.trim(), script: d.script.trim(), target_minutes: d.minutes, language: d.language,
+    ...(d.mode === "dialogo" && d.dialogue && d.dialogue.length >= 2 ? { dialogue: d.dialogue } : {}),
     participants: d.participants.slice(0, d.count).map((p, i) => ({ id: ids[i], name: p.name.trim() || ids[i], role: p.role, gender: p.gender, style: p.style, personality: p.personality, voice_id: p.voice_id, voice_kind: p.voice_kind,
       avatar: p.avatar.kind === "foto" ? { kind: "foto", photo_path: p.avatar.photo_path, consent: { given: p.avatar.consent, at: p.avatar.consent_at ?? new Date().toISOString(), text: CONSENT_TEXT } } : p.avatar })),
     visual: { set: d.set, swap_sides: d.swap, subtitles: d.subtitles, avatar_frequency: d.avatarFrequency, avatar_max_seconds: d.avatarMaxSeconds, recreations: d.recreations && d.provider === "recraft", provider: d.modality === "audio" ? "solo_set" : d.provider,
@@ -415,4 +437,13 @@ export function restorePreviousDraft(store: DraftStore, opts?: { now?: string; i
   writeRecovery(store, next, parsed.legacy);
   store.setItem(WIZARD_STORAGE_KEY, head.raw);
   return { restored: true, step: head.step };
+}
+
+/**
+ * Mensaje para la persona a partir de la respuesta del servidor (estimar/crear/autorizar). Una sesión vencida no debe
+ * verse como «No autenticado»: se dice qué pasó, que el borrador sigue guardado y que no se cobró nada.
+ */
+export function apiErrorMessage(status: number, error: string): string {
+  if (status === 401) return "Tu sesión expiró. Inicia sesión de nuevo: tu borrador sigue guardado en este navegador y no se hizo ningún cargo.";
+  return error;
 }

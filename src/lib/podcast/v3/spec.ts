@@ -66,7 +66,12 @@ export const StudioSpec = z.object({
   language: z.enum(["es", "en"]).default("es"),
   topic: z.string().trim().max(2_000).default(""),
   // 60 min con nombres de 60 caracteres no cabe en 30.000: 45 min realistas ya pasan de ahí y el peor caso de 60 min ronda 130.000.
-  script: z.string().trim().min(20).max(140_000),
+  script: z.string().trim().min(20, "Todavía no hay guion. Escribe tu idea en «Tema» y pulsa «Generar conversación desde el tema» (o escribe el texto del episodio). No se hizo ningún cargo.").max(140_000, "El guion supera los 140.000 caracteres: divide el episodio en dos."),
+  /**
+   * Turnos estructurados de la conversación (los escribe la IA de Atomivid; incidente 2026-12-12). Opcional: si el cuadro
+   * «Guion» ya no coincide con ellos (la persona lo editó), manda el texto. Ver dialogue.ts.
+   */
+  dialogue: z.array(z.object({ speaker: z.enum(["A", "B"]), text: z.string().trim().min(1).max(20_000) })).min(2).max(1_200).optional(),
   target_minutes: z.number().min(1).max(60),
   /** Minutos que pidió la persona cuando aceptó una duración menor (la real del guion); `target_minutes` es lo prometido. */
   requested_minutes: z.number().min(1).max(60).optional(),

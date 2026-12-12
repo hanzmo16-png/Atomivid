@@ -15,6 +15,16 @@ export const maxDuration = 300;
 
 /** Podcast 3.0: guion (plantilla o LLM), estimación y creación de borrador. Ninguna acción genera medios ni cobra. */
 export async function POST(request: Request) {
+  // Incidente 2026-12-12: un Error dentro de la estimación salía como 500 SIN cuerpo y la pantalla solo podía decir
+  // «No se pudo completar la acción». Cualquier fallo no previsto responde ahora JSON con código y mensaje claros.
+  try { return await handlePost(request); }
+  catch (e) {
+    console.error("podcast-studio v3", { code: "ERROR_INTERNO", name: String((e as Error)?.name ?? "").slice(0, 40), message: String((e as Error)?.message ?? "").slice(0, 160) });
+    return NextResponse.json({ error: "Ocurrió un error interno al preparar el episodio (quedó registrado). No se hizo ningún cargo; vuelve a intentarlo en un momento.", code: "ERROR_INTERNO", recoverable: true }, { status: 500 });
+  }
+}
+
+async function handlePost(request: Request) {
   const user = await podcastUser();
   if ("error" in user) return NextResponse.json({ error: user.error }, { status: user.status });
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
@@ -48,6 +58,11 @@ export async function POST(request: Request) {
     },
     insert: async (row) => { const { data, error } = await service.from(STUDIO_TABLE).insert(row).select("id").single(); if (error) return /does not exist|schema cache|42P01|PGRST205/.test(`${error.code} ${error.message}`) ? "missing" : null; return data as { id: string }; },
     ownsAvatar: async (id) => { if (!/^[0-9a-f-]{36}$/i.test(id)) return false; const { data } = await service.from("avatars").select("id").eq("id", id).eq("user_id", user.id).eq("status", "ready").maybeSingle(); return !!data; },
+    findByIdempotencyKey: async (key) => {
+      const { data, error } = await service.from(STUDIO_TABLE).select("id, estimate").eq("user_id", user.id).eq("estimate->>idempotency_key", key)
+        .gte("created_at", new Date(Date.now() - 24 * 3600_000).toISOString()).order("created_at", { ascending: true }).limit(1).maybeSingle();
+      return error || !data ? null : { id: String((data as { id: string }).id), estimate: (data as { estimate?: unknown }).estimate };
+    },
     load: async () => null, authorize: async () => false, dispatch: (id) => dispatchPodcastJob(id, "studio"),
     recraftBlocker: () => studioRecraftBlocker(service),
     heygenToday: () => heygenToday(service),

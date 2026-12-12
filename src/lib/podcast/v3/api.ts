@@ -21,6 +21,7 @@ import { ledgerActivity, type LedgerOp } from "./progress";
 import { requireProvider, ProviderUnavailableError, visualProviders, lipTimeline, shotCoverage } from "./studio";
 import { heygenShortfall, type HeygenToday } from "./readiness";
 import type { EditorialPlan } from "./editorial";
+import { normalizeDialogue, ScriptContractError } from "./dialogue";
 
 /** Proveedores de PLANIFICACIÓN (sin red, sin costo): solo para estimar; nunca generan medios. */
 export function planningProviders(): Providers {
@@ -60,7 +61,14 @@ export type ApiDeps = {
   recraftBlocker?: () => Promise<string | null>;
   /** Llamadas/USD de HeyGen que quedan hoy bajo la política interna (solo lectura). Sin él no se comprueba. */
   heygenToday?: () => Promise<HeygenToday | null>;
+  /**
+   * Borrador ya creado por esta cuenta con la misma clave de idempotencia (doble clic en «Generar», reintento tras
+   * perder la conexión). Sin él no se deduplica. Solo lectura.
+   */
+  findByIdempotencyKey?: (key: string) => Promise<{ id: string; estimate?: unknown } | null>;
 };
+/** Clave de idempotencia que envía el asistente al crear (UUID u otro identificador opaco). */
+export const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{16,80}$/;
 type Out = { status: number; body: Record<string, unknown> };
 export const STUDIO_MAX_AUTHORIZED_USD = 50;
 const DISABLED: Out = { status: 503, body: { error: "Los modos de estudio (avatar y conversación) se activan tras autorizar la migración y PODCAST_V3_ENABLED. La narración sigue disponible." } };
@@ -89,12 +97,19 @@ export async function studioAction(d: ApiDeps, body: Record<string, unknown> | n
     // Plantilla breve gratuita, solo cuando la persona la elige expresamente: su nota dice cuánto dura de verdad.
     const r = await generateConversation({ topic, hostName: host, guestName: guest, guestRole: String(b.guestRole ?? "").slice(0, 120), minutes, hostPersonality: String(b.hostPersonality ?? "").slice(0, 160), guestPersonality: String(b.guestPersonality ?? "").slice(0, 160) }, null);
     const names = { A: host, B: guest };
-    return { status: 200, body: { script: r.turns.map((t) => `${names[t.speaker]}: ${t.text}`).join("\n"), source: r.source, note: r.note ?? null, turns: r.turns.length } };
+    return { status: 200, body: { script: r.turns.map((t) => `${names[t.speaker]}: ${t.text}`).join("\n"), source: r.source, note: r.note ?? null, turns: r.turns.length, dialogue: r.turns.map((t) => ({ speaker: t.speaker, text: t.text })) } };
   }
   if (b.action === "script-step") return scriptStepAction(d, b);
   const parsed = StudioSpec.safeParse({ ...((b.spec as object) ?? {}), version: STUDIO_VERSION });
   if (!parsed.success) return { status: 400, body: { error: parsed.error.issues[0]?.message ?? "Datos inválidos.", path: parsed.error.issues[0]?.path } };
   const spec: Spec = parsed.data;
+  // Contrato del diálogo ANTES de todo lo demás (incidente 2026-12-12): gratis, sin red; error específico (422) en vez de
+  // un 500 sin cuerpo. El cliente nunca tiene que escribir etiquetas: el mensaje le lleva a «Generar conversación».
+  if (spec.mode === "dialogo") {
+    const names = { A: spec.participants[0]?.name ?? "A", B: spec.participants[1]?.name ?? "B" };
+    const dlg = normalizeDialogue(spec.script, names, spec.dialogue);
+    if (!dlg.ok) return { status: 422, body: { error: dlg.message, code: dlg.code, recoverable: true, estimate: null, estimateUnavailable: dlg.message } };
+  }
   // Proveedor visual elegido: si no está disponible se rechaza con el motivo; nunca se sustituye en silencio.
   const recraftBlock = d.recraftBlocker ? await d.recraftBlocker() : null;
   try { requireProvider(spec.visual.provider, d.env ?? process.env, recraftBlock); } catch (e) { if (e instanceof ProviderUnavailableError) return { status: 409, body: { error: e.message, provider: spec.visual.provider } }; throw e; }
@@ -112,11 +127,19 @@ export async function studioAction(d: ApiDeps, body: Record<string, unknown> | n
     if (p.avatar.kind === "foto" && !p.avatar.photo_path.startsWith(`${d.userId}/podcast-studio/photos/`)) return { status: 403, body: { error: "La foto del avatar no pertenece a tu cuenta." } };
     if (p.avatar.kind === "existente" && d.ownsAvatar && !(await d.ownsAvatar(p.avatar.avatar_id))) return { status: 403, body: { error: "Ese avatar no está disponible en tu cuenta." } };
   }
-  const pf = await preflight(stored, planningProviders());
+  let pf: Awaited<ReturnType<typeof preflight>>;
+  try { pf = await preflight(stored, planningProviders()); }
+  catch (e) {
+    if (e instanceof ScriptContractError) return { status: e.status, body: { error: e.message, code: e.code, recoverable: true, estimate: null, estimateUnavailable: e.message } };
+    // Nunca un 500 sin cuerpo: la pantalla mostraría «No se pudo completar la acción» y un costo vacío.
+    console.error("podcast-studio preflight", { code: "ESTIMACION_FALLO", name: String((e as Error)?.name ?? "").slice(0, 40), message: String((e as Error)?.message ?? "").slice(0, 160) });
+    return { status: 500, body: { error: "No pudimos calcular el costo de este episodio por un error interno (quedó registrado). No se hizo ningún cargo; vuelve a intentarlo en un momento.", code: "ESTIMACION_FALLO", recoverable: true, estimate: null, estimateUnavailable: "Error interno al calcular la estimación." } };
+  }
   const estimate = { lines: pf.estimate.lines, totalUsd: pf.estimate.totalUsd, assumptions: pf.estimate.assumptions, rates: pf.estimate.rates, turns: pf.turns.length, mood: pf.mood,
     shots: pf.plan.shots.reduce<Record<string, number>>((m, s) => ({ ...m, [s.kind]: (m[s.kind] ?? 0) + 1 }), {}), overBudget: pf.estimate.totalUsd > spec.budget_usd,
     byProvider: pf.estimate.lines.reduce<Record<string, number>>((m, l) => ({ ...m, [l.provider]: Math.round(((m[l.provider] ?? 0) + l.usd) * 1e4) / 1e4 }), {}),
     providers: visualProviders(d.env ?? process.env, recraftBlock), lipTimeline: lipTimeline(pf.plan).slice(0, 40), coverage: shotCoverage(pf.plan),
+    script: pf.script ?? null,
     turnList: pf.turns.slice(0, 60).map((t) => ({ id: t.id, speaker: t.speaker, kind: t.kind, text: t.text.slice(0, 140) })),
     // Duración estimada del guion frente a la pedida (incidente 8f05fc37): la pantalla Producir la muestra antes de cobrar.
     duration: scriptDuration(stored),
@@ -124,6 +147,12 @@ export async function studioAction(d: ApiDeps, body: Record<string, unknown> | n
   if (b.action === "estimate") return { status: 200, body: { estimate } };
   if (b.action === "create") {
     if (!d.enabled) return DISABLED;
+    // Idempotencia: el mismo clic repetido (o un reintento tras perder la conexión) devuelve el MISMO borrador.
+    const idem = typeof b.idempotencyKey === "string" && IDEMPOTENCY_KEY.test(b.idempotencyKey) ? b.idempotencyKey : null;
+    if (idem && d.findByIdempotencyKey) {
+      const prev = await d.findByIdempotencyKey(idem);
+      if (prev) return { status: 200, body: { id: prev.id, estimate: prev.estimate ?? estimate, reused: true } };
+    }
     if (estimate.avatar.shortfall) return { status: 409, body: { error: estimate.avatar.shortfall, code: "HEYGEN_HOY", estimate } };
     if (estimate.overBudget) return { status: 402, body: { error: `El costo estimado (USD ${estimate.totalUsd.toFixed(2)}) supera tu presupuesto máximo (USD ${spec.budget_usd.toFixed(2)}). Sube el presupuesto o reduce apariciones del avatar.`, estimate } };
     // Episodio largo cuyo guion no alcanza lo pedido: no se promete una duración que no cabe. Sin aceptar la duración real
@@ -136,7 +165,7 @@ export async function studioAction(d: ApiDeps, body: Record<string, unknown> | n
     // Con límite de avatar, el máximo de clips queda fijado al del plan estimado: el plan definitivo (duraciones reales de
     // la voz) nunca pide más llamadas a HeyGen de las comprobadas aquí y en la verificación previa del worker.
     if (toStore.visual.avatar_total_seconds !== undefined && toStore.visual.avatar_clips_max === undefined) toStore = { ...toStore, visual: { ...toStore.visual, avatar_clips_max: estimate.avatar.clips } };
-    const row = await d.insert({ user_id: d.userId, title: toStore.title, mode: toStore.mode, spec: toStore, status: "draft", estimate, estimated_usd: estimate.totalUsd });
+    const row = await d.insert({ user_id: d.userId, title: toStore.title, mode: toStore.mode, spec: toStore, status: "draft", estimate: idem ? { ...estimate, idempotency_key: idem } : estimate, estimated_usd: estimate.totalUsd });
     if (row === "missing") return DISABLED;
     if (!row) return { status: 500, body: { error: "No se pudo guardar el episodio." } };
     return { status: 200, body: { id: row.id, estimate } };
@@ -312,6 +341,8 @@ async function scriptStepAction(d: ApiDeps, b: Record<string, unknown>): Promise
     const names = { A: input.hostName, B: input.guestName };
     const est = String(final.estimatedMinutes).replace(".", ",");
     return { status: 200, body: { ...base, done: true, script: final.turns.map((t) => `${names[t.speaker]}: ${t.text}`).join("\n"), turns: final.turns.length,
+      // Turnos estructurados (contrato de dialogue.ts): el asistente los envía con el episodio; nadie vuelve a adivinar quién habla.
+      dialogue: final.turns.map((t) => ({ speaker: t.speaker, text: t.text })),
       estimatedMinutes: final.estimatedMinutes, withinTarget: final.withinTarget, source: "llm",
       note: final.withinTarget ? `Conversación original generada con IA en ${r.steps - 1} bloques: unos ${est} min para ${minutes} pedidos. Revísala antes de seguir.`
         : `La conversación generada dura unos ${est} min y pediste ${minutes}: no se rellenó. Puedes alargarla, generar de nuevo o aceptar esa duración al producir.` } };

@@ -11,13 +11,13 @@ import { MODE_LABEL, MOODS, MOOD_LABEL } from "@/lib/podcast/v3/spec";
 import { STUDIOS, type StudioId } from "@/lib/podcast/v3/studios";
 import { progressView, type LedgerActivity } from "@/lib/podcast/v3/progress";
 import { briefTemplateAllowed, normalizeLongInput, sameLongInput, segmentCount } from "@/lib/podcast/v3/long-script";
-import { runScriptGeneration, type ScriptProgress } from "@/lib/podcast/v3/script-client";
+import { runScriptGeneration, type ScriptProgress, parseDialogue } from "@/lib/podcast/v3/script-client";
 import { DRAFT_RECOVERY_KEY, draftOwner, hasParked, hasWork, parkDraft, takeParked } from "@/lib/podcast/v3/draft-recovery";
 import { AtomProgress } from "@/components/podcast/AtomProgress";
 import { StudioPreview, type PreviewHost } from "@/components/podcast/StudioPreview";
 import { HostPicker, type HostCard } from "@/components/podcast/HostPicker";
 import { SavedAvatarPicker } from "@/components/podcast/SavedAvatarPicker";
-import { CONSENT_TEXT, INTENSITY_DB, MODALITIES, MODALITY_LABEL, SCREENS, SCREEN_SECTIONS, STEP, STUDIO_BUDGET_MAX_USD, screenErrors, screenOf, screenStart, withFormat, WIZARD_STORAGE_KEY, bindEpisode, defaultDraft, syncScriptNames, withOwnAvatar, withSavedAvatar, avatarSummary, draftToSpec, releaseEpisode, specKey, draftToV2, durationFit, estimateMinutes, shortScriptNotice, loadDraft, modalityToMode, voiceKindFor, withHost, withoutHost, withVoiceKinds, type Modality, type WizardDraft } from "@/lib/podcast/v3/wizard";
+import { CONSENT_TEXT, INTENSITY_DB, MODALITIES, MODALITY_LABEL, SCREENS, SCREEN_SECTIONS, STEP, STUDIO_BUDGET_MAX_USD, screenErrors, screenOf, screenStart, withFormat, WIZARD_STORAGE_KEY, bindEpisode, defaultDraft, syncScriptNames, withOwnAvatar, withSavedAvatar, avatarSummary, draftToSpec, releaseEpisode, specKey, draftToV2, durationFit, estimateMinutes, shortScriptNotice, loadDraft, modalityToMode, voiceKindFor, withHost, withoutHost, withVoiceKinds, type Modality, type WizardDraft, createIdempotencyKey, apiErrorMessage } from "@/lib/podcast/v3/wizard";
 import type { VisualProvider } from "@/lib/podcast/v3/studio";
 
 import { AvatarControl } from "./AvatarControl";
@@ -113,10 +113,12 @@ export function PodcastWizard({ voices, avatars, v2Enabled, v3Enabled, generatio
   async function api(url: string, body?: unknown) {
     const res = await fetch(url, body === undefined ? undefined : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const out = await safeParseJsonResponse<Record<string, unknown>>(res);
-    if (!out.ok) throw Object.assign(new Error(out.error), { status: out.status });
+    if (!out.ok) throw Object.assign(new Error(apiErrorMessage(out.status, out.error)), { status: out.status });
     return out.data;
   }
-  async function run(fn: () => Promise<void>) { if (busy) return; setBusy(true); setError(null); try { await fn(); } catch (e) { setError(classifyClientFetchError(e)); } finally { setBusy(false); } }
+  /** Candado SÍNCRONO (doble clic en «Generar»): `busy` es estado de React y dos clics en el mismo render lo ven en false. */
+  const inFlight = useRef(false);
+  async function run(fn: () => Promise<void>) { if (busy || inFlight.current) return; inFlight.current = true; setBusy(true); setError(null); try { await fn(); } catch (e) { setError(classifyClientFetchError(e)); } finally { inFlight.current = false; setBusy(false); } }
   // Navegación por pantallas (Participantes · Contenido · Estilo · Producir); errores de toda la pantalla, en español.
   const go = (to: number) => { setError(null); set({ step: screenStart(to) }); };
   const next = () => { if (errs.length) { setError(errs.slice(0, 3).join(" ")); return; } if (screen + 1 === SCREENS.length - 1) void loadEstimate(); go(screen + 1); };
@@ -159,7 +161,7 @@ export function PodcastWizard({ voices, avatars, v2Enabled, v3Enabled, generatio
         // guion largo: el borrador con ese texto queda aparcado y se recupera con «Recuperar el borrador anterior».
         const prev = d.script.trim();
         if (prev && prev !== r.script.trim()) { try { if (parkDraft(localStorage, ownedRaw({ ...d, scriptJob: null }))) setRecoverable(true); } catch { /* sin almacenamiento */ } }
-        set({ script: r.script, scriptJob: null }); setNote(r.note);
+        set({ script: r.script, scriptJob: null, dialogue: r.dialogue ?? null }); setNote(r.note);
       }
       else if (r.reason !== "cancelado") setError(r.message);
     } finally {
@@ -200,7 +202,7 @@ export function PodcastWizard({ voices, avatars, v2Enabled, v3Enabled, generatio
   async function applyTemplate() {
     await run(async () => {
       const r = await api("/api/podcast/v3", { action: "script", ...scriptAsk() });
-      set({ script: String(r.script), scriptJob: null }); setNote(`Conversación creada con la plantilla breve (sin IA, sin costo).${r.note ? " " + r.note : ""}`);
+      set({ script: String(r.script), scriptJob: null, dialogue: parseDialogue(r.dialogue) }); setNote(`Conversación creada con la plantilla breve (sin IA, sin costo).${r.note ? " " + r.note : ""}`);
     });
   }
   async function uploadPhoto(i: 0 | 1, file: File) {
@@ -226,7 +228,10 @@ export function PodcastWizard({ voices, avatars, v2Enabled, v3Enabled, generatio
       }
       // El borrador creado se guarda aparte: el paso de progreso solo aparece cuando la autorización quedó registrada.
       if (mustAcceptDuration && !acceptDuration) { setError(estimate?.duration?.message ?? "Acepta la duración real del episodio para continuar."); return; }
-      const created = d.draftId ? { id: d.draftId } : await api("/api/podcast/v3", { action: "create", spec: draftToSpec(withVoiceKinds(d, voices)), ...(mustAcceptDuration ? { acceptDuration: true } : {}) });
+      // Clave de idempotencia del borrador: un doble clic o un reintento tras perder la conexión recibe el MISMO borrador.
+      const createKey = d.createKey ?? crypto.randomUUID();
+      if (!d.createKey) set({ createKey });
+      const created = d.draftId ? { id: d.draftId } : await api("/api/podcast/v3", { action: "create", idempotencyKey: createIdempotencyKey(d, createKey), spec: draftToSpec(withVoiceKinds(d, voices)), ...(mustAcceptDuration ? { acceptDuration: true } : {}) });
       set({ draftId: String(created.id), boundSpec: specKey(d) });
       const r = await api(`/api/podcast/v3/${String(created.id)}`, { confirm: true, authorizedUsd: d.budgetUsd });
       if (r.note) setNote(String(r.note));
