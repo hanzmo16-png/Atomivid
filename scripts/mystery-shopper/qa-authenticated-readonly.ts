@@ -62,7 +62,14 @@ async function main() {
     if (authenticated) {
       audio = await context.request.get(`${baseURL}/api/audio-studio/voices`, { timeout: 15000 }).then(async (r: { ok(): boolean; json(): Promise<{ synthesis?: string }> }) => r.ok() ? (await r.json()).synthesis ?? null : null).catch(() => null);
       if (env.MS_OBSERVE_REEL_ID) {
-        const id = env.MS_OBSERVE_REEL_ID;
+        let id = env.MS_OBSERVE_REEL_ID;
+        // A campaign run logs its title, not the request id: resolve "QA Reel ms-…" to the QA account's own history link.
+        if (/^QA Reel ms-[a-z0-9-]{8,90}$/.test(id)) {
+          await page.goto("/dashboard", { waitUntil: "domcontentloaded" });
+          const href = await page.locator(`a[href^="/dashboard/videos/"]`, { hasText: id }).first().getAttribute("href").catch(() => null);
+          id = /^\/dashboard\/videos\/([0-9a-f-]{36})$/.exec(href ?? "")?.[1] ?? "";
+          screens.push({ resolvedFromTitle: env.MS_OBSERVE_REEL_ID, requestId: id || null });
+        }
         if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) throw new Error("Invalid observer request id");
         const deadline = Date.now() + 18 * 60000;
         let delivered = false;

@@ -141,7 +141,7 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: npx tsx scripts/mystery-shopper/manual-start.ts
       # playwright no es dependencia de la app: se instala aquí (sin tocar package.json) antes del navegador.
-      - run: npm install --no-save --no-audit --no-fund playwright@1.49.1 && npx playwright install --with-deps chromium
+      - run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg && npm install --no-save --no-audit --no-fund playwright@1.49.1 && npx playwright install --with-deps chromium
       - name: Recorrido con navegador nuevo
         env:
           MS_JOB_ID: ${{ steps.trabajo.outputs.job }}
