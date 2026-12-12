@@ -4,7 +4,7 @@ import { podcastUser } from "@/lib/podcast/auth";
 import { listAccountVoices } from "@/lib/podcast/voices";
 import { studioAction } from "@/lib/podcast/v3/api";
 import { realLlmReplay, realLlmStep, STUDIO_SCRIPT_PROJECT_PREFIX } from "@/lib/podcast/v3/adapters";
-import { STUDIO_TABLE } from "@/lib/podcast/v3/store";
+import { STUDIO_TABLE, insertStudioDraft } from "@/lib/podcast/v3/store";
 import { dispatchPodcastJob } from "@/lib/podcast/video-jobs";
 import { heygenToday, studioRecraftBlocker } from "@/lib/podcast/v3/readiness";
 import { studioGenerationEnabled } from "@/lib/podcast/v3/studio";
@@ -61,18 +61,7 @@ async function handlePost(user: Exclude<Awaited<ReturnType<typeof podcastUser>>,
       if (error || !Array.isArray(data)) throw new Error("ledger");
       return data.reduce((n, o) => n + Math.max(Number(o.reserved_usd) || 0, Number(o.committed_usd) || 0), 0);
     },
-    insert: async (row) => {
-      const { data, error } = await service.from(STUDIO_TABLE).insert(row).select("id,estimate").single();
-      if (error?.code === "23505" && typeof row.id === "string") {
-        // Primary-key winner is committed before PostgreSQL reports the conflict. Never upsert/overwrite its spec.
-        const winner = await service.from(STUDIO_TABLE).select("id,estimate").eq("id", row.id).eq("user_id", user.id).maybeSingle();
-        const key = (row.estimate as { idempotency_key?: string })?.idempotency_key;
-        if (!winner.error && winner.data && winner.data.estimate?.idempotency_key === key) return { id: String(winner.data.id), estimate: winner.data.estimate, reused: true };
-        return null; // unreadable or different owner/key: fail closed, no second random episode
-      }
-      if (error) return /does not exist|schema cache|42P01|PGRST205/.test(`${error.code} ${error.message}`) ? "missing" : null;
-      return data as { id: string; estimate?: unknown };
-    },
+    insert: row => insertStudioDraft(service, user.id, row),
     ownsAvatar: async (id) => { if (!/^[0-9a-f-]{36}$/i.test(id)) return false; const { data } = await service.from("avatars").select("id").eq("id", id).eq("user_id", user.id).eq("status", "ready").maybeSingle(); return !!data; },
     findByIdempotencyKey: async (key) => {
       const { data, error } = await service.from(STUDIO_TABLE).select("id, estimate").eq("user_id", user.id).eq("estimate->>idempotency_key", key)

@@ -203,3 +203,28 @@ test("idempotency lookup failure cannot fall through to a second insert", async 
   await assert.rejects(studioAction(deps({ findByIdempotencyKey: async () => { throw new Error("DB unavailable"); }, insert: async () => { inserts++; return { id: "wrong" }; } }), { action: "create", idempotencyKey: "retry-key-123456789", spec: spec(conv(24)) }), /DB unavailable/);
   assert.equal(inserts, 0);
 });
+
+
+test("real insert adapter: 23505 returns owned winner, never upserts, fails closed on mismatch/read error", async () => {
+  const { insertStudioDraft } = await import("./store");
+  const owner = "11111111-1111-4111-8111-111111111111", key = "key-1234567890123456";
+  const row = { id: idempotentEpisodeId(owner,key), user_id: owner, estimate: { idempotency_key: key } };
+  const winner = { id: row.id, estimate: { idempotency_key: key, totalUsd: 2 } };
+  function service(result: { data: unknown; error: unknown }) {
+    const calls: unknown[][] = []; const b: Record<string, unknown> = {};
+    for (const op of ["from","insert","select","eq"]) b[op] = (...args: unknown[]) => { calls.push([op,...args]); return b; };
+    b.single = async () => ({ data: null, error: { code: "23505" } });
+    b.maybeSingle = async () => result;
+    return { b, calls };
+  }
+  const good = service({data:winner,error:null});
+  assert.deepEqual(await insertStudioDraft(good.b as never,owner,row), {...winner,reused:true});
+  assert.ok(good.calls.some(c=>c[0]==="eq" && c[1]==="user_id" && c[2]===owner));
+  assert.ok(!good.calls.some(c=>c[0]==="upsert" || c[0]==="update"));
+  for (const result of [{data:null,error:null},{data:winner,error:{code:"DB_DOWN"}},{data:{...winner,estimate:{idempotency_key:"different"}},error:null}]) {
+    assert.equal(await insertStudioDraft(service(result).b as never,owner,row), null);
+  }
+  const alien = service({data:winner,error:null});
+  assert.equal(await insertStudioDraft(alien.b as never,"other-owner",row),null);
+  assert.equal(alien.calls.length,0);
+});

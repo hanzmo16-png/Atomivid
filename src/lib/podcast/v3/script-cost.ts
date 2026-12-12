@@ -25,10 +25,11 @@ export function aiScriptCost(minutes: number, r: ScriptRates): ScriptCost | null
   const inputTokensAssumed = calls * ASSUMED_INPUT_TOKENS_PER_CALL;
   const usd = (outputTokensMax * r.outputUsdPer1M + inputTokensAssumed * r.inputUsdPer1M) / 1e6;
   const round = (x: number) => Math.ceil(x * 100) / 100;
-  // Conservative bound: every attempted block may need the largest adjusted target and both extensions.
+  // Invalid full attempts consume the same block counter; extensions belong only to its accepted attempt.
+  // Bound adjusted output targets conservatively, without multiplying extensions by failed attempts.
   const maxBlockTokens = segmentMaxTokens(Math.max(1200, Math.round(segmentChars(m) * ABSORB_MAX)));
-  const callsWorstCase = MAX_ATTEMPTS_PER_STEP * (1 + blocks * (1 + MAX_EXTENSIONS_PER_BLOCK));
-  const outputTokensWorstCase = MAX_ATTEMPTS_PER_STEP * (PLAN_MAX_TOKENS + blocks * (1 + MAX_EXTENSIONS_PER_BLOCK) * maxBlockTokens);
+  const callsWorstCase = MAX_ATTEMPTS_PER_STEP + blocks * (MAX_ATTEMPTS_PER_STEP + MAX_EXTENSIONS_PER_BLOCK);
+  const outputTokensWorstCase = MAX_ATTEMPTS_PER_STEP * PLAN_MAX_TOKENS + blocks * (MAX_ATTEMPTS_PER_STEP + MAX_EXTENSIONS_PER_BLOCK) * maxBlockTokens;
   const worst = (outputTokensWorstCase * r.outputUsdPer1M + callsWorstCase * ASSUMED_INPUT_TOKENS_PER_CALL * r.inputUsdPer1M) / 1e6;
   return { calls, blocks, outputTokensMax, inputTokensAssumed, usdUpTo: round(usd), usdWorstCase: round(worst), callsWorstCase, outputTokensWorstCase, dailyCapUsd: r.dailyCapUsd };
 }

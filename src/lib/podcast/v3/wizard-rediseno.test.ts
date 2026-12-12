@@ -56,7 +56,7 @@ test("costo de la IA del guion: calculado con las tarifas del código, con supue
   const expected = Math.ceil(((c.outputTokensMax * 10 + c.inputTokensAssumed * 2) / 1e6) * 100) / 100;
   assert.equal(c.usdUpTo, expected);
   assert.ok(c.usdWorstCase >= c.usdUpTo);
-  assert.equal(c.callsWorstCase, 30, "3 plan attempts + 3 blocks × 3 attempts × (base + 2 extensions)");
+  assert.equal(c.callsWorstCase, 18, "3 plan attempts + 3 blocks × (3 attempts + 2 extensions)");
   assert.ok(c.outputTokensWorstCase > c.outputTokensMax * 3);
   assert.equal(aiScriptCost(30, { inputUsdPer1M: Infinity, outputUsdPer1M: 10, dailyCapUsd: 3 }), null);
   const high = aiScriptCost(60, { inputUsdPer1M: 50, outputUsdPer1M: 100, dailyCapUsd: 0.5 })!;
