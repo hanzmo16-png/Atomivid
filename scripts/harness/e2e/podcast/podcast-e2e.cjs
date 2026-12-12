@@ -839,7 +839,7 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
         await next();
       }
       await W().locator("details").evaluateAll(ds=>ds.forEach(d=>d.open=true));
-      const A = W().getByRole("radiogroup", { name: /Participante A/ }), B = W().getByRole("radiogroup", { name: /Participante B/ });
+      const A = W().getByTestId("presentador-A").getByRole("radiogroup", { name: /presentador/i }), B = W().getByTestId("presentador-B").getByRole("radiogroup", { name: /presentador/i });
       ok(`${t}: catálogo con 3 anfitriones (foto, nombre, descripción)`, (await A.locator('[data-testid^="anfitrion-"]').count()) === 3 && /Valeria Montclair/.test(await A.textContent()) && /Víctor Albarrán/.test(await A.textContent()));
       const imgs = await A.locator("img").evaluateAll((els) => els.map((e) => e.complete && e.naturalWidth > 0));
       ok(`${t}: fotos de los anfitriones cargan (enlaces firmados)`, imgs.length === 3 && imgs.every(Boolean), JSON.stringify(imgs));
@@ -908,10 +908,14 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
         await next();
       }
       await W().locator("details").evaluateAll(ds=>ds.forEach(d=>d.open=true));
-      const A = W().getByRole("radiogroup", { name: /Participante A/ }), GA = W().getByTestId("avatares-guardados-A"), GB = W().getByTestId("avatares-guardados-B");
+      const A = W().getByTestId("presentador-A").getByRole("radiogroup", { name: /presentador/i }), GA = W().getByTestId("avatares-guardados-A"), GB = W().getByTestId("avatares-guardados-B");
       // Primero el catálogo (como haría alguien que explora): sus avatares guardados siguen a la vista, sin «Personalizado».
       await A.getByTestId("anfitrion-victor").getByRole("radio").click();
-      ok(`${t}: con un anfitrión del catálogo elegido, los avatares guardados siguen visibles (A y B)`, await GA.isVisible() && await GB.isVisible() && /Hans Estudio/.test(await GA.textContent()) && /Valeria Guardada/.test(await GA.textContent()));
+      // A selected presenter is compact now. Open its native Cambiar disclosure, without switching
+      // to Personalizado: owned avatars must remain reachable alongside the catalogue.
+      const presenterA = W().getByTestId("presentador-A");
+      if (await presenterA.getAttribute("open") === null) await presenterA.locator(":scope > summary").click();
+      ok(`${t}: Cambiar muestra los avatares guardados junto al catálogo (A y B), sin Personalizado`, await GA.isVisible() && await GB.isVisible() && /Hans Estudio/.test(await GA.textContent()) && /Valeria Guardada/.test(await GA.textContent()));
       ok(`${t}: solo se listan avatares del dueño; el de otra cuenta no aparece`, (await GA.locator('[data-testid^="avatar-guardado-A-"]').count()) === (await db.query("select count(*)::int n from public.avatars where user_id=$1 and status='ready'", [OWNER.id])).rows[0].n && (await W().getByTestId(`avatar-guardado-A-${X}`).count()) === 0 && !/otra cuenta/.test(await GA.textContent()));
       await W().locator("details").evaluateAll(ds=>ds.forEach(d=>d.open=true)); await GA.getByTestId(`avatar-guardado-A-${H}`).click();
       let dd = await draft();
