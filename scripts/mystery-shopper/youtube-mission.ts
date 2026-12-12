@@ -135,6 +135,14 @@ export async function runYoutubeStudio(c: RealCtx, limits: YtLimits = YT_LIMITS)
     if (resumeScriptSpent === null) { c.setHumanGate("Guion previo sin liquidación verificable; no se genera ni se perdona gasto."); return; }
     runCommitted = resumeScriptSpent;
     configureHref = `/dashboard/long-form/configure/${resumeRequest}`;
+    // Recuperación como cliente: una parada de material a USD 0 se reabre con su botón antes de volver a configurar.
+    await c.goto(`/dashboard/videos/${resumeRequest}`);
+    const reopen = page.getByRole("button", { name: "Volver a configurar la producción" });
+    if (await reopen.isVisible().catch(() => false)) {
+      await reopen.click();
+      await page.waitForURL((u: URL) => /long-form\/configure\//.test(u.pathname), { timeout: 60_000 }).catch(() => undefined);
+      c.act("recuperación", `«Volver a configurar la producción» pulsado → ${new URL(page.url()).pathname}`);
+    }
     await c.step("Reutilizar preparación y guion ya liquidado (sin nuevo cobro)", async () => ({ state: "PASS", detail: "La preparación existente se verificó contra el libro; no se pulsa crear guion." }));
   } else {
   // 2 · Formulario (sin costo)
@@ -222,6 +230,9 @@ export async function runYoutubeStudio(c: RealCtx, limits: YtLimits = YT_LIMITS)
     scriptSpent = usd(r["Guion ya gastado"]);
     const techo = r["Techo que se autorizaría"];
     ceiling = techo && !/no cabe|sin verificar/i.test(techo) ? usd(techo) : null;
+    // Diagnóstico 2026-12-12: ¿corrió en producción la comprobación de material al configurar? (sin bloque = no aplicada)
+    const materialBlock = await page.getByRole("heading", { name: /^material de archivo$/i }).first().locator("xpath=following-sibling::*[1]").innerText(Q).catch(() => "");
+    c.act("material", materialBlock ? `bloque visible: ${materialBlock.replace(/\s+/g, " ").slice(0, 300)}` : "SIN bloque «Material de archivo»: la comprobación de material no se ejecutó al configurar");
     const blocked = await page.getByRole("alert").filter({ hasText: /No se puede iniciar/ }).first().innerText(Q).catch(() => "");
     c.mark(c.cIdx(/costo antes/), ceiling !== null, ceiling !== null ? `Techo visible antes de confirmar: USD ${ceiling.toFixed(2)} (estimado ${r["Costo estimado de proveedores"] ?? "?"}, límite ${r["Límite autorizado por producción"] ?? "?"}).` : `Sin techo verificable: «${techo ?? "no mostrado"}».`);
     if (blocked) return { state: "BLOCKED", detail: blocked };

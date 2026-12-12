@@ -147,6 +147,9 @@ jobs:
           MS_JOB_ID: ${{ steps.trabajo.outputs.job }}
           MYSTERY_SHOPPER_REAL_ENABLED: ${{ inputs.operation == 'campaign-real' && '1' || '0' }}
           MS_AUDIO_PROJECT_ID: ${{ inputs.mission == 'audio-real-es' && inputs.audio_project_id || '' }}
+          # Reutiliza la preparación ya pagada (sin nuevo guion) cuando se pasa su id en observe_request_id.
+          MS_YOUTUBE_RESUME_REQUEST_ID: ${{ inputs.mission == 'youtube-real' && inputs.observe_request_id || '' }}
+          MS_YOUTUBE_EXISTING_SCRIPT_KEY: ${{ inputs.mission == 'youtube-real' && inputs.observe_request_id != '' && 'ms-20261212t061659z-babc208d3d-yt-script' || '' }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           MYSTERY_SHOPPER_QA_EMAIL: ${{ secrets.MYSTERY_SHOPPER_QA_EMAIL }}
