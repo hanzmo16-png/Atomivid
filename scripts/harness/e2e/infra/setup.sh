@@ -81,6 +81,9 @@ if [ ! -f "$PGDATA/PG_VERSION" ]; then
       case " $KNOWN " in *" $b "*) echo "AVISO migración conocida no aplicable en local: $b";; *) echo "FALLO migración $b"; cat "$E2E_HOME/logs/mig-$b.log"; exit 1;; esac
     fi
   done
+  # Production uses funded documentary admission. Apply its explicitly prepared
+  # proposal to this DISPOSABLE database too; never bypass Supply Guard in E2E.
+  $PSQL -d atomivid -f "$REPO/supabase/proposals/20261212031000_documentary_funded_capacity.sql" > "$E2E_HOME/logs/documentary-funded-capacity.log" 2>&1
   node -e 'for (const u of require(process.argv[1])) console.log(`insert into auth.users(id,email,email_confirmed_at) values (${"\x27"+u.id+"\x27"},${"\x27"+u.email+"\x27"},now()) on conflict do nothing;`)' "$HERE/users.json" | $PSQL -d atomivid
   $PSQL -d atomivid -f "$HERE/seed-config.sql"
 fi
