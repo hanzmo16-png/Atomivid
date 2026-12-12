@@ -31,7 +31,8 @@ export function LibraryVisibility({ ownerId, items, children }: { ownerId: strin
   return <Context.Provider value={{ hidden, selected, showHidden, ready, hide,
     restore: key => store.save(store.snapshot().hidden.filter(k => k !== key)),
     select: (key, value) => setSelected(current => value ? [...new Set([...current, key])] : current.filter(k => k !== key)) }}>
-    <section className="mt-4 rounded-lg border border-border p-3" aria-label="Visibilidad de la biblioteca">
+    {/* Solo cuando hay algo que ocultar: los videos usan ahora «Archivar» (reversible y en la cuenta). */}
+    {(items.some(i => i.failed) || count > 0) && <section className="mt-4 rounded-lg border border-border p-3" aria-label="Visibilidad de la biblioteca">
       <p className="text-sm text-ink-muted">Retira proyectos fallidos de tu vista inmediatamente. Solo en este navegador y para tu cuenta. No elimina archivos, no cancela trabajos ni cambia cobros.</p>
       <div className="mt-2 flex flex-wrap gap-2">
         <button type="button" className={button} disabled={!ready || selected.length === 0} onClick={() => hide(selected)}>Ocultar seleccionados</button>
@@ -40,7 +41,7 @@ export function LibraryVisibility({ ownerId, items, children }: { ownerId: strin
       </div>
       <p role="status" className="mt-2 text-xs text-ink-muted">{count} proyecto(s) oculto(s). Puedes restaurarlos desde «Mostrar ocultos». La eliminación física conserva sus controles de seguridad.</p>
       {!persistent && <p role="alert" className="mt-2 text-sm text-warning">No se pudo guardar la preferencia; los proyectos se ocultan solo hasta recargar.</p>}
-    </section>
+    </section>}
     {children}
   </Context.Provider>;
 }
