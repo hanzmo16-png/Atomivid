@@ -10,7 +10,6 @@ import { getSignedVideoUrl } from "@/lib/storage/signed-url";
 import type { VideoRequestSummary } from "@/lib/video/request-view";
 import { resolveHistoryViewState } from "@/lib/video/history-view";
 import { AutoRefresh } from "./AutoRefresh";
-import { RequestCard } from "@/components/video/RequestCard";
 import { createServiceClient } from "@/lib/supabase/service";
 import { isExhaustedStaleAttempt, isRenderStale } from "@/lib/video/render-guard";
 import { closeStaleAttempt, isExpiredSupplyWait, isStaleLongFormAttempt } from "@/lib/video/exhausted-attempt";
@@ -33,18 +32,25 @@ import { studiosFor } from "@/components/cinematic/studios";
 import { showcaseItems } from "@/components/cinematic/showcase";
 import { VideoBackground } from "@/components/dashboard/VideoBackground";
 import { deleteLibraryItems } from "./library-actions";
-import { BULK_FORM_ID, ConfirmSubmit, SelectForDelete } from "@/components/library/LibraryControls";
+import { BULK_FORM_ID, ConfirmSubmit } from "@/components/library/LibraryControls";
 import { LibraryVisibility, LibraryVisibilityItem } from "@/components/library/LibraryVisibility";
 import { libraryNotice } from "@/lib/video/library-notice";
 import { requestLibraryActions, scriptJobLibraryActions } from "@/lib/video/library-view";
+import { archiveNotice, parseProjectFilter } from "@/lib/video/project-library";
+import { ProjectsSection } from "@/components/video/ProjectsSection";
+import { archiveLibraryItems, unarchiveLibraryItems } from "./library-actions";
 
 export default async function DashboardPage({
   searchParams,
 }: {
   searchParams: Promise<{ created?: string; draft?: string; existing?: string; script_job?: string; inspection?: string | string[];
-    library?: string; deleted?: string; refused?: string; reason?: string; fresh?: string }>;
+    library?: string; deleted?: string; refused?: string; reason?: string; fresh?: string;
+    vista?: string; q?: string; estado?: string; orden?: string; archivo?: string; n?: string; omitidos?: string }>;
 }) {
-  const { created, draft, existing, script_job, inspection, library, deleted, refused, reason, fresh } = await searchParams;
+  const sp = await searchParams;
+  const { created, draft, existing, script_job, inspection, library, deleted, refused, reason, fresh } = sp;
+  const projectFilter = parseProjectFilter(sp);
+  const archiveMsg = archiveNotice(sp.archivo, sp.n, sp.omitidos);
   const libNotice = libraryNotice({ library, deleted, refused, reason, fresh });
   // Simple UX 1.0: la pantalla empieza por «¿Qué quieres crear hoy?»; si se vuelve aquí a mitad de un flujo (solicitud
   // recién creada, guion en preparación), el historial va primero para no esconder la acción pendiente.
@@ -58,7 +64,7 @@ export default async function DashboardPage({
   const { data: requests, error: requestsError } = await supabase
     .from("video_requests")
     .select(
-      "id, mode, topic, style, duration_seconds, language, status, video_path, error_message, script_json, progress_stage, render_attempts, render_started_at, created_at, aspect_ratio, long_form_stage, long_form_progress, long_form_confirmed_at, recorded_audio_path, supply_wait_started_at, avatar_provider_video_job_id",
+      "id, mode, topic, style, duration_seconds, language, status, video_path, error_message, script_json, progress_stage, render_attempts, render_started_at, created_at, aspect_ratio, long_form_stage, long_form_progress, long_form_confirmed_at, recorded_audio_path, supply_wait_started_at, avatar_provider_video_job_id, archived_at",
     )
     .eq("user_id", user?.id ?? "")
     .order("created_at", { ascending: false })
@@ -127,7 +133,7 @@ export default async function DashboardPage({
     commandCenter: isCommandCenterAdmin(user),
   }) : [];
   // Galería: solo producciones terminadas de esta cuenta, con las URLs ya firmadas arriba (nada nuevo se firma aquí).
-  const showcase = showcaseItems(requests ?? [], (path) => videoUrlByPath.get(path));
+  const showcase = showcaseItems((requests ?? []).filter((r) => !r.archived_at), (path) => videoUrlByPath.get(path));
   // Server Component: se evalúa una sola vez por request en el servidor
   // (no hay re-render en el cliente que pueda desincronizarse), así que
   // Date.now() aquí es seguro pese a la regla de pureza de React.
@@ -186,20 +192,22 @@ export default async function DashboardPage({
         )}
       </div>
 
-      <LibraryVisibility key={user?.id ?? "anonymous"} ownerId={user?.id ?? "anonymous"} items={[...(scriptJobs ?? []).map(j => ({ key: `script:${j.id}`, failed: j.status === "failed" })), ...(requests ?? []).map(r => ({ key: `request:${r.id}`, failed: r.status === "failed" }))]}>
+      <LibraryVisibility key={user?.id ?? "anonymous"} ownerId={user?.id ?? "anonymous"} items={[...(scriptJobs ?? []).map(j => ({ key: `script:${j.id}`, failed: j.status === "failed" }))]}>
       {libNotice && <div className="mt-4"><Alert tone={libNotice.tone} role="status">{libNotice.text}</Alert></div>}
-      {(() => {
-        // Selección múltiple: cada tarjeta eliminable trae su casilla (atributo form); aquí el único botón que las envía.
-        const anyDeletable = (scriptJobs ?? []).some(j => scriptJobLibraryActions(j).deletable)
-          || (requests ?? []).some(r => requestLibraryActions(r, nowMs).deletable);
-        return anyDeletable ? (
-          <form id={BULK_FORM_ID} action={deleteLibraryItems} className="mt-4 flex flex-wrap items-center gap-3 text-sm text-ink-muted" data-testid="biblioteca-eliminar-varios">
-            <span>Marca los proyectos fallidos o incompletos que quieras quitar.</span>
-            <ConfirmSubmit form={BULK_FORM_ID} message="¿Eliminar {n} proyecto(s) seleccionado(s)? No se puede deshacer. No se borra ningún video terminado ni el registro de gasto; lo que esté en curso o tenga un cobro sin cerrar se conserva."
-              className="min-h-11 rounded-md border border-border-strong px-3 py-2 text-sm text-danger hover:bg-surface">Eliminar seleccionados</ConfirmSubmit>
-          </form>
-        ) : null;
-      })()}
+      {archiveMsg && <div className="mt-4"><Alert tone="success" role="status">{archiveMsg}</Alert></div>}
+      {/* Barra de selección múltiple: archivar/restaurar (reversible) y eliminar (solo lo fallido o incompleto; el servidor
+          vuelve a comprobar cada fila). Las casillas de cada tarjeta se asocian a este formulario con el atributo form. */}
+      <form id={BULK_FORM_ID} action={deleteLibraryItems} className="mt-4 flex flex-wrap items-center gap-2 text-sm text-ink-muted" data-testid="biblioteca-seleccion">
+        <input type="hidden" name="back" value={projectFilter.vista === "archivados" ? "vista=archivados" : ""} />
+        <span className="mr-1">Con los seleccionados:</span>
+        {projectFilter.vista === "archivados"
+          ? <button type="submit" formAction={unarchiveLibraryItems} className="min-h-11 rounded-md border border-border-strong px-3 py-2 text-ink hover:bg-surface" data-testid="restaurar-seleccionados">Restaurar</button>
+          : <button type="submit" formAction={archiveLibraryItems} className="min-h-11 rounded-md border border-border-strong px-3 py-2 text-ink hover:bg-surface" data-testid="archivar-seleccionados">Archivar</button>}
+        {((scriptJobs ?? []).some(j => scriptJobLibraryActions(j).deletable) || (requests ?? []).some(r => requestLibraryActions(r, nowMs).deletable)) && (
+          <ConfirmSubmit form={BULK_FORM_ID} message="¿Eliminar {n} proyecto(s) seleccionado(s)? No se puede deshacer. Solo se eliminan los fallidos o incompletos; lo terminado, lo que esté en curso o tenga un cobro sin cerrar se conserva. Para ocultar sin perder nada, usa «Archivar»."
+            className="min-h-11 rounded-md border border-border-strong px-3 py-2 text-sm text-danger hover:bg-surface">Eliminar</ConfirmSubmit>
+        )}
+      </form>
       {scriptJobsError && <Alert tone="danger">No se pudo consultar la preparación de guiones. No crees otra solicitud: vuelve a cargar el historial.</Alert>}
       {(() => {
         // Mismo criterio que el historial: las preparaciones de guion que fallaron hace más de 7 días se pliegan (no se
@@ -239,30 +247,7 @@ export default async function DashboardPage({
           />
         </div>
       )) : (() => {
-        const { visible, old } = splitHistory(historyState.requests, nowMs);
-        const card = (req: (typeof visible)[number]) => (
-          <LibraryVisibilityItem key={req.id} itemKey={`request:${req.id}`} failed={req.status === "failed"}>
-            <RequestCard request={req} videoUrl={req.video_path ? videoUrlByPath.get(req.video_path) : null} nowMs={nowMs} avatarRecovery={avatarRecoveries.get(req.id)} />
-            {requestLibraryActions(req, nowMs).deletable && (
-              <div className="mt-1 flex flex-wrap items-center gap-3 px-1">
-                <SelectForDelete name="request_id" value={req.id} label={req.topic ?? "proyecto"} />
-                <form action={deleteLibraryItems}><input type="hidden" name="request_id" value={req.id} />
-                  <ConfirmSubmit message={requestLibraryActions(req, nowMs).deleteConfirm(req.topic ?? "este proyecto")} className="min-h-11 rounded-md px-3 py-2 text-sm text-danger hover:bg-surface">Eliminar</ConfirmSubmit>
-                </form>
-              </div>
-            )}
-          </LibraryVisibilityItem>
-        );
-        return (<>
-          {visible.length > 0 && <ul className="mt-6 space-y-3">{visible.map(card)}</ul>}
-          {old.length > 0 && (
-            <details className="mt-6 rounded-lg border border-border p-3" data-testid="proyectos-antiguos">
-              <summary className="cursor-pointer text-sm font-medium text-ink-muted">Proyectos antiguos sin terminar ({old.length})</summary>
-              <p className="mt-2 text-xs text-ink-muted">Pruebas y producciones que no terminaron hace más de 7 días. No se borró nada.</p>
-              <ul className="mt-3 space-y-3">{old.map(card)}</ul>
-            </details>
-          )}
-        </>);
+        return <ProjectsSection requests={historyState.requests} filter={projectFilter} nowMs={nowMs} videoUrlByPath={videoUrlByPath} avatarRecoveries={avatarRecoveries} />;
       })()}
       </LibraryVisibility>
     </div>

@@ -8,6 +8,7 @@ import { STUDIO_TABLE } from "@/lib/podcast/v3/store";
 import { dispatchPodcastJob } from "@/lib/podcast/video-jobs";
 import { heygenToday, studioRecraftBlocker } from "@/lib/podcast/v3/readiness";
 import { studioGenerationEnabled } from "@/lib/podcast/v3/studio";
+import { failureEventFor, recordCustomerFailure } from "@/lib/customer-watcher/record";
 
 // Cada petición hace como mucho UNA llamada al modelo (escaleta o un bloque de ~10 min, 40–90 s); 300 s como las demás
 // rutas largas del proyecto deja margen ante un proveedor lento.
@@ -18,15 +19,29 @@ export async function POST(request: Request) {
   const user = await podcastUser();
   if ("error" in user) return NextResponse.json({ error: user.error }, { status: user.status });
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+  // Incidente 2026-12-12: un Error dentro de la estimación salía como 500 SIN cuerpo y la pantalla solo podía decir
+  // «No se pudo completar la acción». Cualquier fallo no previsto responde ahora JSON con código y mensaje claros, y todo
+  // rechazo que bloquea al cliente queda registrado para el vigilante (no había fila de trabajo que vigilar).
+  let status = 500, out: Record<string, unknown>;
+  try { const r = await handlePost(user, body); status = r.status; out = r.body; }
+  catch (e) {
+    console.error("podcast-studio v3", { code: "ERROR_INTERNO", name: String((e as Error)?.name ?? "").slice(0, 40), message: String((e as Error)?.message ?? "").slice(0, 160) });
+    out = { error: "Ocurrió un error interno al preparar el episodio (quedó registrado). No se hizo ningún cargo; vuelve a intentarlo en un momento.", code: "ERROR_INTERNO", recoverable: true };
+  }
+  if (status >= 400) await recordCustomerFailure((row) => createServiceClient().from("customer_failure_events").insert(row), failureEventFor({ userId: user.id, surface: "podcast_v3", action: body?.action, status, body: out }));
+  return NextResponse.json(out, { status });
+}
+
+async function handlePost(user: Exclude<Awaited<ReturnType<typeof podcastUser>>, { error: string }>, body: Record<string, unknown> | null): Promise<{ status: number; body: Record<string, unknown> }> {
   const service = createServiceClient();
   // Con el estudio apagado no se emiten URLs de subida ni se usa el LLM de pago (solo plantilla y estimación gratuitas).
-  if (body?.action === "photo-ticket" && !studioGenerationEnabled(user)) return NextResponse.json({ error: "La subida de fotos para avatares se activa con el estudio (pendiente de autorización)." }, { status: 503 });
+  if (body?.action === "photo-ticket" && !studioGenerationEnabled(user)) return { status: 503, body: { error: "La subida de fotos para avatares se activa con el estudio (pendiente de autorización).", code: "ESTUDIO_APAGADO" } };
   if (body?.action === "photo-ticket") {
     // Foto para crear un avatar: solo JPEG/PNG ≤ 10 MB, en la carpeta del propio usuario. El consentimiento se registra en la especificación.
-    if (!["image/jpeg", "image/png"].includes(String(body.mime)) || !(Number(body.size) > 0 && Number(body.size) <= 10 * 1024 * 1024)) return NextResponse.json({ error: "Sube una foto JPG o PNG de hasta 10 MB." }, { status: 400 });
+    if (!["image/jpeg", "image/png"].includes(String(body.mime)) || !(Number(body.size) > 0 && Number(body.size) <= 10 * 1024 * 1024)) return { status: 400, body: { error: "Sube una foto JPG o PNG de hasta 10 MB.", code: "FOTO_INVALIDA" } };
     const path = `${user.id}/podcast-studio/photos/${crypto.randomUUID()}.${body.mime === "image/png" ? "png" : "jpg"}`;
     const { data, error } = await service.storage.from("videos").createSignedUploadUrl(path);
-    return error || !data ? NextResponse.json({ error: "No se pudo preparar la subida." }, { status: 500 }) : NextResponse.json({ path, token: data.token });
+    return error || !data ? { status: 500, body: { error: "No se pudo preparar la subida.", code: "SUBIDA_FALLO" } } : { status: 200, body: { path, token: data.token } };
   }
   const out = await studioAction({
     userId: user.id, viewer: user, voices: () => listAccountVoices(), enabled: studioGenerationEnabled(user),
@@ -48,11 +63,16 @@ export async function POST(request: Request) {
     },
     insert: async (row) => { const { data, error } = await service.from(STUDIO_TABLE).insert(row).select("id").single(); if (error) return /does not exist|schema cache|42P01|PGRST205/.test(`${error.code} ${error.message}`) ? "missing" : null; return data as { id: string }; },
     ownsAvatar: async (id) => { if (!/^[0-9a-f-]{36}$/i.test(id)) return false; const { data } = await service.from("avatars").select("id").eq("id", id).eq("user_id", user.id).eq("status", "ready").maybeSingle(); return !!data; },
+    findByIdempotencyKey: async (key) => {
+      const { data, error } = await service.from(STUDIO_TABLE).select("id, estimate").eq("user_id", user.id).eq("estimate->>idempotency_key", key)
+        .gte("created_at", new Date(Date.now() - 24 * 3600_000).toISOString()).order("created_at", { ascending: true }).limit(1).maybeSingle();
+      return error || !data ? null : { id: String((data as { id: string }).id), estimate: (data as { estimate?: unknown }).estimate };
+    },
     load: async () => null, authorize: async () => false, dispatch: (id) => dispatchPodcastJob(id, "studio"),
     recraftBlocker: () => studioRecraftBlocker(service),
     heygenToday: () => heygenToday(service),
   }, body);
-  return NextResponse.json(out.body, { status: out.status });
+  return { status: out.status, body: out.body };
 }
 
 /**

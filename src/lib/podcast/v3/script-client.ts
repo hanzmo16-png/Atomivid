@@ -16,7 +16,9 @@ export type ScriptAsk = { topic: string; minutes: number; hostName: string; gues
 export type ScriptProgress = { step: number; steps: number; phase: "escaleta" | "bloque" | "ampliando"; note?: string; waiting?: string };
 export type ScriptFailure = "red" | "tiempo" | "http" | "sesion" | "proveedor" | "presupuesto" | "validacion" | "en-curso" | "incompleta" | "cancelado" | "agotado" | "reconciliacion" | "otro-trabajo";
 export type ScriptRunResult =
-  | { kind: "done"; jobId: string | null; script: string; note: string; estimatedMinutes: number; withinTarget: boolean }
+  | { kind: "done"; jobId: string | null; script: string; note: string; estimatedMinutes: number; withinTarget: boolean;
+      /** Turnos estructurados A/B (contrato de dialogue.ts); null si el servidor no los envió (versión anterior). */
+      dialogue?: { speaker: "A" | "B"; text: string }[] | null }
   | { kind: "error"; reason: ScriptFailure; message: string; recoverable: boolean; status?: number };
 
 export type ScriptClientDeps = {
@@ -81,7 +83,7 @@ export async function runScriptGeneration(ask: ScriptAsk, initial: unknown | nul
         d.onProgress(null); d.onState(null);
         // jobId del trabajo terminado: lo necesita el alta del episodio para vincular la autorización durable (#271).
         const jobId = typeof (state as { jobId?: unknown } | null)?.jobId === "string" ? (state as { jobId: string }).jobId : null;
-        return { kind: "done", jobId, script: b.script, note: String(b.note ?? "Conversación generada con IA. Revísala antes de seguir."), estimatedMinutes: Number(b.estimatedMinutes) || 0, withinTarget: b.withinTarget === true };
+        return { kind: "done", jobId, script: b.script, note: String(b.note ?? "Conversación generada con IA. Revísala antes de seguir."), estimatedMinutes: Number(b.estimatedMinutes) || 0, withinTarget: b.withinTarget === true, dialogue: parseDialogue(b.dialogue) };
       }
       d.onProgress(progress);
       continue;
@@ -132,4 +134,16 @@ export async function runScriptGeneration(ask: ScriptAsk, initial: unknown | nul
     return { kind: "error", reason: "http", message: serverMsg ?? `Error inesperado del servidor (${r.status}).`, recoverable: b.recoverable !== false, status: r.status };
   }
   return { kind: "error", reason: "http", message: `La generación no terminó; tu progreso (${where(state)}) está guardado. Pulsa «Continuar».`, recoverable: true };
+}
+
+/** Turnos estructurados de la respuesta del servidor (forma estricta; cualquier otra cosa → null, manda el texto). */
+export function parseDialogue(x: unknown): { speaker: "A" | "B"; text: string }[] | null {
+  if (!Array.isArray(x) || x.length < 2) return null;
+  const out: { speaker: "A" | "B"; text: string }[] = [];
+  for (const t of x) {
+    const v = t as { speaker?: unknown; text?: unknown } | null;
+    if (!v || (v.speaker !== "A" && v.speaker !== "B") || typeof v.text !== "string" || !v.text.trim()) return null;
+    out.push({ speaker: v.speaker, text: v.text });
+  }
+  return out;
 }

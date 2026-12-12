@@ -1,5 +1,5 @@
 /**
- * Podcast — asistente Premium 4.0 en 4 pantallas (Participantes · Contenido · Estilo · Producir), formato de 1 o 2
+ * Podcast — asistente rediseño 2026-12-12 en 4 pasos (Contenido · Presentadores · Estilo audiovisual · Revisar y generar), formato de 1 o 2
  * personas y borradores del asistente anterior (10 pasos). Sin red.
  * La entrada Personalizado de la portada se simula aquí (las dos rutas: nueva y directa) sin navegador.
  */
@@ -11,26 +11,26 @@ import { SCREENS, SCREEN_SECTIONS, STEP, STEPS, WIZARD_ENTRY_TOKENS_KEY, WIZARD_
 
 const ctx = { unavailableVoices: [] as string[] };
 
-test("cuatro pantallas cubren los diez pasos una sola vez; quién habla va ANTES del guion", () => {
-  assert.deepEqual([...SCREENS], ["Participantes", "Contenido", "Estilo", "Producir"]);
+test("cuatro pasos cubren las diez secciones una sola vez; quién habla se elige ANTES de escribir la conversación", () => {
+  assert.deepEqual([...SCREENS], ["Contenido", "Presentadores", "Estilo audiovisual", "Revisar y generar"]);
   const all = SCREEN_SECTIONS.flat();
   assert.equal(all.length, STEPS.length); assert.equal(new Set(all).size, STEPS.length);
-  assert.ok(screenOf(STEP.participantes) < screenOf(STEP.tema), "los nombres existen cuando se escribe el guion (episodio 51883d1c)");
+  assert.ok(screenOf(STEP.participantes) < screenOf(STEP.vista), "los nombres existen cuando se escribe la conversación con IA (paso 4; episodio 51883d1c)");
   assert.equal(screenOf(STEP.generacion), SCREENS.length - 1);
   for (let i = 0; i < SCREENS.length; i++) assert.equal(screenOf(screenStart(i)), i);
 });
 
 test("borradores del asistente de 10 pasos abren al inicio de su pantalla; «generación» se conserva", () => {
   const at = (step: number) => loadDraft(JSON.stringify({ ...defaultDraft(), step })).step;
-  assert.equal(at(STEP.voces), screenStart(0)); assert.equal(at(STEP.avatares), screenStart(0));
-  assert.equal(at(STEP.tema), screenStart(1)); assert.equal(at(STEP.musica), screenStart(2));
+  assert.equal(at(STEP.voces), screenStart(1)); assert.equal(at(STEP.avatares), screenStart(1));
+  assert.equal(at(STEP.tema), screenStart(0)); assert.equal(at(STEP.musica), screenStart(2));
   assert.equal(at(STEP.vista), screenStart(3)); assert.equal(at(STEP.generacion), STEP.generacion);
   assert.equal(loadDraft(JSON.stringify({ step: 99 })).step, screenStart(0), "un paso desconocido no rompe el asistente");
 });
 
 test("la pantalla reúne los errores de sus secciones; la autorización del cargo no bloquea «Siguiente»", () => {
   const d = { ...defaultDraft(), modality: "dialogo" as const, mode: "dialogo" as const, count: 2 as const };
-  const e = screenErrors(d, 0, ctx);
+  const e = screenErrors(d, 1, ctx); // Presentadores
   assert.ok(e.some((x) => /voz/.test(x)) && e.some((x) => /avatar/.test(x)), e.join(" | "));
   assert.ok(screenErrors({ ...defaultDraft(), modality: null }, 0, ctx).some((x) => /Elige cómo/.test(x)));
   assert.ok(!screenErrors({ ...d, authorized: false, budgetUsd: 5 }, 3, ctx).some((x) => /autorizar/.test(x)));
@@ -66,7 +66,7 @@ test("entrada directa reanuda el paso 9; Personalizado abre la pantalla 1 y el a
   assert.equal(first.parked, true);
   assert.equal(first.topic, "La leyenda del metro");
   assert.equal(first.screen, 0);
-  assert.equal(entryScreenLabel(0).name, "Participantes");
+  assert.equal(entryScreenLabel(0).name, "Contenido");
   assert.equal(loadDraft(store.getItem(WIZARD_STORAGE_KEY)).step, screenStart(0));
   assert.equal(loadDraft(store.getItem(WIZARD_STORAGE_KEY)).topic, "La leyenda del metro");
   assert.equal(loadDraft(store.getItem(WIZARD_STORAGE_KEY)).episodeId, null, "la configuración nueva no hereda el episodio anterior");
@@ -74,7 +74,7 @@ test("entrada directa reanuda el paso 9; Personalizado abre la pantalla 1 y el a
   assert.equal(parked[0]?.raw, prior, "el borrador del paso 9 se guarda byte a byte");
   assert.equal(JSON.parse(parked[0]!.raw).extra, "no-borrar");
   assert.equal(parked[0]?.step, STEP.generacion);
-  assert.equal(entryScreenLabel(parked[0]!.step).name, "Producir");
+  assert.equal(entryScreenLabel(parked[0]!.step).name, "Revisar y generar");
   assert.match(store.getItem(WIZARD_RECOVERY_KEY)!, /not-json\{/, "un valor raro en la copia no se tira");
   assert.equal(store.getItem("atomivid.otro"), other);
   assert.equal(store.removed.includes(WIZARD_STORAGE_KEY), false, "no se borra la clave del asistente");
@@ -123,13 +123,13 @@ function readTokens(store: DraftStore): string[] {
   return JSON.parse(store.getItem(WIZARD_ENTRY_TOKENS_KEY) || "[]") as string[];
 }
 
-test("sin borrador previo, Personalizado empieza en Participantes y no inventa una copia", () => {
+test("sin borrador previo, Personalizado empieza en Contenido y no inventa una copia", () => {
   const store = memoryStore();
   const r = applyFreshHomeEntry(store, { modo: "personalizado", entrada: "nueva-vacio", idea: "" });
   assert.equal(r.started, true);
   assert.equal(r.parked, false);
   assert.equal(r.screen, 0);
-  assert.equal(SCREENS[0], "Participantes");
+  assert.equal(SCREENS[0], "Contenido");
   assert.equal(store.getItem(WIZARD_RECOVERY_KEY), null);
   assert.equal(restorePreviousDraft(store).restored, false);
   assert.equal(loadDraft(store.getItem(WIZARD_STORAGE_KEY)).step, screenStart(0));
