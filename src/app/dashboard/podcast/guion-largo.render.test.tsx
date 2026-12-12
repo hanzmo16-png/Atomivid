@@ -3,8 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { hasRecoverableDraft, jobConfigPatch, pendingJob, progressText, resumedDraft, staleJob, WIZARD_RECOVERABLE_KEY } from "./PodcastWizard";
-import { defaultDraft } from "@/lib/podcast/v3/wizard";
+import { scriptReadyForEstimate, hasRecoverableDraft, jobConfigPatch, pendingJob, progressText, resumedDraft, staleJob, WIZARD_RECOVERABLE_KEY } from "./PodcastWizard";
+import { defaultDraft, STEP, stepErrors } from "@/lib/podcast/v3/wizard";
 
 test("progreso por bloques, en español y con números reales", () => {
   assert.equal(progressText({ step: 1, steps: 7 }), "Escaleta lista. Escribiendo el bloque 1 de 6…");
@@ -96,4 +96,16 @@ test("aislamiento por cuenta: la cuenta se pide al servidor con un GET de solo l
   assert.match(wiz, /fetch\("\/api\/podcast\/v3", \{ method: "GET", cache: "no-store"/);
   assert.match(route, /export async function GET\(\) \{\s*const user = await podcastUser\(\);[\s\S]{0,200}ownerId: user\.id/);
   assert.match(wiz, /localStorage\.setItem\(WIZARD_STORAGE_KEY, ownedRaw\(d\)\)/);
+});
+
+
+test("valid dialogue in the text box cannot hide an unfinished paid script job", () => {
+  const d = { ...defaultDraft(), mode: "dialogo" as const, modality: "dialogo" as const, count: 2 as const,
+    script: "Anfitrión: Bienvenidos, hoy analizamos las pruebas y distinguimos cada hipótesis.\nInvitado: Perfecto, revisemos los hechos con cautela y sin inventar conclusiones.",
+    scriptJob: { plan: { segments: [1,2,3] }, segments: [[]] } };
+  const ctx = { unavailableVoices: [] as string[] };
+  assert.equal(stepErrors(d,STEP.vista,ctx).length,0,"old readiness accepted the parseable partial script");
+  assert.equal(scriptReadyForEstimate(d,ctx),false,"Resume and paid progress must remain visible");
+  assert.equal(scriptReadyForEstimate({...d,scriptJob:null},ctx),true,"a manual script may still accept its real duration");
+  assert.equal(scriptReadyForEstimate({...d,scriptJob:{plan:{segments:[1,2,3]},segments:[[],[],[]]}},ctx),true);
 });

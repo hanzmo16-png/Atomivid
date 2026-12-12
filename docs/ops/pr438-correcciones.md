@@ -11,3 +11,5 @@
 - No production migration, merge, deploy, paid generation or corrector/WhatsApp/Vigilante changes are part of this delivery. Two branch exclusions prevent automatic Preview builds.
 
 The existing official automatic applicator flags the literal UPDATE public.video_requests inside the new RPC definition. This gate is preserved, not hidden via SQL formatting. Its documented path requires explicit human review and a separately authorized reviewed mechanism; do not run the automatic applicator or another route to bypass that review. No production SQL is executed by this PR.
+
+The redesigned review screen must not treat parseable partial text as a finished script while a paid job still has blocks pending: Resume/progress remain visible and production stays blocked. Manual scripts without a pending job retain explicit actual-duration acceptance. Recovery E2E reads the real rendered title/topic/duration/script fields through the current four-screen navigation.

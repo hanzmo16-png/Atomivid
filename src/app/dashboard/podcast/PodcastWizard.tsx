@@ -112,7 +112,7 @@ export function PodcastWizard({ voices, avatars, v2Enabled, v3Enabled, generatio
   const studio = v3Enabled; // sin estudio, «Solo audio» usa el flujo actual (Podcast 2.x) y los modos con avatar quedan en espera
   const modeBlocked = !generationEnabled && d.mode !== null && (studio || d.modality !== "audio");
   /** La conversación ya está lista para estimar (narración: siempre; conversación: guion válido según el contrato). */
-  const scriptReady = stepErrors(d, STEP.vista, { unavailableVoices: unavailable, providers }).length === 0;
+  const scriptReady = scriptReadyForEstimate(d, { unavailableVoices: unavailable, providers });
   const scriptCost = d.mode === "dialogo" && scriptRates ? aiScriptCost(d.minutes, scriptRates) : null;
 
   async function api(url: string, body?: unknown) {
@@ -219,6 +219,7 @@ export function PodcastWizard({ voices, avatars, v2Enabled, v3Enabled, generatio
     });
   }
   async function authorizeAndGenerate() {
+    if (d.mode === "dialogo" && !scriptReady) { setError("Completa o recupera la conversación pendiente antes de autorizar la producción."); return; }
     if (!d.authorized) { setError("Marca la casilla para autorizar el cargo."); return; }
     // Producir es la última pantalla (sin «Siguiente»): sus límites (tope por episodio) se comprueban al generar.
     const blockers = screenErrors(d, SCREENS.length - 1, { unavailableVoices: unavailable, providers });
@@ -600,7 +601,7 @@ export function PodcastWizard({ voices, avatars, v2Enabled, v3Enabled, generatio
               checked={acceptDuration} onChange={setAcceptDuration} />}
             <p>Se generará «{d.title}» ({d.modality ? MODALITY_LABEL[d.modality] : MODE_LABEL[d.mode ?? "narracion"]}). Costo estimado: <b>{estimate ? USD(estimate.totalUsd) : "—"}</b>. Nunca se cobrará más de <b>{USD(d.budgetUsd)}</b>.</p>
             <label><input type="checkbox" aria-label="Autorizo el cargo" checked={d.authorized} onChange={(e) => set({ authorized: e.target.checked })} /> Autorizo generar este episodio con un cargo máximo de {USD(d.budgetUsd)}.</label>
-            <Button type="button" onClick={authorizeAndGenerate} loading={busy} disabled={!d.authorized || (estimate?.totalUsd ?? 0) > d.budgetUsd || (mustAcceptDuration && !acceptDuration) || !!estimate?.avatar?.shortfall}>Generar episodio</Button>
+            <Button type="button" onClick={authorizeAndGenerate} loading={busy} disabled={!scriptReady || !d.authorized || (estimate?.totalUsd ?? 0) > d.budgetUsd || (mustAcceptDuration && !acceptDuration) || !!estimate?.avatar?.shortfall}>Generar episodio</Button>
             {(!d.authorized || (estimate?.totalUsd ?? 0) > d.budgetUsd || !!estimate?.avatar?.shortfall) && <p className="text-xs text-ink-muted" data-testid="motivo-generar">{estimate?.avatar?.shortfall ? "HeyGen no alcanza hoy para este plan de avatar: ajusta los minutos de avatar en «Estilo»." : (estimate?.totalUsd ?? 0) > d.budgetUsd ? "El costo estimado supera tu presupuesto máximo: súbelo o reduce las apariciones del avatar." : "Marca la casilla de autorización para poder generar."}</p>}
           </>))}
           {started && foreign && (
@@ -758,6 +759,10 @@ export function savedProgress(job: unknown, names: { A: string; B: string }): { 
   const text = turns.map((t) => `${t.speaker === "A" ? names.A : names.B}: ${t.text}`).join("\n");
   const total = Array.isArray(s.plan?.segments) ? s.plan!.segments!.length : s.segments.length;
   return { blocks: s.segments.length, total, chars: turns.reduce((n, t) => n + String(t.text).length, 0), minutes: estimateMinutes(text), text };
+}
+/** A parseable partial draft is not a completed paid script: keep Resume/progress visible until all blocks finish. */
+export function scriptReadyForEstimate(d: WizardDraft, ctx: Parameters<typeof stepErrors>[2]): boolean {
+  return stepErrors(d, STEP.vista, ctx).length === 0 && !(d.mode === "dialogo" && pendingJob(d.scriptJob));
 }
 /** Trabajo de guion con IA a medias (guardado en el borrador): «bloque k de n», o null si no hay. */
 export function pendingJob(job: unknown, ask?: { topic?: unknown; minutes?: unknown; hostName?: unknown; guestName?: unknown; guestRole?: unknown; hostPersonality?: unknown; guestPersonality?: unknown }): string | null {

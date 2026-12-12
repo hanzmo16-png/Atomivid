@@ -864,6 +864,7 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
       const draft = () => S.p.evaluate(() => JSON.parse(localStorage.getItem("atomivid.podcast.asistente.v2") || "null"));
       await S.p.goto(`${BASE}/dashboard/podcast`); await S.p.evaluate(() => localStorage.removeItem("atomivid.podcast.asistente.v2")); await S.p.reload();
       await S.p.locator('[data-testid="podcast-wizard"][data-hydrated="1"]').waitFor();
+      ok(`${t}: Contenido abre antes de Presentadores`, /Contenido/.test(await title()), await title());
       await W().getByTestId("modalidad-dialogo").click();
       if (await W().getByLabel("Título del episodio").isVisible().catch(()=>false)) {
         if (!(await W().getByLabel("Título del episodio").inputValue())) await W().getByLabel("Título del episodio").fill(`E2E avatar guardado ${dev}`);
@@ -1162,21 +1163,36 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
     const before20 = { paid: await paid20(), eps: await eps20() };
     const dev = { viewport: { width: 709, height: 1536 }, isMobile: true, hasTouch: true };
     const S = await session(OWNER, "c20-709", dev), P = S.p, W = () => P.getByTestId("podcast-wizard");
+    const testAvatars = ["c20a0000-0000-4000-8000-000000000001", "c20a0000-0000-4000-8000-000000000002"];
+    for (const [i,id] of testAvatars.entries()) await db.query("insert into avatars(id,user_id,name,provider,provider_avatar_id,status,consent_given) values($1,$2,$3,'heygen','fixture:local','ready',true) on conflict(id) do nothing", [id,OWNER.id,`c20 presentador ${i}`]);
     const aiPosts = []; P.on("request", (r) => { const a = /"action":"([\w-]+)"/.exec(r.postData() ?? "")?.[1]; if (r.method() !== "GET" && /\/api\/podcast\//.test(r.url()) && (a === "script" || a === "script-step")) aiPosts.push(a); });
     const hydrated = () => P.locator('[data-testid="podcast-wizard"][data-hydrated="1"]').waitFor({ timeout: 60000 });
     const draft = () => P.evaluate((k) => JSON.parse(localStorage.getItem(k) || "{}"), KEY);
     const load = async (patch) => {
-      await P.evaluate(([k, pt]) => { const d = JSON.parse(localStorage.getItem(k) || "{}"); const ps = Array.isArray(d.participants) ? d.participants : [{}, {}]; ps[0] = { ...ps[0], name: "Valeria Moncler" }; ps[1] = { ...ps[1], name: "El Duro Hans" };
-        const n = { ...d, modality: "dialogo", mode: "dialogo", count: 2, participants: ps, step: 7, ...pt };
+      await P.evaluate(([k, pt, av]) => { const d = JSON.parse(localStorage.getItem(k) || "{}"); const ps = Array.isArray(d.participants) ? d.participants : [{}, {}]; ps[0] = { ...ps[0], host: null, name: "Valeria Moncler", voice_id: "VozCatalogoAna01", voice_kind: "sintetica", avatar: { kind: "existente", avatar_id: av[0] } }; ps[1] = { ...ps[1], host: null, name: "El Duro Hans", voice_id: "VozCatalogoLeo02", voice_kind: "sintetica", avatar: { kind: "existente", avatar_id: av[1] } };
+        const n = { ...d, modality: "dialogo", mode: "dialogo", count: 2, participants: ps, provider: "solo_set", step: 7, ...pt };
         if (pt.__job) { const minutes = n.minutes, k2 = minutes <= 12 ? 1 : Math.ceil(minutes / 10);
           const input = { topic: String(n.topic).trim().slice(0, 2000), minutes, hostName: ps[0].name, guestName: ps[1].name, guestRole: String(ps[1].role || "").slice(0, 120), hostPersonality: String(ps[0].personality || "").slice(0, 300), guestPersonality: String(ps[1].personality || "").slice(0, 300) };
           n.scriptJob = { v: 1, jobId: pt.__job, input, plan: { title: "t", segments: Array.from({ length: k2 }, (_, j) => ({ title: `Nivel ${j + 1}`, points: ["a", "b"] })) }, segments: pt.__segments ?? [], attempts: { plan: 1 }, partial: null }; }
         else n.scriptJob = null;
-        delete n.__job; delete n.__segments; localStorage.setItem(k, JSON.stringify(n)); }, [KEY, patch]);
+        delete n.__job; delete n.__segments; localStorage.setItem(k, JSON.stringify(n)); }, [KEY, patch, testAvatars]);
       await P.reload(); await hydrated();
       if (!(await W().getByLabel("Tema", { exact: true }).isVisible().catch(()=>false))) await W().getByTestId("conversacion-ia").waitFor();
     };
-    const scriptLen = async () => String((await draft()).script || "").trim().length;
+    const screen = async target => {
+      for (let n=0;n<5;n++) {
+        const index=Number((await W().getByTestId("wizard-step-title").innerText()).match(/Paso (\d)/)?.[1])-1;
+        if (index===target) return;
+        await W().getByRole("button", {name:index>target?"Atrás":"Siguiente",exact:true}).click();
+      }
+      throw new Error("c20: screen navigation failed");
+    };
+    const contentValues = async () => {
+      await screen(0); await W().locator("details").evaluateAll(ds=>ds.forEach(d=>d.open=true));
+      const values={title:await W().getByLabel("Título del episodio").inputValue(),topic:await W().getByLabel("Tema",{exact:true}).inputValue(),minutes:await W().getByLabel("Duración en minutos").inputValue(),script:await W().getByLabel("Guion",{exact:true}).inputValue()};
+      await screen(3); return values;
+    };
+    const scriptLen = async () => (await contentValues()).script.trim().length;
     await P.goto(`${BASE}/dashboard/podcast`); await hydrated();
     // A) Caso del dueño: 30 min, 5,028 caracteres en el cuadro, escaleta lista y bloque 1 de 3 pendiente.
     await load({ title: TITLE, topic: TOPIC, minutes: 30, script: script5028, __job: JOB20 });
@@ -1187,7 +1203,8 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
     ok("c20: 30 min · estado: objetivo 30 min en 3 bloques y la plantilla no aplica", /objetivo 30 min/.test(est) && /en 3 bloques/.test(est) && /plantilla breve de unos 5 min no aplica/.test(est), est.slice(0, 200));
     ok("c20: 30 min · recuperado 0 de 3, pendiente 3 (nueva llamada pagada), cuadro 5,028 caracteres «no es el episodio terminado»", /0 de 3 bloques/.test(est) && /Pendiente: 3 bloques/.test(est) && /nueva llamada de IA pagada/.test(est) && /5,028 caracteres/.test(est) && /no es el episodio terminado/.test(est), est.slice(0, 400));
     ok("c20: 30 min · el guion recuperado conserva sus 5,028 caracteres", (await scriptLen()) === 5028, String(await scriptLen()));
-    ok("c20: 30 min · título, tema y duración conservados", (await draft()).title === TITLE && (await draft()).topic === TOPIC && (await draft()).minutes === 30);
+    const visibleContent = await contentValues();
+    ok("c20: 30 min · título, tema y duración conservados en controles reales", visibleContent.title === TITLE && visibleContent.topic === TOPIC && visibleContent.minutes === "30");
     ok("c20: 709 · sin desbordamiento horizontal", (await P.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 1);
     await W().getByTestId("estado-guion-largo").scrollIntoViewIfNeeded().catch(() => {});
     await P.screenshot({ path: path.join(OUT, "c20-709-30min-pantalla.png") }); await shot(P, "c20-709-30min");
@@ -1223,6 +1240,7 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
     ok("c20: API · plantilla con 30 min → 409 PLANTILLA_SOLO_CORTO sin guion", api.s === 409 && api.b?.code === "PLANTILLA_SOLO_CORTO" && api.b?.script === undefined, JSON.stringify({ s: api.s, c: api.b?.code }));
     ok("c20: la interfaz no llamó a la IA (solo la sonda directa al API)", aiPosts.length === 1 && aiPosts[0] === "script", JSON.stringify(aiPosts));
     await S.ctx.close();
+    await db.query("delete from avatars where id=any($1)",[testAvatars]);
     const after20 = { paid: await paid20(), eps: await eps20() };
     ok("c20: nada cobrado ni creado (libro y episodios iguales)", JSON.stringify(after20) === JSON.stringify(before20), JSON.stringify({ before20, after20 }));
   }
