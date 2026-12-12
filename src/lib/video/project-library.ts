@@ -61,12 +61,13 @@ export const canArchive = (status: string) => status !== "processing";
  * Archiva (o restaura) proyectos del dueño. La condición va en la propia actualización: dueño, ids válidos, estado
  * distinto de «processing» y la marca en el estado contrario. Devuelve los ids que cambiaron; el resto se informa.
  */
-export async function setRequestsArchived(userId: string, ids: readonly string[], archived: boolean, service: Pick<SupabaseClient, "from">, now = new Date()): Promise<{ changed: string[]; skipped: number }> {
+export async function setRequestsArchived(userId: string, ids: readonly string[], archived: boolean, service: Pick<SupabaseClient, "rpc">, now = new Date()): Promise<{ changed: string[]; skipped: number }> {
   const valid = [...new Set(ids.filter((x) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x)))].slice(0, MAX_BULK_ARCHIVE);
   if (!/^[0-9a-f-]{36}$/i.test(userId) || !valid.length) return { changed: [], skipped: ids.length };
-  let q = service.from("video_requests").update({ archived_at: archived ? now.toISOString() : null }).eq("user_id", userId).in("id", valid).neq("status", "processing");
-  q = archived ? q.is("archived_at", null) : q.not("archived_at", "is", null);
-  const { data, error } = await q.select("id");
+  // The RPC locks the request and checks open paid operations in the same transaction as the update.
+  // Missing migration/permissions fail closed: no fallback to the unsafe table update.
+  void now;
+  const { data, error } = await service.rpc("set_owned_requests_archived", { p_owner: userId, p_ids: valid, p_archived: archived });
   if (error || !Array.isArray(data)) return { changed: [], skipped: ids.length };
   const changed = (data as { id: string }[]).map((r) => r.id);
   return { changed, skipped: ids.length - changed.length };

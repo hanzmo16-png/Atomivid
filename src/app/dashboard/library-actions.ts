@@ -8,7 +8,7 @@ import { canAccessLongFormBeta } from "@/lib/video/long-form/private-access";
 import { dispatchScriptJob } from "@/lib/video/long-form/script-job-dispatch";
 import { deleteScriptJobs, deleteVideoRequests, startFreshScriptJob, MAX_BULK_DELETE } from "@/lib/video/library-actions";
 import { libraryResultQuery } from "@/lib/video/library-notice";
-import { MAX_BULK_ARCHIVE, setRequestsArchived } from "@/lib/video/project-library";
+import { setRequestsArchived } from "@/lib/video/project-library";
 
 const ids = (formData: FormData, name: string) =>
   formData.getAll(name).map(v => String(v).trim()).filter(v => /^[0-9a-f-]{36}$/i.test(v)).slice(0, MAX_BULK_DELETE);
@@ -49,7 +49,7 @@ async function setArchived(formData: FormData, archived: boolean) {
   const client = await createClient();
   const { data: { user } } = await client.auth.getUser();
   if (!user) redirect("/login");
-  const requestIds = formData.getAll("request_id").map(v => String(v).trim()).slice(0, MAX_BULK_ARCHIVE);
+  const requestIds = formData.getAll("request_id").map(v => String(v).trim());
   const back = String(formData.get("back") ?? "").startsWith("vista=archivados") ? "vista=archivados&" : "";
   const r = await setRequestsArchived(user.id, requestIds, archived, createServiceClient());
   redirect(`/dashboard?${back}archivo=${archived ? "archivados" : "restaurados"}&n=${r.changed.length}&omitidos=${r.skipped}#proyectos`);

@@ -1,8 +1,9 @@
+import { GenerateButton } from "@/app/dashboard/GenerateButton";
 import Link from "next/link";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { ModeBadge } from "./ModeBadge";
-import { STATUS_LABEL, STATUS_TONE, type VideoRequestSummary } from "@/lib/video/request-view";
+import { STATUS_LABEL, STATUS_TONE, pendingRequestCta, type VideoRequestSummary } from "@/lib/video/request-view";
 import { asDownloadUrl } from "@/lib/storage/download-url";
 import { BULK_FORM_ID, ConfirmSubmit } from "@/components/library/LibraryControls";
 import { archiveLibraryItems, deleteLibraryItems, unarchiveLibraryItems } from "@/app/dashboard/library-actions";
@@ -42,6 +43,8 @@ export function ProjectCard({ request, videoUrl, archived, deletable, deleteConf
             {(request.mode === "avatar" || request.mode === "long_form") && <ModeBadge mode={request.mode} />}
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+            {!archived && request.status === "pending" && <GenerateButton {...pendingRequestCta(request.id, request.script_json)} />}
+            {!archived && request.status === "script_ready" && <Link href={request.mode === "long_form" ? `/dashboard/long-form/configure/${request.id}` : `/dashboard/review/${request.id}`} className="min-h-11 rounded-md border border-border-strong px-3 py-2">{request.mode === "long_form" ? "Configurar producción" : "Revisar guion"}</Link>}
             {videoUrl && <Link href={href} className="min-h-11 rounded-md bg-accent px-3 py-2 text-accent-ink" data-testid="project-play">Reproducir</Link>}
             {videoUrl && <a href={asDownloadUrl(videoUrl, "atomicvid-video.mp4")} className="min-h-11 rounded-md border border-border-strong px-3 py-2 text-ink" data-testid="project-download">Descargar</a>}
             <details className="relative" data-testid="project-actions">

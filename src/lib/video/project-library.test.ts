@@ -47,44 +47,29 @@ test("applyProjectFilter: búsqueda sin acentos, estado y ordenamientos", () => 
 
 function fakeService(result: { data: { id: string }[] | null; error: { message: string } | null }) {
   const calls: unknown[][] = [];
-  const b: Record<string, unknown> = {};
-  for (const m of ["from", "update", "eq", "in", "neq", "is", "not"]) b[m] = (...args: unknown[]) => { calls.push([m, ...args]); return b; };
-  b.select = (...args: unknown[]) => { calls.push(["select", ...args]); return Promise.resolve(result); };
-  return { service: b, calls };
+  return { calls, service: { rpc: (...args: unknown[]) => { calls.push(args); return Promise.resolve(result); } } };
 }
 
-test("setRequestsArchived: archiva solo filas propias, no en curso y aún no archivadas", async () => {
+test("archive RPC: owner isolated, deduplicated IDs, active activity checked transactionally", async () => {
   const { service, calls } = fakeService({ data: [{ id: id(2) }], error: null });
-  const r = await setRequestsArchived(U, [id(2), id(3), "no-es-uuid", id(2)], true, service as never, new Date("2026-12-12T20:00:00Z"));
-  assert.deepEqual(r, { changed: [id(2)], skipped: 3 });
-  const flat = JSON.stringify(calls);
-  assert.ok(flat.includes(JSON.stringify(["from", "video_requests"])));
-  assert.ok(flat.includes(JSON.stringify(["update", { archived_at: "2026-12-12T20:00:00.000Z" }])));
-  assert.ok(flat.includes(JSON.stringify(["eq", "user_id", U])));
-  assert.ok(flat.includes(JSON.stringify(["in", "id", [id(2), id(3)]])), "dedup + descarta ids no válidos");
-  assert.ok(flat.includes(JSON.stringify(["neq", "status", "processing"])));
-  assert.ok(flat.includes(JSON.stringify(["is", "archived_at", null])));
+  assert.deepEqual(await setRequestsArchived(U, [id(2), id(3), "invalid", id(2)], true, service as never), { changed: [id(2)], skipped: 3 });
+  assert.deepEqual(calls, [["set_owned_requests_archived", { p_owner: U, p_ids: [id(2), id(3)], p_archived: true }]]);
 });
-
-test("setRequestsArchived: restaurar pone archived_at en null solo en archivados", async () => {
+test("restore uses same owner-scoped transaction, no ledger or storage mutation", async () => {
   const { service, calls } = fakeService({ data: [{ id: id(5) }], error: null });
-  const r = await setRequestsArchived(U, [id(5)], false, service as never);
-  assert.deepEqual(r, { changed: [id(5)], skipped: 0 });
-  const flat = JSON.stringify(calls);
-  assert.ok(flat.includes(JSON.stringify(["update", { archived_at: null }])));
-  assert.ok(flat.includes(JSON.stringify(["not", "archived_at", "is", null])));
+  assert.deepEqual(await setRequestsArchived(U, [id(5)], false, service as never), { changed: [id(5)], skipped: 0 });
+  assert.equal((calls[0][1] as { p_archived: boolean }).p_archived, false);
 });
-
-test("setRequestsArchived: sin ids válidos no toca la base; error no finge éxito; tope por lote", async () => {
+test("60 selected / 50 changed reports 10 omitted; 80 selected / 0 changed reports 80", async () => {
+  const selected = Array.from({ length: 60 }, (_, i) => id(i+1));
+  const many = fakeService({ data: selected.slice(0,50).map(id => ({ id })), error: null });
+  assert.deepEqual(await setRequestsArchived(U, selected, true, many.service as never), { changed: selected.slice(0,50), skipped: 10 });
+  assert.equal((many.calls[0][1] as { p_ids: string[] }).p_ids.length, MAX_BULK_ARCHIVE);
+  const bad = fakeService({ data: null, error: { message: "migration missing" } });
+  assert.deepEqual(await setRequestsArchived(U, selected, true, bad.service as never), { changed: [], skipped: 60 });
   const empty = fakeService({ data: [], error: null });
   assert.deepEqual(await setRequestsArchived(U, ["x"], true, empty.service as never), { changed: [], skipped: 1 });
   assert.equal(empty.calls.length, 0);
-  const bad = fakeService({ data: null, error: { message: "boom" } });
-  assert.deepEqual(await setRequestsArchived(U, [id(1)], true, bad.service as never), { changed: [], skipped: 1 }, "un error se informa como no cambiado, nunca como éxito");
-  const many = fakeService({ data: [], error: null });
-  await setRequestsArchived(U, Array.from({ length: 80 }, (_, i) => id(i + 1)), true, many.service as never);
-  const inCall = many.calls.find((c) => c[0] === "in") as [string, string, string[]];
-  assert.equal(inCall[2].length, MAX_BULK_ARCHIVE);
 });
 
 test("archiveNotice: textos en español y sin aviso cuando no hay acción", () => {

@@ -5,7 +5,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { studioAction, type ApiDeps } from "./api";
+import { idempotentEpisodeId, studioAction, type ApiDeps } from "./api";
 import type { AccountVoice } from "@/lib/podcast/voices";
 import { normalizeDialogue, renderDialogue, DIALOGUE_MAX_TURNS, DIALOGUE_MAX_TURN_CHARS, ScriptContractError } from "./dialogue";
 import { turnsFor } from "./pipeline";
@@ -174,4 +174,25 @@ test("el asistente envía los turnos estructurados solo en conversación y solo 
   const withD = draftToSpec({ ...base, dialogue: [{ speaker: "A", text: "a" }, { speaker: "B", text: "b" }] });
   assert.equal((withD as { dialogue?: unknown[] }).dialogue?.length, 2);
   assert.equal("dialogue" in draftToSpec({ ...base, mode: "narracion", dialogue: [{ speaker: "A", text: "a" }, { speaker: "B", text: "b" }] }), false);
+});
+
+
+test("concurrent creates race past lookup: same DB primary key, one episode, winner estimate preserved", async () => {
+  const key = "concurrent-key-123456789";
+  const rows = new Map<string, Record<string, unknown>>();
+  let waiting = 0; let release!: () => void;
+  const barrier = new Promise<void>(r => { release = r; });
+  const d = deps({
+    findByIdempotencyKey: async () => { if (++waiting === 2) release(); await barrier; return null; },
+    insert: async row => {
+      const id = String(row.id); const winner = rows.get(id);
+      if (winner) return { id, estimate: winner.estimate, reused: true };
+      rows.set(id, row); return { id, estimate: row.estimate };
+    },
+  });
+  const both = await Promise.all([studioAction(d, { action: "create", idempotencyKey: key, spec: spec(conv(24)) }), studioAction(d, { action: "create", idempotencyKey: key, spec: spec(conv(24)) })]);
+  assert.equal(rows.size, 1); assert.equal(both[0].status,200); assert.equal(both[1].status,200);
+  assert.equal(both[0].body.id, both[1].body.id); assert.equal(both.filter(r => r.body.reused).length,1);
+  assert.notEqual(idempotentEpisodeId("owner1", key), idempotentEpisodeId("owner2", key));
+  assert.notEqual(idempotentEpisodeId("owner1", key), idempotentEpisodeId("owner1", key+"2"));
 });

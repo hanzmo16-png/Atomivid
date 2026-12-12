@@ -3,6 +3,7 @@
  * Nada aquí llama a proveedores de pago: crear y estimar son gratis; autorizar solo registra el monto aprobado y
  * despacha el trabajo (la generación ocurre en el worker con el libro de operaciones).
  */
+import { createHash } from "node:crypto";
 import { acceptedMinutes, scriptDuration } from "./duration";
 import type { AccountVoice } from "@/lib/podcast/voices";
 import type { VoiceViewer } from "@/lib/voices/private-voices";
@@ -46,7 +47,7 @@ export type ApiDeps = {
   newJobId?: () => string;
   /** USD de guion con IA de esta persona en las últimas 24 h (libro de gastos). Lanza si no se puede leer (falla cerrado). */
   scriptSpend?: () => Promise<number>;
-  insert: (row: Record<string, unknown>) => Promise<{ id: string } | "missing" | null>;
+  insert: (row: Record<string, unknown>) => Promise<{ id: string; estimate?: unknown; reused?: boolean } | "missing" | null>;
   load: (id: string) => Promise<StudioEpisodeRow | "missing" | null>;
   /** CAS draft→authorized (devuelve true si cambió exactamente una fila). */
   authorize: (id: string, usd: number) => Promise<boolean>;
@@ -69,6 +70,11 @@ export type ApiDeps = {
 };
 /** Clave de idempotencia que envía el asistente al crear (UUID u otro identificador opaco). */
 export const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{16,80}$/;
+/** Same owner/key always inserts the same primary key, across processes and lost responses. */
+export function idempotentEpisodeId(owner: string, key: string): string {
+  const h = createHash("sha256").update(JSON.stringify(["podcast-v3-create-v1", owner, key])).digest("hex");
+  return `${h.slice(0,8)}-${h.slice(8,12)}-5${h.slice(13,16)}-a${h.slice(17,20)}-${h.slice(20,32)}`;
+}
 type Out = { status: number; body: Record<string, unknown> };
 export const STUDIO_MAX_AUTHORIZED_USD = 50;
 const DISABLED: Out = { status: 503, body: { error: "Los modos de estudio (avatar y conversación) se activan tras autorizar la migración y PODCAST_V3_ENABLED. La narración sigue disponible." } };
@@ -165,10 +171,10 @@ export async function studioAction(d: ApiDeps, body: Record<string, unknown> | n
     // Con límite de avatar, el máximo de clips queda fijado al del plan estimado: el plan definitivo (duraciones reales de
     // la voz) nunca pide más llamadas a HeyGen de las comprobadas aquí y en la verificación previa del worker.
     if (toStore.visual.avatar_total_seconds !== undefined && toStore.visual.avatar_clips_max === undefined) toStore = { ...toStore, visual: { ...toStore.visual, avatar_clips_max: estimate.avatar.clips } };
-    const row = await d.insert({ user_id: d.userId, title: toStore.title, mode: toStore.mode, spec: toStore, status: "draft", estimate: idem ? { ...estimate, idempotency_key: idem } : estimate, estimated_usd: estimate.totalUsd });
+    const row = await d.insert({ ...(idem ? { id: idempotentEpisodeId(d.userId, idem) } : {}), user_id: d.userId, title: toStore.title, mode: toStore.mode, spec: toStore, status: "draft", estimate: idem ? { ...estimate, idempotency_key: idem } : estimate, estimated_usd: estimate.totalUsd });
     if (row === "missing") return DISABLED;
     if (!row) return { status: 500, body: { error: "No se pudo guardar el episodio." } };
-    return { status: 200, body: { id: row.id, estimate } };
+    return { status: 200, body: { id: row.id, estimate: row.estimate ?? estimate, ...(row.reused ? { reused: true } : {}) } };
   }
   return { status: 400, body: { error: "Acción no válida." } };
 }
