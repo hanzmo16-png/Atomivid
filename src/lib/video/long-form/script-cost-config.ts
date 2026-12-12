@@ -10,6 +10,16 @@ export function configuredScriptModel(env: Record<string, string | undefined> = 
   return env.ANTHROPIC_LONG_FORM_SCRIPT_MODEL || env.ANTHROPIC_SCRIPT_MODEL || "claude-sonnet-5";
 }
 
+/** Same worst-case call plan and effective prices as the customer quote. */
+export function configuredScriptDemand(minutes: number) {
+  if (!Number.isFinite(minutes) || minutes < 3 || minutes > 30) throw new Error("Invalid documentary duration");
+  const pricing = getPricingConfig();
+  const plan = scriptCostCeiling(minutes, { inputUsdPer1M: pricing.scriptInputUsdPer1MTokens,
+    outputUsdPer1M: pricing.scriptOutputUsdPer1MTokens, webSearchUsd: DEFAULT_RATES.webSearchUsd }, configuredScriptModel());
+  const usd = Math.ceil(plan.run * 100) / 100;
+  return { provider: "anthropic", unit: "usd" as const, units: usd, usd, calls: plan.callCount };
+}
+
 export function configuredScriptCostCeilings(minMinutes = 3, maxMinutes = 30): { ceilings: Record<number, number>; rates: { inputUsdPer1M: number; outputUsdPer1M: number }; model: string } {
   const p = getPricingConfig();
   const rates = { inputUsdPer1M: p.scriptInputUsdPer1MTokens, outputUsdPer1M: p.scriptOutputUsdPer1MTokens, webSearchUsd: DEFAULT_RATES.webSearchUsd };

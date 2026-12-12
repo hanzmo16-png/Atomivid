@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { canAccessLongFormBeta } from "@/lib/video/long-form/private-access";
 import { enqueueScriptJob, retryScriptJob } from "@/lib/video/long-form/script-jobs";
+import { SupplyUnavailableError } from "@/lib/supply/policy";
 import { dispatchScriptJob } from "@/lib/video/long-form/script-job-dispatch";
 
 const MIN_DURATION_MINUTES = 3;
@@ -76,7 +77,10 @@ export async function createLongFormVideoRequest(formData: FormData) {
   let job: {id:string;status:string};
   try {
     job = await enqueueScriptJob(supabase, user, { ...submittedFields, language });
-  } catch {
+  } catch (error) {
+    if (error instanceof SupplyUnavailableError) {
+      longFormFormRedirect("No hay capacidad verificada para completar el guion con el presupuesto reservado. No se inició ninguna llamada de pago; conserva los datos y vuelve al historial para comprobar el estado.", submittedFields);
+    }
     longFormFormRedirect("No se pudo guardar la preparación. No se inició ninguna generación; conserva los datos y vuelve al historial para comprobarlo.", submittedFields);
   }
   if (job.status === "queued") after(() => dispatchScriptJob(job.id));

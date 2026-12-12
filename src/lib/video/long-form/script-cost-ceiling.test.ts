@@ -69,3 +69,13 @@ test("citation repair quote covers the generator's actual output allowance", asy
   const quoted = scriptCallPlan(30).find(c => c.label.startsWith("reparación de referencias del revisor"))!;
   assert.ok(quoted.outputTokens >= Number(match[1]));
 });
+
+test("documentary admission quotes the same effective price and all 77 calls before charging", async () => {
+  const { configuredScriptDemand, configuredScriptCostCeilings } = await import("./script-cost-config");
+  const d = configuredScriptDemand(30);
+  assert.equal(d.calls,77);
+  assert.equal(d.usd,configuredScriptCostCeilings().ceilings[30]);
+  assert.equal(d.units,d.usd);
+  assert.equal(d.provider,"anthropic");
+  for (const value of [NaN,Infinity,2,31]) assert.throws(()=>configuredScriptDemand(value));
+});
