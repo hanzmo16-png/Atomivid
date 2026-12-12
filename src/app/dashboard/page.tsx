@@ -68,7 +68,7 @@ export default async function DashboardPage({
     )
     .eq("user_id", user?.id ?? "")
     .order("created_at", { ascending: false })
-    .returns<(VideoRequestSummary & { archived_at?: string | null })[]>();
+    .returns<VideoRequestSummary[]>();
 
   // Audited observation opts out of maintenance only; auth/RLS and normal recovery stay unchanged.
   await runPageMaintenance(inspection, async () => {

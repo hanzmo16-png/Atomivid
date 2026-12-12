@@ -9,7 +9,7 @@ import type { VideoRequestSummary } from "@/lib/video/request-view";
 
 /** «Mis proyectos» / «Archivados»: pestañas, búsqueda, filtro por estado, orden y tarjetas compactas. */
 export function ProjectsSection({ requests, filter, nowMs, videoUrlByPath, avatarRecoveries }: {
-  requests: readonly (VideoRequestSummary & { archived_at?: string | null })[];
+  requests: readonly VideoRequestSummary[];
   filter: ProjectFilter; nowMs: number;
   videoUrlByPath: { get(path: string): string | null | undefined };
   avatarRecoveries: { get(id: string): ComponentProps<typeof RequestCard>["avatarRecovery"] };
