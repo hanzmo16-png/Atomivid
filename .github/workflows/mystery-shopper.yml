@@ -136,7 +136,7 @@ jobs:
           MS_MISSION: ${{ inputs.mission || 'cuenta-navegacion' }}
           MS_PROFILE: ${{ inputs.profile || 'principiante' }}
           MS_MODE: ${{ inputs.operation == 'campaign-real' && 'real' || 'gratuito' }}
-          MS_MAX_BUDGET_USD: ${{ inputs.mission == 'audio-real-es' && '1' || inputs.mission == 'reels-real' && '1.5' || '2' }}
+          MS_MAX_BUDGET_USD: ${{ inputs.mission == 'audio-real-es' && '1' || inputs.mission == 'reels-real' && '1.5' || inputs.mission == 'youtube-real' && '6' || '2' }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: npx tsx scripts/mystery-shopper/manual-start.ts

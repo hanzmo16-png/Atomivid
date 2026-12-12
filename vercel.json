@@ -14,7 +14,8 @@
       "corrector/state": false,
       "corrector/*": false,
       "claude/vercel-ahorro": false,
-      "claude/audio-incident-4693": false
+      "claude/audio-incident-4693": false,
+      "claude/cierre-reels-longform-20261212": false
     }
   },
   "crons": [

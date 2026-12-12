@@ -9,9 +9,10 @@
  */
 import type { StorageApi } from "../jobs";
 
-export const REAL_CUMULATIVE_CAP_USD = 8.5;
-/** Topes por módulo dentro del acumulado (suman 8.50). */
-export const MODULE_CAP_USD = { "audio-podcast": 2, youtube: 2, reels: 1.5, "video-podcast": 3 } as const;
+// Rama de cierre 2026-12-12 (solo campaña QA, no se fusiona): Hans autorizó el gasto necesario para cerrar Reels y
+// Long Form. Sobre lo ya comprometido (USD 6.09) se abren solo USD 1.50 para un Reel y USD 6.00 para un Long Form de 3 min.
+export const REAL_CUMULATIVE_CAP_USD = 14;
+export const MODULE_CAP_USD = { "audio-podcast": 2, youtube: 8.6, reels: 1.75, "video-podcast": 3 } as const;
 export type RealModule = keyof typeof MODULE_CAP_USD;
 export const LEDGER_PREFIX = "mystery-shopper/v3/ledger";
 
