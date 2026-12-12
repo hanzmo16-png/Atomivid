@@ -24,6 +24,8 @@ export const WATCH_TABLES: Record<string, string> = {
   podcast_studio_episodes: "Podcast Studio",
   avatars: "Avatar",
   user_voices: "Voz clonada",
+  /** Rechazos de la API que bloquean al cliente ANTES de existir un trabajo (migración 20261212190000). */
+  customer_failure_events: "Recorrido del cliente (la plataforma rechazó la acción)",
 };
 
 export type FailureRow = {
@@ -96,12 +98,13 @@ export function parseScanFile(entries: unknown): Failure[] {
 }
 
 /**
- * Identidad de UNA falla: el mismo trabajo, el mismo intento y el mismo código avisan una sola vez.
- * Si Hans pulsa «Reanudar» y vuelve a fallar, cambia el intento/código y llega un aviso nuevo.
+ * Identidad de UNA falla: el mismo trabajo con el mismo código (estable, ver watcher_stable_code) avisa una sola vez.
+ * Antes la clave incluía el intento y el código era el md5 del mensaje crudo: cada reintento con otros números o ids
+ * abría otro aviso (issues #436/#437 del 12/12: el mismo trabajo, dos avisos). Un error DISTINTO sí avisa de nuevo.
  * Se publica hasheada para no exponer el id completo en un repo público.
  */
-export function dedupeKey(f: Pick<Failure, "table" | "jobId" | "attempt" | "errorCode">): string {
-  return createHash("sha256").update(`${f.table}:${f.jobId}:${f.attempt}:${f.errorCode ?? "-"}`).digest("hex").slice(0, 24);
+export function dedupeKey(f: Pick<Failure, "table" | "jobId" | "errorCode"> & Partial<Pick<Failure, "attempt">>): string {
+  return createHash("sha256").update(`${f.table}:${f.jobId}:${f.errorCode ?? "-"}`).digest("hex").slice(0, 24);
 }
 
 /** Claves ya avisadas, leídas del marcador oculto en el cuerpo de los issues existentes. */
@@ -136,7 +139,7 @@ export function sinceIso(nowMs: number, windowHours = DEFAULT_WINDOW_HOURS): str
 
 export const idPrefix = (id: string) => id.slice(0, 8);
 export const tableLabel = (t: string) => WATCH_TABLES[t] ?? t;
-const KIND_ES: Record<string, string> = { technical: "técnica", editorial: "editorial", interrupted: "interrumpida" };
+const KIND_ES: Record<string, string> = { technical: "técnica", editorial: "editorial", interrupted: "interrumpida", rejected: "rechazo de la plataforma (4xx repetido)", server_error: "error del servidor (5xx)" };
 export const kindLabel = (k: string | null) => (k ? `${KIND_ES[k] ?? k} (\`${k}\`)` : "no registrado");
 
 /** Solo las fallas técnicas de guion con código pueden pasar al corrector (categoría `documentary-script-failure`). */

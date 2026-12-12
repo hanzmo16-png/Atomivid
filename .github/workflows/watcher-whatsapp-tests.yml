@@ -36,7 +36,7 @@ jobs:
         timeout-minutes: 6
       - name: Unitarias + integración con Meta/GitHub/Supabase simulados (incluye regresión #426/#427)
         timeout-minutes: 4
-        run: node --import tsx --test --test-reporter=spec src/lib/customer-watcher/notify/notify.test.ts src/lib/customer-watcher/watch.test.ts src/app/api/webhooks/whatsapp/route.test.ts src/proxy.test.ts
+        run: node --import tsx --test --test-reporter=spec src/lib/customer-watcher/notify/notify.test.ts src/lib/customer-watcher/watch.test.ts src/lib/customer-watcher/customer-journey.test.ts src/app/api/webhooks/whatsapp/route.test.ts src/proxy.test.ts
       - name: Regresiones de webhooks de avatar (20, no deben cambiar)
         timeout-minutes: 3
         run: node --import tsx --test --test-reporter=spec src/app/api/webhooks/avatar/route.test.ts src/lib/video/avatar/webhook.test.ts
