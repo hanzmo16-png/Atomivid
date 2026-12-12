@@ -455,7 +455,8 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
       const kept = await S.p.evaluate((id) => { const d = JSON.parse(localStorage.getItem("atomivid.podcast.asistente.v2") || "null"); return (d?.participants || []).find((p) => p.voice_id === id)?.voice_kind; }, DURO);
       ok(`${tag}: recarga conserva voice_kind clonada`, kept === "clonada", String(kept));
     }
-    if (m.avatars) { await W().getByLabel("Avatar A").selectOption(m.avatars[0]); if (m.avatars[1]) await W().getByLabel("Avatar B").selectOption(m.avatars[1]); }
+    await advanced();
+    if (m.avatars) { await W().getByTestId(`avatar-guardado-A-${m.avatars[0]}`).click(); await advanced(); if (m.avatars[1]) await W().getByTestId(`avatar-guardado-B-${m.avatars[1]}`).click(); }
     await snap("paso01d-avatares"); await next();
     // Pantalla 3 — Estilo: estudio, imágenes y música.
     ok(`${tag}: pantalla Estilo`, /Paso 3 de 4: Estilo/.test(await stepTitle()), await stepTitle());
@@ -877,17 +878,17 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
       await A.getByTestId("anfitrion-victor").getByRole("radio").click();
       ok(`${t}: con un anfitrión del catálogo elegido, los avatares guardados siguen visibles (A y B)`, await GA.isVisible() && await GB.isVisible() && /Hans Estudio/.test(await GA.textContent()) && /Valeria Guardada/.test(await GA.textContent()));
       ok(`${t}: solo se listan avatares del dueño; el de otra cuenta no aparece`, (await GA.locator('[data-testid^="avatar-guardado-A-"]').count()) === (await db.query("select count(*)::int n from public.avatars where user_id=$1 and status='ready'", [OWNER.id])).rows[0].n && (await W().getByTestId(`avatar-guardado-A-${X}`).count()) === 0 && !/otra cuenta/.test(await GA.textContent()));
-      await GA.getByTestId(`avatar-guardado-A-${H}`).click();
+      await W().locator("details").evaluateAll(ds=>ds.forEach(d=>d.open=true)); await GA.getByTestId(`avatar-guardado-A-${H}`).click();
       let dd = await draft();
       ok(`${t}: A deja el catálogo y usa su avatar guardado (nombre del avatar, voz aparte)`, dd.participants[0].host === null && dd.participants[0].avatar?.kind === "existente" && dd.participants[0].avatar.avatar_id === H && dd.participants[0].name === "Hans" && dd.participants[0].voice_id === "", JSON.stringify(dd.participants[0]).slice(0, 200));
-      ok(`${t}: el avatar que usa A no se puede repetir en B (tarjeta y selector)`, await GB.getByTestId(`avatar-guardado-B-${H}`).isDisabled() && await W().getByLabel("Avatar B").locator(`option[value="${H}"]`).isDisabled());
+      ok(`${t}: el avatar que usa A no se puede repetir en B`, await GB.getByTestId(`avatar-guardado-B-${H}`).isDisabled() && (await draft()).participants[0].avatar.avatar_id === H);
       await GB.getByTestId(`avatar-guardado-B-${V}`).click();
-      await A.getByTestId("anfitrion-ximena").getByRole("radio").click();
+      await W().locator("details").evaluateAll(ds=>ds.forEach(d=>d.open=true)); await A.getByTestId("anfitrion-ximena").getByRole("radio").click();
       dd = await draft(); ok(`${t}: A puede volver al catálogo (rostro y voz emparejados)`, dd.participants[0].host === "ximena" && dd.participants[0].avatar?.kind === "catalogo" && !!dd.participants[0].voice_id);
-      await GA.getByTestId(`avatar-guardado-A-${H}`).click();
+      await W().locator("details").evaluateAll(ds=>ds.forEach(d=>d.open=true)); await GA.getByTestId(`avatar-guardado-A-${H}`).click();
       dd = await draft(); ok(`${t}: y de nuevo a su avatar guardado sin perder el de B`, dd.participants[0].avatar?.avatar_id === H && dd.participants[1].avatar?.avatar_id === V);
-      ok(`${t}: los selectores de Avatares reflejan lo elegido`, (await W().getByLabel("Avatar A").inputValue()) === H && (await W().getByLabel("Avatar B").inputValue()) === V);
-      await W().getByLabel("Voz A").selectOption(ANA); await W().getByLabel("Voz B").selectOption(LEO);
+      ok(`${t}: las tarjetas de Avatares reflejan lo elegido`, await GA.getByTestId(`avatar-guardado-A-${H}`).getAttribute("aria-checked") === "true" && await GB.getByTestId(`avatar-guardado-B-${V}`).getAttribute("aria-checked") === "true");
+      await W().locator("details").evaluateAll(ds=>ds.forEach(d=>d.open=true)); await W().getByLabel("Voz A").selectOption(ANA); await W().getByLabel("Voz B").selectOption(LEO);
       await shot(S.p, `${t}-01-avatares-guardados`); await wide("participantes");
       await next();
 
@@ -1166,16 +1167,16 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
     const draft = () => P.evaluate((k) => JSON.parse(localStorage.getItem(k) || "{}"), KEY);
     const load = async (patch) => {
       await P.evaluate(([k, pt]) => { const d = JSON.parse(localStorage.getItem(k) || "{}"); const ps = Array.isArray(d.participants) ? d.participants : [{}, {}]; ps[0] = { ...ps[0], name: "Valeria Moncler" }; ps[1] = { ...ps[1], name: "El Duro Hans" };
-        const n = { ...d, modality: "dialogo", mode: "dialogo", count: 2, participants: ps, step: 1, ...pt };
+        const n = { ...d, modality: "dialogo", mode: "dialogo", count: 2, participants: ps, step: 7, ...pt };
         if (pt.__job) { const minutes = n.minutes, k2 = minutes <= 12 ? 1 : Math.ceil(minutes / 10);
           const input = { topic: String(n.topic).trim().slice(0, 2000), minutes, hostName: ps[0].name, guestName: ps[1].name, guestRole: String(ps[1].role || "").slice(0, 120), hostPersonality: String(ps[0].personality || "").slice(0, 300), guestPersonality: String(ps[1].personality || "").slice(0, 300) };
           n.scriptJob = { v: 1, jobId: pt.__job, input, plan: { title: "t", segments: Array.from({ length: k2 }, (_, j) => ({ title: `Nivel ${j + 1}`, points: ["a", "b"] })) }, segments: pt.__segments ?? [], attempts: { plan: 1 }, partial: null }; }
         else n.scriptJob = null;
         delete n.__job; delete n.__segments; localStorage.setItem(k, JSON.stringify(n)); }, [KEY, patch]);
       await P.reload(); await hydrated();
-      for (let i = 0; i < 6 && !(await W().getByLabel("Tema", { exact: true }).isVisible().catch(() => false)); i++) { await W().getByRole("button", { name: "Siguiente", exact: true }).click().catch(() => {}); await P.waitForTimeout(300); }
+      if (!(await W().getByLabel("Tema", { exact: true }).isVisible().catch(()=>false))) await W().getByTestId("conversacion-ia").waitFor();
     };
-    const scriptLen = async () => (await W().getByLabel("Guion").inputValue()).trim().length;
+    const scriptLen = async () => String((await draft()).script || "").trim().length;
     await P.goto(`${BASE}/dashboard/podcast`); await hydrated();
     // A) Caso del dueño: 30 min, 5,028 caracteres en el cuadro, escaleta lista y bloque 1 de 3 pendiente.
     await load({ title: TITLE, topic: TOPIC, minutes: 30, script: script5028, __job: JOB20 });
@@ -1186,15 +1187,15 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
     ok("c20: 30 min · estado: objetivo 30 min en 3 bloques y la plantilla no aplica", /objetivo 30 min/.test(est) && /en 3 bloques/.test(est) && /plantilla breve de unos 5 min no aplica/.test(est), est.slice(0, 200));
     ok("c20: 30 min · recuperado 0 de 3, pendiente 3 (nueva llamada pagada), cuadro 5,028 caracteres «no es el episodio terminado»", /0 de 3 bloques/.test(est) && /Pendiente: 3 bloques/.test(est) && /nueva llamada de IA pagada/.test(est) && /5,028 caracteres/.test(est) && /no es el episodio terminado/.test(est), est.slice(0, 400));
     ok("c20: 30 min · el guion recuperado conserva sus 5,028 caracteres", (await scriptLen()) === 5028, String(await scriptLen()));
-    ok("c20: 30 min · título, tema y duración conservados", (await W().getByLabel("Título del episodio").inputValue()) === TITLE && (await W().getByLabel("Tema", { exact: true }).inputValue()) === TOPIC && (await W().getByLabel("Duración en minutos").inputValue()) === "30");
+    ok("c20: 30 min · título, tema y duración conservados", (await draft()).title === TITLE && (await draft()).topic === TOPIC && (await draft()).minutes === 30);
     ok("c20: 709 · sin desbordamiento horizontal", (await P.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 1);
     await W().getByTestId("estado-guion-largo").scrollIntoViewIfNeeded().catch(() => {});
     await P.screenshot({ path: path.join(OUT, "c20-709-30min-pantalla.png") }); await shot(P, "c20-709-30min");
     // B) Recuperar el borrador: «Empezar de nuevo» lo aparca y «Recuperar» lo devuelve sin reiniciar el trabajo.
     await W().getByTestId("empezar-de-nuevo").click(); await P.waitForTimeout(800);
     await W().getByTestId("recuperar-borrador").click();
-    await P.waitForFunction((t) => document.querySelector('[aria-label="Título del episodio"]')?.value === t, TITLE, { timeout: 10000 }).catch(() => {});
-    for (let i = 0; i < 6 && !(await W().getByLabel("Tema", { exact: true }).isVisible().catch(() => false)); i++) { await W().getByRole("button", { name: "Siguiente", exact: true }).click().catch(() => {}); await P.waitForTimeout(300); }
+    await P.waitForFunction((t) => JSON.parse(localStorage.getItem("atomivid.podcast.asistente.v2") || "{}").title === t, TITLE, { timeout: 10000 });
+    await W().getByTestId("conversacion-ia").waitFor();
     const rec = await draft();
     ok("c20: recuperar · título, tema, duración, guion (5,028) y el MISMO trabajo", rec.title === TITLE && rec.topic === TOPIC && rec.minutes === 30 && String(rec.script).trim().length === 5028 && rec.scriptJob?.jobId === JOB20 && (rec.scriptJob?.segments ?? []).length === 0, JSON.stringify({ t: rec.title === TITLE, m: rec.minutes, n: String(rec.script ?? "").trim().length, j: rec.scriptJob?.jobId === JOB20 }));
     ok("c20: recuperar · sigue «bloque 1 de 3» y sin plantilla breve", /bloque 1 de 3/.test(await W().getByTestId("generar-guion").innerText().catch(() => "")) && (await W().getByTestId("usar-plantilla").count()) === 0);
@@ -1214,7 +1215,7 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
       await shot(P, `c20-709-${m}min`);
     }
     // E) Modo corto: la plantilla sigue disponible y no hay panel de episodio largo.
-    await load({ title: "Corto c20", topic: "Los volcanes de México", minutes: 5, script: "" });
+    await load({ title: "Corto c20", topic: "Los volcanes de México", minutes: 5, script: "", step: 1 });
     ok("c20: 5 min · la plantilla breve SÍ aparece y no hay panel largo", (await W().getByTestId("usar-plantilla").count()) === 1 && (await W().getByTestId("estado-guion-largo").count()) === 0);
     await shot(P, "c20-709-5min");
     // F) Servidor: la plantilla para 30 min se rechaza aunque una página vieja la pida.

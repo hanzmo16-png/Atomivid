@@ -77,7 +77,8 @@ async function handlePost(user: Exclude<Awaited<ReturnType<typeof podcastUser>>,
     findByIdempotencyKey: async (key) => {
       const { data, error } = await service.from(STUDIO_TABLE).select("id, estimate").eq("user_id", user.id).eq("estimate->>idempotency_key", key)
         .order("created_at", { ascending: true }).limit(1).maybeSingle();
-      return error || !data ? null : { id: String((data as { id: string }).id), estimate: (data as { estimate?: unknown }).estimate };
+      if (error) throw new Error("EPISODE_IDEMPOTENCY_READ_FAILED");
+      return !data ? null : { id: String((data as { id: string }).id), estimate: (data as { estimate?: unknown }).estimate };
     },
     load: async () => null, authorize: async () => false, dispatch: (id) => dispatchPodcastJob(id, "studio"),
     recraftBlocker: () => studioRecraftBlocker(service),

@@ -1,5 +1,7 @@
 -- Prepared only; no production execution authorized. Existing archived rows/ledger are never rewritten.
 begin;
+-- Production already has this column; clean/offline schemas must match it without rewriting existing archives.
+alter table public.video_requests add column if not exists archived_at timestamptz;
 create or replace function public.set_owned_requests_archived(p_owner uuid, p_ids uuid[], p_archived boolean)
 returns table(id uuid)
 language plpgsql security definer set search_path = '' as $$

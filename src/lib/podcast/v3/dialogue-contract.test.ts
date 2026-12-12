@@ -196,3 +196,10 @@ test("concurrent creates race past lookup: same DB primary key, one episode, win
   assert.notEqual(idempotentEpisodeId("owner1", key), idempotentEpisodeId("owner2", key));
   assert.notEqual(idempotentEpisodeId("owner1", key), idempotentEpisodeId("owner1", key+"2"));
 });
+
+
+test("idempotency lookup failure cannot fall through to a second insert", async () => {
+  let inserts = 0;
+  await assert.rejects(studioAction(deps({ findByIdempotencyKey: async () => { throw new Error("DB unavailable"); }, insert: async () => { inserts++; return { id: "wrong" }; } }), { action: "create", idempotencyKey: "retry-key-123456789", spec: spec(conv(24)) }), /DB unavailable/);
+  assert.equal(inserts, 0);
+});
