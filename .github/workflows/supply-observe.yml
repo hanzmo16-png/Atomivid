@@ -1,6 +1,12 @@
 name: Atomivid provider balances (no generation)
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Observe privately or inspect provider health without database writes
+        type: choice
+        options: [observe, health-only]
+        default: observe
   # BALANCE_STALE (2-dic-2026). Cada ciclo AQL lee provider-readiness al empezar su paso «Recorrido…» (mediana
   # 65 s tras crearse, p90 ~260 s, máximo 454 s) y exige un saldo de ≤ 5 min. El observador nace con el MISMO
   # evento que arranca el ciclo AQL, lee al arrancar y vuelve a leer cada 120 s hasta que ese ciclo entra en
@@ -57,6 +63,11 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: Read billing endpoints and persist private monitoring evidence
         run: |
+          if [ "$SUPPLY_OBSERVER_OPERATION" = "health-only" ]; then
+            # Same GET adapters, no Supabase credential or GitHub token in the diagnostic process.
+            env -u SUPABASE_SERVICE_ROLE_KEY -u SUPABASE_URL -u GH_TOKEN node --import tsx scripts/supply/monitor.ts --health-only
+            exit $?
+          fi
           # Una lectura fallida (proveedor o Supabase) no termina el observador: se reintenta en la siguiente vuelta.
           read_balances() { if timeout 90 node --import tsx scripts/supply/monitor.ts; then last=$(date +%s); reads=$(( reads + 1 )); else echo "MONITOR_RETRY"; fi; }
           reads=0; last=0
@@ -141,6 +152,7 @@ jobs:
           # Falla (visible) solo si no hubo ninguna lectura correcta en toda la ejecución.
           [ "$reads" -gt 0 ] || { echo "NO_SUCCESSFUL_READ"; exit 1; }
         env:
+          SUPPLY_OBSERVER_OPERATION: ${{ inputs.operation || 'observe' }}
           GH_TOKEN: ${{ github.token }}
           AQL_RUN_ID: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.id || '' }}
           AQL_SCHEDULE: ${{ github.event.schedule }}
