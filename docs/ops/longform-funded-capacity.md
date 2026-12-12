@@ -1,5 +1,7 @@
 # Long Form: funded capacity admission
 
+Prepared SQL stays in proposals until explicitly approved, matching its dependency on the deployed Audio accounting contract. The isolated audio-supply harness applies it after that contract, not before.
+
 Prepared against production `7c0409baaea051854e79900e8536ac41eb701a84`. Not applied or deployed by this change.
 
 The account-wide Anthropic policy is 20 requests/day, daily USD20, monthly USD150, concurrency1. These are internal settings, not Anthropic API limits. The current documentary plan can require77 requests. A fixed account-wide20 therefore cannot admit its worst case or multiple customers.
@@ -13,7 +15,7 @@ The new RPCs are service-role-only. No browser can grant itself an envelope. The
 ## Approval and deployment
 
 1. Independently review this exact commit, mandatory CI, the full SQL diff and baseline hashes. Authorize the one prepared migration explicitly; no production SQL has been run here.
-2. Back up current function definitions and verify them against `core-before.sql` / `envelope-before.sql` in the private delivery. Apply `20261212031000_documentary_funded_capacity.sql` through the official migration process, as one transaction; do not disable its guard or the official applicator.
+2. Back up current function definitions and verify them against `core-before.sql` / `envelope-before.sql` in the private delivery. Apply the prepared `supabase/proposals/20261212031000_documentary_funded_capacity.sql` through the official migration process, as one transaction; do not disable its guard or the official applicator.
 3. Deploy the corresponding application only after gates/review. If the migration is absent, application admission blocks safely. Verify served SHA and an authenticated, non-billable preflight. No paid testing is included in this approval.
 4. Before Hans clicks: refresh API-capable providers; confirm Anthropic's current account funding and actual API/model availability. Its old manual entry, even adjusted by the ledger, is not a fresh provider confirmation. Verify the complete plan (script, voice, images/clips, music, render, contingency, storage/transfer), not the USD6.92 default-model script estimate alone. Preserve the authorized USD20 production cap and USD21.50 integral cap; no increase is proposed.
 5. A failed/uncertain request remains held and requires reconciliation. Do not start a second paid production or reset the ledger. Existing paid-response fingerprints, cache replay, SDK retry rules and editorial quality checks are untouched.
