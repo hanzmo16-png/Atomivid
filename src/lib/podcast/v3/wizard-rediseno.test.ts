@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { STEP, SCREENS, autoAvatarMinutes, defaultDraft, durationSplit, loadDraft, screenErrors, stepErrors, withAutoSplit, withDefaultVoices, withHost } from "./wizard";
 import { aiScriptCost, ASSUMED_INPUT_TOKENS_PER_CALL } from "./script-cost";
-import { PLAN_MAX_TOKENS, segmentChars, segmentMaxTokens } from "./long-script";
+import { advanceLongScript, checkLongState, newLongScript, normalizeLongInput, PLAN_MAX_TOKENS, segmentChars, segmentMaxTokens } from "./long-script";
 
 const ctx = { unavailableVoices: [] as string[] };
 const dlg = () => ({ ...defaultDraft(), modality: "dialogo" as const, mode: "dialogo" as const, count: 2 as const, title: "Las 5 razas", topic: "Describe 5 razas alienígenas", minutes: 30 });
@@ -56,11 +56,24 @@ test("costo de la IA del guion: calculado con las tarifas del código, con supue
   const expected = Math.ceil(((c.outputTokensMax * 10 + c.inputTokensAssumed * 2) / 1e6) * 100) / 100;
   assert.equal(c.usdUpTo, expected);
   assert.ok(c.usdWorstCase >= c.usdUpTo);
-  assert.equal(c.callsWorstCase, 18, "3 plan attempts + 3 blocks × (3 attempts + 2 extensions)");
+  assert.equal(c.callsWorstCase, 30, "all admitted paid keys: 3 plans + 3 blocks × 3 attempts × (base + 2 extensions)");
   assert.ok(c.outputTokensWorstCase > c.outputTokensMax * 3);
   assert.equal(aiScriptCost(30, { inputUsdPer1M: Infinity, outputUsdPer1M: 10, dailyCapUsd: 3 }), null);
   const high = aiScriptCost(60, { inputUsdPer1M: 50, outputUsdPer1M: 100, dailyCapUsd: 0.5 })!;
   assert.ok(high.usdWorstCase > high.dailyCapUsd, "daily cap must not hide actual theoretical cost");
   assert.equal(aiScriptCost(30, { inputUsdPer1M: 0, outputUsdPer1M: 10, dailyCapUsd: 3 }), null, "sin tarifa no se inventa una cifra");
   assert.equal(aiScriptCost(5, { inputUsdPer1M: 2, outputUsdPer1M: 10, dailyCapUsd: 3 })!.blocks, 1);
+});
+
+
+test("recovered checkpoints admit extension keys for every valid attempt: quote must cover them all", async () => {
+  const input=normalizeLongInput({topic:"Evidencia e hipótesis",minutes:30,hostName:"Hans",guestName:"Valeria"});
+  const keys=new Set<string>();
+  for (let attempt=1;attempt<=3;attempt++) for (let ext=0;ext<2;ext++) {
+    const state={...newLongScript("11111111-1111-4111-8111-111111111111",input),plan:{title:"Plan",segments:Array.from({length:3},(_,i)=>({title:`B${i}`,points:["Evidencia"]}))},attempts:{plan:1,s0:attempt},partial:{k:0,attempt,ext,turns:[{speaker:"A" as const,text:"Contenido parcial recuperado válido para continuar."},{speaker:"B" as const,text:"Conservemos lo ya generado antes de ampliar."}]}};
+    try { await advanceLongScript(checkLongState(state,input),async (_prompt,opts)=>{keys.add(opts.step);return "respuesta inválida";}); } catch(e) { assert.match(String(e),/ampliación/); }
+  }
+  assert.equal(keys.size,6,"six distinct extension keys are actually accepted without extra base attempts");
+  const quote=aiScriptCost(30,{inputUsdPer1M:2,outputUsdPer1M:10,dailyCapUsd:3})!;
+  assert.equal(quote.callsWorstCase,3+3*(3+keys.size));
 });

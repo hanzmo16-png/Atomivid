@@ -23,6 +23,22 @@ async function session(user, tag, device = null) {
   return { ctx, p };
 }
 const shot = (p, n) => p.screenshot({ path: path.join(OUT, `${n}.png`), fullPage: true });
+// Next's development badge can cover part of Back on narrow fixtures (never present in production).
+// Use a genuinely exposed point, with normal Playwright actionability checks; never force a click or hide errors.
+async function clickVisible(control) {
+  await control.scrollIntoViewIfNeeded();
+  const point = await control.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    for (const fraction of [0.5, 0.85, 0.95, 0.15]) {
+      const x = r.width * fraction, y = r.height / 2;
+      const hit = document.elementFromPoint(r.left+x,r.top+y);
+      if (hit === el || el.contains(hit)) return {x,y};
+    }
+    return null;
+  });
+  if (!point) throw new Error("Control completely covered: real click refused");
+  await control.click({position:point});
+}
 function markFailed(id, kind) {
   const env = { ...process.env, ...Object.fromEntries(fs.readFileSync(path.join(E2E, "secrets/podcast-worker.env"), "utf8").trim().split("\n").map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)])), EPISODE_ID: id, JOB_KIND: kind, NPM_CONFIG_UPDATE_NOTIFIER: "false" };
   return new Promise((res) => { const w = spawn("npx", ["tsx", "scripts/podcast-video-mark-failed.ts"], { cwd: REPO, env }); let o = ""; w.stdout.on("data", (d) => (o += d)); w.stderr.on("data", (d) => (o += d)); w.on("close", (c) => res({ code: c, out: o })); });
@@ -409,7 +425,7 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
       for (let i=0;i<5;i++) {
         const screen = Number((await stepTitle()).match(/Paso (\d)/)?.[1])-1;
         if (screen === target) return;
-        await W().getByRole("button", { name: screen > target ? "Atrás" : "Siguiente", exact: true }).click();
+        await clickVisible(W().getByRole("button", { name: screen > target ? "Atrás" : "Siguiente", exact: true }));
       }
       throw new Error(`Cannot reach screen ${target}: ${await stepTitle()}`);
     };
@@ -527,7 +543,7 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
       const sc = await savedScript();
       ok(`${tag}: conversación generada por turnos con identidad (plantilla sin costo)`, /^\S[^:]{0,40}: /m.test(sc) && new Set(sc.split("\n").filter(Boolean).map((l) => l.split(":")[0])).size === 2 && /\?/.test(sc), `${sc.split("\n").length} turnos`);
     }
-    await W().getByRole("button", { name: "Atrás", exact: true }).click(); await S.p.reload();
+    await clickVisible(W().getByRole("button", { name: "Atrás", exact: true })); await S.p.reload();
     await S.p.locator('[data-testid="podcast-wizard"][data-hydrated="1"]').waitFor();
     const retained = await S.p.evaluate(() => JSON.parse(localStorage.getItem("atomivid.podcast.asistente.v2") || "{}").title);
     ok(`${tag}: atrás + recarga conserva el borrador`, retained === m.title && /Paso 3/.test(await stepTitle()));
@@ -1183,7 +1199,7 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
       for (let n=0;n<5;n++) {
         const index=Number((await W().getByTestId("wizard-step-title").innerText()).match(/Paso (\d)/)?.[1])-1;
         if (index===target) return;
-        await W().getByRole("button", {name:index>target?"Atrás":"Siguiente",exact:true}).click();
+        await clickVisible(W().getByRole("button", {name:index>target?"Atrás":"Siguiente",exact:true}));
       }
       throw new Error("c20: screen navigation failed");
     };
