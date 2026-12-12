@@ -39,6 +39,16 @@ async function clickVisible(control) {
   if (!point) throw new Error("Control completely covered: real click refused");
   await control.click({position:point});
 }
+// Inspect an optional section only after its async contents exist. The redesigned cost/turn tables
+// are deliberately collapsed; reveal their disclosure ancestors, then require actual visibility.
+async function revealSection(control) {
+  await control.waitFor({ state: "attached" });
+  await control.evaluate(el => {
+    for (let parent = el.parentElement; parent; parent = parent.parentElement)
+      if (parent.tagName === "DETAILS") parent.open = true;
+  });
+  await control.waitFor({ state: "visible" });
+}
 function markFailed(id, kind) {
   const env = { ...process.env, ...Object.fromEntries(fs.readFileSync(path.join(E2E, "secrets/podcast-worker.env"), "utf8").trim().split("\n").map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)])), EPISODE_ID: id, JOB_KIND: kind, NPM_CONFIG_UPDATE_NOTIFIER: "false" };
   return new Promise((res) => { const w = spawn("npx", ["tsx", "scripts/podcast-video-mark-failed.ts"], { cwd: REPO, env }); let o = ""; w.stdout.on("data", (d) => (o += d)); w.stderr.on("data", (d) => (o += d)); w.on("close", (c) => res({ code: c, out: o })); });
@@ -557,7 +567,7 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
     ok(`${tag}: atrás + recarga conserva el borrador`, retained === m.title && /Paso 3/.test(await stepTitle()));
     await next();
     // Pantalla 4 — Revisar y generar: costo, vista previa y autorización juntos.
-    await W().getByTestId("wizard-estimate").locator("table").waitFor();
+    await revealSection(W().getByTestId("wizard-estimate").locator("table"));
     const est = await W().getByTestId("wizard-estimate").textContent();
     ok(`${tag}: costo estimado por proveedor ANTES de autorizar`, ["ElevenLabs", "HeyGen", "GitHub Actions", "Total estimado"].every((k) => est.includes(k)) && await W().getByTestId("costo-por-proveedor").isVisible(), est.slice(0, 160));
     await W().getByRole("button", { name: "Generar episodio" }).isDisabled().then((d) => ok(`${tag}: sin autorización explícita no se puede generar`, d));
@@ -570,7 +580,7 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
       await W().getByLabel("Autorizo el cargo").uncheck(); await W().getByLabel("Presupuesto máximo").fill("10");
     }
     await snap("paso04a-presupuesto");
-    await W().getByTestId("wizard-preview").waitFor(); await W().getByTestId("preview-turnos").waitFor();
+    await W().getByTestId("wizard-preview").waitFor(); await revealSection(W().getByTestId("preview-turnos"));
     if (m.avatars) {
       const res = (await W().getByTestId("resumen-participantes").textContent()) ?? "";
       ok(`${tag}: el resumen previo dice qué avatar guardado usa cada participante`, m.avatars.every((id) => res.includes(`avatar guardado «${AV.find(([x]) => x === id)?.[1]}»`)), res.slice(0, 240));
@@ -859,7 +869,7 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
       }
       await shot(S.p, `${t}-03-visuales`); await wide("visuales");
       await next();
-      await W().getByTestId("wizard-estimate").locator("table").waitFor();
+      await revealSection(W().getByTestId("wizard-estimate").locator("table"));
       const est = await W().getByTestId("wizard-estimate").textContent();
       ok(`${t}: la estimación incluye Recraft (ilustraciones) antes de autorizar`, /Recraft/.test(est) && /ElevenLabs/.test(est) && /HeyGen/.test(est), est.slice(0, 200));
       await shot(S.p, `${t}-04-presupuesto`); await wide("presupuesto");
