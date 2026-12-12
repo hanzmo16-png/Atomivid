@@ -258,11 +258,9 @@ export async function episodeAction(userId: string, row: StudioEpisodeRow | "mis
     audio_url: row.status === "ready" ? await signOwn(row.audio_path, `${row.title}.${row.audio_path?.split(".").pop() ?? "mp3"}`) : null } };
 }
 
-/** Tope diario de guion con IA por persona (USD en 24 h; PODCAST_SCRIPT_DAILY_USD, 3 por defecto, entre 0,5 y 50). */
-export function scriptDailyCapUsd(env: Record<string, string | undefined>): number {
-  const v = Number(env.PODCAST_SCRIPT_DAILY_USD);
-  return Number.isFinite(v) && v > 0 ? Math.min(50, Math.max(0.5, v)) : 3;
-}
+/** Tope diario de guion con IA por persona: vive en script-cost.ts (la página lo muestra sin cargar el motor). */
+export { scriptDailyCapUsd } from "./script-cost";
+import { scriptDailyCapUsd } from "./script-cost";
 
 /**
  * Error del modelo o del control de gasto → mensaje claro y recuperable (nunca plantilla). `detail` es un código corto

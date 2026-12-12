@@ -129,7 +129,7 @@ test("ruta: guion de UN solo hablante → 422 UN_SOLO_HABLANTE, sin borrador", a
 
 test("ruta: guion vacío o corto → 400 con mensaje en español accionable (antes: texto técnico de zod)", async () => {
   const r = await studioAction(deps(), { action: "estimate", spec: spec("hola") });
-  assert.equal(r.status, 400); assert.match(String(r.body.error), /Generar conversación desde el tema/);
+  assert.equal(r.status, 400); assert.match(String(r.body.error), /Escribir la conversación con IA/);
 });
 
 test("doble envío de «Generar» con la misma clave → el MISMO borrador (un solo insert); otra clave → otro", async () => {

@@ -38,7 +38,7 @@ for (const [i, idea] of IDEAS.entries()) {
       assert.equal(thrown, null, `studioAction lanzó: ${String((thrown as Error)?.message ?? thrown)}`);
       assert.equal(out!.status, 422);
       assert.equal(out!.body.code, "IDEA_SIN_GUION");
-      assert.match(String(out!.body.error), /Generar conversación desde el tema/);
+      assert.match(String(out!.body.error), /Escribir la conversación con IA/);
       assert.doesNotMatch(String(out!.body.error), /No se pudo completar la acción/);
       assert.equal(out!.body.estimate, null, "sin estimación inventada");
       assert.ok(out!.body.estimateUnavailable, "la pantalla dice POR QUÉ no hay costo");
@@ -47,10 +47,10 @@ for (const [i, idea] of IDEAS.entries()) {
   }
 }
 
-test("incidente 2026-12-12: el asistente NO deja avanzar a «Producir» con una idea en «Guion» y NO pide teclear etiquetas", () => {
+test("incidente 2026-12-12: el asistente NO deja estimar ni generar con una idea en «Guion» y NO pide teclear etiquetas", () => {
   const d = { ...defaultDraft(), mode: "dialogo" as const, modality: "dialogo" as const, count: 2 as const, title: TITLE, topic: TITLE, script: IDEAS[1], minutes: 30 };
   d.participants = [{ ...d.participants[0], name: "Valeria" }, { ...d.participants[1], name: "Hans" }];
-  const e = stepErrors(d, STEP.tema, { unavailableVoices: [] });
+  const e = stepErrors(d, STEP.vista, { unavailableVoices: [] }); // rediseño: la conversación se valida en «Revisar y generar», antes de estimar
   assert.ok(e.length > 0, "antes el asistente dejaba pasar cualquier texto de 20+ caracteres y el servidor fallaba");
   assert.ok(!e.some((m) => /Pega un guion con nombres/.test(m)), "no se pide al cliente escribir etiquetas de hablante");
 });

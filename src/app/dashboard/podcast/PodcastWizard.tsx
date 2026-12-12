@@ -17,12 +17,13 @@ import { AtomProgress } from "@/components/podcast/AtomProgress";
 import { StudioPreview, type PreviewHost } from "@/components/podcast/StudioPreview";
 import { HostPicker, type HostCard } from "@/components/podcast/HostPicker";
 import { SavedAvatarPicker } from "@/components/podcast/SavedAvatarPicker";
-import { CONSENT_TEXT, INTENSITY_DB, MODALITIES, MODALITY_LABEL, SCREENS, SCREEN_SECTIONS, STEP, STUDIO_BUDGET_MAX_USD, screenErrors, screenOf, screenStart, withFormat, WIZARD_STORAGE_KEY, bindEpisode, defaultDraft, syncScriptNames, withOwnAvatar, withSavedAvatar, avatarSummary, draftToSpec, releaseEpisode, specKey, draftToV2, durationFit, estimateMinutes, shortScriptNotice, loadDraft, modalityToMode, voiceKindFor, withHost, withoutHost, withVoiceKinds, type Modality, type WizardDraft, createIdempotencyKey, apiErrorMessage } from "@/lib/podcast/v3/wizard";
+import { CONSENT_TEXT, INTENSITY_DB, MODALITIES, MODALITY_LABEL, SCREENS, SCREEN_SECTIONS, STEP, STUDIO_BUDGET_MAX_USD, screenErrors, screenOf, screenStart, withFormat, WIZARD_STORAGE_KEY, bindEpisode, defaultDraft, syncScriptNames, withSavedAvatar, avatarSummary, draftToSpec, releaseEpisode, specKey, draftToV2, durationFit, estimateMinutes, shortScriptNotice, loadDraft, modalityToMode, voiceKindFor, withHost, withoutHost, withVoiceKinds, type Modality, type WizardDraft, createIdempotencyKey, apiErrorMessage, stepErrors, withAutoSplit, withDefaultVoices, durationSplit, autoAvatarMinutes } from "@/lib/podcast/v3/wizard";
+import { aiScriptCost, type ScriptRates } from "@/lib/podcast/v3/script-cost";
 import type { VisualProvider } from "@/lib/podcast/v3/studio";
 
 import { AvatarControl } from "./AvatarControl";
 import type { HeygenToday } from "@/lib/podcast/v3/readiness";
-export type WizardVoice = { voiceId: string; name: string; available: boolean; note: string | null; kind: "sintetica" | "clonada" };
+export type WizardVoice = { voiceId: string; name: string; available: boolean; note: string | null; kind: "sintetica" | "clonada"; previewUrl?: string | null; gender?: string | null };
 export type WizardAvatar = { id: string; name: string; photoUrl?: string | null };
 type LipSeg = { start: number; end: number; shot: string; speaker: "A" | "B" | null; lips: { A: string; B: string } };
 type Estimate = { lines: { concept: string; detail: string; usd: number; provider: string }[]; totalUsd: number; assumptions: string[]; turns: number; mood: string; shots: Record<string, number>; overBudget: boolean; byProvider?: Record<string, number>; lipTimeline?: LipSeg[]; coverage?: Record<string, boolean>; turnList?: { id: string; speaker: "A" | "B"; kind: string; text: string }[];
@@ -44,7 +45,7 @@ const MODE_HELP: Record<Modality, string> = {
 const SHOT_LABEL: Record<string, string> = { avatar_a: "Primer plano A", avatar_b: "Primer plano B", two_shot: "Plano general (los dos)", over_shoulder: "Sobre el hombro", imagen: "Imagen", recreacion: "Recreación", archivo: "Archivo", transicion: "Transición", titulo: "Título", estudio_quieto: "Anfitriones en el estudio (plano fijo)" };
 const KIND_LABEL: Record<string, string> = { pregunta: "pregunta", respuesta: "respuesta", comentario: "comentario", reaccion: "reacción", desacuerdo: "desacuerdo", transicion: "transición", apertura: "apertura", cierre: "cierre", narracion: "narración" };
 
-export function PodcastWizard({ voices, avatars, v2Enabled, v3Enabled, generationEnabled = v3Enabled, providers = [], previewNotice = null, hosts = [], heygen = null }: { voices: WizardVoice[]; avatars: WizardAvatar[]; v2Enabled: boolean; v3Enabled: boolean; generationEnabled?: boolean; providers?: VisualProvider[]; previewNotice?: string | null; hosts?: WizardHost[]; heygen?: HeygenToday | null }) {
+export function PodcastWizard({ voices, avatars, v2Enabled, v3Enabled, generationEnabled = v3Enabled, providers = [], previewNotice = null, hosts = [], heygen = null, scriptRates = null }: { voices: WizardVoice[]; avatars: WizardAvatar[]; v2Enabled: boolean; v3Enabled: boolean; generationEnabled?: boolean; providers?: VisualProvider[]; previewNotice?: string | null; hosts?: WizardHost[]; heygen?: HeygenToday | null; scriptRates?: ScriptRates | null }) {
   const router = useRouter();
   const [raw, setRawState] = useState<WizardDraft>(defaultDraft);
   // Cualquier cambio del borrador mantiene el guion al día con los nombres de los participantes (syncScriptNames).
@@ -53,7 +54,8 @@ export function PodcastWizard({ voices, avatars, v2Enabled, v3Enabled, generatio
   // El tipo de voz se deriva del catálogo en el render: un efecto con setState rompe el lint del repo
   // (react-hooks/set-state-in-effect) y un catálogo vacío no debe reescribir un clon ya guardado.
   // El episodio del borrador queda ligado a su configuración (bindEpisode): otra configuración crea otro episodio.
-  const settle = (x: WizardDraft) => (loaded ? bindEpisode(withVoiceKinds(x, voices)) : x);
+  // Rediseño 4 pasos: reparto automático avatar/imágenes y voz por defecto (visibles y cambiables; nunca pisan una elección).
+  const settle = (x: WizardDraft) => (loaded ? bindEpisode(withVoiceKinds(withDefaultVoices(withAutoSplit(x), voices), voices)) : x);
   const d = useMemo(() => settle(raw), [loaded, raw, voices]); // eslint-disable-line react-hooks/exhaustive-deps
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -98,9 +100,9 @@ export function PodcastWizard({ voices, avatars, v2Enabled, v3Enabled, generatio
     })();
     return () => { cancelled = true; };
   }, []);
-  useEffect(() => { if (loaded) localStorage.setItem(WIZARD_STORAGE_KEY, ownedRaw(d)); }, [d, loaded]);
   /** El borrador serializado con su dueño (para el aislamiento por cuenta). */
   const ownedRaw = (x: WizardDraft) => JSON.stringify(ownerRef.current ? { ...x, ownerId: ownerRef.current } : x);
+  useEffect(() => { if (loaded) localStorage.setItem(WIZARD_STORAGE_KEY, ownedRaw(d)); }, [d, loaded]);
   const set = (patch: Partial<WizardDraft>) => setRaw((x) => ({ ...settle(x), ...patch }));
   const setP = (i: 0 | 1, patch: Partial<WizardDraft["participants"][0]>) => setRaw((x) => { const ps = [...x.participants] as WizardDraft["participants"]; ps[i] = { ...ps[i], ...patch }; return { ...x, participants: ps }; });
   const unavailable = voices.filter((v) => !v.available).map((v) => v.voiceId);
@@ -109,6 +111,9 @@ export function PodcastWizard({ voices, avatars, v2Enabled, v3Enabled, generatio
   const errs = screenErrors(d, screen, { unavailableVoices: unavailable, providers });
   const studio = v3Enabled; // sin estudio, «Solo audio» usa el flujo actual (Podcast 2.x) y los modos con avatar quedan en espera
   const modeBlocked = !generationEnabled && d.mode !== null && (studio || d.modality !== "audio");
+  /** La conversación ya está lista para estimar (narración: siempre; conversación: guion válido según el contrato). */
+  const scriptReady = stepErrors(d, STEP.vista, { unavailableVoices: unavailable, providers }).length === 0;
+  const scriptCost = d.mode === "dialogo" && scriptRates ? aiScriptCost(d.minutes, scriptRates) : null;
 
   async function api(url: string, body?: unknown) {
     const res = await fetch(url, body === undefined ? undefined : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -121,7 +126,7 @@ export function PodcastWizard({ voices, avatars, v2Enabled, v3Enabled, generatio
   async function run(fn: () => Promise<void>) { if (busy || inFlight.current) return; inFlight.current = true; setBusy(true); setError(null); try { await fn(); } catch (e) { setError(classifyClientFetchError(e)); } finally { inFlight.current = false; setBusy(false); } }
   // Navegación por pantallas (Participantes · Contenido · Estilo · Producir); errores de toda la pantalla, en español.
   const go = (to: number) => { setError(null); set({ step: screenStart(to) }); };
-  const next = () => { if (errs.length) { setError(errs.slice(0, 3).join(" ")); return; } if (screen + 1 === SCREENS.length - 1) void loadEstimate(); go(screen + 1); };
+  const next = () => { if (errs.length) { setError(errs.slice(0, 3).join(" ")); return; } if (screen + 1 === SCREENS.length - 1 && scriptReady) void loadEstimate(); go(screen + 1); };
 
   async function loadEstimate() {
     await run(async () => { const r = await api("/api/podcast/v3", { action: "estimate", spec: draftToSpec(withVoiceKinds(d, voices)) }); setEstimate(r.estimate as Estimate); setAcceptDuration(false); });
@@ -239,7 +244,8 @@ export function PodcastWizard({ voices, avatars, v2Enabled, v3Enabled, generatio
     });
   }
   // Tras recargar en Presupuesto/Vista previa, la estimación (gratis, sin red de pago) se recalcula sola.
-  useEffect(() => { if (loaded && screen === SCREENS.length - 1 && !d.episodeId && !estimate && !busy) void loadEstimate(); }, [loaded, d.step]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Al terminar de escribir la conversación (paso 4) la estimación se calcula sola con el guion nuevo.
+  useEffect(() => { if (loaded && screen === SCREENS.length - 1 && !d.episodeId && !estimate && !busy && scriptReady) void loadEstimate(); }, [loaded, d.step, d.script, busy]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!d.episodeId || screen !== SCREENS.length - 1) return;
     // Un episodio que la API ya no devuelve (borrado, de otra cuenta, 404) no se espera para siempre: el borrador lo suelta
@@ -288,9 +294,20 @@ export function PodcastWizard({ voices, avatars, v2Enabled, v3Enabled, generatio
       <h2 className="mt-3 text-lg font-semibold text-ink" data-testid="wizard-step-title">Paso {screen + 1} de {SCREENS.length}: {SCREENS[screen]}</h2>
       {loaded && <p className="text-xs text-ink-muted" data-testid="wizard-autosave">Tu borrador se guarda automáticamente en este navegador.</p>}
 
+      {on(STEP.tema) && (
+        <div className="mt-3 grid gap-3 text-sm" data-testid="paso-contenido">
+          <label className="font-medium text-ink">Título<input aria-label="Título del episodio" value={d.title} maxLength={200} onChange={(e) => set({ title: e.target.value })} className={`${input} mt-1 font-normal`} placeholder="Por ejemplo: Las 5 razas alienígenas más mencionadas" /></label>
+          <label className="font-medium text-ink">¿Cuál es tu idea?<textarea aria-label="Tema" value={d.topic} maxLength={2000} rows={3} onChange={(e) => set({ topic: e.target.value })} className={`${input} mt-1 font-normal`} placeholder="Cuéntala en una o dos frases. Atomivid escribe la conversación por ti." /></label>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label>Duración: <b>{d.minutes} min</b><input aria-label="Duración en minutos" type="range" min={1} max={60} value={d.minutes} onChange={(e) => set({ minutes: Number(e.target.value) })} className="mt-2 w-full" /></label>
+            <label>Idioma<select aria-label="Idioma" value={d.language} onChange={(e) => set({ language: e.target.value as "es" | "en" })} className={`${input} mt-1`}><option value="es">Español</option><option value="en">Inglés</option></select></label>
+          </div>
+        </div>
+      )}
+
       {on(STEP.modalidad) && (
-        <div className="mt-3 grid gap-2" role="radiogroup" aria-label="Modalidad">
-          <h3 className="text-sm font-semibold text-ink">Tipo de podcast</h3>
+        <div className="mt-4 grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Modalidad">
+          <h3 className="text-sm font-semibold text-ink sm:col-span-2">¿Cómo lo quieres?</h3>
           {MODALITIES.map((m) => (
             <button key={m} type="button" role="radio" aria-checked={d.modality === m} className={choice(d.modality === m)} data-testid={`modalidad-${m}`}
               onClick={() => set({ modality: m, mode: modalityToMode(m), count: m === "dialogo" ? 2 : m === "avatar" ? 1 : d.count })}>
@@ -301,35 +318,24 @@ export function PodcastWizard({ voices, avatars, v2Enabled, v3Enabled, generatio
         </div>
       )}
 
-      {on(STEP.tema) && (
-        <div className="mt-3 grid gap-3 text-sm">
-          <label>Título<input aria-label="Título del episodio" value={d.title} maxLength={200} onChange={(e) => set({ title: e.target.value })} className={input} /></label>
-          <label>Tema<input aria-label="Tema" value={d.topic} maxLength={2000} onChange={(e) => set({ topic: e.target.value })} className={input} placeholder="Por ejemplo: el misterio de la señal Wow!" /></label>
-          <label>Idioma<select aria-label="Idioma" value={d.language} onChange={(e) => set({ language: e.target.value as "es" | "en" })} className={input}><option value="es">Español</option><option value="en">Inglés</option></select></label>
-          <label>Duración objetivo: {d.minutes} min<input aria-label="Duración en minutos" type="range" min={1} max={60} value={d.minutes} onChange={(e) => set({ minutes: Number(e.target.value) })} className="w-full" /></label>
-          {d.mode === "dialogo" && staleJob(d.scriptJob, scriptAsk()) && !busy && (
-            <div className="grid gap-2 rounded border border-border p-2 text-xs" role="status" data-testid="trabajo-distinto">
-              <p>Tienes un guion con IA a medias ({pendingJob(d.scriptJob)}) de otra configuración: «{String((d.scriptJob as { input?: { topic?: unknown } }).input?.topic ?? "").slice(0, 80)}». No se perdió: elige cómo seguir.</p>
-              <div className="flex flex-wrap gap-2">
-                <Button type="button" variant="secondary" size="sm" onClick={restoreJobConfig} data-testid="volver-configuracion">Volver a esa configuración y continuar</Button>
-                <Button type="button" variant="secondary" size="sm" onClick={() => void generateScript(true)} disabled={d.topic.trim().length < 3} data-testid="empezar-otro-guion">Empezar otro guion (el anterior queda guardado)</Button>
-              </div>
-            </div>
-          )}
-          {d.mode === "dialogo" && !staleJob(d.scriptJob, scriptAsk()) && <Button type="button" variant="secondary" size="sm" onClick={() => void generateScript()} loading={busy} disabled={d.topic.trim().length < 3} data-testid="generar-guion">{pendingJob(d.scriptJob, scriptAsk()) ? `Continuar la conversación (${pendingJob(d.scriptJob, scriptAsk())})` : "Generar conversación desde el tema"}</Button>}
-          {d.mode === "dialogo" && scriptProgress && <p className="text-xs text-ink" role="status" data-testid="progreso-guion">{progressText(scriptProgress)}</p>}
-          {/* Incidente «Base Dulce»: el guion con IA a medias vive en el borrador (scriptJob) y el cuadro «Guion» seguía vacío
-              («0 caracteres») aunque había bloques guardados. Se muestra lo guardado, tal cual, sin mezclarlo con el guion final. */}
-          {d.mode === "dialogo" && <SavedProgressPanel saved={savedProgress(d.scriptJob, { A: d.participants[0]?.name ?? "A", B: d.participants[1]?.name ?? "B" })} />}
-          {d.mode === "dialogo" && scriptProgress?.note && <p className="text-xs text-ink-muted" data-testid="nota-bloque">{scriptProgress.note}</p>}
-          {/* P0 2026-11-02: la plantilla breve (unos 5 min) solo en el modo corto; para un episodio largo se informa el estado real. */}
+      {on(STEP.tema) && !!d.modality && (
+        <div className="mt-3 grid gap-2 text-sm">
+          {d.mode === "dialogo" ? (<>
+            {!d.script.trim() && <p className="rounded-lg bg-surface p-3 text-xs text-ink" data-testid="ia-escribe">✨ No tienes que escribir el guion: en el paso 4 Atomivid escribe la conversación con IA, con los nombres de tus presentadores y <b>después de mostrarte su costo</b>.</p>}
+            <details className="rounded border border-border p-2" data-testid="guion-propio">
+              <summary className="cursor-pointer text-ink-muted">Ya tengo mi guion (opcional)</summary>
+              <div className="mt-2 grid gap-2">
           {d.mode === "dialogo" && !busy && d.topic.trim().length >= 3 && briefTemplateAllowed(d.minutes) && <button type="button" className="justify-self-start text-xs text-ink-muted underline" onClick={applyTemplate} data-testid="usar-plantilla">Usar la plantilla breve (unos 5 min, sin IA)</button>}
-          {d.mode === "dialogo" && <LongScriptStatus status={longScriptStatus(d.minutes, d.script, staleJob(d.scriptJob, scriptAsk()) ? null : d.scriptJob)} />}
-          {d.mode === "dialogo" && d.topic.trim().length < 3 && <p className="text-xs text-ink-muted" data-testid="motivo-generar-guion">Escribe el tema (al menos 3 letras) para generar la conversación, o pega tu guion abajo.</p>}
-          <label>{d.mode === "dialogo" ? "Guion (una línea por turno: «Nombre: texto»)" : "Texto del episodio (un párrafo por idea)"}
-            <textarea aria-label="Guion" value={d.script} rows={8} onChange={(e) => set({ script: e.target.value })} className={input} /></label>
-          <p className="text-xs text-ink-muted">{d.script.trim().length.toLocaleString("es-MX")} caracteres · ~{estimateMinutes(d.script).toFixed(1)} min de episodio (objetivo {d.minutes} min){durationFit(d.script, d.minutes) === "corto" ? " · más corto que la duración elegida" : durationFit(d.script, d.minutes) === "largo" ? " · más largo que la duración elegida: acórtalo" : ""}</p>
+                <label>Guion (una línea por turno: «Nombre: texto»)<textarea aria-label="Guion" value={d.script} rows={8} onChange={(e) => set({ script: e.target.value })} className={input} /></label>
+  <p className="text-xs text-ink-muted">{d.script.trim().length.toLocaleString("es-MX")} caracteres · ~{estimateMinutes(d.script).toFixed(1)} min de episodio (objetivo {d.minutes} min){durationFit(d.script, d.minutes) === "corto" ? " · más corto que la duración elegida" : durationFit(d.script, d.minutes) === "largo" ? " · más largo que la duración elegida: acórtalo" : ""}</p>
           {shortScriptNotice(d.script, d.minutes) && <p className="rounded border border-border p-2 text-xs text-ink" data-testid="aviso-guion-corto">{shortScriptNotice(d.script, d.minutes)}</p>}
+              </div>
+            </details>
+          </>) : (<>
+            <label>Texto del episodio (un párrafo por idea)<textarea aria-label="Guion" value={d.script} rows={8} onChange={(e) => set({ script: e.target.value })} className={input} /></label>
+  <p className="text-xs text-ink-muted">{d.script.trim().length.toLocaleString("es-MX")} caracteres · ~{estimateMinutes(d.script).toFixed(1)} min de episodio (objetivo {d.minutes} min){durationFit(d.script, d.minutes) === "corto" ? " · más corto que la duración elegida" : durationFit(d.script, d.minutes) === "largo" ? " · más largo que la duración elegida: acórtalo" : ""}</p>
+          {shortScriptNotice(d.script, d.minutes) && <p className="rounded border border-border p-2 text-xs text-ink" data-testid="aviso-guion-corto">{shortScriptNotice(d.script, d.minutes)}</p>}
+          </>)}
         </div>
       )}
 
@@ -348,26 +354,34 @@ export function PodcastWizard({ voices, avatars, v2Enabled, v3Enabled, generatio
             </div>
           )}
           {active.map((p, i) => (<div key={i} className="grid min-w-0 gap-2">
-            {studio && hosts.length > 0 && (
-              <HostPicker label={i === 0 ? (d.mode === "dialogo" ? "Participante A: elige anfitrión" : "Elige anfitrión") : "Participante B: elige anfitrión"} hosts={hosts} selected={p.host ?? null}
-                disabledIds={active.filter((_, j) => j !== i).map((x) => x.host).filter((x): x is NonNullable<typeof x> => !!x)}
-                onSelect={(id) => setRaw((x) => { const ps = [...x.participants] as WizardDraft["participants"]; ps[i] = withHost(ps[i], id as NonNullable<WizardDraft["participants"][0]["host"]>); return { ...x, participants: ps }; })}
-                onCustom={() => setRaw((x) => { const ps = [...x.participants] as WizardDraft["participants"]; ps[i] = withoutHost(ps[i]); return { ...x, participants: ps }; })} />
-            )}
+            {/* Tarjeta compacta: con presentador ya elegido, los catálogos quedan plegados («Cambiar»); así no se repiten abiertos. */}
+            <details className="rounded-lg border border-border p-2" data-testid={`presentador-${tag(i)}`} open={(!p.host && p.avatar.kind === "ninguno" && (d.mode !== "narracion" || !p.voice_id)) || undefined}>
+              <summary className="cursor-pointer text-ink"><b>{d.count === 2 ? `Presentador ${tag(i)}: ` : "Presentador: "}{p.name}</b> <span className="text-xs text-ink-muted">· {d.mode === "narracion" ? (p.host ? "voz del catálogo" : "voz propia") : avatarSummary(p, avatars)} · Cambiar</span></summary>
+              <div className="mt-2 grid min-w-0 gap-2">
             {studio && !!d.mode && d.mode !== "narracion" && (
-              <SavedAvatarPicker label={`O usa un avatar guardado de tu cuenta para ${i === 0 ? (d.mode === "dialogo" ? "el anfitrión (A)" : "el presentador") : "el invitado (B)"}`} who={tag(i)}
+              <SavedAvatarPicker label={`Tus avatares guardados · ${i === 0 ? (d.mode === "dialogo" ? "anfitrión (A)" : "presentador") : "invitado (B)"}`} who={tag(i)}
                 avatars={avatars} selected={!p.host && p.avatar.kind === "existente" ? p.avatar.avatar_id : null}
                 disabledIds={active.filter((_, j) => j !== i).map((x) => (x.avatar.kind === "existente" ? x.avatar.avatar_id : "")).filter(Boolean)}
                 onSelect={(a) => setRaw((x) => { const ps = [...x.participants] as WizardDraft["participants"]; ps[i] = withSavedAvatar(ps[i], a, i as 0 | 1, ps[i === 0 ? 1 : 0].name); return { ...x, participants: ps }; })} />
             )}
+            {studio && hosts.length > 0 && (
+              <HostPicker label={d.mode !== "narracion" && avatars.length ? "O un presentador del catálogo de Atomivid" : (i === 0 ? (d.mode === "dialogo" ? "Participante A: elige presentador" : "Elige presentador") : "Participante B: elige presentador")} hosts={hosts} selected={p.host ?? null}
+                disabledIds={active.filter((_, j) => j !== i).map((x) => x.host).filter((x): x is NonNullable<typeof x> => !!x)}
+                onSelect={(id) => setRaw((x) => { const ps = [...x.participants] as WizardDraft["participants"]; ps[i] = withHost(ps[i], id as NonNullable<WizardDraft["participants"][0]["host"]>); return { ...x, participants: ps }; })}
+                onCustom={() => setRaw((x) => { const ps = [...x.participants] as WizardDraft["participants"]; ps[i] = withoutHost(ps[i]); return { ...x, participants: ps }; })} />
+            )}
+              </div>
+            </details>
             {p.host ? <p className="text-xs text-ink-muted" data-testid={`anfitrion-elegido-${tag(i)}`}>{p.name}: rostro, voz y estilo del catálogo (personaje virtual de Atomicvid).</p> : (
             <fieldset className="grid gap-2 rounded border border-border p-2">
               <legend className="px-1">{i === 0 ? (d.mode === "dialogo" ? "Participante A (anfitrión)" : "Participante principal") : "Participante B (invitado o segunda voz)"}</legend>
               <label>Nombre<input aria-label={`Nombre ${tag(i)}`} value={p.name} maxLength={60} onChange={(e) => setP(i as 0 | 1, { name: e.target.value })} className={input} /></label>
+              <details><summary className="cursor-pointer text-xs text-ink-muted">Rol, estilo y personalidad (opcional)</summary><div className="mt-2 grid gap-2">
               <label>Rol<input aria-label={`Rol ${tag(i)}`} value={p.role} maxLength={120} onChange={(e) => setP(i as 0 | 1, { role: e.target.value })} className={input} placeholder={i === 0 ? "Anfitrión" : "Experta invitada"} /></label>
               <label>Género / estilo de voz<select aria-label={`Género ${tag(i)}`} value={p.gender} onChange={(e) => setP(i as 0 | 1, { gender: e.target.value as WizardDraft["participants"][0]["gender"] })} className={input}><option value="neutro">Neutro</option><option value="femenino">Femenino</option><option value="masculino">Masculino</option></select></label>
               <label>Estilo<input aria-label={`Estilo ${tag(i)}`} value={p.style} maxLength={80} onChange={(e) => setP(i as 0 | 1, { style: e.target.value })} className={input} placeholder="Cálido, pausado" /></label>
               <label>Personalidad<input aria-label={`Personalidad ${tag(i)}`} value={p.personality} maxLength={160} onChange={(e) => setP(i as 0 | 1, { personality: e.target.value })} className={input} placeholder={i === 0 ? "Curioso, hace preguntas" : "Escéptica, discrepa con datos"} /></label>
+              </div></details>
             </fieldset>)}
           </div>))}
         </div>
@@ -377,35 +391,31 @@ export function PodcastWizard({ voices, avatars, v2Enabled, v3Enabled, generatio
         <div className="mt-3 grid min-w-0 gap-3 text-sm">
           <h3 className="text-sm font-semibold text-ink">Voces</h3>
           {active.map((p, i) => p.host ? (
-            <p key={i} className="text-ink" data-testid={`voz-incluida-${tag(i)}`}>Voz de {p.name}: <b>{hosts.find((h) => h.id === p.host)?.voiceName ?? "del anfitrión"}</b> (incluida con el anfitrión, no hay que elegirla).</p>
-          ) : (
-            <label key={i} className="min-w-0">Voz de {p.name}
-              <select aria-label={`Voz ${tag(i)}`} value={p.voice_id} onChange={(e) => { const voice_id = e.target.value; setP(i as 0 | 1, { voice_id, voice_kind: voiceKindFor(voice_id, voices) }); }} className={input}>
-                <option value="">Elige una voz…</option>
-                {voices.map((v) => <option key={v.voiceId} value={v.voiceId} disabled={!v.available}>{v.name}{v.note ? ` — ${v.note}` : ""}</option>)}
-              </select>
-            </label>
-          ))}
+            <p key={i} className="text-ink" data-testid={`voz-incluida-${tag(i)}`}>Voz de {p.name}: <b>{hosts.find((h) => h.id === p.host)?.voiceName ?? "del anfitrión"}</b> (incluida con el presentador).</p>
+          ) : (() => { const cur = voices.find((v) => v.voiceId === p.voice_id); return (
+            <div key={i} className="grid min-w-0 gap-1 rounded-lg border border-border p-2" data-testid={`voz-tarjeta-${tag(i)}`}>
+              <p className="text-ink">Voz de {p.name}: <b>{cur?.name ?? "sin elegir"}</b>{cur?.note ? <span className="text-xs text-ink-muted"> · {cur.note}</span> : null}</p>
+              {cur?.previewUrl ? <audio src={cur.previewUrl} controls preload="none" className="w-full max-w-full" aria-label={`Muestra de la voz ${cur.name}`} /> : cur ? <p className="text-xs text-ink-muted">Esta voz no tiene muestra disponible.</p> : null}
+              <details><summary className="cursor-pointer text-xs text-ink-muted">Cambiar voz</summary>
+                <select aria-label={`Voz ${tag(i)}`} value={p.voice_id} onChange={(e) => { const voice_id = e.target.value; setP(i as 0 | 1, { voice_id, voice_kind: voiceKindFor(voice_id, voices) }); }} className={`${input} mt-1`}>
+                  <option value="">Elige una voz…</option>
+                  {voices.map((v) => <option key={v.voiceId} value={v.voiceId} disabled={!v.available}>{v.name}{v.note ? ` — ${v.note}` : ""}</option>)}
+                </select>
+              </details>
+            </div>); })())}
           {voices.some((v) => !v.available) && <p className="text-xs text-ink-muted">Las voces marcadas «No disponible» no se pueden usar y nunca se reemplazan por otra.</p>}
         </div>
       )}
 
       {on(STEP.avatares) && !!d.modality && (
         <div className="mt-3 grid min-w-0 gap-3 text-sm">
-          <h3 className="text-sm font-semibold text-ink">Avatares</h3>
+          <h3 className="sr-only">Avatares</h3>
           {d.mode === "narracion" ? <p className="text-ink-muted" data-testid="avatares-no-aplica">{d.modality === "audio" ? "Solo audio" : "Narración con imágenes"}: no se usan avatares. Puedes seguir.</p> : active.map((p, i) => p.host ? (
-            <p key={i} className="text-ink" data-testid={`avatar-incluido-${tag(i)}`}>Avatar de {p.name}: el del catálogo (ya preparado).</p>
+            <p key={i} className="sr-only" data-testid={`avatar-incluido-${tag(i)}`}>Avatar de {p.name}: el del catálogo (ya preparado).</p>
           ) : (
-            <fieldset key={i} className="rounded border border-border p-2">
-              <legend className="px-1">Avatar de {p.name}</legend>
-              <select aria-label={`Avatar ${tag(i)}`} value={p.avatar.kind === "existente" ? p.avatar.avatar_id : p.avatar.kind === "foto" ? "__foto" : ""}
-                onChange={(e) => { const v = e.target.value, own = avatars.find((a) => a.id === v);
-                  if (own) { setRaw((x) => { const ps = [...x.participants] as WizardDraft["participants"]; ps[i] = withOwnAvatar(ps[i], own, i as 0 | 1, ps[i === 0 ? 1 : 0].name); return { ...x, participants: ps }; }); return; }
-                  setP(i as 0 | 1, { avatar: v === "__foto" ? { kind: "foto", photo_path: "", consent: false, consent_at: null } : { kind: "ninguno" } }); }} className={input}>
-                <option value="">Elige…</option>
-                {avatars.map((a) => <option key={a.id} value={a.id} disabled={active.some((x, j) => j !== i && x.avatar.kind === "existente" && x.avatar.avatar_id === a.id)}>{a.name}</option>)}
-                <option value="__foto">Crear desde una foto</option>
-              </select>
+            <details key={i} className="rounded border border-border p-2" data-testid={`avatar-avanzado-${tag(i)}`} open={p.avatar.kind === "foto" || p.avatar.kind === "ninguno" || undefined}>
+              <summary className="cursor-pointer text-ink-muted">Avatar de {p.name}: {avatarSummary(p, avatars)}{p.avatar.kind === "ninguno" ? " — elige uno arriba o créalo desde una foto" : ""}</summary>
+              {p.avatar.kind !== "foto" && <button type="button" className="mt-2 text-xs underline" data-testid={`avatar-foto-${tag(i)}`} onClick={() => setP(i as 0 | 1, { avatar: { kind: "foto", photo_path: "", consent: false, consent_at: null } })}>Crear un avatar nuevo desde una foto</button>}
               {p.avatar.kind === "foto" && (
                 <div className="mt-2 grid gap-1">
                   <input aria-label={`Foto ${tag(i)}`} type="file" accept="image/jpeg,image/png" className="mt-1 block w-full min-w-0 max-w-full" onChange={(e) => e.target.files?.[0] && uploadPhoto(i as 0 | 1, e.target.files[0])} />
@@ -413,15 +423,21 @@ export function PodcastWizard({ voices, avatars, v2Enabled, v3Enabled, generatio
                   <label className="text-xs"><input type="checkbox" aria-label={`Consentimiento ${tag(i)}`} checked={p.avatar.consent} onChange={(e) => setP(i as 0 | 1, { avatar: { ...(p.avatar as Extract<typeof p.avatar, { kind: "foto" }>), consent: e.target.checked, consent_at: e.target.checked ? new Date().toISOString() : null } })} /> {CONSENT_TEXT}</label>
                 </div>
               )}
-            </fieldset>
+            </details>
           ))}
-          {d.mode !== "narracion" && <AvatarControl d={d} set={set} heygen={heygen} />}
         </div>
       )}
 
       {on(STEP.visuales) && (
         <div className="mt-3 grid min-w-0 gap-3 text-sm">
           <h3 className="text-sm font-semibold text-ink">Estudio e imágenes</h3>
+          {d.modality !== "audio" && (() => { const sp = durationSplit(d); return (
+            <div className="grid gap-2 rounded-lg border border-border p-3" data-testid="reparto-duracion">
+              <p className="font-medium text-ink">Duración total: {sp.total} min{sp.avatar > 0 ? <> = <b>{sp.avatar} min con avatar</b> + <b>{sp.visual} min de imágenes</b></> : <> de imágenes cinematográficas</>}</p>
+              {sp.avatar > 0 && <div className="flex h-2 overflow-hidden rounded bg-surface" aria-hidden><div className="bg-accent" style={{ width: `${(sp.avatar / sp.total) * 100}%` }} /></div>}
+              {d.mode !== "narracion" && <p className="text-xs text-ink-muted">{d.avatarMinutesAuto === true ? "Repartido automáticamente (el avatar es lo más caro: ~1/6 del episodio rinde mejor por dólar)." : "Reparto ajustado a mano."}{d.avatarMinutesAuto !== true && <> <button type="button" className="underline" data-testid="reparto-auto" onClick={() => set({ avatarMinutesAuto: true, avatarMinutes: autoAvatarMinutes(d.minutes, d.mode) })}>Volver al reparto automático</button></>}</p>}
+              {d.mode !== "narracion" && <details><summary className="cursor-pointer text-xs text-ink-muted">Ajustar el reparto</summary><AvatarControl d={d} set={(p) => set({ ...p, ...("avatarMinutes" in p ? { avatarMinutesAuto: false } : {}) })} heygen={heygen} /></details>}
+            </div>); })()}
           {d.modality === "audio" ? <p className="text-ink-muted" data-testid="solo-audio-sin-video">Solo audio: se exporta el archivo de audio. No se genera video ni se buscan imágenes.</p> : (
             <div className="grid min-w-0 gap-2" role="radiogroup" aria-label="Proveedor visual">
               {providers.map((p) => (
@@ -489,11 +505,49 @@ export function PodcastWizard({ voices, avatars, v2Enabled, v3Enabled, generatio
         </div>
       )}
 
+      {on(STEP.presupuesto) && !started && d.mode === "dialogo" && (
+        <section className="mt-3 grid gap-2 rounded-lg border border-border p-3 text-sm" data-testid="conversacion-ia" aria-label="Conversación">
+          <h3 className="text-sm font-semibold text-ink">1 · La conversación</h3>
+          {scriptReady ? (
+            <p className="text-ink" data-testid="conversacion-lista">✔ Conversación lista: {d.script.trim().split("\n").filter(Boolean).length} turnos, unos {estimateMinutes(d.script).toFixed(1).replace(".", ",")} min. <button type="button" className="text-xs text-ink-muted underline" onClick={() => go(0)}>Revisarla o cambiarla</button></p>
+          ) : (<>
+            <p className="text-ink-muted">Atomivid escribe la conversación entre {active.map((p) => p.name).join(" y ")} a partir de tu idea: «{d.topic.trim().slice(0, 140)}».</p>
+            {scriptCost ? (
+              <p className="rounded bg-surface p-2 text-xs text-ink" data-testid="costo-guion-ia">Costo de escribirla con IA: <b>hasta {USD(scriptCost.usdUpTo)}</b> ({scriptCost.calls} {scriptCost.calls === 1 ? "llamada" : "llamadas"}: escaleta + {scriptCost.blocks} {scriptCost.blocks === 1 ? "bloque" : "bloques"}). Si un bloque sale mal se reintenta (lo ya escrito no se vuelve a pagar); el máximo posible es {USD(scriptCost.usdWorstCase)} y nunca más de {USD(scriptCost.dailyCapUsd)} al día. La entrada por llamada es un supuesto (~{(scriptCost.inputTokensAssumed / scriptCost.calls).toLocaleString("es-MX")} tokens); la salida tiene tope fijo.</p>
+            ) : <p className="rounded bg-surface p-2 text-xs text-ink" data-testid="costo-guion-desconocido">Costo de la IA: no disponible en esta pantalla (falta la tarifa configurada). No se muestra una cifra inventada.</p>}
+          {d.mode === "dialogo" && staleJob(d.scriptJob, scriptAsk()) && !busy && (
+            <div className="grid gap-2 rounded border border-border p-2 text-xs" role="status" data-testid="trabajo-distinto">
+              <p>Tienes un guion con IA a medias ({pendingJob(d.scriptJob)}) de otra configuración: «{String((d.scriptJob as { input?: { topic?: unknown } }).input?.topic ?? "").slice(0, 80)}». No se perdió: elige cómo seguir.</p>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="secondary" size="sm" onClick={restoreJobConfig} data-testid="volver-configuracion">Volver a esa configuración y continuar</Button>
+                <Button type="button" variant="secondary" size="sm" onClick={() => void generateScript(true)} disabled={d.topic.trim().length < 3} data-testid="empezar-otro-guion">Empezar otro guion (el anterior queda guardado)</Button>
+              </div>
+            </div>
+          )}
+          {d.mode === "dialogo" && !staleJob(d.scriptJob, scriptAsk()) && <Button type="button" variant="secondary" size="sm" onClick={() => void generateScript()} loading={busy} disabled={d.topic.trim().length < 3} data-testid="generar-guion">{pendingJob(d.scriptJob, scriptAsk()) ? `Continuar la conversación (${pendingJob(d.scriptJob, scriptAsk())})` : "Escribir la conversación con IA"}</Button>}
+          {d.mode === "dialogo" && scriptProgress && <p className="text-xs text-ink" role="status" data-testid="progreso-guion">{progressText(scriptProgress)}</p>}
+          {/* Incidente «Base Dulce»: el guion con IA a medias vive en el borrador (scriptJob) y el cuadro «Guion» seguía vacío
+              («0 caracteres») aunque había bloques guardados. Se muestra lo guardado, tal cual, sin mezclarlo con el guion final. */}
+          {d.mode === "dialogo" && <SavedProgressPanel saved={savedProgress(d.scriptJob, { A: d.participants[0]?.name ?? "A", B: d.participants[1]?.name ?? "B" })} />}
+          {d.mode === "dialogo" && scriptProgress?.note && <p className="text-xs text-ink-muted" data-testid="nota-bloque">{scriptProgress.note}</p>}
+            {!busy && stepErrors(d, STEP.vista, { unavailableVoices: unavailable, providers }).slice(0, 1).map((m) => d.script.trim() ? <p key={m} className="text-xs text-danger">{m}</p> : null)}
+          </>)}
+          {!scriptReady && <LongScriptStatus status={longScriptStatus(d.minutes, d.script, staleJob(d.scriptJob, scriptAsk()) ? null : d.scriptJob)} />}
+        </section>
+      )}
+
       {on(STEP.presupuesto) && !started && (
         <div className="mt-3 grid min-w-0 gap-2 text-sm" data-testid="wizard-estimate">
-          <h3 className="text-sm font-semibold text-ink">Costo</h3>
-          {!estimate ? <Button type="button" variant="secondary" size="sm" onClick={loadEstimate} loading={busy}>Calcular costo</Button> : (
+          <h3 className="text-sm font-semibold text-ink">{d.mode === "dialogo" ? "2 · " : ""}Costo del episodio</h3>
+          {!scriptReady ? <p className="text-xs text-ink-muted" data-testid="costo-espera-guion">El costo de producción (voces, avatar, imágenes y render) se calcula con la conversación terminada.</p>
+          : !estimate ? <Button type="button" variant="secondary" size="sm" onClick={loadEstimate} loading={busy}>Calcular costo</Button> : (
             <>
+              <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 rounded-lg bg-surface p-3" data-testid="resumen-costo">
+                <dt>Producción (voces, avatar, imágenes y render)</dt><dd className="text-right">{USD(estimate.totalUsd)}</dd>
+                {d.mode === "dialogo" && <><dt>Guion con IA</dt><dd className="text-right text-ink-muted" data-testid="costo-guion-linea">ya escrito · no se vuelve a cobrar</dd></>}
+                <dt className="font-semibold">Total por cobrar al generar</dt><dd className="text-right font-semibold" data-testid="costo-total">{USD(estimate.totalUsd)}</dd>
+              </dl>
+              <details><summary className="cursor-pointer text-xs text-ink-muted">Ver desglose por proveedor y supuestos</summary>
               <div className="min-w-0 max-w-full overflow-x-auto"><table className="w-full text-left text-xs sm:text-sm"><thead><tr><th>Concepto</th><th>Proveedor</th><th>Detalle</th><th className="text-right">USD</th></tr></thead><tbody>
                 {estimate.lines.map((l) => <tr key={l.concept}><td>{l.concept}</td><td>{l.provider}</td><td className="text-ink-muted">{l.detail}</td><td className="text-right">{l.usd.toFixed(2)}</td></tr>)}
                 <tr className="font-semibold"><td colSpan={3}>Total estimado</td><td className="text-right">{USD(estimate.totalUsd)}</td></tr>
@@ -505,20 +559,22 @@ export function PodcastWizard({ voices, avatars, v2Enabled, v3Enabled, generatio
               )}
               {estimate.avatar?.shortfall && <p role="alert" className="text-xs text-danger" data-testid="avatar-insuficiente">{estimate.avatar.shortfall}</p>}
               <p className="text-xs text-ink-muted">{estimate.turns} turnos · música: {estimate.mood}. Supuestos: {estimate.assumptions.join(" ")}</p>
+              </details>
             </>
           )}
           <label>Presupuesto máximo del episodio (USD)<input aria-label="Presupuesto máximo" type="number" min={0.5} max={STUDIO_BUDGET_MAX_USD} step={0.5} value={d.budgetUsd} onChange={(e) => set({ budgetUsd: Number(e.target.value) })} className={input} /></label>
           {estimate && estimate.totalUsd > d.budgetUsd && <p className="text-danger">El costo estimado supera tu presupuesto: súbelo o reduce las apariciones del avatar.</p>}
-          <p className="text-xs text-ink-muted">Nada se cobra en este paso. La autorización del cargo se pide al final, en «Generación».</p>
+          <p className="text-xs text-ink-muted">Nada se cobra todavía. El cargo solo se autoriza abajo, en «Generar».</p>
         </div>
       )}
 
       {on(STEP.vista) && !started && (
         <div className="mt-3 grid gap-2 text-sm" data-testid="wizard-preview">
-          <h3 className="text-sm font-semibold text-ink">Vista previa</h3>
+          <h3 className="text-sm font-semibold text-ink">Resumen</h3>
           <p><b>{d.title}</b> · {d.modality ? MODALITY_LABEL[d.modality] : ""} · {d.minutes} min · {d.language === "es" ? "español" : "inglés"}</p>
           <p className="text-xs" data-testid="resumen-participantes">Participantes: {active.map((p) => `${p.name} (${p.role || "sin rol"}${p.personality ? `, ${p.personality}` : ""}${d.mode !== "narracion" ? ` · ${avatarSummary(p, avatars)}` : ""})`).join(" · ")}</p>
           <p className="text-xs">Música: {d.musicEnabled ? `${d.mood === "auto" ? "automática" : MOOD_LABEL[d.mood as keyof typeof MOOD_LABEL]}, intensidad ${d.intensity}${d.intro ? ", intro" : ""}${d.outro ? ", outro" : ""}${d.ducking ? ", ducking" : ""}` : "sin música"} · −16 LUFS</p>
+          <details><summary className="cursor-pointer text-xs text-ink-muted">Detalles técnicos (turnos y planos)</summary>
           {estimate?.coverage && d.mode === "dialogo" && <p className="text-xs" data-testid="cobertura-planos">Planos: {estimate.coverage.general ? "✔ plano general de los dos" : "✘ sin plano general"} · {estimate.coverage.primerPlanoA ? "✔" : "✘"} primer plano A · {estimate.coverage.primerPlanoB ? "✔" : "✘"} primer plano B</p>}
           {estimate?.turnList && (
             <ol className="max-h-64 overflow-y-auto rounded border border-border p-2 text-xs" aria-label="Turnos del guion" data-testid="preview-turnos">
@@ -530,13 +586,14 @@ export function PodcastWizard({ voices, avatars, v2Enabled, v3Enabled, generatio
               {estimate.lipTimeline.map((s, i) => <li key={i}>{s.start.toFixed(0)}–{s.end.toFixed(0)} s · {SHOT_LABEL[s.shot] ?? s.shot} · labios A: {s.lips.A} · B: {s.lips.B}</li>)}
             </ol>
           )}
-          <p className="font-semibold">Costo estimado: {estimate ? USD(estimate.totalUsd) : "—"} (tope {USD(d.budgetUsd)})</p>
+          </details>
+          {d.modality !== "audio" && <p className="text-xs">Imagen: {durationSplit(d).avatar > 0 ? `${durationSplit(d).avatar} min con avatar + ${durationSplit(d).visual} min de imágenes` : "imágenes cinematográficas"} · {d.format === "9:16" ? "vertical 9:16" : "horizontal 16:9"}</p>}
         </div>
       )}
 
       {on(STEP.generacion) && (
         <div className="mt-3 grid gap-2 text-sm">
-          <h3 className="text-sm font-semibold text-ink">Producir</h3>
+          <h3 className="text-sm font-semibold text-ink">{d.mode === "dialogo" ? "3 · " : ""}Generar</h3>
           {!started && (modeBlocked ? <p className="text-danger" data-testid="generacion-bloqueada">{previewNotice ? "En esta vista previa la generación está desactivada: se activa con la migración propuesta y PODCAST_V3_ENABLED=1. La configuración queda guardada." : "Este modo se activa cuando el propietario autorice la migración y el interruptor del estudio."}</p> : (<>
             {shortScriptNotice(d.script, d.minutes) && !mustAcceptDuration && <p className="rounded border border-border p-2 text-xs text-ink" data-testid="aviso-guion-corto-producir">{shortScriptNotice(d.script, d.minutes)}</p>}
             {mustAcceptDuration && <DurationAcceptance message={estimate?.duration?.message ?? ""} minutes={estimate?.duration?.estimatedMinutes ?? 0} target={estimate?.duration?.targetMinutes ?? d.minutes}

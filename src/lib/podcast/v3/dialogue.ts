@@ -19,7 +19,7 @@ import { classifyTurn, narrationSegments, parseLabeledScript, turnId, type Speak
 
 export const DIALOGUE_MAX_TURNS = 1_200;
 /** Una idea suelta no es un guion: Atomivid escribe la conversación (el cliente nunca teclea etiquetas de hablante). */
-export const IDEA_MESSAGE = "Lo que escribiste en «Guion» es una idea, no una conversación. No hace falta escribir quién habla: copia la idea en «Tema» y pulsa «Generar conversación desde el tema»; Atomivid escribe el diálogo y lo reparte entre tus presentadores. No se hizo ningún cargo.";
+export const IDEA_MESSAGE = "Lo que escribiste en «Guion» es una idea, no una conversación. No hace falta escribir quién habla: copia la idea en «¿Cuál es tu idea?» y pulsa «Escribir la conversación con IA» (paso 4); Atomivid escribe el diálogo y lo reparte entre tus presentadores. No se hizo ningún cargo.";
 /** Un turno más largo que esto se divide en oraciones completas (mismo hablante): un bloque enorme no es un turno. */
 export const DIALOGUE_MAX_TURN_CHARS = 1_500;
 
@@ -77,7 +77,7 @@ function check(turns: Turn[], source: DialogueSource, repairs: string[], names: 
   const speakers = new Set(turns.map((t) => t.speaker));
   if (turns.length < 2 || speakers.size < 2) {
     const who = names[turns[0]?.speaker ?? "A"];
-    return { ok: false, code: "UN_SOLO_HABLANTE", message: `En el guion solo habla ${who}. Una conversación necesita a los dos presentadores: pulsa «Generar conversación desde el tema» y Atomivid escribe el diálogo y asigna quién dice cada parte. No se hizo ningún cargo.` };
+    return { ok: false, code: "UN_SOLO_HABLANTE", message: `En el guion solo habla ${who}. Una conversación necesita a los dos presentadores: pulsa «Escribir la conversación con IA» (paso 4) y Atomivid escribe el diálogo y asigna quién dice cada parte. No se hizo ningún cargo.` };
   }
   return { ok: true, turns, source, repairs };
 }
@@ -93,7 +93,7 @@ export function normalizeDialogue(script: string, names: Record<Speaker, string>
     const parsed = Dialogue.safeParse(dialogue);
     if (parsed.success && norm(renderDialogue(parsed.data, names)) === norm(text)) return check(finish(parsed.data), "estructurado", [], names);
   }
-  if (text.length < 20) return { ok: false, code: "GUION_VACIO", message: "Todavía no hay conversación. Escribe tu idea en «Tema» y pulsa «Generar conversación desde el tema»: Atomivid escribe el diálogo y asigna quién habla. No se hizo ningún cargo." };
+  if (text.length < 20) return { ok: false, code: "GUION_VACIO", message: "Todavía no hay conversación. Escribe tu idea en «¿Cuál es tu idea?» y pulsa «Escribir la conversación con IA» (paso 4): Atomivid escribe el diálogo y asigna quién habla. No se hizo ningún cargo." };
 
   // 2) Etiquetas reconocidas por el parser histórico (dos hablantes como mucho).
   const p = parseLabeledScript(text, names);
@@ -141,7 +141,7 @@ export function normalizeDialogue(script: string, names: Record<Speaker, string>
   const paras = text.split(/\n\s*\n/).map((x) => x.replace(/\s+/g, " ").trim()).filter(Boolean);
   if (paras.length >= 2) {
     const raw = paras.map((t, i) => ({ speaker: (i % 2 ? "B" : "A") as Speaker, text: t }));
-    return check(finish(raw), "alternancia_parrafos", [`El texto no indicaba quién habla: los párrafos se alternan entre ${names.A} y ${names.B}. Si prefieres una conversación escrita por Atomivid, pulsa «Generar conversación desde el tema».`], names);
+    return check(finish(raw), "alternancia_parrafos", [`El texto no indicaba quién habla: los párrafos se alternan entre ${names.A} y ${names.B}. Si prefieres una conversación escrita por Atomivid, pulsa «Escribir la conversación con IA» (paso 4).`], names);
   }
   return { ok: false, code: "IDEA_SIN_GUION", message: IDEA_MESSAGE };
 }
