@@ -695,7 +695,7 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
       // mostraba el anterior (listo) y no creaba nada. Control negativo primero: revisar sin cambiar no crea ni despacha.
       const count = async () => (await db.query("select count(*)::int n from podcast_studio_episodes where user_id=$1", [OWNER.id])).rows[0].n;
       const dlen = () => fs.readFileSync(path.join(E2E, "logs/dispatch.jsonl"), "utf8").length;
-      const back = async (re) => { for (let i = 0; i < 12 && !re.test(await stepTitle()); i++) { await W().getByRole("button", { name: "Atrás" }).click(); await S.p.waitForTimeout(250); } };
+      const back = async (re) => { for (let i = 0; i < 12 && !re.test(await stepTitle()); i++) { await clickVisible(W().getByRole("button", { name: "Atrás", exact: true })); await S.p.waitForTimeout(250); } };
       const forward = async () => { for (let i = 0; i < 6 && !/Revisar y generar/.test(await stepTitle()); i++) { await next(); await S.p.waitForTimeout(700); } };
       const n0 = await count(), disp1 = dlen();
       await back(/Estilo/); await forward();
