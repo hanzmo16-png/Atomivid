@@ -7,8 +7,10 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); REPO=$(git -C "$HERE" rev-parse --show-toplevel); E2E_HOME=${E2E_HOME:-$REPO/.e2e-local}
 . "$E2E_HOME/paths.env"; L="$E2E_HOME/logs"; PS="psql -h $E2E_HOME/run -p $PGPORT -U postgres -d atomivid -v ON_ERROR_STOP=1 -q"
 if [ ! -f "$E2E_HOME/.lf-proposals.done" ]; then
+ if [ ! -f "$E2E_HOME/.accounting-proposals.done" ]; then
   for n in 20261024000000_spend_authorizations 20261024120000_resume_authorization_ref_match 20261024130000_spend_authorization_baseline_fix 20261024140000_podcast_v3_studio; do
     echo "aplica propuesta $n (BD desechable)"; $PS -f "$REPO/supabase/proposals/$n.sql" > "$L/prop-$n.log" 2>&1; done
+ fi
   $PS -f "$REPO/scripts/harness/e2e/longform-rehearsal/seed-elevenlabs-local.sql"
   $PS -c "update public.pi_supply_policies set enabled=true, unit='usd', unit_cost_usd=1, baseline=50, daily_forecast=1, daily_cap_usd=20, monthly_cap_usd=50, max_concurrent=4, max_daily_calls=500, evidence='arnés local E2E USD 0 (imágenes simuladas)' where provider='openai';
            insert into public.pi_capacity_snapshots(provider,unit,available,reserved,pending,health,reliability,status,checked_at) values ('openai','usd',50,0,0,'OK','manual_entry','GREEN',now());"

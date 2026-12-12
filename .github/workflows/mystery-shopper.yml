@@ -22,6 +22,10 @@ on:
         type: choice
         options: [evaluate, qa-preflight, observe-reel, campaign-real, quality-loop, quality-loop-mirror]
         default: evaluate
+      qa_evidence_public_key:
+        description: Public RSA key for sealed QA evidence; never a private key
+        required: false
+        default: ""
       audio_project_id:
         description: Episodio QA existente sin gasto para recuperar configuración sin duplicarlo
         required: false
@@ -75,6 +79,11 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci --no-audit --no-fund
+      - name: Validate sealed evidence before authentication
+        env:
+          MS_EVIDENCE_PUBLIC_KEY: ${{ inputs.qa_evidence_public_key }}
+          MS_OUT_DIR: ${{ runner.temp }}/qa-preflight
+        run: node scripts/mystery-shopper/seal-owner-evidence.mjs validate
       - name: Verificar cuenta QA sin crear trabajos ni reservar gasto
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -83,7 +92,8 @@ jobs:
           MYSTERY_SHOPPER_QA_PASSWORD: ${{ secrets.MYSTERY_SHOPPER_QA_PASSWORD }}
           COMMAND_CENTER_ADMIN_EMAILS: ${{ secrets.COMMAND_CENTER_ADMIN_EMAILS }}
           MS_OUT_DIR: ${{ runner.temp }}/qa-preflight
-        run: node --import tsx scripts/mystery-shopper/qa-preflight.ts
+          MS_EVIDENCE_PUBLIC_KEY: ${{ inputs.qa_evidence_public_key }}
+        run: node scripts/mystery-shopper/seal-owner-evidence.mjs preflight
       - name: Navegador móvil de solo lectura
         run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg && npm install --no-save --no-audit --no-fund playwright@1.49.1 && npx playwright install --with-deps chromium
       - name: Verificar acceso móvil y leer ledger acumulado sin reservar
@@ -94,14 +104,21 @@ jobs:
           MYSTERY_SHOPPER_QA_PASSWORD: ${{ secrets.MYSTERY_SHOPPER_QA_PASSWORD }}
           MS_OUT_DIR: ${{ runner.temp }}/qa-preflight
           MS_OBSERVE_REEL_ID: ${{ inputs.operation == 'observe-reel' && inputs.observe_request_id || '' }}
-        run: node --import tsx scripts/mystery-shopper/qa-authenticated-readonly.ts
+          MS_EVIDENCE_PUBLIC_KEY: ${{ inputs.qa_evidence_public_key }}
+        run: node scripts/mystery-shopper/seal-owner-evidence.mjs readonly
+      - name: Seal private evidence even on failure
+        if: always()
+        env:
+          MS_OUT_DIR: ${{ runner.temp }}/qa-preflight
+          MS_EVIDENCE_PUBLIC_KEY: ${{ inputs.qa_evidence_public_key }}
+        run: node scripts/mystery-shopper/seal-owner-evidence.mjs seal
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: qa-preflight-${{ github.run_id }}
-          path: ${{ runner.temp }}/qa-preflight
+          path: ${{ runner.temp }}/qa-owner-sealed
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
   # Un trabajo pedido desde el panel o a mano. El claim atómico del trabajo evita dobles ejecuciones;
   # Un único grupo serializa toda la campaña para impedir gasto paralelo del mismo ledger.
   evaluar:

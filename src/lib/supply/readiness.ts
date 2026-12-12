@@ -35,6 +35,9 @@ function demandUnits(d: JobSupplyDemand, p: Policy): number | null {
 
 export async function ensureJobSupplyReady(service: SupabaseClient, demands: JobSupplyDemand[], opts: {
   refresh?: boolean; env?: Record<string, string | undefined>; fetchImpl?: typeof fetch; now?: () => number;
+  /** Only the documentary start path, immediately followed by the atomic funded-envelope RPC.
+   * It must not be used to submit a paid call; SQL remains authoritative. */
+  documentaryEnvelope?: boolean;
 } = {}): Promise<SupplyReadiness> {
   const now = opts.now ?? Date.now, refresh = opts.refresh ?? true;
   const providers = [...new Set(demands.map(d => d.provider))].sort();
@@ -73,7 +76,7 @@ export async function ensureJobSupplyReady(service: SupabaseClient, demands: Job
     // Daily call quota (same rule as pi_submit_with_supply and the studio cap trigger: a call is refused once today's
     // calls reach max_daily_calls). Checked only when the job states how many new calls it makes, so a job that would
     // run out of calls halfway is refused before its first charge instead of failing after paying part of it.
-    if (d.calls !== undefined && d.calls > 0) {
+    if (d.calls !== undefined && d.calls > 0 && !(opts.documentaryEnvelope && provider === "anthropic")) {
       const max = Number(p.max_daily_calls), today = Number(s.todayCalls);
       if (!Number.isFinite(max) || !Number.isFinite(today)) { row.failure = "daily request quota unavailable"; continue; }
       if (today + d.calls > max) { row.failure = "daily request quota"; continue; }

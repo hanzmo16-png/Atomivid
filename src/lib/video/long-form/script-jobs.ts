@@ -18,20 +18,55 @@ import { documentaryFormError } from "./form-error";
 import { ScriptJobFieldsSchema, type ScriptJobFields, type ScriptJobInput } from "./script-job-types";
 import { parseOpenQuestions, parseSources } from "@/app/dashboard/long-form/new/parse";
 import { withOwnerCorrections } from "./owner-corrections-registry";
+import { configuredScriptDemand } from "./script-cost-config";
+import { ensureJobSupplyReady } from "@/lib/supply/readiness";
+import { supplyGuardRequired } from "@/lib/supply/server";
+
+/** SQL reserves against the existing ledger under global/provider locks; never a second ledger.
+ * Fail closed if the corresponding migration has not been approved/applied. */
+export async function reserveDocumentarySupply(service: SupabaseClient, jobId: string, projectId: string, minutes: number) {
+ if (!supplyGuardRequired()) return;
+ const demand = configuredScriptDemand(minutes);
+ const {data,error}=await service.rpc("pi_reserve_documentary_supply", {p_job_id:jobId,p_project_id:projectId,p_usd:demand.usd});
+ if(error || !data?.reserved) throw new SupplyUnavailableError("anthropic",data?.reason??"documentary reservation unavailable");
+}
+
+/** Completion is durable even if releasing unused capacity loses its HTTP response.
+ * Re-reading/re-enqueueing the completed job retries only this idempotent release, never generation. */
+export async function reconcileCompletedDocumentarySupply(service: SupabaseClient, jobId: string) {
+ if(!supplyGuardRequired()) return;
+ const {data,error}=await service.from("documentary_script_jobs").select("user_id,input,status").eq("id",jobId).single();
+ const scope=data?documentaryLedgerScopeFor(data):null;
+ if(error || !scope || data?.status!=="completed") throw new Error("Completed documentary unavailable");
+ const {error:releaseError}=await service.rpc("pi_release_documentary_supply",{p_job_id:jobId,p_project_id:scope});
+ if(releaseError) throw new Error("Documentary unused reservation release unconfirmed");
+}
 
 export async function enqueueScriptJob(session: SupabaseClient, user: {id:string; email_confirmed_at?:string}, rawFields: ScriptJobFields, service: SupabaseClient=createServiceClient()) {
  const fields=ScriptJobFieldsSchema.parse(rawFields);
  const inputHash=stableHash({fields,version:"durable-documentary-v1"},32);
  const {data:existing,error:readError}=await service.from("documentary_script_jobs").select("id,status").eq("user_id",user.id).eq("input_hash",inputHash).maybeSingle();
  if(readError) throw new Error("No se pudo comprobar la solicitud guardada.");
- if(existing) return existing as {id:string;status:string};
+ if(existing) {
+  if(existing.status==="completed") await reconcileCompletedDocumentarySupply(service,existing.id);
+  return existing as {id:string;status:string};
+ }
  const creativeHistory=await loadCreativeHistory(session,user.id);
  const input:ScriptJobInput={fields,creativeHistory,recoverLegacyOperator:isInternalProductionOwner(user),referenceContract:"catalog-v1",writerContract:FRAGMENT_CONTRACT};
+ if(supplyGuardRequired()) {
+  const ready=await ensureJobSupplyReady(service,[configuredScriptDemand(Number(fields.durationMinutes))],{documentaryEnvelope:true});
+  if(!ready.ready) throw new SupplyUnavailableError(ready.failure?.provider??"production",ready.failure?.reason??"supply unavailable");
+ }
  const {error}=await service.from("documentary_script_jobs").upsert({user_id:user.id,input_hash:inputHash,topic:fields.topic,input},
    {onConflict:"user_id,input_hash",ignoreDuplicates:true});
  if(error) throw new Error("No se pudo guardar la preparación. No se inició ninguna generación.");
- const {data,error:lookupError}=await service.from("documentary_script_jobs").select("id,status").eq("user_id",user.id).eq("input_hash",inputHash).single();
+ const {data,error:lookupError}=await service.from("documentary_script_jobs").select("id,status,user_id,input").eq("user_id",user.id).eq("input_hash",inputHash).single();
  if(lookupError || !data) throw new Error("No se pudo recuperar el trabajo guardado.");
+ // A concurrent identical enqueue may have won with a different creative-history snapshot.
+ // Always reserve the winner's persisted scope, never this caller's transient input.
+ const scope=documentaryLedgerScopeFor(data);
+ if(!scope) throw new Error("Saved documentary scope unavailable");
+ await reserveDocumentarySupply(service,data.id,scope,Number(fields.durationMinutes));
  return data as {id:string;status:string};
 }
 
@@ -44,7 +79,10 @@ export async function runScriptJobStep(id:string, service=createServiceClient(),
  const token=randomUUID();
  const {data:claim,error:claimError}=await service.rpc("claim_documentary_script_job",{p_id:id,p_token:token});
  if(claimError) throw new Error("Could not claim script job");
- if(claim?.state!=="claimed") return {state:String(claim?.state??"missing")};
+ if(claim?.state!=="claimed") {
+  if(claim?.state==="completed") await reconcileCompletedDocumentarySupply(service,id);
+  return {state:String(claim?.state??"missing")};
+ }
  const update=async (patch:Record<string,unknown>) => {
   const {data,error}=await service.from("documentary_script_jobs").update({...patch,updated_at:new Date().toISOString()})
    .eq("id",id).eq("status","running").eq("run_token",token).select("id");
@@ -59,6 +97,7 @@ export async function runScriptJobStep(id:string, service=createServiceClient(),
   let editorial:EditorialReport|undefined;
   if(input.referenceContract!==undefined && input.referenceContract!=="catalog-v1")throw new Error("Unsupported saved reference contract");
   if(input.writerContract!==undefined && input.writerContract!==FRAGMENT_CONTRACT)throw new Error("Unsupported saved writer contract");
+  await reserveDocumentarySupply(service,id,documentarySupplyScope(job.user_id,documentaryScopeInput(input,fields),false).projectId,Number(fields.durationMinutes));
   const script=await withDocumentaryStep(()=>withDocumentarySupplyContext(job.user_id,
    documentaryScopeInput(input,fields),
    input.recoverLegacyOperator && isInternalProductionOwner(owner.user),async()=>{
@@ -74,6 +113,14 @@ export async function runScriptJobStep(id:string, service=createServiceClient(),
    },job.resubmit_allowance??0));
   const {error:finishError}=await service.rpc("finish_documentary_script_job",{p_id:id,p_token:token,p_script:script});
   if(finishError) throw new Error("Could not persist approved script");
+  if(supplyGuardRequired()) {
+   const {error:releaseError}=await service.rpc("pi_release_documentary_supply",{p_job_id:id,
+    p_project_id:documentarySupplyScope(job.user_id,documentaryScopeInput(input,fields),false).projectId});
+   if(releaseError) {
+    console.error("DOCUMENTARY_UNUSED_RESERVATION_RELEASE_PENDING",id);
+    return {state:"completed",supplyReleasePending:true};
+   }
+  }
   return {state:"completed"};
  } catch(error) {
   if(error instanceof DocumentaryStepYield) {await update({status:"queued",run_token:null});return {state:"queued"};}

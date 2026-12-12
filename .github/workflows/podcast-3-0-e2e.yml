@@ -102,6 +102,13 @@ jobs:
           set -euo pipefail
           sudo rm -f /var/lib/man-db/auto-update
           APT="-o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
+          # This disposable render job installs no Microsoft packages. Preserve
+          # its unused source, whose HTTP 403 prevents apt from starting, while
+          # retaining signed Ubuntu packages and all render acceptance checks.
+          ms=/etc/apt/sources.list.d/microsoft-prod.list
+          if [ -f "$ms" ] && grep -q 'packages.microsoft.com/ubuntu/' "$ms"; then
+            sudo mv "$ms" "$RUNNER_TEMP/microsoft-prod.list.unused"
+          fi
           sudo apt-get $APT update -q
           for i in 1 2 3; do
             if sudo timeout 240 apt-get $APT install -yq --no-install-recommends ffmpeg espeak-ng fonts-dejavu-core; then break; fi

@@ -12,7 +12,7 @@ async function main() {
   const out = env.MS_OUT_DIR!;
   await mkdir(out, { recursive: true });
   if (!env.SUPABASE_SERVICE_ROLE_KEY || !env.NEXT_PUBLIC_SUPABASE_URL || !env.MYSTERY_SHOPPER_QA_EMAIL || !env.MYSTERY_SHOPPER_QA_PASSWORD) throw new Error("QA bindings unavailable");
-  const baseURL = "https://atomivid.vercel.app";
+  const baseURL = "https://atomicvid.app";
   const sb = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false }, global: { fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(15000) }) } });
   const bucket = sb.storage.from(MS_BUCKET);
   let ledger: unknown;
@@ -43,8 +43,9 @@ async function main() {
   const context = await browser.newContext({ baseURL, viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true, locale: "es-MX" });
   // Only the login Server Action POST is permitted. Block application mutations after login.
   let authenticated = false;
-  await context.route("**/*", async (route: { request(): { url(): string; method(): string }; abort(): Promise<void>; continue(): Promise<void> }) => {
+  await context.route("**/*", async (route: { request(): { url(): string; method(): string; resourceType(): string }; abort(): Promise<void>; continue(): Promise<void> }) => {
     const req = route.request(); const u = new URL(req.url());
+    if (!env.MS_OBSERVE_REEL_ID && req.resourceType() === "media") return route.abort();
     if (/elevenlabs|anthropic|openai|fal\.(ai|run)|heygen|stripe/i.test(u.hostname)) return route.abort();
     if (authenticated && !["GET", "HEAD", "OPTIONS"].includes(req.method())) return route.abort();
     return route.continue();
@@ -94,7 +95,7 @@ async function main() {
     }
   } finally { await browser.close(); }
 
-  const result = { audioSynthesis: audio, authenticated, viewport: "412x915", target: baseURL, ledger, screens, paidCalls: 0, jobsCreated: 0, scope: "AUTHENTICATED_READ_ONLY_NOT_COMMERCIAL_GENERATION" };
+  const result = { audioSynthesis: audio, authenticated, viewport: "412x915", target: baseURL, ledger, screens, paidCalls: 0, jobsCreated: 0, mediaPlaybackVerified: false, scope: "AUTHENTICATED_READ_ONLY_NOT_COMMERCIAL_GENERATION" };
   await writeFile(path.join(out, "authenticated-readonly.json"), JSON.stringify(result, null, 2));
   console.log(JSON.stringify(result, null, 2));
   if (!authenticated) process.exitCode = 3;
