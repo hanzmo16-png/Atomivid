@@ -14,7 +14,8 @@
       "corrector/state": false,
       "corrector/*": false,
       "claude/vercel-ahorro": false,
-      "claude/audio-incident-4693": false
+      "claude/audio-incident-4693": false,
+      "codex/commercial-close-20261208": false
     }
   },
   "crons": [
@@ -23,5 +24,5 @@
       "schedule": "*/5 * * * *"
     }
   ],
-  "ignoreCommand": "git diff --quiet HEAD^ HEAD -- . ':(exclude)docs' ':(exclude)ops' ':(exclude)artifacts' ':(exclude).github' ':(exclude,glob)*.md'"
+  "ignoreCommand": "git diff --quiet \"$VERCEL_GIT_PREVIOUS_SHA\" HEAD -- . ':(exclude)docs' ':(exclude)ops' ':(exclude)artifacts' ':(exclude).github' ':(exclude,glob)*.md'"
 }
