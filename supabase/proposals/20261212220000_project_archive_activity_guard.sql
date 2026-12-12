@@ -12,7 +12,7 @@ begin
       and v.id = any(p_ids) order by v.id limit 50 for update
   loop
     if p_archived and exists(select 1 from public.video_requests v where v.id=r.id and v.status='processing') then continue; end if;
-    if p_archived and exists(select 1 from public.pi_paid_operations o where o.project_id=r.id::text
+    if p_archived and exists(select 1 from public.pi_paid_operations o where lower(o.project_id)=r.id::text
       and o.status in ('RESERVED','SUBMITTED','PROVIDER_JOB_RECORDED','RECONCILIATION_REQUIRED')) then continue; end if;
     return query update public.video_requests v set archived_at=case when p_archived then now() else null end
       where v.id=r.id and ((p_archived and v.archived_at is null) or (not p_archived and v.archived_at is not null)) returning v.id;
@@ -30,7 +30,7 @@ begin
   end if;
   if old.archived_at is null and new.archived_at is not null and
     (old.status='processing' or new.status='processing' or exists(select 1 from public.pi_paid_operations o
-      where o.project_id=new.id::text and o.status in ('RESERVED','SUBMITTED','PROVIDER_JOB_RECORDED','RECONCILIATION_REQUIRED'))) then
+      where lower(o.project_id)=new.id::text and o.status in ('RESERVED','SUBMITTED','PROVIDER_JOB_RECORDED','RECONCILIATION_REQUIRED'))) then
     raise exception 'REQUEST_ACTIVITY_IN_FLIGHT: active projects cannot be archived' using errcode='23514';
   end if;
   return new;
