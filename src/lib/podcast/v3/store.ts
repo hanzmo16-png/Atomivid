@@ -31,7 +31,18 @@ export async function insertStudioDraft(service: Pick<SupabaseClient, "from">, o
   return data as { id: string; estimate?: unknown };
 }
 
-export function supabaseStudioLedger(service: SupabaseClient, userId: string): StudioLedger {
+/** Escala 2026-12-13: espera de turno del estudio cuando el disparador responde «STUDIO_CAP: concurrency» al reservar
+ *  (PODCAST_STUDIO_CONCURRENCY_WAIT_MS, 20 min por defecto, máx. 60; 0 = falla como antes). El worker corre en GitHub
+ *  Actions (job de 200 min), así que puede esperar. Nada se escribió ni se llamó al proveedor: reintentar es seguro. */
+export function studioConcurrencyWaitMs(env: Record<string, string | undefined> = process.env): number {
+  const raw = env.PODCAST_STUDIO_CONCURRENCY_WAIT_MS?.trim();
+  const v = raw ? Number(raw) : NaN;
+  return Number.isFinite(v) && v >= 0 ? Math.min(3_600_000, v) : 1_200_000;
+}
+const isConcurrencyCap = (e: { message?: string } | null) => !!e && /STUDIO_CAP: concurrency/.test(e.message ?? "");
+
+export function supabaseStudioLedger(service: SupabaseClient, userId: string, opts: { sleep?: (ms: number) => Promise<void>; waitMs?: number } = {}): StudioLedger {
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   return {
     async get(key) {
       const { data, error } = await service.from(STUDIO_OPS_TABLE).select("*").eq("key", key).maybeSingle();
@@ -40,7 +51,16 @@ export function supabaseStudioLedger(service: SupabaseClient, userId: string): S
     },
     async put(r: LedgerRow) {
       if (r.owner !== userId) throw new Error("ACCESO_DENEGADO");
-      const { error } = await service.from(STUDIO_OPS_TABLE).upsert({ key: r.key, user_id: r.owner, episode_id: r.episode, provider: r.provider, op: r.op, state: r.state, reserved_usd: r.reserved_usd, actual_usd: r.actual_usd, result: r.result ?? null, updated_at: new Date().toISOString() });
+      const write = () => service.from(STUDIO_OPS_TABLE).upsert({ key: r.key, user_id: r.owner, episode_id: r.episode, provider: r.provider, op: r.op, state: r.state, reserved_usd: r.reserved_usd, actual_usd: r.actual_usd, result: r.result ?? null, updated_at: new Date().toISOString() });
+      let { error } = await write();
+      // Concurrencia del proveedor llena: hace cola (espera creciente 5 s → 30 s) en vez de fallar el episodio.
+      const waitMs = opts.waitMs ?? studioConcurrencyWaitMs();
+      for (let waited = 0, step = 5_000; r.state === "reserved" && isConcurrencyCap(error) && waited < waitMs; step = Math.min(step * 2, 30_000)) {
+        const pause = Math.min(step, waitMs - waited);
+        if (waited === 0) console.log("STUDIO_QUEUE", JSON.stringify({ provider: r.provider, op: r.op, waitMs }));
+        await sleep(pause); waited += pause;
+        ({ error } = await write());
+      }
       if (missing(error)) throw new StudioMigrationMissingError(`${error?.code ?? ""} ${error?.message ?? ""}`.trim()); if (error) throw new Error("LEDGER_WRITE");
     },
     async byEpisode(episode) {

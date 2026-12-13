@@ -413,3 +413,24 @@ test("descarga: solo audio no firma MP4 aunque la fila tenga video_path", async 
   assert.equal(out.body.audio_url, `signed:u1/podcast-studio/${EP}/episodio.mp3`);
   assert.deepEqual(signed, [`u1/podcast-studio/${EP}/episodio.mp3`]);
 });
+
+// Escala 2026-12-13 (aprobado por Hans): cuota mensual de minutos por plan del cliente; el dueño exento; respaldo en la base.
+test("API: autorizar respeta la cuota mensual de minutos del plan (402 CUOTA_MENSUAL) y guarda minutos y límite", async () => {
+  const row = { id: "e1", user_id: "u1", title: "T", mode: "dialogo", spec: spec(), status: "draft", estimate: {}, estimated_usd: 1, authorized_usd: null, authorized_at: null, run_started_at: null, progress: null, result: null, video_path: null, audio_path: null, cost_usd: null, error: null, created_at: "", updated_at: "" };
+  const minutes = spec().target_minutes;
+  const seen: unknown[] = [];
+  const D = (over: Partial<ApiDeps> = {}) => deps({ load: async () => ({ ...row }) as never, authorize: async (_id, _usd, quota) => { seen.push(quota); return true; }, ...over });
+  const full = await authorizeAction(D({ podcastQuota: async () => ({ exempt: false, limitMinutes: 30, usedMinutes: 30, plan: "Starter" }) }), "e1", { confirm: true, authorizedUsd: 2 });
+  assert.equal(full.status, 402); assert.equal(full.body.code, "CUOTA_MENSUAL"); assert.match(String(full.body.error), /le quedan 0 de 30 min/);
+  assert.deepEqual(seen, [], "rechazado antes de autorizar: el borrador queda intacto");
+  const ok = await authorizeAction(D({ podcastQuota: async () => ({ exempt: false, limitMinutes: 120, usedMinutes: 0, plan: "Pro" }) }), "e1", { confirm: true, authorizedUsd: 2 });
+  assert.equal(ok.status, 200); assert.deepEqual(seen.pop(), { billableMinutes: minutes, limitMinutes: 120 });
+  const owner = await authorizeAction(D({ podcastQuota: async () => ({ exempt: true }) }), "e1", { confirm: true, authorizedUsd: 2 });
+  assert.equal(owner.status, 200); assert.equal(seen.pop(), undefined, "dueño: sin cuota");
+  const race = await authorizeAction(D({ podcastQuota: async () => ({ exempt: false, limitMinutes: 120, usedMinutes: 0, plan: "Pro" }), authorize: async () => "quota" }), "e1", { confirm: true, authorizedUsd: 2 });
+  assert.equal(race.status, 402); assert.equal(race.body.code, "CUOTA_MENSUAL");
+  const down = await authorizeAction(D({ podcastQuota: async () => { throw new Error("db"); } }), "e1", { confirm: true, authorizedUsd: 2 });
+  assert.equal(down.status, 503); assert.equal(down.body.code, "CUOTA_NO_DISPONIBLE");
+  const over50 = await authorizeAction(D({ podcastQuota: async () => ({ exempt: true }), load: async () => ({ ...row, spec: spec({ budget_usd: 80 }) }) as never }), "e1", { confirm: true, authorizedUsd: 60 });
+  assert.equal(over50.status, 402, "el dueño SÍ respeta el tope por episodio (USD 50)");
+});
