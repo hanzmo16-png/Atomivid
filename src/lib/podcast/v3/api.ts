@@ -21,6 +21,7 @@ export { STUDIO_RUNNER_MAX_MS } from "./store";
 import { ledgerActivity, type LedgerOp } from "./progress";
 import { requireProvider, ProviderUnavailableError, visualProviders, lipTimeline, shotCoverage } from "./studio";
 import { heygenShortfall, type HeygenToday } from "./readiness";
+import { billableMinutes, quotaExceededMessage, type PodcastQuota } from "@/lib/billing/podcast-quota";
 import type { EditorialPlan } from "./editorial";
 import { normalizeDialogue, ScriptContractError } from "./dialogue";
 
@@ -49,8 +50,13 @@ export type ApiDeps = {
   scriptSpend?: () => Promise<number>;
   insert: (row: Record<string, unknown>) => Promise<{ id: string; estimate?: unknown; reused?: boolean } | "missing" | null>;
   load: (id: string) => Promise<StudioEpisodeRow | "missing" | null>;
-  /** CAS draft→authorized (devuelve true si cambió exactamente una fila). */
-  authorize: (id: string, usd: number) => Promise<boolean>;
+  /** CAS draft→authorized (devuelve true si cambió exactamente una fila). Con `quota` guarda los minutos facturables y el
+   *  límite del plan (respaldo atómico en la base: disparador podcast_studio_quota); "quota" = la base rechazó por cuota. */
+  authorize: (id: string, usd: number, quota?: { billableMinutes: number; limitMinutes: number }) => Promise<boolean | "quota">;
+  /** Cuota mensual de minutos de podcast del plan del cliente (escala 2026-12-13). Sin él no se comprueba. Lanza si no se puede leer. */
+  podcastQuota?: () => Promise<PodcastQuota>;
+  /** Cuenta exenta de cuotas/topes DIARIOS (dueño). Sin él, nadie está exento. */
+  quotaExempt?: () => Promise<boolean>;
   dispatch: (id: string) => Promise<boolean>;
   /** Runner perdido (audit F3, #200): CAS generating→failed para un inicio anterior a `startedBefore` y reserved→uncertain,
    *  igual que scripts/podcast-video-mark-failed.ts. Devuelve true si cambió exactamente el episodio. */
@@ -223,7 +229,21 @@ export async function authorizeAction(d: ApiDeps, id: string, body: Record<strin
     try { requireProvider("recraft", d.env ?? process.env, await d.recraftBlocker()); }
     catch (e) { if (e instanceof ProviderUnavailableError) return { status: 409, body: { error: e.message, provider: "recraft" } }; throw e; }
   }
-  if (!(await d.authorize(id, usd))) return { status: 409, body: { error: "Otra solicitud cambió el episodio; recarga la página." } };
+  // Cuota mensual de minutos del plan del cliente (la cuenta exenta no tiene). Antes de autorizar: el borrador queda intacto.
+  let quota: { billableMinutes: number; limitMinutes: number } | undefined;
+  if (d.podcastQuota) {
+    let q: PodcastQuota;
+    try { q = await d.podcastQuota(); } catch { return { status: 503, body: { error: "No se pudo comprobar la cuota mensual de tu plan; no se hizo ningún cargo. Reintenta en unos minutos.", code: "CUOTA_NO_DISPONIBLE" } }; }
+    if (!q.exempt) {
+      const minutes = billableMinutes(spec.data);
+      if (minutes === null) return { status: 409, body: { error: "Especificación del episodio inválida (duración)." } };
+      if (q.usedMinutes + minutes > q.limitMinutes + 1e-9) return { status: 402, body: { error: quotaExceededMessage(q, minutes), code: "CUOTA_MENSUAL", quota: { usedMinutes: q.usedMinutes, limitMinutes: q.limitMinutes, requestedMinutes: minutes, plan: q.plan } } };
+      quota = { billableMinutes: minutes, limitMinutes: q.limitMinutes };
+    }
+  }
+  const authorized = await d.authorize(id, usd, quota);
+  if (authorized === "quota") return { status: 402, body: { error: "Otra autorización reciente agotó la cuota mensual de tu plan. No se hizo ningún cargo.", code: "CUOTA_MENSUAL" } };
+  if (!authorized) return { status: 409, body: { error: "Otra solicitud cambió el episodio; recarga la página." } };
   const dispatched = await d.dispatch(id);
   return { status: 200, body: { ok: true, dispatched, note: dispatched ? null : "Autorizado. No pudimos confirmar el inicio del trabajo; pulsa «Reintentar» (no se cobra dos veces)." } };
 }
@@ -279,6 +299,8 @@ export function describeLlmFailure(e: unknown): { status: number; error: string;
     const reason = msg.split(":").slice(2).join(":") || String(err.reason ?? "");
     const human: Record<string, string> = {
       "concurrency": "otra generación con IA está en curso en la plataforma",
+      "daily anomaly fuse": "se activó el fusible de seguridad de gasto diario del proveedor de IA",
+      "global daily anomaly fuse": "se activó el fusible de seguridad de gasto diario de la plataforma",
       "daily request quota": "se alcanzó el número máximo de llamadas de IA del día",
       "provider funded spend ceiling": "se alcanzó el tope de gasto de IA del día o del mes",
       "global funded spend ceiling": "se alcanzó el tope de gasto global del día o del mes",
@@ -332,7 +354,9 @@ async function scriptStepAction(d: ApiDeps, b: Record<string, unknown>): Promise
   // Tope diario por persona (además de los topes global y del proveedor): el guion se escribe antes de que exista un
   // episodio, así que no hay autorización por episodio que lo acote. Sin lectura del libro, no se llama a la IA.
   const cap = scriptDailyCapUsd(d.env ?? process.env);
-  if (d.scriptSpend) {
+  // La cuenta exenta (dueño) no tiene tope DIARIO de guion; los topes del proveedor y el global (fusible) siguen.
+  const exemptScript = d.quotaExempt ? await d.quotaExempt().catch(() => false) : false;
+  if (d.scriptSpend && !exemptScript) {
     let used: number;
     try { used = await d.scriptSpend(); } catch { return { status: 503, body: { error: "No se pudo comprobar tu gasto de IA de hoy; no se llamó a la IA. Reintenta en unos minutos.", code: "IA_FALLO", recoverable: true, state } }; }
     if (used >= cap) return { status: 429, body: { error: `Alcanzaste el límite diario de guiones con IA (USD ${cap.toFixed(2)} en 24 h). Cuenta lo reservado o cobrado en las últimas 24 h como ventana móvil: cada gasto deja de contar 24 h después de hecho, y podrás continuar cuando lo de las últimas 24 h baje de USD ${cap.toFixed(2)}. Lo ya escrito se conserva.`, code: "LIMITE_DIARIO", recoverable: true, state } };

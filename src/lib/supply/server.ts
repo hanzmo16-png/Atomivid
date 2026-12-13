@@ -15,7 +15,17 @@ export function supplyGuardRequired(): boolean {
 /** The balance reason pi_supply_state gives when the last provider reading is older than its 5-minute validity. */
 const STALE_BALANCE = "balance unverified or stale";
 
-export async function submitWithSupply(service: SupabaseClient, op: PaidOperation, deps: { refresh?: typeof refreshProviderSnapshot } = {}): Promise<boolean> {
+/** Escala 2026-12-13: cuánto espera una llamada su turno cuando el proveedor está en su máximo de concurrencia
+ *  (SUPPLY_CONCURRENCY_WAIT_MS, 30 s por defecto, máx. 240 s; 0 = falla de inmediato como antes). Acotado para caber en
+ *  las funciones de Vercel (300 s). Nada se envía al proveedor mientras espera: la fila sigue RESERVED. */
+export function supplyConcurrencyWaitMs(env: Record<string, string | undefined> = process.env): number {
+  const raw = env.SUPPLY_CONCURRENCY_WAIT_MS?.trim();
+  const v = raw ? Number(raw) : NaN;
+  return Number.isFinite(v) && v >= 0 ? Math.min(240_000, v) : 30_000;
+}
+const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+export async function submitWithSupply(service: SupabaseClient, op: PaidOperation, deps: { refresh?: typeof refreshProviderSnapshot; sleep?: (ms: number) => Promise<void>; concurrencyWaitMs?: number } = {}): Promise<boolean> {
   // An omitted/zero cost is not proof that a paid image, video or music call is free.
   // Exact prepaid character demand can still be checked independently of a cash estimate.
   if (!(Number.isFinite(op.reservedUsd) && op.reservedUsd > 0)
@@ -35,6 +45,13 @@ export async function submitWithSupply(service: SupabaseClient, op: PaidOperatio
   if (!result.submitted && result.reason === STALE_BALANCE && (REFRESHABLE_PROVIDERS as readonly string[]).includes(op.provider)) {
     const refreshed = await (deps.refresh ?? refreshProviderSnapshot)(service, op.provider as RefreshableProvider).catch(() => false);
     if (refreshed) result = await submit();
+  }
+  // Concurrencia: en vez de fallar, espera turno (cola) con espera creciente y acotada; luego la regla de siempre.
+  const waitMs = deps.concurrencyWaitMs ?? supplyConcurrencyWaitMs();
+  for (let waited = 0, step = 2_000; !result.submitted && result.reason === "concurrency" && waited < waitMs; step = Math.min(step * 2, 10_000)) {
+    const pause = Math.min(step, waitMs - waited);
+    await (deps.sleep ?? realSleep)(pause); waited += pause;
+    result = await submit();
   }
   if (result.reason === "already_claimed") return false;
   if (!result.submitted && isReelBudgetRefusal(result.reason)) throw new ReelBudgetExceededError(result.reason, result.capUsd);
