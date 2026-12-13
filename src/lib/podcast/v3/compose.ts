@@ -212,7 +212,7 @@ export async function renderShot(dir: string, idx: number, shot: Shot, frames: n
         ins.push("-loop", "1", "-t", secs, "-i", plates.bg, "-loop", "1", "-t", secs, "-i", plates.front);
         let base = `[${b0}:v]`;
         people.forEach(({ m, seat: s }, k) => {
-          const L = placeInSeat(m, s, cam);
+          const L = placeInSeat(m, s, cam, { top: st.deskTop });
           const fi = b0 + 2 + k * 2, ai = fi + 1;
           // Foto fija (quien escucha): un fotograma repetido; clip (quien habla): se alarga con su último fotograma si
           // termina antes que el plano.

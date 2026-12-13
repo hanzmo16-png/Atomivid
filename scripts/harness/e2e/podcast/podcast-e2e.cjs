@@ -797,6 +797,9 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
       fs.mkdirSync(path.join(CAT, id), { recursive: true });
       execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", `color=c=${c}:s=640x480`, "-frames:v", "1", path.join(CAT, id, "foto.jpg")]);
       execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", `color=c=${c}@1.0:s=400x380,format=rgba`, "-frames:v", "1", path.join(CAT, id, "recorte.png")]);
+      // Retratos v2 (busto hasta la mesa) de Víctor y Ximena: el catálogo ahora apunta a foto-v2/recorte-v2 (los v1 se conservan).
+      fs.copyFileSync(path.join(CAT, id, "foto.jpg"), path.join(CAT, id, "foto-v2.jpg"));
+      fs.copyFileSync(path.join(CAT, id, "recorte.png"), path.join(CAT, id, "recorte-v2.png"));
     }
     execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=330:d=2", "-c:a", "libmp3lame", "-b:a", "64k", path.join(CAT, "valeria", "muestra.mp3")]);
     const SAMSUNG13 = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2.75, isMobile: true, hasTouch: true, userAgent: "Mozilla/5.0 (Linux; Android 14; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36" };

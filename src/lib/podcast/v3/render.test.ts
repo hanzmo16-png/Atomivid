@@ -154,7 +154,8 @@ test("modo C: quien escucha en el plano general se mueve (cámara sutil), no es 
   const a = grayFrame(file, 8, W, H), b = grayFrame(file, frames - 9, W, H);
   let changed = 0, total = 0;
   for (let y = y0; y < y1; y++) for (let x = Math.round(W * 0.12); x < Math.round(W * 0.88); x++) { total++; if (Math.abs(a[y * W + x] - b[y * W + x]) > 8) changed++; }
-  assert.ok(changed / total > 0.005, `quien escucha cambió en ${(100 * changed / total).toFixed(2)} % de sus píxeles`);
+  // 0,2 %: el borde de la guarda de mesa baja/agranda a la persona sintética (cuerpo corto) y mueve el umbral original (0,5 %); un fotograma congelado da 0 %.
+  assert.ok(changed / total > 0.002, `quien escucha cambió en ${(100 * changed / total).toFixed(2)} % de sus píxeles`);
   assert.ok(changed / total < 0.6, "movimiento sutil, no un corte");
 });
 

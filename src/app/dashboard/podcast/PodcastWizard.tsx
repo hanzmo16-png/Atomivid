@@ -17,7 +17,7 @@ import { AtomProgress } from "@/components/podcast/AtomProgress";
 import { StudioPreview, type PreviewHost } from "@/components/podcast/StudioPreview";
 import { HostPicker, type HostCard } from "@/components/podcast/HostPicker";
 import { SavedAvatarPicker } from "@/components/podcast/SavedAvatarPicker";
-import { CONSENT_TEXT, INTENSITY_DB, MODALITIES, MODALITY_LABEL, SCREENS, SCREEN_SECTIONS, STEP, STUDIO_BUDGET_MAX_USD, screenErrors, screenOf, screenStart, withFormat, WIZARD_STORAGE_KEY, bindEpisode, defaultDraft, syncScriptNames, withSavedAvatar, avatarSummary, draftToSpec, releaseEpisode, specKey, draftToV2, durationFit, estimateMinutes, shortScriptNotice, loadDraft, modalityToMode, voiceKindFor, withHost, withoutHost, withVoiceKinds, type Modality, type WizardDraft, createIdempotencyKey, apiErrorMessage, stepErrors, withAutoSplit, withDefaultVoices, durationSplit, autoAvatarMinutes } from "@/lib/podcast/v3/wizard";
+import { CONSENT_TEXT, INTENSITY_DB, MODALITIES, MODALITY_LABEL, SCREENS, SCREEN_SECTIONS, STEP, STUDIO_BUDGET_MAX_USD, screenErrors, screenOf, screenStart, withFormat, WIZARD_STORAGE_KEY, bindEpisode, defaultDraft, syncScriptNames, withSavedAvatar, avatarSummary, draftToSpec, releaseEpisode, specKey, draftToV2, durationFit, estimateMinutes, shortScriptNotice, loadDraft, modalityToMode, voiceKindFor, withHost, withoutHost, withVoiceKinds, type Modality, type WizardDraft, createIdempotencyKey, apiErrorMessage, stepErrors, withAutoSplit, withDefaultVoices, withPreferredHosts, markHostsChosen, durationSplit, autoAvatarMinutes } from "@/lib/podcast/v3/wizard";
 import { aiScriptCost, type ScriptRates } from "@/lib/podcast/v3/script-cost";
 import type { VisualProvider } from "@/lib/podcast/v3/studio";
 
@@ -49,7 +49,9 @@ export function PodcastWizard({ voices, avatars, v2Enabled, v3Enabled, generatio
   const router = useRouter();
   const [raw, setRawState] = useState<WizardDraft>(defaultDraft);
   // Cualquier cambio del borrador mantiene el guion al día con los nombres de los participantes (syncScriptNames).
-  const setRaw = (u: WizardDraft | ((x: WizardDraft) => WizardDraft)) => setRawState((x) => syncScriptNames(x, typeof u === "function" ? u(x) : u));
+  // Y si cambian los presentadores (participantes), queda la marca hostsChosen: los presentadores por defecto de la cuenta
+  // (withPreferredHosts) solo aplican a un borrador sin tocar y nunca vuelven a pisar lo que la persona eligió.
+  const setRaw = (u: WizardDraft | ((x: WizardDraft) => WizardDraft)) => setRawState((x) => markHostsChosen(x, syncScriptNames(x, typeof u === "function" ? u(x) : u)));
   const [loaded, setLoaded] = useState(false);
   // El tipo de voz se deriva del catálogo en el render: un efecto con setState rompe el lint del repo
   // (react-hooks/set-state-in-effect) y un catálogo vacío no debe reescribir un clon ya guardado.
@@ -95,11 +97,12 @@ export function PodcastWizard({ voices, avatars, v2Enabled, v3Enabled, generatio
         const other = draftOwner(raw);
         if (owner && other && other !== owner) { parkDraft(localStorage, raw); localStorage.removeItem(WIZARD_STORAGE_KEY); raw = null; }
       } catch { raw = null; }
-      const draft = loadDraft(raw);
+      // Presentadores por defecto de la cuenta (Hans + Valeria) solo en un borrador sin tocar; uno viejo con Víctor y sin trabajo no los pisa.
+      const draft = withPreferredHosts(loadDraft(raw), { avatars, voices, hosts });
       setRawState(draft); setLoaded(true); setResumed(resumedDraft(draft)); setRecoverable(hasParkedSafe(owner));
     })();
     return () => { cancelled = true; };
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- solo al montar: avatars/voices/hosts son props fijas del servidor
   /** El borrador serializado con su dueño (para el aislamiento por cuenta). */
   const ownedRaw = (x: WizardDraft) => JSON.stringify(ownerRef.current ? { ...x, ownerId: ownerRef.current } : x);
   useEffect(() => { if (loaded) localStorage.setItem(WIZARD_STORAGE_KEY, ownedRaw(d)); }, [d, loaded]);
@@ -184,7 +187,7 @@ export function PodcastWizard({ voices, avatars, v2Enabled, v3Enabled, generatio
       if (parkDraft(localStorage, localStorage.getItem(WIZARD_STORAGE_KEY))) setRecoverable(true);
       localStorage.removeItem(WIZARD_STORAGE_KEY);
     } catch { /* almacenamiento no disponible: el borrador en memoria se reinicia igual */ }
-    setRawState(defaultDraft()); setEstimate(null); setStatus(null); setNote(null); setError(null); setScriptProgress(null); setResumed(null); setBusy(false);
+    setRawState(withPreferredHosts(defaultDraft(), { avatars, voices, hosts })); setEstimate(null); setStatus(null); setNote(null); setError(null); setScriptProgress(null); setResumed(null); setBusy(false);
     router.refresh();
   }
   /** Recupera el borrador aparcado más reciente (explícito); el actual, si tenía trabajo, queda aparcado en su lugar. */

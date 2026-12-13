@@ -14,7 +14,8 @@ import data from "./studios.json";
 export const STUDIO_IDS = ["moderno", "calido", "minimalista"] as const;
 export type StudioId = (typeof STUDIO_IDS)[number];
 export type Seat = { x: number; face: number; faceH: number };
-export type StudioDef = { id: StudioId; label: string; description: string; seats: { A: Seat; B: Seat }; grade: { warm: number; brightness: number; saturation: number } };
+/** deskTop: y (espacio 1920x1080 del estudio) donde empieza la mesa de primer término (-frente.png) a la altura de los asientos. */
+export type StudioDef = { id: StudioId; label: string; description: string; deskTop: number; seats: { A: Seat; B: Seat }; grade: { warm: number; brightness: number; saturation: number } };
 /** Espacio virtual de cada estudio (el fondo y el primer término tienen exactamente este tamaño). */
 export const STUDIO_W = 1920, STUDIO_H = 1080;
 
@@ -93,13 +94,47 @@ export function cameraFor(kind: "general" | "primer", seat: Seat, side: "izquier
 }
 
 const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
-/** Posición y tamaño del recorte de un participante en el cuadro: su cara mide seat.faceH (× zoom) y queda en el asiento. */
-export function placeInSeat(m: Pick<Matte, "w" | "h" | "face">, seat: Seat, cam: Camera): Layer {
+/**
+ * Extensión inferior de matte.py (--extend 0.3): bajo la imagen original se añade 0,3·h de cuerpo cuyo alfa cae de 1 a 0
+ * (smootherstep), así que a 0,15·h ya está al 50 %: ese es el «fondo sólido» de una persona recortada.
+ */
+export const MATTE_EXTEND = 0.3;
+/** Altura sólida (px del recorte) de una persona recortada con la extensión inferior de producción. */
+export const solidHeight = (m: Pick<Matte, "h">) => (m.h * (1 + MATTE_EXTEND / 2)) / (1 + MATTE_EXTEND);
+/** Alturas de cara que hay del centro de la cara al fondo sólido del recorte. */
+export const belowFaceRatio = (m: Pick<Matte, "w" | "h" | "face">, solid?: number) => {
+  const [, fy, , fh] = faceOf(m);
+  return ((solid ?? solidHeight(m)) - (fy + fh / 2)) / fh;
+};
+/** Alturas de cara que hay del centro de la cara del asiento al borde de la mesa de primer término (2,30 en los tres estudios). */
+export const deskReachRatio = (st: Pick<StudioDef, "deskTop">, seat: Seat) => (st.deskTop - seat.face) / seat.faceH;
+/** Mínimo de «cuerpo bajo la cara» (en alturas de cara) para que el busto llegue a la mesa; lo exigen el catálogo y su prueba. */
+export const MIN_BELOW_FACE_RATIO = 2.3;
+/** Margen extra (alturas de cara) por debajo del borde de la mesa y ajustes máximos de la corrección. */
+export const DESK_MARGIN = 0.15, DESK_MAX_SCALE = 1.12, DESK_MAX_DROP = 0.5;
+export type DeskGuard = { top: number; /** altura sólida del recorte (px); por defecto, la de producción (solidHeight). */ solid?: number };
+
+/**
+ * Posición y tamaño del recorte de un participante en el cuadro: su cara mide seat.faceH (× zoom) y queda en el asiento.
+ * Con guard (borde de la mesa), si el cuerpo sólido terminaría POR ENCIMA de la mesa (busto «flotando», episodio 5b616e40:
+ * retrato cerrado de Víctor) se corrige: primero se agranda hasta ×1,12 y luego se baja hasta 0,5 alturas de cara, para
+ * que el cuerpo llegue detrás de la mesa. Un recorte que ya llega no se toca (misma posición que antes).
+ */
+export function placeInSeat(m: Pick<Matte, "w" | "h" | "face">, seat: Seat, cam: Camera, guard?: DeskGuard): Layer {
   const [fx, fy, fw, fh] = faceOf(m);
-  const s = (seat.faceH / fh) * cam.zoom;
+  let k = 1, drop = 0;
+  if (guard) {
+    const below = ((guard.solid ?? solidHeight(m)) - (fy + fh / 2)) * (seat.faceH / fh);
+    const need = guard.top + DESK_MARGIN * seat.faceH - seat.face;
+    if (below > 0 && below < need) {
+      k = Math.min(DESK_MAX_SCALE, need / below);
+      drop = Math.min(Math.max(0, need - below * k), DESK_MAX_DROP * seat.faceH);
+    }
+  }
+  const s = ((seat.faceH * k) / fh) * cam.zoom;
   const w = even(m.w * s), h = even(m.h * s);
   const x = Math.round(seat.x * cam.zoom - cam.ox - (fx + fw / 2) * s);
-  const y = Math.round(seat.face * cam.zoom - cam.oy - (fy + fh / 2) * s);
+  const y = Math.round((seat.face + drop) * cam.zoom - cam.oy - (fy + fh / 2) * s);
   return { x, y, w, h };
 }
 

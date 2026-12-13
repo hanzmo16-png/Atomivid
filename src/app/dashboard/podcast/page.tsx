@@ -12,7 +12,7 @@ import { PODCAST_MAX_CHARS, type PodcastEpisode } from "@/lib/podcast/episode";
 import { NewEpisode } from "./NewEpisode";
 import { PodcastWizard, type WizardAvatar, type WizardHost } from "./PodcastWizard";
 import { PodcastFreshEntry } from "./PodcastFreshEntry";
-import { HOST_CATALOG } from "@/lib/podcast/v3/catalog";
+import { HOST_CATALOG, hostSolidHeight } from "@/lib/podcast/v3/catalog";
 import { StudioEpisodeCard } from "./StudioEpisodeList";
 import { voiceAvailability } from "@/lib/podcast/v3/spec";
 import { listStudioEpisodes } from "@/lib/podcast/v3/store";
@@ -89,7 +89,7 @@ export default async function PodcastPage({ searchParams }: { searchParams: Prom
     const [photoUrl, cutoutUrl, stored] = await Promise.all([sign(h.photo), sign(h.cutout), h.sample.kind === "storage" ? sign(h.sample.path) : Promise.resolve(null)]);
     const sampleUrl = stored ?? voices.find((v) => v.voiceId === h.voiceId)?.previewUrl ?? null;
     return { id: h.id, name: h.name, role: h.role, description: h.description, voiceName: h.voiceName, photoUrl, sampleUrl,
-      cutout: cutoutUrl ? { url: cutoutUrl, w: h.cutoutSize[0], h: h.cutoutSize[1], face: h.face } : null };
+      cutout: cutoutUrl ? { url: cutoutUrl, w: h.cutoutSize[0], h: h.cutoutSize[1], face: h.face, solid: hostSolidHeight(h) } : null };
   })) : [];
 
   return (
