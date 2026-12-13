@@ -905,7 +905,11 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
       ok(`${t}: solo se listan avatares del dueño; el de otra cuenta no aparece`, (await GA.locator('[data-testid^="avatar-guardado-A-"]').count()) === (await db.query("select count(*)::int n from public.avatars where user_id=$1 and status='ready'", [OWNER.id])).rows[0].n && (await W().getByTestId(`avatar-guardado-A-${X}`).count()) === 0 && !/otra cuenta/.test(await GA.textContent()));
       await W().locator("details").evaluateAll(ds=>ds.forEach(d=>d.open=true)); await GA.getByTestId(`avatar-guardado-A-${H}`).click();
       let dd = await draft();
-      ok(`${t}: A deja el catálogo y usa su avatar guardado (nombre del avatar, voz aparte)`, dd.participants[0].host === null && dd.participants[0].avatar?.kind === "existente" && dd.participants[0].avatar.avatar_id === H && dd.participants[0].name === "Hans" && dd.participants[0].voice_id === "", JSON.stringify(dd.participants[0]).slice(0, 200));
+      // The four-screen contract supplies an available, editable default voice. An empty voice
+      // is no longer a valid UI expectation; require its visible value and availability instead.
+      const visibleVoiceA = await W().getByLabel("Voz A", { exact: true }).inputValue();
+      const voiceAvailableA = await W().getByLabel("Voz A", { exact: true }).locator("option:checked").evaluate(o => !!o.value && !o.disabled);
+      ok(`${t}: A deja el catálogo y usa su avatar guardado (nombre propio y voz disponible aparte)`, dd.participants[0].host === null && dd.participants[0].avatar?.kind === "existente" && dd.participants[0].avatar.avatar_id === H && dd.participants[0].name === "Hans" && !!visibleVoiceA && voiceAvailableA && dd.participants[0].voice_id === visibleVoiceA, JSON.stringify({ participant: dd.participants[0], visibleVoiceA, voiceAvailableA }));
       ok(`${t}: el avatar que usa A no se puede repetir en B`, await GB.getByTestId(`avatar-guardado-B-${H}`).isDisabled() && (await draft()).participants[0].avatar.avatar_id === H);
       await GB.getByTestId(`avatar-guardado-B-${V}`).click();
       await W().locator("details").evaluateAll(ds=>ds.forEach(d=>d.open=true)); await A.getByTestId("anfitrion-ximena").getByRole("radio").click();
@@ -914,10 +918,13 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
       dd = await draft(); ok(`${t}: y de nuevo a su avatar guardado sin perder el de B`, dd.participants[0].avatar?.avatar_id === H && dd.participants[1].avatar?.avatar_id === V);
       ok(`${t}: las tarjetas de Avatares reflejan lo elegido`, await GA.getByTestId(`avatar-guardado-A-${H}`).getAttribute("aria-checked") === "true" && await GB.getByTestId(`avatar-guardado-B-${V}`).getAttribute("aria-checked") === "true");
       await W().locator("details").evaluateAll(ds=>ds.forEach(d=>d.open=true)); await W().getByLabel("Voz A").selectOption(ANA); await W().getByLabel("Voz B").selectOption(LEO);
+      await S.p.waitForFunction(([key, a, b]) => { const d = JSON.parse(localStorage.getItem(key) || "{}"); return d.participants?.[0]?.voice_id === a && d.participants?.[1]?.voice_id === b; }, ["atomivid.podcast.asistente.v2", ANA, LEO]);
+      dd = await draft(); ok(`${t}: las voces elegidas sustituyen los valores por defecto sin perder los avatares propios`, dd.participants[0].voice_id === ANA && dd.participants[1].voice_id === LEO && dd.participants[0].avatar.avatar_id === H && dd.participants[1].avatar.avatar_id === V);
       await shot(S.p, `${t}-01-avatares-guardados`); await wide("participantes");
       await next();
 
       ok(`${t}: pasa a Estilo`, /Estilo/.test(await title()), await title());
+      dd = await draft(); ok(`${t}: navegar no sustituye las voces explícitas ni los avatares`, dd.participants[0].voice_id === ANA && dd.participants[1].voice_id === LEO && dd.participants[0].avatar.avatar_id === H && dd.participants[1].avatar.avatar_id === V);
       await W().locator("details").evaluateAll((ds) => ds.forEach((d) => { d.open = true; }));
       const rc = W().getByLabel("Ilustraciones Recraft"), solo = W().getByLabel("Solo estudio y anfitriones (sin imágenes)");
       ok(`${t}: Recraft no disponible: deshabilitado, sin marcar y con «No disponible»`, await rc.isDisabled() && !(await rc.isChecked()) && /No disponible\b/.test(await W().getByTestId("proveedor-recraft").textContent()));
