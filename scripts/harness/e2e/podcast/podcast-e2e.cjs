@@ -23,22 +23,8 @@ async function session(user, tag, device = null) {
   return { ctx, p };
 }
 const shot = (p, n) => p.screenshot({ path: path.join(OUT, `${n}.png`), fullPage: true });
-// Next's development badge can cover part of Back on narrow fixtures (never present in production).
-// Use a genuinely exposed point, with normal Playwright actionability checks; never force a click or hide errors.
-async function clickVisible(control) {
-  await control.scrollIntoViewIfNeeded();
-  const point = await control.evaluate(el => {
-    const r = el.getBoundingClientRect();
-    for (const fraction of [0.5, 0.85, 0.95, 0.15]) {
-      const x = r.width * fraction, y = r.height / 2;
-      const hit = document.elementFromPoint(r.left+x,r.top+y);
-      if (hit === el || el.contains(hit)) return {x,y};
-    }
-    return null;
-  });
-  if (!point) throw new Error("Control completely covered: real click refused");
-  await control.click({position:point});
-}
+// Keep Playwright's native actionability, waiting and sticky-layout scroll retries.
+// A manual elementFromPoint pre-check can reject an otherwise clickable control before those retries run.
 // Inspect an optional section only after its async contents exist. The redesigned cost/turn tables
 // are deliberately collapsed; reveal their disclosure ancestors, then require actual visibility.
 async function revealSection(control) {
@@ -435,7 +421,7 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
       for (let i=0;i<5;i++) {
         const screen = Number((await stepTitle()).match(/Paso (\d)/)?.[1])-1;
         if (screen === target) return;
-        await clickVisible(W().getByRole("button", { name: screen > target ? "Atrás" : "Siguiente", exact: true }));
+        await W().getByRole("button", { name: screen > target ? "Atrás" : "Siguiente", exact: true }).click();
       }
       throw new Error(`Cannot reach screen ${target}: ${await stepTitle()}`);
     };
@@ -561,7 +547,7 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
       const sc = await savedScript();
       ok(`${tag}: conversación generada por turnos con identidad (plantilla sin costo)`, /^\S[^:]{0,40}: /m.test(sc) && new Set(sc.split("\n").filter(Boolean).map((l) => l.split(":")[0])).size === 2 && /\?/.test(sc), `${sc.split("\n").length} turnos`);
     }
-    await clickVisible(W().getByRole("button", { name: "Atrás", exact: true })); await S.p.reload();
+    await W().getByRole("button", { name: "Atrás", exact: true }).click(); await S.p.reload();
     await S.p.locator('[data-testid="podcast-wizard"][data-hydrated="1"]').waitFor();
     const retained = await S.p.evaluate(() => JSON.parse(localStorage.getItem("atomivid.podcast.asistente.v2") || "{}").title);
     ok(`${tag}: atrás + recarga conserva el borrador`, retained === m.title && /Paso 3/.test(await stepTitle()));
@@ -695,7 +681,7 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
       // mostraba el anterior (listo) y no creaba nada. Control negativo primero: revisar sin cambiar no crea ni despacha.
       const count = async () => (await db.query("select count(*)::int n from podcast_studio_episodes where user_id=$1", [OWNER.id])).rows[0].n;
       const dlen = () => fs.readFileSync(path.join(E2E, "logs/dispatch.jsonl"), "utf8").length;
-      const back = async (re) => { for (let i = 0; i < 12 && !re.test(await stepTitle()); i++) { await clickVisible(W().getByRole("button", { name: "Atrás", exact: true })); await S.p.waitForTimeout(250); } };
+      const back = async (re) => { for (let i = 0; i < 12 && !re.test(await stepTitle()); i++) { await W().getByRole("button", { name: "Atrás", exact: true }).click(); await S.p.waitForTimeout(250); } };
       const forward = async () => { for (let i = 0; i < 6 && !/Revisar y generar/.test(await stepTitle()); i++) { await next(); await S.p.waitForTimeout(700); } };
       const n0 = await count(), disp1 = dlen();
       await back(/Estilo/); await forward();
@@ -1221,7 +1207,7 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
       for (let n=0;n<5;n++) {
         const index=Number((await W().getByTestId("wizard-step-title").innerText()).match(/Paso (\d)/)?.[1])-1;
         if (index===target) return;
-        await clickVisible(W().getByRole("button", {name:index>target?"Atrás":"Siguiente",exact:true}));
+        await W().getByRole("button", {name:index>target?"Atrás":"Siguiente",exact:true}).click();
       }
       throw new Error("c20: screen navigation failed");
     };
