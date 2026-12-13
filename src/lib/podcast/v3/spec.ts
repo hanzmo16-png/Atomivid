@@ -9,7 +9,8 @@
 import { z } from "zod";
 import { canUsePrivateVoice, isPrivateVoice, parsePrivateVoiceGrants, visibleVoices, type VoiceViewer } from "@/lib/voices/private-voices";
 import type { AccountVoice } from "@/lib/podcast/voices";
-import { catalogHost } from "./catalog";
+import { catalogHost, hostBelowFaceRatio } from "./catalog";
+import { MIN_BELOW_FACE_RATIO } from "./studios";
 
 export const STUDIO_VERSION = "podcast-studio/3" as const;
 export const MODES = ["narracion", "avatar", "dialogo"] as const;
@@ -131,6 +132,9 @@ export function validateSpec(spec: StudioSpec, voices: AccountVoice[], viewer: V
       const host = catalogHost(p.avatar.host_id);
       // La voz de un anfitrión del catálogo es la suya: elegirlo la carga y no se cambia por otra.
       if (host && p.voice_id !== host.voiceId) out.push({ field: `voice_${p.id}`, message: `${host.name} habla con su propia voz; no se puede cambiar.` });
+      // Antes de cualquier cobro: un presentador del catálogo cuyo retrato no baja hasta la mesa del estudio se vería como un
+      // busto flotando (episodio 5b616e40). Falla fuerte aquí, no después de generar el video.
+      if (host && hostBelowFaceRatio(host) < MIN_BELOW_FACE_RATIO) out.push({ field: `avatar_${p.id}`, message: `El retrato de ${host.name} no llega hasta la mesa del estudio (${hostBelowFaceRatio(host).toFixed(2)} < ${MIN_BELOW_FACE_RATIO} alturas de cara bajo el rostro). Elige otro presentador.` });
     }
   }
   if (spec.mode === "dialogo" && spec.participants.length === 2 && spec.participants[0].voice_id === spec.participants[1].voice_id) out.push({ field: "voice_B", message: "Los dos participantes necesitan voces distintas." });

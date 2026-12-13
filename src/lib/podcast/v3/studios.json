@@ -3,6 +3,7 @@
   "studios": [
     {
       "id": "moderno",
+      "deskTop": 790,
       "label": "Moderno",
       "description": "Diseño contemporáneo, iluminación elegante y mesa de podcast.",
       "source": "estudio-moderno-2.webp",
@@ -235,6 +236,7 @@
     },
     {
       "id": "calido",
+      "deskTop": 796,
       "label": "Cálido",
       "description": "Madera, biblioteca, luces suaves y velas.",
       "source": "estudio-calido-1.webp",
@@ -557,6 +559,7 @@
     },
     {
       "id": "minimalista",
+      "deskTop": 770,
       "label": "Minimalista",
       "description": "Tonos neutros, pocos elementos y composición limpia.",
       "source": "estudio-minimalista-4.webp",

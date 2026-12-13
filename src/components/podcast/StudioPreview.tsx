@@ -2,7 +2,7 @@
 
 import { STUDIO_H, STUDIO_W, cameraFor, placeInSeat, seatOf, studioDef, type StudioId } from "@/lib/podcast/v3/studios";
 
-export type PreviewHost = { url: string; w: number; h: number; face: [number, number, number, number] } | null;
+export type PreviewHost = { url: string; w: number; h: number; face: [number, number, number, number]; /** Altura sólida del recorte (px), para que llegue a la mesa igual que en el render. */ solid?: number } | null;
 
 /**
  * Vista previa del estudio con la MISMA geometría que el render (studios.ts): fondo con el cuadro de neón, cada
@@ -14,7 +14,7 @@ export function StudioPreview({ studio, a, b, swap = false, className = "" }: { 
   const people = ([["A", a], ["B", b]] as const).flatMap(([who, h]) => {
     if (!h) return [];
     const seat = seatOf(st, who, swap);
-    const L = placeInSeat({ w: h.w, h: h.h, face: h.face }, seat, cameraFor("general", seat, "izquierda", fr));
+    const L = placeInSeat({ w: h.w, h: h.h, face: h.face }, seat, cameraFor("general", seat, "izquierda", fr), { top: st.deskTop, ...(h.solid !== undefined ? { solid: h.solid } : {}) });
     return [{ who, url: h.url, style: { left: `${(L.x / STUDIO_W) * 100}%`, top: `${(L.y / STUDIO_H) * 100}%`, width: `${(L.w / STUDIO_W) * 100}%` } }];
   });
   return (

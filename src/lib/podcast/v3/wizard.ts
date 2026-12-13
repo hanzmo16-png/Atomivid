@@ -65,6 +65,8 @@ export type WizardDraft = {
   createKey?: string | null;
   /** Reparto automático de minutos de avatar/imágenes (true en borradores nuevos; los viejos conservan su valor). */
   avatarMinutesAuto?: boolean;
+  /** La persona ya eligió o cambió presentadores en este borrador: los presentadores por defecto de la cuenta no vuelven a aplicarse. */
+  hostsChosen?: boolean;
 };
 const P = (name: string): WizardParticipant => ({ name, role: "", gender: "neutro", style: "", personality: "", voice_id: "", voice_kind: "sintetica", avatar: { kind: "ninguno" }, host: null });
 
@@ -146,6 +148,49 @@ export function withDefaultVoices(d: WizardDraft, catalog: readonly { voiceId: s
     if (pick) { ps[i] = { ...p, voice_id: pick.voiceId, voice_kind: "sintetica" }; changed = true; }
   }
   return changed ? { ...d, participants: ps } : d;
+}
+
+/** Voz «Brian» de ElevenLabs (voz sintética pública; la usó el episodio cfe92253 de Hans). */
+export const BRIAN_VOICE_ID = "nPczCjzI2devNBz1zQrb";
+/**
+ * Preferencia de presentadores por defecto (por cuenta, no global): si la cuenta tiene un avatar guardado cuyo nombre
+ * empieza por «Hans», el anfitrión (A) es ese avatar con la voz Brian (si la cuenta la tiene) y la copresentadora (B)
+ * es Valeria Montclair del catálogo. Una cuenta sin ese avatar no cambia en nada: sigue con el borrador en blanco.
+ */
+export const HOST_PREFERENCE = { avatarName: /^hans(?![\p{L}\p{N}])/iu, voiceId: BRIAN_VOICE_ID, coHost: "valeria" as CatalogHost["id"] } as const;
+
+/**
+ * ¿El borrador sigue sin tocar en cuanto a presentadores? Sí si nadie los eligió o cambió (hostsChosen) y todavía no
+ * hay trabajo ni episodio ligado (tema, guion, guion con IA a medias, episodio creado). Un borrador viejo sin la marca y
+ * sin trabajo (por ejemplo, uno que dejó a Víctor elegido por una prueba) cuenta como sin tocar: no pisa los valores
+ * por defecto. Un borrador con trabajo se respeta tal cual (nunca se cambian los presentadores de un episodio en curso).
+ */
+export function hostsUntouched(d: WizardDraft): boolean {
+  if (d.hostsChosen === true) return false;
+  if (d.topic.trim() || d.script.trim() || d.scriptJob || d.episodeId || d.draftId) return false;
+  return true;
+}
+
+/**
+ * Presentadores por defecto de la cuenta (ver HOST_PREFERENCE). Solo cuando hostsUntouched; sin avatar «Hans» listo, sin
+ * Valeria en el catálogo o ya elegidos por la persona, devuelve el MISMO borrador. La voz Brian solo si está disponible
+ * en la lista de voces de la cuenta; si no, queda sin voz y la regla de voz por defecto elige una masculina.
+ */
+export function withPreferredHosts(d: WizardDraft, ctx: { avatars: readonly { id: string; name: string }[]; voices: readonly { voiceId: string; available: boolean; kind?: "sintetica" | "clonada" }[]; hosts: readonly { id: string }[] }): WizardDraft {
+  if (!hostsUntouched(d)) return d;
+  const avatar = ctx.avatars.find((a) => HOST_PREFERENCE.avatarName.test(a.name.trim()));
+  if (!avatar || !ctx.hosts.some((h) => h.id === HOST_PREFERENCE.coHost)) return d;
+  const b = withHost(P(DEFAULT_NAMES[1]), HOST_PREFERENCE.coHost);
+  const brian = ctx.voices.find((v) => v.voiceId === HOST_PREFERENCE.voiceId && v.available && v.kind !== "clonada");
+  const a0 = withOwnAvatar(P(DEFAULT_NAMES[0]), avatar, 0, b.name);
+  const a: WizardParticipant = { ...a0, role: "Anfitrión", gender: "masculino", ...(brian ? { voice_id: brian.voiceId, voice_kind: "sintetica" as const } : {}) };
+  return { ...d, participants: [a, b] };
+}
+
+/** Si un cambio del borrador toca a los presentadores (participantes), queda la marca hostsChosen: los de la cuenta no vuelven a aplicarse. */
+export function markHostsChosen(prev: WizardDraft, next: WizardDraft): WizardDraft {
+  if (next.hostsChosen === true || JSON.stringify(next.participants) === JSON.stringify(prev.participants)) return next;
+  return { ...next, hostsChosen: true };
 }
 
 /** Carga tolerante: un borrador viejo o corrupto nunca rompe la página (se mezclan con los valores por defecto). */
