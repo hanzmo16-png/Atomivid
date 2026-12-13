@@ -23,6 +23,18 @@ async function session(user, tag, device = null) {
   return { ctx, p };
 }
 const shot = (p, n) => p.screenshot({ path: path.join(OUT, `${n}.png`), fullPage: true });
+// Keep Playwright's native actionability, waiting and sticky-layout scroll retries.
+// A manual elementFromPoint pre-check can reject an otherwise clickable control before those retries run.
+// Inspect an optional section only after its async contents exist. The redesigned cost/turn tables
+// are deliberately collapsed; reveal their disclosure ancestors, then require actual visibility.
+async function revealSection(control) {
+  await control.waitFor({ state: "attached" });
+  await control.evaluate(el => {
+    for (let parent = el.parentElement; parent; parent = parent.parentElement)
+      if (parent.tagName === "DETAILS") parent.open = true;
+  });
+  await control.waitFor({ state: "visible" });
+}
 function markFailed(id, kind) {
   const env = { ...process.env, ...Object.fromEntries(fs.readFileSync(path.join(E2E, "secrets/podcast-worker.env"), "utf8").trim().split("\n").map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)])), EPISODE_ID: id, JOB_KIND: kind, NPM_CONFIG_UPDATE_NOTIFIER: "false" };
   return new Promise((res) => { const w = spawn("npx", ["tsx", "scripts/podcast-video-mark-failed.ts"], { cwd: REPO, env }); let o = ""; w.stdout.on("data", (d) => (o += d)); w.stderr.on("data", (d) => (o += d)); w.on("close", (c) => res({ code: c, out: o })); });
@@ -49,7 +61,7 @@ async function createEpisode(p, o) {
   if (o.conversation) await p.getByLabel("Conversación (2 participantes)").check();
   if (o.emotional) await p.getByLabel("Emocional (director de voz)").check();
   if (o.music) await p.getByLabel(/Música de fondo/).check();
-  await p.locator("textarea").fill(o.script);
+  await details.getByPlaceholder("Escribe o pega el guion del episodio", { exact: true }).fill(o.script);
   const voiceSel = p.locator("select:not([aria-label=\"Voz B\"])").filter({ has: p.locator(`option[value="${o.voiceA}"]`) }).first();
   await voiceSel.selectOption(o.voiceA);
   if (o.conversation) { await p.getByLabel("Nombre A").fill(o.nameA); await p.getByLabel("Nombre B").fill(o.nameB); await p.getByLabel("Rol B").fill("Curiosa, pregunta y discrepa"); await p.getByLabel("Voz B").selectOption(o.voiceB); }
@@ -405,15 +417,38 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
     const next = async () => W().getByRole("button", { name: "Siguiente" }).click();
     const stepTitle = async () => (await W().getByTestId("wizard-step-title").textContent()) ?? "";
     const snap = (n) => shot(S.p, `${tag}-${n}`);
+    const goScreen = async target => {
+      for (let i=0;i<5;i++) {
+        const screen = Number((await stepTitle()).match(/Paso (\d)/)?.[1])-1;
+        if (screen === target) return;
+        await W().getByRole("button", { name: screen > target ? "Atrás" : "Siguiente", exact: true }).click();
+      }
+      throw new Error(`Cannot reach screen ${target}: ${await stepTitle()}`);
+    };
+    const atContent = async work => { await goScreen(0); await W().locator("details").evaluateAll(ds=>ds.forEach(d=>d.open=true)); await work(); await goScreen(3); };
+    const savedScript = () => S.p.evaluate(() => JSON.parse(localStorage.getItem("atomivid.podcast.asistente.v2") || "{}").script || "");
     // Las opciones avanzadas van plegadas (<details>): se abren para poder elegirlas.
     const advanced = () => W().locator("details").evaluateAll((ds) => ds.forEach((d) => { d.open = true; }));
     const disp0 = fs.existsSync(path.join(E2E, "logs/dispatch.jsonl")) ? fs.readFileSync(path.join(E2E, "logs/dispatch.jsonl"), "utf8").length : 0;
     await S.p.goto(`${BASE}/dashboard/podcast`); await S.p.evaluate(() => localStorage.removeItem("atomivid.podcast.asistente.v2")); await S.p.reload(); await S.p.locator('[data-testid="podcast-wizard"][data-hydrated="1"]').waitFor();
     // Pantalla 1 — Participantes: modalidad, formato, quién habla, voces y avatares.
-    ok(`${tag}: el asistente empieza por Participantes (paso 1 de 4)`, /Paso 1 de 4: Participantes/.test(await stepTitle()), await stepTitle());
+    ok(`${tag}: el asistente empieza por Contenido (paso 1 de 4)`, /Paso 1 de 4: Contenido/.test(await stepTitle()), await stepTitle());
+    await W().getByLabel("Título del episodio").fill(m.title);
+    await W().getByLabel("Tema", { exact: true }).fill(m.topic || m.title);
     await W().getByRole("radio", { name: new RegExp(m.mode) }).click(); await snap("paso01-modalidad");
+    await advanced();
+    if (!m.topic) await W().getByLabel("Guion", { exact: true }).fill(m.script);
+    await next(); await advanced();
     if (m.count === 2 && (m.mode === "Solo audio" || m.mode === "Narración con imágenes")) await W().getByLabel("Dos voces que se alternan").check();
-    if (m.count === 2) { await W().getByLabel("Personalidad A").fill("Curioso, hace preguntas"); await W().getByLabel("Personalidad B").fill("Escéptica, discrepa con datos"); await W().getByLabel("Género B").selectOption("femenino"); }
+    if (m.count === 2) {
+      // Selecting two voices mounts B's optional controls after the first disclosure pass.
+      // Wait for the new participant before revealing its real fields; never fill hidden inputs forcibly.
+      await W().getByLabel("Personalidad B").waitFor({ state: "attached" });
+      await advanced();
+      await W().getByLabel("Personalidad A").fill("Curioso, hace preguntas");
+      await W().getByLabel("Personalidad B").fill("Escéptica, discrepa con datos");
+      await W().getByLabel("Género B").selectOption("femenino");
+    }
     await snap("paso01b-participantes");
     await W().getByLabel("Voz A").selectOption(m.voices[0]); if (m.count === 2) await W().getByLabel("Voz B").selectOption(m.voices[1]);
     const duroOpts = await W().locator('option[value="CeFSZuaHs4SxcBxb9nCr"]').evaluateAll((os) => os.map((o) => ({ disabled: o.disabled, text: o.textContent })));
@@ -440,58 +475,9 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
       const kept = await S.p.evaluate((id) => { const d = JSON.parse(localStorage.getItem("atomivid.podcast.asistente.v2") || "null"); return (d?.participants || []).find((p) => p.voice_id === id)?.voice_kind; }, DURO);
       ok(`${tag}: recarga conserva voice_kind clonada`, kept === "clonada", String(kept));
     }
-    if (m.avatars) { await W().getByLabel("Avatar A").selectOption(m.avatars[0]); if (m.avatars[1]) await W().getByLabel("Avatar B").selectOption(m.avatars[1]); }
+    await advanced();
+    if (m.avatars) { await W().getByTestId(`avatar-guardado-A-${m.avatars[0]}`).click(); await advanced(); if (m.avatars[1]) await W().getByTestId(`avatar-guardado-B-${m.avatars[1]}`).click(); }
     await snap("paso01d-avatares"); await next();
-    // Pantalla 2 — Contenido: el guion se escribe ya con los nombres de los participantes.
-    await W().getByLabel("Título del episodio").fill(m.title);
-    if (m.topic) {
-      await W().getByLabel("Tema").fill(m.topic);
-      // P0 2026-11-01: sin IA disponible (entorno de prueba), «Generar» da un error claro y NO pone la plantilla.
-      await W().getByRole("button", { name: "Generar conversación desde el tema" }).click();
-      await S.p.waitForFunction(() => /La generación con IA no está disponible/.test(document.body.innerText), null, { timeout: 30000 });
-      ok(`${tag}: sin IA no se disfraza con la plantilla`, (await W().getByLabel("Guion").inputValue()) === "", "guion vacío");
-      // P0-B 2026-11-01: un guion con IA a medias se identifica y se retoma tras recargar; «Empezar de nuevo» lo APARCA
-      // (no lo borra ni lo reutiliza: el borrador nuevo no tiene trabajo) y «Recuperar» lo devuelve tal cual.
-      const jobLabel = await S.p.evaluate(() => {
-        const k = "atomivid.podcast.asistente.v2", d = JSON.parse(localStorage.getItem(k));
-        const minutes = Math.round(Math.min(60, Math.max(1, Number(d.minutes) || 5))), n = minutes <= 12 ? 1 : Math.ceil(minutes / 10);
-        const input = { topic: String(d.topic).trim().slice(0, 2000), minutes, hostName: String(d.participants[0].name).slice(0, 60) || "Anfitrión", guestName: String(d.participants[1].name).slice(0, 60) || "Invitado",
-          guestRole: String(d.participants[1].role || "").slice(0, 120), hostPersonality: String(d.participants[0].personality || "").slice(0, 300), guestPersonality: String(d.participants[1].personality || "").slice(0, 300) };
-        d.scriptJob = { v: 1, jobId: "0f0e0d0c-0b0a-4908-8706-050403020100", input, plan: { title: "t", segments: Array.from({ length: n }, (_, j) => ({ title: `B${j + 1}`, points: ["a", "b"] })) }, segments: [], attempts: { plan: 1 }, partial: null };
-        localStorage.setItem(k, JSON.stringify(d));
-        return `Continuar la conversación (bloque 1 de ${n})`;
-      });
-      await S.p.reload(); await S.p.locator('[data-testid="podcast-wizard"][data-hydrated="1"]').waitFor();
-      ok(`${tag}: recarga: el trabajo a medias se ofrece como «Continuar» y el borrador retomado se identifica`, (await W().getByTestId("generar-guion").innerText()).includes(jobLabel) && await W().getByTestId("borrador-retomado").count() === 1, await W().getByTestId("generar-guion").innerText());
-      await W().getByTestId("empezar-de-nuevo").click();
-      // Lista de borradores aparcados con el formato de #269: { v: 1, items: [{ raw, at, step }] }, el más reciente primero.
-      const afterReset = await S.p.evaluate(() => { const list = JSON.parse(localStorage.getItem("atomivid.podcast.asistente.v2.recuperable") || "null"); return { active: JSON.parse(localStorage.getItem("atomivid.podcast.asistente.v2") || "{}"), v: list?.v, parked: list?.items?.[0]?.raw ? JSON.parse(list.items[0].raw) : null }; });
-      ok(`${tag}: «Empezar de nuevo» abre un trabajo nuevo y aparca el anterior (sin borrarlo)`, afterReset.v === 1 && !afterReset.active.scriptJob && !afterReset.active.topic && afterReset.parked?.scriptJob?.jobId === "0f0e0d0c-0b0a-4908-8706-050403020100" && afterReset.parked?.title === m.title, JSON.stringify({ a: !!afterReset.active.scriptJob, p: afterReset.parked?.title }));
-      await W().getByTestId("recuperar-borrador").click();
-      await S.p.waitForFunction((t) => document.querySelector('[aria-label="Título del episodio"]')?.value === t, m.title, { timeout: 10000 });
-      ok(`${tag}: «Recuperar el borrador anterior» devuelve el mismo trabajo`, (await W().getByTestId("generar-guion").innerText()).includes(jobLabel), await W().getByTestId("generar-guion").innerText());
-      // CORRECCION-2 (defecto 4): cambiar el tema con un trabajo a medias NO lo sustituye por otro jobId: se ofrece volver
-      // a esa configuración (mismo trabajo) o empezar otro (aparcando el anterior). Aislamiento por cuenta: el borrador
-      // activo lleva el dueño.
-      const owned = await S.p.evaluate(() => JSON.parse(localStorage.getItem("atomivid.podcast.asistente.v2") || "{}").ownerId || "");
-      ok(`${tag}: el borrador activo se guarda con su cuenta (aislamiento entre sesiones del mismo navegador)`, owned.length > 10, owned);
-      await W().getByLabel("Tema").fill(`${m.topic} (cambiado)`);
-      await W().getByTestId("trabajo-distinto").waitFor({ timeout: 10000 });
-      ok(`${tag}: con otra configuración, el trabajo a medias no se sustituye: se ofrece elegir (sin «Generar»)`, await W().getByTestId("generar-guion").count() === 0 && await W().getByTestId("volver-configuracion").count() === 1 && await W().getByTestId("empezar-otro-guion").count() === 1, "aviso trabajo-distinto");
-      await W().getByTestId("volver-configuracion").click();
-      await W().getByTestId("generar-guion").waitFor({ timeout: 10000 });
-      const back = await S.p.evaluate(() => { const d = JSON.parse(localStorage.getItem("atomivid.podcast.asistente.v2") || "{}"); return { topic: d.topic, job: d.scriptJob?.jobId }; });
-      ok(`${tag}: «Volver a esa configuración» restaura el tema y continúa el MISMO jobId`, back.topic === m.topic && back.job === "0f0e0d0c-0b0a-4908-8706-050403020100" && (await W().getByTestId("generar-guion").innerText()).includes(jobLabel), JSON.stringify(back));
-      // La plantilla breve solo por elección expresa.
-      await W().getByTestId("usar-plantilla").click();
-      await S.p.waitForFunction(() => (document.querySelector('[aria-label="Guion"]')?.value ?? "").length > 50, null, { timeout: 30000 });
-      const sc = await W().getByLabel("Guion").inputValue();
-      ok(`${tag}: conversación generada por turnos con identidad (plantilla sin costo)`, /^\S[^:]{0,40}: /m.test(sc) && new Set(sc.split("\n").filter(Boolean).map((l) => l.split(":")[0])).size === 2 && /\?/.test(sc), `${sc.split("\n").length} turnos`);
-    } else await W().getByLabel("Guion").fill(m.script);
-    await snap("paso02-contenido");
-    await next(); await W().getByRole("button", { name: "Atrás" }).click(); await S.p.reload(); await S.p.locator('[data-testid="podcast-wizard"][data-hydrated="1"]').waitFor();
-    ok(`${tag}: atrás + recarga conserva el borrador`, (await W().getByLabel("Título del episodio").inputValue()) === m.title && /Paso 2/.test(await stepTitle()));
-    await next();
     // Pantalla 3 — Estilo: estudio, imágenes y música.
     ok(`${tag}: pantalla Estilo`, /Paso 3 de 4: Estilo/.test(await stepTitle()), await stepTitle());
     await advanced();
@@ -517,8 +503,57 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
     const visualOverflow = await S.p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     ok(`${tag}: el paso visuales no desborda el ancho (${vw}px)`, visualOverflow <= 1, `${visualOverflow}px`);
     await next();
-    // Pantalla 4 — Producir: costo, vista previa y autorización juntos.
-    await W().getByTestId("wizard-estimate").locator("table").waitFor();
+    if (m.topic) {
+
+      // P0 2026-11-01: sin IA disponible (entorno de prueba), «Generar» da un error claro y NO pone la plantilla.
+      await W().getByTestId("generar-guion").click();
+      await S.p.waitForFunction(() => /La generación con IA no está disponible/.test(document.body.innerText), null, { timeout: 30000 });
+      ok(`${tag}: sin IA no se disfraza con la plantilla`, (await savedScript()) === "", "guion vacío");
+      // P0-B 2026-11-01: un guion con IA a medias se identifica y se retoma tras recargar; «Empezar de nuevo» lo APARCA
+      // (no lo borra ni lo reutiliza: el borrador nuevo no tiene trabajo) y «Recuperar» lo devuelve tal cual.
+      const jobLabel = await S.p.evaluate(() => {
+        const k = "atomivid.podcast.asistente.v2", d = JSON.parse(localStorage.getItem(k));
+        const minutes = Math.round(Math.min(60, Math.max(1, Number(d.minutes) || 5))), n = minutes <= 12 ? 1 : Math.ceil(minutes / 10);
+        const input = { topic: String(d.topic).trim().slice(0, 2000), minutes, hostName: String(d.participants[0].name).slice(0, 60) || "Anfitrión", guestName: String(d.participants[1].name).slice(0, 60) || "Invitado",
+          guestRole: String(d.participants[1].role || "").slice(0, 120), hostPersonality: String(d.participants[0].personality || "").slice(0, 300), guestPersonality: String(d.participants[1].personality || "").slice(0, 300) };
+        d.scriptJob = { v: 1, jobId: "0f0e0d0c-0b0a-4908-8706-050403020100", input, plan: { title: "t", segments: Array.from({ length: n }, (_, j) => ({ title: `B${j + 1}`, points: ["a", "b"] })) }, segments: [], attempts: { plan: 1 }, partial: null };
+        localStorage.setItem(k, JSON.stringify(d));
+        return `Continuar la conversación (bloque 1 de ${n})`;
+      });
+      await S.p.reload(); await S.p.locator('[data-testid="podcast-wizard"][data-hydrated="1"]').waitFor();
+      ok(`${tag}: recarga: el trabajo a medias se ofrece como «Continuar» y el borrador retomado se identifica`, (await W().getByTestId("generar-guion").innerText()).includes(jobLabel) && await W().getByTestId("borrador-retomado").count() === 1, await W().getByTestId("generar-guion").innerText());
+      await W().getByTestId("empezar-de-nuevo").click();
+      // Lista de borradores aparcados con el formato de #269: { v: 1, items: [{ raw, at, step }] }, el más reciente primero.
+      const afterReset = await S.p.evaluate(() => { const list = JSON.parse(localStorage.getItem("atomivid.podcast.asistente.v2.recuperable") || "null"); return { active: JSON.parse(localStorage.getItem("atomivid.podcast.asistente.v2") || "{}"), v: list?.v, parked: list?.items?.[0]?.raw ? JSON.parse(list.items[0].raw) : null }; });
+      ok(`${tag}: «Empezar de nuevo» abre un trabajo nuevo y aparca el anterior (sin borrarlo)`, afterReset.v === 1 && !afterReset.active.scriptJob && !afterReset.active.topic && afterReset.parked?.scriptJob?.jobId === "0f0e0d0c-0b0a-4908-8706-050403020100" && afterReset.parked?.title === m.title, JSON.stringify({ a: !!afterReset.active.scriptJob, p: afterReset.parked?.title }));
+      await W().getByTestId("recuperar-borrador").click();
+      await S.p.waitForFunction((t) => JSON.parse(localStorage.getItem("atomivid.podcast.asistente.v2") || "{}").title === t, m.title, { timeout: 10000 });
+      ok(`${tag}: «Recuperar el borrador anterior» devuelve el mismo trabajo`, (await W().getByTestId("generar-guion").innerText()).includes(jobLabel), await W().getByTestId("generar-guion").innerText());
+      // CORRECCION-2 (defecto 4): cambiar el tema con un trabajo a medias NO lo sustituye por otro jobId: se ofrece volver
+      // a esa configuración (mismo trabajo) o empezar otro (aparcando el anterior). Aislamiento por cuenta: el borrador
+      // activo lleva el dueño.
+      const owned = await S.p.evaluate(() => JSON.parse(localStorage.getItem("atomivid.podcast.asistente.v2") || "{}").ownerId || "");
+      ok(`${tag}: el borrador activo se guarda con su cuenta (aislamiento entre sesiones del mismo navegador)`, owned.length > 10, owned);
+      await atContent(() => W().getByLabel("Tema").fill(`${m.topic} (cambiado)`));
+      await W().getByTestId("trabajo-distinto").waitFor({ timeout: 10000 });
+      ok(`${tag}: con otra configuración, el trabajo a medias no se sustituye: se ofrece elegir (sin «Generar»)`, await W().getByTestId("generar-guion").count() === 0 && await W().getByTestId("volver-configuracion").count() === 1 && await W().getByTestId("empezar-otro-guion").count() === 1, "aviso trabajo-distinto");
+      await W().getByTestId("volver-configuracion").click();
+      await W().getByTestId("generar-guion").waitFor({ timeout: 10000 });
+      const back = await S.p.evaluate(() => { const d = JSON.parse(localStorage.getItem("atomivid.podcast.asistente.v2") || "{}"); return { topic: d.topic, job: d.scriptJob?.jobId }; });
+      ok(`${tag}: «Volver a esa configuración» restaura el tema y continúa el MISMO jobId`, back.topic === m.topic && back.job === "0f0e0d0c-0b0a-4908-8706-050403020100" && (await W().getByTestId("generar-guion").innerText()).includes(jobLabel), JSON.stringify(back));
+      // La plantilla breve solo por elección expresa.
+      await atContent(() => W().getByTestId("usar-plantilla").click());
+      await S.p.waitForFunction(() => (JSON.parse(localStorage.getItem("atomivid.podcast.asistente.v2") || "{}").script ?? "").length > 50, null, { timeout: 30000 });
+      const sc = await savedScript();
+      ok(`${tag}: conversación generada por turnos con identidad (plantilla sin costo)`, /^\S[^:]{0,40}: /m.test(sc) && new Set(sc.split("\n").filter(Boolean).map((l) => l.split(":")[0])).size === 2 && /\?/.test(sc), `${sc.split("\n").length} turnos`);
+    }
+    await W().getByRole("button", { name: "Atrás", exact: true }).click(); await S.p.reload();
+    await S.p.locator('[data-testid="podcast-wizard"][data-hydrated="1"]').waitFor();
+    const retained = await S.p.evaluate(() => JSON.parse(localStorage.getItem("atomivid.podcast.asistente.v2") || "{}").title);
+    ok(`${tag}: atrás + recarga conserva el borrador`, retained === m.title && /Paso 3/.test(await stepTitle()));
+    await next();
+    // Pantalla 4 — Revisar y generar: costo, vista previa y autorización juntos.
+    await revealSection(W().getByTestId("wizard-estimate").locator("table"));
     const est = await W().getByTestId("wizard-estimate").textContent();
     ok(`${tag}: costo estimado por proveedor ANTES de autorizar`, ["ElevenLabs", "HeyGen", "GitHub Actions", "Total estimado"].every((k) => est.includes(k)) && await W().getByTestId("costo-por-proveedor").isVisible(), est.slice(0, 160));
     await W().getByRole("button", { name: "Generar episodio" }).isDisabled().then((d) => ok(`${tag}: sin autorización explícita no se puede generar`, d));
@@ -531,7 +566,7 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
       await W().getByLabel("Autorizo el cargo").uncheck(); await W().getByLabel("Presupuesto máximo").fill("10");
     }
     await snap("paso04a-presupuesto");
-    await W().getByTestId("wizard-preview").waitFor(); await W().getByTestId("preview-turnos").waitFor();
+    await W().getByTestId("wizard-preview").waitFor(); await revealSection(W().getByTestId("preview-turnos"));
     if (m.avatars) {
       const res = (await W().getByTestId("resumen-participantes").textContent()) ?? "";
       ok(`${tag}: el resumen previo dice qué avatar guardado usa cada participante`, m.avatars.every((id) => res.includes(`avatar guardado «${AV.find(([x]) => x === id)?.[1]}»`)), res.slice(0, 240));
@@ -646,8 +681,8 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
       // mostraba el anterior (listo) y no creaba nada. Control negativo primero: revisar sin cambiar no crea ni despacha.
       const count = async () => (await db.query("select count(*)::int n from podcast_studio_episodes where user_id=$1", [OWNER.id])).rows[0].n;
       const dlen = () => fs.readFileSync(path.join(E2E, "logs/dispatch.jsonl"), "utf8").length;
-      const back = async (re) => { for (let i = 0; i < 12 && !re.test(await stepTitle()); i++) { await W().getByRole("button", { name: "Atrás" }).click(); await S.p.waitForTimeout(250); } };
-      const forward = async () => { for (let i = 0; i < 6 && !/Producir/.test(await stepTitle()); i++) { await next(); await S.p.waitForTimeout(700); } };
+      const back = async (re) => { for (let i = 0; i < 12 && !re.test(await stepTitle()); i++) { await W().getByRole("button", { name: "Atrás", exact: true }).click(); await S.p.waitForTimeout(250); } };
+      const forward = async () => { for (let i = 0; i < 6 && !/Revisar y generar/.test(await stepTitle()); i++) { await next(); await S.p.waitForTimeout(700); } };
       const n0 = await count(), disp1 = dlen();
       await back(/Estilo/); await forward();
       await W().getByTestId("wizard-progress").waitFor({ timeout: 15000 }).catch(() => {});
@@ -778,9 +813,19 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
       const wide = async (n) => { const o = await S.p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth); ok(`${t}: ${n} sin desbordamiento horizontal`, o <= 1, `${o}px`); };
       await S.p.goto(`${BASE}/dashboard/podcast`); await S.p.evaluate(() => localStorage.removeItem("atomivid.podcast.asistente.v2")); await S.p.reload();
       await S.p.locator('[data-testid="podcast-wizard"][data-hydrated="1"]').waitFor();
-      ok(`${t}: paso Participantes primero`, /Participantes/.test(await title()), await title());
+      ok(`${t}: paso Contenido primero`, /Contenido/.test(await title()), await title());
+      await W().getByLabel("Título del episodio").fill(`E2E catálogo ${dev}`);
+      await W().getByLabel("Tema", { exact: true }).fill("Los sumerios y la escritura cuneiforme");
       await W().getByTestId("modalidad-dialogo").click();
-      const A = W().getByRole("radiogroup", { name: /Participante A/ }), B = W().getByRole("radiogroup", { name: /Participante B/ });
+      if (await W().getByLabel("Título del episodio").isVisible().catch(()=>false)) {
+        if (!(await W().getByLabel("Título del episodio").inputValue())) await W().getByLabel("Título del episodio").fill(`E2E avatar guardado ${dev}`);
+        if (!(await W().getByLabel("Tema", { exact: true }).inputValue())) await W().getByLabel("Tema", { exact: true }).fill("Volcanes y cultura");
+        await W().locator("details").evaluateAll(ds=>ds.forEach(d=>d.open=true));
+        if (typeof SCRIPT !== "undefined") await W().getByLabel("Guion").fill(SCRIPT);
+        await next();
+      }
+      await W().locator("details").evaluateAll(ds=>ds.forEach(d=>d.open=true));
+      const A = W().getByTestId("presentador-A").getByRole("radiogroup", { name: /presentador/i }), B = W().getByTestId("presentador-B").getByRole("radiogroup", { name: /presentador/i });
       ok(`${t}: catálogo con 3 anfitriones (foto, nombre, descripción)`, (await A.locator('[data-testid^="anfitrion-"]').count()) === 3 && /Valeria Montclair/.test(await A.textContent()) && /Víctor Albarrán/.test(await A.textContent()));
       const imgs = await A.locator("img").evaluateAll((els) => els.map((e) => e.complete && e.naturalWidth > 0));
       ok(`${t}: fotos de los anfitriones cargan (enlaces firmados)`, imgs.length === 3 && imgs.every(Boolean), JSON.stringify(imgs));
@@ -795,8 +840,7 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
       ok(`${t}: avatares del catálogo incluidos`, (await W().locator('[data-testid^="avatar-incluido-"]').count()) === 2);
       await shot(S.p, `${t}-02-voces`); await next();
       // Contenido: el guion ya se escribe con los nombres de los anfitriones elegidos.
-      await W().getByLabel("Título del episodio").fill(`E2E catálogo ${dev}`); await W().getByLabel("Tema", { exact: true }).fill("Los sumerios y la escritura cuneiforme");
-      await W().getByLabel("Guion").fill(SCRIPT); await next();
+
       ok(`${t}: paso Estilo`, /Estilo/.test(await title()), await title());
       ok(`${t}: Recraft preseleccionado y Pexels ausente`, await W().getByLabel("Ilustraciones Recraft").isChecked() && (await W().locator('[data-testid="proveedor-pexels"]').count()) === 0);
       const rc13 = await W().getByTestId("proveedor-recraft").textContent();
@@ -811,7 +855,7 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
       }
       await shot(S.p, `${t}-03-visuales`); await wide("visuales");
       await next();
-      await W().getByTestId("wizard-estimate").locator("table").waitFor();
+      await revealSection(W().getByTestId("wizard-estimate").locator("table"));
       const est = await W().getByTestId("wizard-estimate").textContent();
       ok(`${t}: la estimación incluye Recraft (ilustraciones) antes de autorizar`, /Recraft/.test(est) && /ElevenLabs/.test(est) && /HeyGen/.test(est), est.slice(0, 200));
       await shot(S.p, `${t}-04-presupuesto`); await wide("presupuesto");
@@ -840,30 +884,47 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
       const draft = () => S.p.evaluate(() => JSON.parse(localStorage.getItem("atomivid.podcast.asistente.v2") || "null"));
       await S.p.goto(`${BASE}/dashboard/podcast`); await S.p.evaluate(() => localStorage.removeItem("atomivid.podcast.asistente.v2")); await S.p.reload();
       await S.p.locator('[data-testid="podcast-wizard"][data-hydrated="1"]').waitFor();
+      ok(`${t}: Contenido abre antes de Presentadores`, /Contenido/.test(await title()), await title());
       await W().getByTestId("modalidad-dialogo").click();
-      const A = W().getByRole("radiogroup", { name: /Participante A/ }), GA = W().getByTestId("avatares-guardados-A"), GB = W().getByTestId("avatares-guardados-B");
+      if (await W().getByLabel("Título del episodio").isVisible().catch(()=>false)) {
+        if (!(await W().getByLabel("Título del episodio").inputValue())) await W().getByLabel("Título del episodio").fill(`E2E avatar guardado ${dev}`);
+        if (!(await W().getByLabel("Tema", { exact: true }).inputValue())) await W().getByLabel("Tema", { exact: true }).fill("Volcanes y cultura");
+        await W().locator("details").evaluateAll(ds=>ds.forEach(d=>d.open=true));
+        if (typeof SCRIPT !== "undefined") await W().getByLabel("Guion").fill(SCRIPT);
+        await next();
+      }
+      await W().locator("details").evaluateAll(ds=>ds.forEach(d=>d.open=true));
+      const A = W().getByTestId("presentador-A").getByRole("radiogroup", { name: /presentador/i }), GA = W().getByTestId("avatares-guardados-A"), GB = W().getByTestId("avatares-guardados-B");
       // Primero el catálogo (como haría alguien que explora): sus avatares guardados siguen a la vista, sin «Personalizado».
       await A.getByTestId("anfitrion-victor").getByRole("radio").click();
-      ok(`${t}: con un anfitrión del catálogo elegido, los avatares guardados siguen visibles (A y B)`, await GA.isVisible() && await GB.isVisible() && /Hans Estudio/.test(await GA.textContent()) && /Valeria Guardada/.test(await GA.textContent()));
+      // A selected presenter is compact now. Open its native Cambiar disclosure, without switching
+      // to Personalizado: owned avatars must remain reachable alongside the catalogue.
+      const presenterA = W().getByTestId("presentador-A");
+      if (await presenterA.getAttribute("open") === null) await presenterA.locator(":scope > summary").click();
+      ok(`${t}: Cambiar muestra los avatares guardados junto al catálogo (A y B), sin Personalizado`, await GA.isVisible() && await GB.isVisible() && /Hans Estudio/.test(await GA.textContent()) && /Valeria Guardada/.test(await GA.textContent()));
       ok(`${t}: solo se listan avatares del dueño; el de otra cuenta no aparece`, (await GA.locator('[data-testid^="avatar-guardado-A-"]').count()) === (await db.query("select count(*)::int n from public.avatars where user_id=$1 and status='ready'", [OWNER.id])).rows[0].n && (await W().getByTestId(`avatar-guardado-A-${X}`).count()) === 0 && !/otra cuenta/.test(await GA.textContent()));
-      await GA.getByTestId(`avatar-guardado-A-${H}`).click();
+      await W().locator("details").evaluateAll(ds=>ds.forEach(d=>d.open=true)); await GA.getByTestId(`avatar-guardado-A-${H}`).click();
       let dd = await draft();
-      ok(`${t}: A deja el catálogo y usa su avatar guardado (nombre del avatar, voz aparte)`, dd.participants[0].host === null && dd.participants[0].avatar?.kind === "existente" && dd.participants[0].avatar.avatar_id === H && dd.participants[0].name === "Hans" && dd.participants[0].voice_id === "", JSON.stringify(dd.participants[0]).slice(0, 200));
-      ok(`${t}: el avatar que usa A no se puede repetir en B (tarjeta y selector)`, await GB.getByTestId(`avatar-guardado-B-${H}`).isDisabled() && await W().getByLabel("Avatar B").locator(`option[value="${H}"]`).isDisabled());
+      // The four-screen contract supplies an available, editable default voice. An empty voice
+      // is no longer a valid UI expectation; require its visible value and availability instead.
+      const visibleVoiceA = await W().getByLabel("Voz A", { exact: true }).inputValue();
+      const voiceAvailableA = await W().getByLabel("Voz A", { exact: true }).locator("option:checked").evaluate(o => !!o.value && !o.disabled);
+      ok(`${t}: A deja el catálogo y usa su avatar guardado (nombre propio y voz disponible aparte)`, dd.participants[0].host === null && dd.participants[0].avatar?.kind === "existente" && dd.participants[0].avatar.avatar_id === H && dd.participants[0].name === "Hans" && !!visibleVoiceA && voiceAvailableA && dd.participants[0].voice_id === visibleVoiceA, JSON.stringify({ participant: dd.participants[0], visibleVoiceA, voiceAvailableA }));
+      ok(`${t}: el avatar que usa A no se puede repetir en B`, await GB.getByTestId(`avatar-guardado-B-${H}`).isDisabled() && (await draft()).participants[0].avatar.avatar_id === H);
       await GB.getByTestId(`avatar-guardado-B-${V}`).click();
-      await A.getByTestId("anfitrion-ximena").getByRole("radio").click();
+      await W().locator("details").evaluateAll(ds=>ds.forEach(d=>d.open=true)); await A.getByTestId("anfitrion-ximena").getByRole("radio").click();
       dd = await draft(); ok(`${t}: A puede volver al catálogo (rostro y voz emparejados)`, dd.participants[0].host === "ximena" && dd.participants[0].avatar?.kind === "catalogo" && !!dd.participants[0].voice_id);
-      await GA.getByTestId(`avatar-guardado-A-${H}`).click();
+      await W().locator("details").evaluateAll(ds=>ds.forEach(d=>d.open=true)); await GA.getByTestId(`avatar-guardado-A-${H}`).click();
       dd = await draft(); ok(`${t}: y de nuevo a su avatar guardado sin perder el de B`, dd.participants[0].avatar?.avatar_id === H && dd.participants[1].avatar?.avatar_id === V);
-      ok(`${t}: los selectores de Avatares reflejan lo elegido`, (await W().getByLabel("Avatar A").inputValue()) === H && (await W().getByLabel("Avatar B").inputValue()) === V);
-      await W().getByLabel("Voz A").selectOption(ANA); await W().getByLabel("Voz B").selectOption(LEO);
+      ok(`${t}: las tarjetas de Avatares reflejan lo elegido`, await GA.getByTestId(`avatar-guardado-A-${H}`).getAttribute("aria-checked") === "true" && await GB.getByTestId(`avatar-guardado-B-${V}`).getAttribute("aria-checked") === "true");
+      await W().locator("details").evaluateAll(ds=>ds.forEach(d=>d.open=true)); await W().getByLabel("Voz A").selectOption(ANA); await W().getByLabel("Voz B").selectOption(LEO);
+      await S.p.waitForFunction(([key, a, b]) => { const d = JSON.parse(localStorage.getItem(key) || "{}"); return d.participants?.[0]?.voice_id === a && d.participants?.[1]?.voice_id === b; }, ["atomivid.podcast.asistente.v2", ANA, LEO]);
+      dd = await draft(); ok(`${t}: las voces elegidas sustituyen los valores por defecto sin perder los avatares propios`, dd.participants[0].voice_id === ANA && dd.participants[1].voice_id === LEO && dd.participants[0].avatar.avatar_id === H && dd.participants[1].avatar.avatar_id === V);
       await shot(S.p, `${t}-01-avatares-guardados`); await wide("participantes");
       await next();
-      ok(`${t}: pasa a Contenido`, /Contenido/.test(await title()), await title());
-      await W().getByLabel("Título del episodio").fill(`E2E avatar guardado ${dev}`);
-      await W().getByLabel("Guion").fill("Hans: Bienvenidos, hoy hablamos de volcanes.\nValeria: Gracias, Hans. Islandia está sobre una dorsal.\nHans: Hasta la próxima.");
-      await next();
+
       ok(`${t}: pasa a Estilo`, /Estilo/.test(await title()), await title());
+      dd = await draft(); ok(`${t}: navegar no sustituye las voces explícitas ni los avatares`, dd.participants[0].voice_id === ANA && dd.participants[1].voice_id === LEO && dd.participants[0].avatar.avatar_id === H && dd.participants[1].avatar.avatar_id === V);
       await W().locator("details").evaluateAll((ds) => ds.forEach((d) => { d.open = true; }));
       const rc = W().getByLabel("Ilustraciones Recraft"), solo = W().getByLabel("Solo estudio y anfitriones (sin imágenes)");
       ok(`${t}: Recraft no disponible: deshabilitado, sin marcar y con «No disponible»`, await rc.isDisabled() && !(await rc.isChecked()) && /No disponible\b/.test(await W().getByTestId("proveedor-recraft").textContent()));
@@ -1006,12 +1067,12 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
         await P.getByText("No encontramos ese episodio").waitFor({ timeout: 20000 }).catch(() => {});
         const v = await P.evaluate(() => ({ progress: !!document.querySelector('[data-testid="wizard-progress"]'), title: document.querySelector('[data-testid="wizard-step-title"]')?.textContent ?? "",
           text: document.querySelector('[data-testid="podcast-wizard"]')?.textContent ?? "", draft: JSON.parse(localStorage.getItem("atomivid.podcast.asistente.v2") || "{}") }));
-        ok(`c17: ${dev} · episodio ${kind}: no queda «cargando» sin salida (vuelve a Producir con aviso)`, !v.progress && /Producir/.test(v.title) && /No encontramos ese episodio/.test(v.text), JSON.stringify({ progress: v.progress, title: v.title }));
+        ok(`c17: ${dev} · episodio ${kind}: no queda «cargando» sin salida (vuelve a Producir con aviso)`, !v.progress && /Revisar y generar/.test(v.title) && /No encontramos ese episodio/.test(v.text), JSON.stringify({ progress: v.progress, title: v.title }));
         ok(`c17: ${dev} · episodio ${kind}: el borrador suelta el episodio y conserva lo escrito`, v.draft.episodeId === null && v.draft.title === "Borrador de Hans" && v.draft.topic === "Los sumerios", JSON.stringify({ ep: v.draft.episodeId, title: v.draft.title }));
         await shot(P, `c17-${dev}-${kind}`);
         // Volver a entrar: abre normal (sin episodio ligado ni átomo cargando).
         await P.goto(`${BASE}/dashboard/podcast`); await P.locator('[data-testid="podcast-wizard"][data-hydrated="1"]').waitFor({ timeout: 60000 });
-        ok(`c17: ${dev} · episodio ${kind}: volver a entrar funciona`, (await P.getByTestId("wizard-progress").count()) === 0 && /Producir/.test(await P.getByTestId("wizard-step-title").innerText()));
+        ok(`c17: ${dev} · episodio ${kind}: volver a entrar funciona`, (await P.getByTestId("wizard-progress").count()) === 0 && /Revisar y generar/.test(await P.getByTestId("wizard-step-title").innerText()));
         const ovw = await P.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
         ok(`c17: ${dev} · episodio ${kind}: sin desbordamiento horizontal`, ovw <= 1, `${ovw}px`);
         await S.ctx.close();
@@ -1037,7 +1098,8 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
       ok(`c18: ${dev} · Contenido avisa que el guion es más corto que lo pedido`, (await notice.count()) === 1 && /pediste 2 min/.test(await notice.innerText()) && /no se rellena/.test(await notice.innerText()));
       await shot(P, `c18-${dev}-contenido`);
       await P.getByRole("button", { name: "Siguiente", exact: true }).click(); await P.waitForTimeout(800);
-      ok(`c18: ${dev} · el aviso no bloquea «Siguiente»`, /Estilo/.test(await P.getByTestId("wizard-step-title").innerText()));
+      ok(`c18: ${dev} · el aviso no bloquea «Siguiente»`, /Presentadores/.test(await P.getByTestId("wizard-step-title").innerText()));
+      await P.getByRole("button", { name: "Siguiente", exact: true }).click(); await P.waitForTimeout(500);
       await P.getByRole("button", { name: "Siguiente", exact: true }).click(); await P.waitForTimeout(800);
       const blocked = (await P.getByTestId("generacion-bloqueada").count()) > 0;
       ok(`c18: ${dev} · Producir repite el aviso antes de autorizar`, blocked || (await P.getByTestId("aviso-guion-corto-producir").count()) === 1, blocked ? "generación bloqueada en este entorno" : "");
@@ -1132,21 +1194,36 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
     const before20 = { paid: await paid20(), eps: await eps20() };
     const dev = { viewport: { width: 709, height: 1536 }, isMobile: true, hasTouch: true };
     const S = await session(OWNER, "c20-709", dev), P = S.p, W = () => P.getByTestId("podcast-wizard");
+    const testAvatars = ["c20a0000-0000-4000-8000-000000000001", "c20a0000-0000-4000-8000-000000000002"];
+    for (const [i,id] of testAvatars.entries()) await db.query("insert into avatars(id,user_id,name,provider,provider_avatar_id,status,consent_given) values($1,$2,$3,'heygen','fixture:local','ready',true) on conflict(id) do nothing", [id,OWNER.id,`c20 presentador ${i}`]);
     const aiPosts = []; P.on("request", (r) => { const a = /"action":"([\w-]+)"/.exec(r.postData() ?? "")?.[1]; if (r.method() !== "GET" && /\/api\/podcast\//.test(r.url()) && (a === "script" || a === "script-step")) aiPosts.push(a); });
     const hydrated = () => P.locator('[data-testid="podcast-wizard"][data-hydrated="1"]').waitFor({ timeout: 60000 });
     const draft = () => P.evaluate((k) => JSON.parse(localStorage.getItem(k) || "{}"), KEY);
     const load = async (patch) => {
-      await P.evaluate(([k, pt]) => { const d = JSON.parse(localStorage.getItem(k) || "{}"); const ps = Array.isArray(d.participants) ? d.participants : [{}, {}]; ps[0] = { ...ps[0], name: "Valeria Moncler" }; ps[1] = { ...ps[1], name: "El Duro Hans" };
-        const n = { ...d, modality: "dialogo", mode: "dialogo", count: 2, participants: ps, step: 1, ...pt };
+      await P.evaluate(([k, pt, av]) => { const d = JSON.parse(localStorage.getItem(k) || "{}"); const ps = Array.isArray(d.participants) ? d.participants : [{}, {}]; ps[0] = { ...ps[0], host: null, name: "Valeria Moncler", voice_id: "VozCatalogoAna01", voice_kind: "sintetica", avatar: { kind: "existente", avatar_id: av[0] } }; ps[1] = { ...ps[1], host: null, name: "El Duro Hans", voice_id: "VozCatalogoLeo02", voice_kind: "sintetica", avatar: { kind: "existente", avatar_id: av[1] } };
+        const n = { ...d, modality: "dialogo", mode: "dialogo", count: 2, participants: ps, provider: "solo_set", step: 7, ...pt };
         if (pt.__job) { const minutes = n.minutes, k2 = minutes <= 12 ? 1 : Math.ceil(minutes / 10);
           const input = { topic: String(n.topic).trim().slice(0, 2000), minutes, hostName: ps[0].name, guestName: ps[1].name, guestRole: String(ps[1].role || "").slice(0, 120), hostPersonality: String(ps[0].personality || "").slice(0, 300), guestPersonality: String(ps[1].personality || "").slice(0, 300) };
           n.scriptJob = { v: 1, jobId: pt.__job, input, plan: { title: "t", segments: Array.from({ length: k2 }, (_, j) => ({ title: `Nivel ${j + 1}`, points: ["a", "b"] })) }, segments: pt.__segments ?? [], attempts: { plan: 1 }, partial: null }; }
         else n.scriptJob = null;
-        delete n.__job; delete n.__segments; localStorage.setItem(k, JSON.stringify(n)); }, [KEY, patch]);
+        delete n.__job; delete n.__segments; localStorage.setItem(k, JSON.stringify(n)); }, [KEY, patch, testAvatars]);
       await P.reload(); await hydrated();
-      for (let i = 0; i < 6 && !(await W().getByLabel("Tema", { exact: true }).isVisible().catch(() => false)); i++) { await W().getByRole("button", { name: "Siguiente", exact: true }).click().catch(() => {}); await P.waitForTimeout(300); }
+      if (!(await W().getByLabel("Tema", { exact: true }).isVisible().catch(()=>false))) await W().getByTestId("conversacion-ia").waitFor();
     };
-    const scriptLen = async () => (await W().getByLabel("Guion").inputValue()).trim().length;
+    const screen = async target => {
+      for (let n=0;n<5;n++) {
+        const index=Number((await W().getByTestId("wizard-step-title").innerText()).match(/Paso (\d)/)?.[1])-1;
+        if (index===target) return;
+        await W().getByRole("button", {name:index>target?"Atrás":"Siguiente",exact:true}).click();
+      }
+      throw new Error("c20: screen navigation failed");
+    };
+    const contentValues = async () => {
+      await screen(0); await W().locator("details").evaluateAll(ds=>ds.forEach(d=>d.open=true));
+      const values={title:await W().getByLabel("Título del episodio").inputValue(),topic:await W().getByLabel("Tema",{exact:true}).inputValue(),minutes:await W().getByLabel("Duración en minutos").inputValue(),script:await W().getByLabel("Guion",{exact:true}).inputValue()};
+      await screen(3); return values;
+    };
+    const scriptLen = async () => (await contentValues()).script.trim().length;
     await P.goto(`${BASE}/dashboard/podcast`); await hydrated();
     // A) Caso del dueño: 30 min, 5,028 caracteres en el cuadro, escaleta lista y bloque 1 de 3 pendiente.
     await load({ title: TITLE, topic: TOPIC, minutes: 30, script: script5028, __job: JOB20 });
@@ -1157,15 +1234,16 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
     ok("c20: 30 min · estado: objetivo 30 min en 3 bloques y la plantilla no aplica", /objetivo 30 min/.test(est) && /en 3 bloques/.test(est) && /plantilla breve de unos 5 min no aplica/.test(est), est.slice(0, 200));
     ok("c20: 30 min · recuperado 0 de 3, pendiente 3 (nueva llamada pagada), cuadro 5,028 caracteres «no es el episodio terminado»", /0 de 3 bloques/.test(est) && /Pendiente: 3 bloques/.test(est) && /nueva llamada de IA pagada/.test(est) && /5,028 caracteres/.test(est) && /no es el episodio terminado/.test(est), est.slice(0, 400));
     ok("c20: 30 min · el guion recuperado conserva sus 5,028 caracteres", (await scriptLen()) === 5028, String(await scriptLen()));
-    ok("c20: 30 min · título, tema y duración conservados", (await W().getByLabel("Título del episodio").inputValue()) === TITLE && (await W().getByLabel("Tema", { exact: true }).inputValue()) === TOPIC && (await W().getByLabel("Duración en minutos").inputValue()) === "30");
+    const visibleContent = await contentValues();
+    ok("c20: 30 min · título, tema y duración conservados en controles reales", visibleContent.title === TITLE && visibleContent.topic === TOPIC && visibleContent.minutes === "30");
     ok("c20: 709 · sin desbordamiento horizontal", (await P.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 1);
     await W().getByTestId("estado-guion-largo").scrollIntoViewIfNeeded().catch(() => {});
     await P.screenshot({ path: path.join(OUT, "c20-709-30min-pantalla.png") }); await shot(P, "c20-709-30min");
     // B) Recuperar el borrador: «Empezar de nuevo» lo aparca y «Recuperar» lo devuelve sin reiniciar el trabajo.
     await W().getByTestId("empezar-de-nuevo").click(); await P.waitForTimeout(800);
     await W().getByTestId("recuperar-borrador").click();
-    await P.waitForFunction((t) => document.querySelector('[aria-label="Título del episodio"]')?.value === t, TITLE, { timeout: 10000 }).catch(() => {});
-    for (let i = 0; i < 6 && !(await W().getByLabel("Tema", { exact: true }).isVisible().catch(() => false)); i++) { await W().getByRole("button", { name: "Siguiente", exact: true }).click().catch(() => {}); await P.waitForTimeout(300); }
+    await P.waitForFunction((t) => JSON.parse(localStorage.getItem("atomivid.podcast.asistente.v2") || "{}").title === t, TITLE, { timeout: 10000 });
+    await W().getByTestId("conversacion-ia").waitFor();
     const rec = await draft();
     ok("c20: recuperar · título, tema, duración, guion (5,028) y el MISMO trabajo", rec.title === TITLE && rec.topic === TOPIC && rec.minutes === 30 && String(rec.script).trim().length === 5028 && rec.scriptJob?.jobId === JOB20 && (rec.scriptJob?.segments ?? []).length === 0, JSON.stringify({ t: rec.title === TITLE, m: rec.minutes, n: String(rec.script ?? "").trim().length, j: rec.scriptJob?.jobId === JOB20 }));
     ok("c20: recuperar · sigue «bloque 1 de 3» y sin plantilla breve", /bloque 1 de 3/.test(await W().getByTestId("generar-guion").innerText().catch(() => "")) && (await W().getByTestId("usar-plantilla").count()) === 0);
@@ -1185,7 +1263,7 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
       await shot(P, `c20-709-${m}min`);
     }
     // E) Modo corto: la plantilla sigue disponible y no hay panel de episodio largo.
-    await load({ title: "Corto c20", topic: "Los volcanes de México", minutes: 5, script: "" });
+    await load({ title: "Corto c20", topic: "Los volcanes de México", minutes: 5, script: "", step: 1 });
     ok("c20: 5 min · la plantilla breve SÍ aparece y no hay panel largo", (await W().getByTestId("usar-plantilla").count()) === 1 && (await W().getByTestId("estado-guion-largo").count()) === 0);
     await shot(P, "c20-709-5min");
     // F) Servidor: la plantilla para 30 min se rechaza aunque una página vieja la pida.
@@ -1193,6 +1271,7 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
     ok("c20: API · plantilla con 30 min → 409 PLANTILLA_SOLO_CORTO sin guion", api.s === 409 && api.b?.code === "PLANTILLA_SOLO_CORTO" && api.b?.script === undefined, JSON.stringify({ s: api.s, c: api.b?.code }));
     ok("c20: la interfaz no llamó a la IA (solo la sonda directa al API)", aiPosts.length === 1 && aiPosts[0] === "script", JSON.stringify(aiPosts));
     await S.ctx.close();
+    await db.query("delete from avatars where id=any($1)",[testAvatars]);
     const after20 = { paid: await paid20(), eps: await eps20() };
     ok("c20: nada cobrado ni creado (libro y episodios iguales)", JSON.stringify(after20) === JSON.stringify(before20), JSON.stringify({ before20, after20 }));
   }

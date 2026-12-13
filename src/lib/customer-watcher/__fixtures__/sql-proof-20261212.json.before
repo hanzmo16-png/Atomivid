@@ -1,0 +1,2 @@
+[{"job_table":"video_requests","job_id":"1111aaaa-0000-4000-8000-000000000001","stage":null,"failure_kind":"visual","error_code":"h16056fd","attempt":1,"created_at":"2026-12-12T10:00:00-05:00","failed_at":"2026-12-12T10:00:00-05:00"}, 
+ {"job_table":"video_requests","job_id":"0719dfbd-60ee-46ca-bf0e-e6fc859b01b0","stage":null,"failure_kind":"long_form","error_code":"hedcdc8c","attempt":2,"created_at":"2026-12-12T01:22:37-05:00","failed_at":"2026-12-12T01:22:37-05:00"}]

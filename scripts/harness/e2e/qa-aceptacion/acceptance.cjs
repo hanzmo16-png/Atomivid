@@ -172,20 +172,21 @@ async function podcast(dev) {
   check(`[${dev}] Podcast: el asistente nuevo es la vista principal (hidratado, paso 1)`, wizardOk && /^Paso 1 de \d+/.test(stepTitle), { wizardOk, stepTitle });
   const classic = p.locator("summary", { hasText: "Formulario clásico" });
   if (await classic.count()) { await classic.first().click(); await sleep(300); }
+  const classicForm = p.locator("details").filter({ hasText: "Formulario clásico (grabación propia, guion A/B)" });
   await p.getByRole("button", { name: /Crear episodio/ }).click().catch(() => {}); await sleep(1500);
   check(`[${dev}] Podcast vacío: no se crea episodio`, (await count("select count(*) n from public.podcast_episodes where user_id=$1", [OWNER.id])) === n0);
   const title = `QA aceptación ${dev} ${Date.now()}`;
-  await p.getByLabel("Título").fill(title).catch(() => {});
-  const voicesAlert = await p.getByRole("alert").first().innerText({ timeout: 2000 }).catch(() => "");
+  await classicForm.getByLabel("Título", { exact: true }).fill(title);
+  const voicesAlert = await classicForm.getByRole("alert").first().innerText({ timeout: 2000 }).catch(() => "");
   if (voicesAlert) {
-    await p.locator("textarea").first().fill("Hola. Este es un episodio de prueba de aceptación. No se usa ningún proveedor real.").catch(() => {});
+    await classicForm.getByPlaceholder("Escribe o pega el guion del episodio", { exact: true }).fill("Hola. Este es un episodio de prueba de aceptación. No se usa ningún proveedor real.");
     const disabled = await p.getByRole("button", { name: /Crear episodio/ }).isDisabled();
     check(`[${dev}] Podcast sin voces disponibles (proveedor inalcanzable): aviso visible y creación bloqueada (falla cerrada)`, disabled, { alert: voicesAlert.slice(0, 160) });
     if (REQUIRE_PODCAST_DOWNLOAD) check(`[${dev}] Podcast: el banco de podcast debe ofrecer voces (mock ElevenLabs) — sin ellas no hay descarga que verificar`, false, { alert: voicesAlert.slice(0, 160) });
     else notTested(`[${dev}] Podcast: crear → narrar → descargar`, "en este banco no hay mock de ElevenLabs; se cubre con QA_BASE del arnés de podcast (scripts/harness/e2e/podcast/start.sh, puerto 3300)");
     await ctx.close(); return;
   }
-  await p.locator("textarea").first().fill("Hola. Este es un episodio de prueba de aceptación. No se usa ningún proveedor real.").catch(() => {});
+  await classicForm.getByPlaceholder("Escribe o pega el guion del episodio", { exact: true }).fill("Hola. Este es un episodio de prueba de aceptación. No se usa ningún proveedor real.");
   await p.getByRole("button", { name: /Crear episodio/ }).click().catch(() => {});
   const created = await p.waitForURL(/\/dashboard\/podcast\/[0-9a-f-]{36}$/, { timeout: 30000 }).then(() => true).catch(() => false);
   // La estimación se pinta tras hidratar la página del episodio: se espera al texto, no se lee al instante.

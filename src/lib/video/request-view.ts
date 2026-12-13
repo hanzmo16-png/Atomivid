@@ -8,6 +8,8 @@ import type { BadgeTone } from "@/components/ui/Badge";
  */
 export type VideoRequestSummary = {
   id: string;
+  /** Archivado por el dueño (reversible): sale de «Mis proyectos» y aparece en «Archivados». */
+  archived_at?: string | null;
   /** Avatar: the provider already accepted a video for this request (recover it, never request another). */
   avatar_provider_video_job_id?: string | null;
   mode?: string;

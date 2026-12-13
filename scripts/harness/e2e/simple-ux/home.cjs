@@ -116,7 +116,7 @@ const overflow = (p) => p.evaluate(() => document.documentElement.scrollWidth - 
       const priorSaved = await p.evaluate(() => localStorage.getItem("atomivid.podcast.asistente.v2"));
       const resumed = await p.getByTestId("wizard-step-title").innerText();
       const resumedBody = await p.getByTestId("podcast-wizard").innerText();
-      check(`[${dev}] /dashboard/podcast directo reanuda el borrador del paso 9`, /Paso 4 de 4: Producir/.test(resumed) && resumedBody.includes(PRIOR_TITLE), resumed);
+      check(`[${dev}] /dashboard/podcast directo reanuda el borrador del paso 9`, /Paso 4 de 4: Revisar y generar/.test(resumed) && resumedBody.includes(PRIOR_TITLE), resumed);
       check(`[${dev}] la entrada directa no aparca el borrador`, await p.getByTestId("podcast-recuperar-borrador").count() === 0);
 
       await home();
@@ -126,10 +126,10 @@ const overflow = (p) => p.evaluate(() => document.documentElement.scrollWidth - 
       await p.getByTestId("crear-continuar").click();
       await p.waitForURL(/\/dashboard\/podcast\?/);
       await p.locator('[data-testid="podcast-wizard"][data-hydrated="1"]').waitFor();
-      await p.getByTestId("wizard-step-title").filter({ hasText: "Participantes" }).waitFor();
+      await p.getByTestId("wizard-step-title").filter({ hasText: "Contenido" }).waitFor();
       const freshUrl = new URL(p.url());
       check(`[${dev}] Podcast Personalizado: URL con modo, entrada nueva e idea`, freshUrl.searchParams.get("modo") === "personalizado" && /^nueva-/.test(freshUrl.searchParams.get("entrada") || "") && freshUrl.searchParams.get("idea") === IDEA, p.url());
-      check(`[${dev}] Podcast Personalizado abre la pantalla 1 (Participantes)`, /Paso 1 de 4: Participantes/.test(await p.getByTestId("wizard-step-title").innerText()));
+      check(`[${dev}] Podcast Personalizado abre la pantalla 1 (Participantes)`, /Paso 1 de 4: Contenido/.test(await p.getByTestId("wizard-step-title").innerText()));
       check(`[${dev}] la idea de la portada sigue a la vista`, (await p.getByTestId("podcast-idea-conservada").innerText()).includes(IDEA));
       const bag = await p.evaluate(() => ({ main: localStorage.getItem("atomivid.podcast.asistente.v2"), recovery: localStorage.getItem("atomivid.podcast.asistente.v2.recuperable") }));
       const parked = bag.recovery ? JSON.parse(bag.recovery).items : [];
@@ -139,10 +139,10 @@ const overflow = (p) => p.evaluate(() => document.documentElement.scrollWidth - 
       await p.screenshot({ path: path.join(OUT, `${dev}-06-podcast-personalizado.png`), fullPage: true });
 
       await p.getByTestId("podcast-recuperar-borrador").click();
-      await p.getByTestId("wizard-step-title").filter({ hasText: "Producir" }).waitFor();
+      await p.getByTestId("wizard-step-title").filter({ hasText: "Revisar y generar" }).waitFor();
       await p.locator('[data-testid="podcast-wizard"][data-hydrated="1"]').waitFor();
       const recovered = await p.getByTestId("podcast-wizard").innerText();
-      check(`[${dev}] recuperar devuelve el paso 9`, /Paso 4 de 4: Producir/.test(await p.getByTestId("wizard-step-title").innerText()) && recovered.includes(PRIOR_TITLE));
+      check(`[${dev}] recuperar devuelve el paso 9`, /Paso 4 de 4: Revisar y generar/.test(await p.getByTestId("wizard-step-title").innerText()) && recovered.includes(PRIOR_TITLE));
       const after = await p.evaluate(() => ({ main: localStorage.getItem("atomivid.podcast.asistente.v2"), recovery: localStorage.getItem("atomivid.podcast.asistente.v2.recuperable") }));
       const restoredMain = after.main ? JSON.parse(after.main) : {};
       check(`[${dev}] al recuperar, el paso 9 vuelve a ser el borrador activo`, restoredMain.step === 9 && restoredMain.title === PRIOR_TITLE && restoredMain.topic === "tema que no se debe perder", restoredMain);
@@ -150,7 +150,7 @@ const overflow = (p) => p.evaluate(() => document.documentElement.scrollWidth - 
       check(`[${dev}] la configuración nueva no se borra al recuperar la anterior`, still.some((x) => { try { return JSON.parse(x.raw).topic === IDEA; } catch { return false; } }));
       await p.goto(`${BASE}/dashboard/podcast`);
       await p.locator('[data-testid="podcast-wizard"][data-hydrated="1"]').waitFor();
-      check(`[${dev}] otra entrada directa sigue en el borrador recuperado`, /Paso 4 de 4: Producir/.test(await p.getByTestId("wizard-step-title").innerText()) && (await p.getByTestId("podcast-wizard").innerText()).includes(PRIOR_TITLE));
+      check(`[${dev}] otra entrada directa sigue en el borrador recuperado`, /Paso 4 de 4: Revisar y generar/.test(await p.getByTestId("wizard-step-title").innerText()) && (await p.getByTestId("podcast-wizard").innerText()).includes(PRIOR_TITLE));
 
       check(`[${dev}] la portada no envía nada (cero POST/PUT/PATCH/DELETE)`, posts.length === 0, posts.slice(0, 5));
 

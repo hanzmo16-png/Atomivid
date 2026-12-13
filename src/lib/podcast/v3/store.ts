@@ -17,6 +17,20 @@ export type StudioEpisodeRow = { id: string; user_id: string; title: string; mod
 export class StudioMigrationMissingError extends Error { detail?: string; constructor(detail?: string) { super("Podcast 3.0 requiere aplicar la migración del estudio (pendiente de autorización)."); this.name = "StudioMigrationMissingError"; this.detail = detail; } }
 const missing = (e: { code?: string; message?: string } | null) => !!e && (e.code === "42P01" || e.code === "PGRST205" || /relation .* does not exist|schema cache/i.test(e.message ?? ""));
 
+/** Insert-only primary-key claim. A lost response or concurrent request reads the existing owned winner. */
+export async function insertStudioDraft(service: Pick<SupabaseClient, "from">, owner: string, row: Record<string, unknown>): Promise<{ id: string; estimate?: unknown; reused?: boolean } | "missing" | null> {
+  if (row.user_id !== owner) return null;
+  const { data, error } = await service.from(STUDIO_TABLE).insert(row).select("id,estimate").single();
+  if (error?.code === "23505" && typeof row.id === "string") {
+    const winner = await service.from(STUDIO_TABLE).select("id,estimate").eq("id", row.id).eq("user_id", owner).maybeSingle();
+    const key = (row.estimate as { idempotency_key?: string })?.idempotency_key;
+    if (!winner.error && winner.data && key && winner.data.estimate?.idempotency_key === key) return { id: String(winner.data.id), estimate: winner.data.estimate, reused: true };
+    return null;
+  }
+  if (error) return missing(error) ? "missing" : null;
+  return data as { id: string; estimate?: unknown };
+}
+
 export function supabaseStudioLedger(service: SupabaseClient, userId: string): StudioLedger {
   return {
     async get(key) {

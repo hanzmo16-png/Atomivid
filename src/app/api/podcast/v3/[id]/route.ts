@@ -8,6 +8,7 @@ import { authorizeAction, episodeAction } from "@/lib/podcast/v3/api";
 import { STUDIO_COLUMNS, STUDIO_OPS_TABLE, STUDIO_TABLE, type StudioEpisodeRow } from "@/lib/podcast/v3/store";
 import { dispatchPodcastJob } from "@/lib/podcast/video-jobs";
 import { studioRecraftBlocker } from "@/lib/podcast/v3/readiness";
+import { failureEventFor, recordCustomerFailure } from "@/lib/customer-watcher/record";
 
 const BUCKET = "videos";
 
@@ -69,5 +70,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       return true;
     },
   }, id, body);
+  // Autorizar/generar rechazado: el cliente quedó bloqueado sin trabajo en marcha → evento para el vigilante.
+  if (out.status >= 400) await recordCustomerFailure((row) => service.from("customer_failure_events").insert(row), failureEventFor({ userId: user.id, surface: "podcast_v3", action: "authorize", status: out.status, body: out.body }));
   return NextResponse.json(out.body, { status: out.status });
 }

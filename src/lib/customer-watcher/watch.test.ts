@@ -46,18 +46,18 @@ test("filas: solo tablas vigiladas, ids UUID y campos saneados (sin contenido de
   assert.equal(parseRows([row(), row({ job_table: "x" })]).length, 1);
 });
 
-test("dedupe: la misma falla avisa UNA vez; un reintento que vuelve a fallar avisa de nuevo", () => {
+test("dedupe: la misma falla avisa UNA vez; un reintento con el MISMO error no abre otro aviso (#436/#437); otro error sí", () => {
   const k = dedupeKey(F);
   assert.match(k, /^[a-f0-9]{24}$/);
   assert.equal(dedupeKey({ ...F }), k);
-  assert.notEqual(dedupeKey({ ...F, attempt: 2 }), k);
+  assert.equal(dedupeKey({ ...F, attempt: 2 }), k, "mismo trabajo y mismo error: un solo aviso aunque cambie el intento");
   assert.notEqual(dedupeKey({ ...F, errorCode: "eea21ab5" }), k);
   const body = issueBody(F, "disabled", "https://github.com/x/y/actions/runs/1");
   const seen = existingKeys([body, null, "sin marcador"]);
   assert.deepEqual([...seen], [k]);
   assert.equal(planAlerts([F], seen).toOpen.length, 0);
-  const p = planAlerts([F, { ...F }, { ...F, attempt: 2 }], new Set());
-  assert.equal(p.toOpen.length, 2, "duplicados dentro de la misma tanda se cuentan una vez");
+  const p = planAlerts([F, { ...F }, { ...F, attempt: 2 }, { ...F, attempt: 3, errorCode: "eea21ab5" }], new Set());
+  assert.equal(p.toOpen.length, 2, "duplicados e intentos del mismo error cuentan una vez; un error distinto es otro aviso");
   const many = Array.from({ length: 13 }, (_, i) => ({ ...F, jobId: JOB.replace(/^.{2}/, String(10 + i)), failedAt: new Date(Date.parse(F.failedAt) + i * 1000).toISOString() }));
   const q = planAlerts(many, new Set(), 10);
   assert.equal(q.toOpen.length, 10); assert.equal(q.overflow.length, 3);
@@ -101,7 +101,7 @@ test("scan: solo HTTPS a <ref>.supabase.co y SOLO la función de lectura; un err
   const out = await scan({ supabaseUrl: "https://msyxczcdjhbednmfzxqq.supabase.co", key: "k", nowMs: Date.parse("2026-12-09T03:00:00Z"), fetcher });
   assert.equal(out.length, 1);
   assert.equal(calls.length, 1); assert.match(calls[0].url, /\/rest\/v1\/rpc\/watcher_customer_failures$/);
-  assert.deepEqual(JSON.parse(calls[0].body), { p_since: "2026-12-06T03:00:00.000Z", p_limit: 100 });
+  assert.deepEqual(JSON.parse(calls[0].body), { p_since: "2026-12-06T03:00:00.000Z", p_limit: 100, p_exclude_users: [] });
   const bad = (async () => new Response("secreto del cliente", { status: 500 })) as unknown as typeof fetch;
   await assert.rejects(scan({ supabaseUrl: "https://msyxczcdjhbednmfzxqq.supabase.co", key: "k", nowMs: 0, fetcher: bad }), (e: Error) => e.message === "WATCH_RPC_HTTP_500");
 });

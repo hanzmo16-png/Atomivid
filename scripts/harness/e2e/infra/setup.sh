@@ -84,6 +84,9 @@ if [ ! -f "$PGDATA/PG_VERSION" ]; then
   node -e 'for (const u of require(process.argv[1])) console.log(`insert into auth.users(id,email,email_confirmed_at) values (${"\x27"+u.id+"\x27"},${"\x27"+u.email+"\x27"},now()) on conflict do nothing;`)' "$HERE/users.json" | $PSQL -d atomivid
   $PSQL -d atomivid -f "$HERE/seed-config.sql"
 fi
+# Archive/paid-admission serialization is a prepared fix; exercise it only in this disposable database.
+$PSQL -d atomivid -f "$REPO/supabase/proposals/20261212220000_project_archive_activity_guard.sql" > "$E2E_HOME/logs/archive-activity-guard.log" 2>&1
+
 # Imágenes sintéticas texturizadas (mock de OpenAI Images y QA de movimiento)
 if [ ! -f "$E2E_HOME/synth/img5.png" ]; then
   G="drawgrid=w=64:h=64:t=2:c=white@0.5,noise=alls=25:allf=u"; S="$E2E_HOME/synth"

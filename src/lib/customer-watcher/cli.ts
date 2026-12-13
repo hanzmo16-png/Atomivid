@@ -31,12 +31,20 @@ export function rpcUrl(supabaseUrl: string): string {
   return `https://${u.hostname}/rest/v1/rpc/${RPC_NAME}`;
 }
 
-export async function scan(i: { supabaseUrl: string; key: string; nowMs: number; windowHours?: number; fetcher?: typeof fetch }): Promise<Failure[]> {
+/**
+ * Cuentas que no son clientes (además de las QA que la función ya excluye por dominio): CUSTOMER_WATCHER_EXCLUDE_USER_IDS,
+ * uuids separados por comas. Lo que no es un uuid se descarta (nunca se manda texto libre a la base).
+ */
+export function excludeUsers(raw: string | undefined): string[] {
+  return String(raw ?? "").split(",").map((x) => x.trim().toLowerCase()).filter((x) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(x)).slice(0, 50);
+}
+
+export async function scan(i: { supabaseUrl: string; key: string; nowMs: number; windowHours?: number; fetcher?: typeof fetch; excludeUsers?: string }): Promise<Failure[]> {
   const f = i.fetcher ?? fetch;
   const r = await f(rpcUrl(i.supabaseUrl), {
     method: "POST",
     headers: { apikey: i.key, authorization: `Bearer ${i.key}`, "content-type": "application/json", accept: "application/json" },
-    body: JSON.stringify({ p_since: sinceIso(i.nowMs, i.windowHours ?? DEFAULT_WINDOW_HOURS), p_limit: 100 }),
+    body: JSON.stringify({ p_since: sinceIso(i.nowMs, i.windowHours ?? DEFAULT_WINDOW_HOURS), p_limit: 100, p_exclude_users: excludeUsers(i.excludeUsers) }),
   });
   // Solo el código HTTP: el cuerpo de un error podría traer datos que no deben llegar al log público.
   if (!r.ok) throw new Error(`WATCH_RPC_HTTP_${r.status}`);
@@ -173,7 +181,7 @@ async function main() {
   if (process.env.CUSTOMER_WATCHER_ENABLED !== "true") { console.log("vigilante apagado (CUSTOMER_WATCHER_ENABLED != true)"); return; }
   const windowHours = Number(process.env.CUSTOMER_WATCHER_WINDOW_HOURS || DEFAULT_WINDOW_HOURS);
   if (cmd === "scan") {
-    const failures = await scan({ supabaseUrl: need("SUPABASE_URL"), key: need("SUPABASE_SERVICE_ROLE_KEY"), nowMs: Date.now(), windowHours });
+    const failures = await scan({ supabaseUrl: need("SUPABASE_URL"), key: need("SUPABASE_SERVICE_ROLE_KEY"), nowMs: Date.now(), windowHours, excludeUsers: process.env.CUSTOMER_WATCHER_EXCLUDE_USER_IDS });
     writeFileSync("failures.json", JSON.stringify(failures) + "\n");
     // Saldo crítico (Resource Sentinel) solo cuando WhatsApp está encendido; apagado = comportamiento previo.
     const supply = process.env.WHATSAPP_ALERTS_ENABLED === "true" ? await scanSupplyAlerts({ supabaseUrl: need("SUPABASE_URL"), key: need("SUPABASE_SERVICE_ROLE_KEY"), nowMs: Date.now() }) : [];

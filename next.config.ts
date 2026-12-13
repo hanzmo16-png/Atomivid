@@ -3,6 +3,13 @@ import { withSentryConfig } from "@sentry/nextjs/config";
 import { securityHeaders } from "./src/lib/security-headers";
 
 const nextConfig: NextConfig = {
+  // The isolated browser harness must test the same unobstructed controls as production.
+  // Next's development badge can cover Back on touch viewports. This disables only that badge
+  // (Next still surfaces compile/runtime errors), never the error overlay or security observers.
+  // Leave production and ordinary development unchanged; reuse the existing fixture-only markers.
+  devIndicators: process.env.NODE_ENV === "development"
+    && process.env.NEXT_PUBLIC_SUPABASE_URL === "http://127.0.0.1:54321"
+    && !!process.env.E2E_EGRESS_LOG ? false : undefined,
   // RC mission Avatar (2026-09-25): el límite anterior de 4mb forzaba el
   // límite artificial "foto+audio <= 3 MB" que rechazaba una grabación
   // real de ~45s (ver recording.ts, MAX_AVATAR_PHOTO_BYTES/

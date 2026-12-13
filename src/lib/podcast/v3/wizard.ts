@@ -1,6 +1,7 @@
 /** Podcast 2.1 Estudio — estado del asistente de 10 pasos (puro: cliente y pruebas). Borrador persistido en localStorage
  * (y el episodio creado, en el servidor): volver atrás o recargar no pierde la configuración. */
 import type { Mood, StudioMode, StudioSet } from "./spec";
+import { normalizeDialogue } from "./dialogue";
 import { DURATION_TOLERANCE, OPEN_CLOSE_SECONDS, SPOKEN_CHARS_PER_SECOND, TURN_GAP_SECONDS } from "./script";
 import { STUDIO_IDS, legacyStudio } from "./studios";
 import { catalogHost, type CatalogHost } from "./catalog";
@@ -13,15 +14,17 @@ export const STUDIO_BUDGET_MAX_USD = 50;
 export const STEPS = ["Modalidad", "Tema", "Participantes", "Voces", "Avatares", "Música", "Visuales", "Presupuesto", "Vista previa", "Generación"] as const;
 export const STEP = { modalidad: 0, tema: 1, participantes: 2, voces: 3, avatares: 4, musica: 5, visuales: 6, presupuesto: 7, vista: 8, generacion: 9 } as const;
 /**
- * Premium 4.0: el asistente se recorre en 4 pantallas; cada una agrupa secciones (los pasos anteriores, que siguen siendo
- * la unidad de validación). Primero QUIÉN habla (así el guion se escribe con sus nombres reales: episodio 51883d1c salió
- * con «Anfitrión/Invitado»), luego QUÉ se dice, CÓMO se ve y suena, y PRODUCIR (costo, vista previa y autorización).
+ * Rediseño 2026-12-12 (4 pasos): 1 CONTENIDO (título, idea, duración, idioma y modalidad; sin cuadro de guion con
+ * etiquetas a la vista), 2 PRESENTADORES (tarjetas, avatares guardados primero, voz asignada sola), 3 ESTILO AUDIOVISUAL
+ * (estudio, formato y reparto avatar/imágenes) y 4 REVISAR Y GENERAR. La conversación con IA se escribe en el paso 4,
+ * DESPUÉS de mostrar su costo y con los nombres reales ya elegidos (episodio 51883d1c salió con «Anfitrión/Invitado»).
+ * Los pasos internos (STEP) siguen siendo la unidad de validación: los borradores viejos abren en la pantalla de su paso.
  * `d.step` guarda la primera sección de la pantalla actual (o «generacion» cuando ya se pidió producir).
  */
-export const SCREENS = ["Participantes", "Contenido", "Estilo", "Producir"] as const;
+export const SCREENS = ["Contenido", "Presentadores", "Estilo audiovisual", "Revisar y generar"] as const;
 export const SCREEN_SECTIONS: readonly (readonly number[])[] = [
-  [STEP.modalidad, STEP.participantes, STEP.voces, STEP.avatares],
-  [STEP.tema],
+  [STEP.modalidad, STEP.tema],
+  [STEP.participantes, STEP.voces, STEP.avatares],
   [STEP.visuales, STEP.musica],
   [STEP.presupuesto, STEP.vista, STEP.generacion],
 ];
@@ -55,6 +58,13 @@ export type WizardDraft = {
   /** Guion con IA en curso (escaleta y bloques ya escritos): permite continuar desde el último bloque válido tras un
    *  error o una recarga. Lo valida el servidor en cada paso; null = ninguno en curso. */
   scriptJob?: unknown | null;
+  /** Turnos estructurados de la conversación que escribió Atomivid (contrato de dialogue.ts). Si el cuadro «Guion» se
+   *  edita, dejan de coincidir y manda el texto (con reparación determinista). */
+  dialogue?: { speaker: "A" | "B"; text: string }[] | null;
+  /** Clave de idempotencia del borrador que se va a crear (doble clic / reintento → el mismo borrador). */
+  createKey?: string | null;
+  /** Reparto automático de minutos de avatar/imágenes (true en borradores nuevos; los viejos conservan su valor). */
+  avatarMinutesAuto?: boolean;
 };
 const P = (name: string): WizardParticipant => ({ name, role: "", gender: "neutro", style: "", personality: "", voice_id: "", voice_kind: "sintetica", avatar: { kind: "ninguno" }, host: null });
 
@@ -95,7 +105,48 @@ export const AVATAR_MINUTES_MAX = 10;
 export const avatarCapSeconds = (d: Pick<WizardDraft, "avatarMinutes" | "minutes">) => Math.round(Math.max(0, Math.min(d.avatarMinutes, AVATAR_MINUTES_MAX, d.minutes)) * 60);
 export const defaultDraft = (): WizardDraft => ({ step: 0, modality: null, mode: null, language: "es", provider: "recraft", intensity: "media", intro: true, outro: true, ducking: true, title: "", topic: "", script: "", minutes: 5, count: 1, participants: [P("Anfitrión"), P("Invitado")],
   set: "moderno", swap: false, subtitles: true, avatarFrequency: 0.5, avatarMaxSeconds: 20, recreations: true, avatarMinutes: DEFAULT_AVATAR_MINUTES,
-  musicEnabled: true, mood: "auto", volumeDb: -22, stings: true, ambient: "ninguno", format: "16:9", audioExport: "mp3", budgetUsd: 10, authorized: false, episodeId: null });
+  musicEnabled: true, mood: "auto", volumeDb: -22, stings: true, ambient: "ninguno", format: "16:9", audioExport: "mp3", budgetUsd: 10, authorized: false, episodeId: null, avatarMinutesAuto: true });
+
+/**
+ * Reparto automático: ~1/6 del episodio con avatar (30 min → 5 de avatar + 25 de imágenes), entre 1 y el máximo
+ * facturable. Narración y solo audio: 0 de avatar. Es lo que más rinde por dólar (HeyGen es la línea más cara).
+ */
+export function autoAvatarMinutes(minutes: number, mode: StudioMode | null): number {
+  if (mode !== "avatar" && mode !== "dialogo") return 0;
+  const m = Math.max(1, Math.round(Number(minutes) || 0));
+  return Math.min(m, AVATAR_MINUTES_MAX, Math.max(1, Math.round(m / 6)));
+}
+/** Aplica el reparto automático si el borrador lo tiene activo (nunca toca uno ajustado a mano ni uno viejo). */
+export function withAutoSplit(d: WizardDraft): WizardDraft {
+  if (d.avatarMinutesAuto !== true || (d.mode !== "avatar" && d.mode !== "dialogo")) return d;
+  const avatarMinutes = autoAvatarMinutes(d.minutes, d.mode);
+  return avatarMinutes === d.avatarMinutes ? d : { ...d, avatarMinutes };
+}
+/** Reparto visible del episodio: total = minutos con avatar + minutos de imágenes. */
+export function durationSplit(d: Pick<WizardDraft, "minutes" | "avatarMinutes" | "mode">): { total: number; avatar: number; visual: number } {
+  const total = Math.max(1, Math.round(Number(d.minutes) || 0));
+  const avatar = d.mode === "avatar" || d.mode === "dialogo" ? Math.min(total, Math.max(0, Math.min(AVATAR_MINUTES_MAX, Number(d.avatarMinutes) || 0))) : 0;
+  return { total, avatar, visual: Math.round((total - avatar) * 10) / 10 };
+}
+/**
+ * Voz por defecto: un participante personalizado sin voz recibe la primera voz disponible de su género (o cualquiera)
+ * que no use el otro. Se ve y se cambia en «Presentadores»; nunca se sustituye una voz ya elegida.
+ */
+export function withDefaultVoices(d: WizardDraft, catalog: readonly { voiceId: string; available: boolean; kind?: "sintetica" | "clonada"; gender?: string | null }[]): WizardDraft {
+  const ok = catalog.filter((v) => v.available && v.kind !== "clonada");
+  if (!ok.length) return d;
+  let changed = false;
+  const ps = d.participants.map((p) => ({ ...p })) as WizardDraft["participants"];
+  for (let i = 0; i < d.count; i++) {
+    const p = ps[i];
+    if (p.host || p.voice_id) continue;
+    const taken = new Set(ps.slice(0, d.count).map((x) => x.voice_id).filter(Boolean));
+    const want = p.gender === "femenino" ? "female" : p.gender === "masculino" ? "male" : null;
+    const pick = ok.find((v) => !taken.has(v.voiceId) && (!want || v.gender === want)) ?? ok.find((v) => !taken.has(v.voiceId));
+    if (pick) { ps[i] = { ...p, voice_id: pick.voiceId, voice_kind: "sintetica" }; changed = true; }
+  }
+  return changed ? { ...d, participants: ps } : d;
+}
 
 /** Carga tolerante: un borrador viejo o corrupto nunca rompe la página (se mezclan con los valores por defecto). */
 export function loadDraft(raw: string | null): WizardDraft {
@@ -106,6 +157,8 @@ export function loadDraft(raw: string | null): WizardDraft {
     // Borradores anteriores: Pexels ya no está en el estudio (→ Recraft) y los escenarios de color pasan a su estudio compartido.
     if ((out.provider as string) === "pexels") out.provider = "recraft";
     if (!(STUDIO_IDS as readonly string[]).includes(out.set)) out.set = legacyStudio(out.set);
+    // Borradores anteriores al rediseño (sin la marca): conservan sus minutos de avatar tal cual (reparto «a mano»).
+    if (typeof d.avatarMinutesAuto !== "boolean") out.avatarMinutesAuto = false;
     // Borradores del asistente de 10 pasos: se abren al inicio de la pantalla que contiene su paso (nada se pierde).
     if (out.step !== STEP.generacion) out.step = screenStart(screenOf(Number(out.step) || 0));
     return out;
@@ -137,8 +190,20 @@ export function stepErrors(d: WizardDraft, step: number, ctx: { unavailableVoice
   if (step === STEP.modalidad && !d.modality) e.push("Elige cómo quieres tu podcast.");
   if (step === STEP.tema) {
     if (!d.title.trim()) e.push("Escribe un título.");
-    if (d.script.trim().length < 20) e.push(d.mode === "dialogo" ? "Pega un guion con nombres (por ejemplo «Ana: …») o genera la conversación desde el tema." : "Escribe o pega el texto del episodio (mínimo 20 caracteres).");
+    // Conversación: en «Contenido» basta la idea; la conversación se escribe con IA en «Revisar y generar», después de
+    // ver su costo. Nunca se pide escribir etiquetas de hablante. Un guion propio (opcional) se valida en el paso 4.
+    if (d.mode === "dialogo") { if (!d.script.trim() && d.topic.trim().length < 3) e.push("Escribe tu idea (al menos 3 letras): con ella Atomivid escribe la conversación."); }
+    else if (d.script.trim().length < 20) e.push("Escribe o pega el texto del episodio (mínimo 20 caracteres).");
     else if (durationFit(d.script, d.minutes) === "largo") e.push(`El guion dura unos ${estimateMinutes(d.script).toFixed(1)} min y el objetivo es ${d.minutes} min: acórtalo o sube la duración (la voz no se acelera para que quepa).`);
+  }
+  if (step === STEP.vista && d.mode === "dialogo") {
+    // El mismo contrato que el servidor (dialogue.ts), antes de estimar o generar.
+    if (!d.script.trim()) e.push("Falta la conversación: pulsa «Escribir la conversación con IA» (ves su costo antes de empezar).");
+    else {
+      const dlg = normalizeDialogue(d.script, { A: d.participants[0].name.trim() || "A", B: d.participants[1].name.trim() || "B" }, d.dialogue);
+      if (!dlg.ok) e.push(dlg.message);
+      else if (durationFit(d.script, d.minutes) === "largo") e.push(`El guion dura unos ${estimateMinutes(d.script).toFixed(1)} min y el objetivo es ${d.minutes} min: acórtalo o sube la duración (la voz no se acelera para que quepa).`);
+    }
   }
   if (step === STEP.participantes) for (const p of active) if (!p.name.trim()) e.push("Cada participante necesita un nombre.");
   if (step === STEP.voces) {
@@ -238,7 +303,18 @@ function legacySpecKey(d: WizardDraft): string {
 }
 
 /** El borrador deja de apuntar a un episodio: la próxima «Generación» crea uno nuevo (el anterior queda intacto). */
-export const releaseEpisode = (d: WizardDraft): WizardDraft => ({ ...d, episodeId: null, draftId: null, authorized: false, boundSpec: null });
+export const releaseEpisode = (d: WizardDraft): WizardDraft => ({ ...d, episodeId: null, draftId: null, authorized: false, boundSpec: null, createKey: null });
+
+/**
+ * Clave de idempotencia para «create»: la del borrador + una huella de SU configuración. Un doble clic o un reintento con
+ * la misma configuración recibe el mismo episodio; otra configuración nunca recibe el episodio de la anterior.
+ */
+export function createIdempotencyKey(d: WizardDraft, key: string): string {
+  let h = 0x811c9dc5;
+  const s = specKey(d);
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return `${key.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 60)}-${h.toString(16).padStart(8, "0")}`;
+}
 
 /**
  * Incidente 2026-10-29 (falso 0 % → 100 %): el borrador guardado en el navegador conservaba `episodeId`/`draftId` de una
@@ -258,6 +334,7 @@ export function draftToSpec(d: WizardDraft) {
   const ids = ["A", "B"] as const;
   return {
     mode: d.mode, title: d.title.trim(), topic: d.topic.trim(), script: d.script.trim(), target_minutes: d.minutes, language: d.language,
+    ...(d.mode === "dialogo" && d.dialogue && d.dialogue.length >= 2 ? { dialogue: d.dialogue } : {}),
     participants: d.participants.slice(0, d.count).map((p, i) => ({ id: ids[i], name: p.name.trim() || ids[i], role: p.role, gender: p.gender, style: p.style, personality: p.personality, voice_id: p.voice_id, voice_kind: p.voice_kind,
       avatar: p.avatar.kind === "foto" ? { kind: "foto", photo_path: p.avatar.photo_path, consent: { given: p.avatar.consent, at: p.avatar.consent_at ?? new Date().toISOString(), text: CONSENT_TEXT } } : p.avatar })),
     visual: { set: d.set, swap_sides: d.swap, subtitles: d.subtitles, avatar_frequency: d.avatarFrequency, avatar_max_seconds: d.avatarMaxSeconds, recreations: d.recreations && d.provider === "recraft", provider: d.modality === "audio" ? "solo_set" : d.provider,
@@ -415,4 +492,13 @@ export function restorePreviousDraft(store: DraftStore, opts?: { now?: string; i
   writeRecovery(store, next, parsed.legacy);
   store.setItem(WIZARD_STORAGE_KEY, head.raw);
   return { restored: true, step: head.step };
+}
+
+/**
+ * Mensaje para la persona a partir de la respuesta del servidor (estimar/crear/autorizar). Una sesión vencida no debe
+ * verse como «No autenticado»: se dice qué pasó, que el borrador sigue guardado y que no se cobró nada.
+ */
+export function apiErrorMessage(status: number, error: string): string {
+  if (status === 401) return "Tu sesión expiró. Inicia sesión de nuevo: tu borrador sigue guardado en este navegador y no se hizo ningún cargo.";
+  return error;
 }
