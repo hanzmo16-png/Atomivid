@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
 import { loadConfig, SMOKE_APPROVAL, type OrchestratorConfig } from "./config";
 import { billedUsd, runCycle } from "./engine";
 import { ClaudeCodeActionExecutor, DriveHandoffExecutor, NoopNotifier } from "./executors";
@@ -204,10 +207,10 @@ function isExactCron(entry: unknown, expected: { path: string; schedule: string 
     && (entry as Record<string, unknown>).path === expected.path
     && (entry as Record<string, unknown>).schedule === expected.schedule;
 }
-// Hans 8-dic (saneamiento de costos): Vercel omite la compilación si el commit solo toca documentación o workflows.
+// Hans 8-dic (saneamiento de costos): Vercel omite la compilación si solo cambió documentación/workflows desde el último despliegue de la rama.
 // Solo se admite este comando exacto (sin rutas a la app ni ejecución de scripts del repositorio).
 const DOCS_ONLY_IGNORE =
-  "git diff --quiet HEAD^ HEAD -- . ':(exclude)docs' ':(exclude)ops' ':(exclude)artifacts' ':(exclude).github' ':(exclude,glob)*.md'";
+  "git diff --quiet \"$VERCEL_GIT_PREVIOUS_SHA\" HEAD -- . ':(exclude)docs' ':(exclude)ops' ':(exclude)artifacts' ':(exclude).github' ':(exclude,glob)*.md'";
 function vercelConfigProblems(cfg: unknown): string[] {
   const p: string[] = [];
   if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) return ["not an object"];
@@ -399,3 +402,43 @@ test("verify en el workflow: modo por defecto, sin token de escritura, comprueba
   assert.match(sc, /if \(mode === "verify"\) return verify\(/);
   assert.match(sc, /solo el permiso «Environments»/, "writer token reduced to the one permission GitHub requires");
 });
+
+// Regression for deployment admission only; no corrector or production state is executed.
+function docsIgnoreFixture(run: (f: { commit: (path: string, text: string) => string; skip: (previous: string) => boolean }) => void) {
+  const cwd = mkdtempSync(join(tmpdir(), "atomivid-ignore-"));
+  const env = { PATH: process.env.PATH, NODE_ENV: "test" as const, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  const git = (...args: string[]) => {
+    const r = spawnSync("git", args, { cwd, env, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  try {
+    git("init", "-q");git("config", "user.name", "Offline fixture");git("config", "user.email", "fixture@example.invalid");
+    const commit = (path: string, text: string) => {
+      const file = join(cwd, path);mkdirSync(dirname(file), { recursive: true });writeFileSync(file, text);
+      git("add", ".");git("commit", "-qm", "fixture");return git("rev-parse", "HEAD");
+    };
+    const command = (JSON.parse(readFileSync("vercel.json", "utf8")) as { ignoreCommand: string }).ignoreCommand;
+    assert.equal(command, DOCS_ONLY_IGNORE, "never execute an unreviewed ignore command");
+    run({ commit, skip: previous => spawnSync("sh", ["-c", command], { cwd, env: { ...env, VERCEL_GIT_PREVIOUS_SHA: previous }, encoding: "utf8" }).status === 0 });
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
+}
+
+test("Vercel ahorro: documentación tras código no desplegado NO oculta ese código", () => docsIgnoreFixture(f => {
+  const deployed = f.commit("src/app.ts", "deployed");
+  f.commit("src/app.ts", "pending code");f.commit("docs/review.md", "review");
+  assert.equal(f.skip(deployed), false);
+}));
+test("Vercel ahorro: varias entregas solo documentales se omiten desde el último despliegue", () => docsIgnoreFixture(f => {
+  const deployed = f.commit("src/app.ts", "deployed");
+  f.commit("docs/review.md", "review");f.commit("README.md", "guide");
+  assert.equal(f.skip(deployed), true);
+}));
+test("Vercel ahorro: primera entrega de rama o referencia ausente/inválida compila", () => docsIgnoreFixture(f => {
+  f.commit("src/app.ts", "code");f.commit("docs/review.md", "review");
+  assert.equal(f.skip(""), false);assert.equal(f.skip("0".repeat(40)), false);
+}));
+test("Vercel ahorro: un cambio actual de código sigue compilando", () => docsIgnoreFixture(f => {
+  const deployed = f.commit("src/app.ts", "before");f.commit("src/app.ts", "after");
+  assert.equal(f.skip(deployed), false);
+}));
