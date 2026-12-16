@@ -2,9 +2,9 @@
 -- Columna ya existente en producción (lectura information_schema, 16-dic-2026): jsonb nullable, sin default.
 -- Permite ejecutar los mismos SELECT de contexto en la prueba; no evita errores de esquema en la aplicación.
 do $$ begin
-  if current_database() <> 'atomivid' or
+  if current_database() not in ('atomivid', 'atomivid_sa', 'atomivid_cierre') or
     (inet_server_addr() is not null and inet_server_addr() not in ('127.0.0.1'::inet, '::1'::inet)) then
-    raise exception 'fixture E2E: se exige la base local desechable atomivid';
+    raise exception 'fixture E2E: se exige una base local desechable del arnés';
   end if;
 end $$;
 alter table public.video_requests add column if not exists audiovisual_direction jsonb;

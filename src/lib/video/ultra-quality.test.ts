@@ -123,7 +123,7 @@ test("persisted readiness and scene editing retain the same profile and financia
 
 test("disposable E2E schema matches the existing production context column, guarded against production",async()=>{
  const {readFileSync}=await import("node:fs");const seed=readFileSync("scripts/harness/e2e/infra/seed-config.sql","utf8");
- assert.match(seed,/current_database\(\) <> 'atomivid'/);assert.match(seed,/inet_server_addr\(\)/);
+ assert.match(seed,/current_database\(\) not in \('atomivid', 'atomivid_sa', 'atomivid_cierre'\)/);assert.match(seed,/inet_server_addr\(\)/);
  assert.match(seed,/add column if not exists audiovisual_direction jsonb/);
  assert.ok(seed.indexOf("raise exception")<seed.indexOf("alter table public.video_requests"));
  const setup=readFileSync("scripts/harness/e2e/infra/setup.sh","utf8");
