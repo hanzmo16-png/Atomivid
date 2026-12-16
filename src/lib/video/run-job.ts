@@ -265,7 +265,7 @@ async function runRenderJobWithSupply(requestId: string, expectedAttempt?: numbe
               language: row.language ?? undefined,
               plan: longFormPlan as ProductionPlan,
               onProgress: onLongFormProgress,
-              runtime: { customerLogoUrl, attempt: row.render_attempts, requestedDurationSeconds: row.duration_seconds,
+              runtime: { customerLogoUrl, customerAccentColor: productionProfile?.brand?.colors?.[0], attempt: row.render_attempts, requestedDurationSeconds: row.duration_seconds,
                 ...(row.reel_voice_id ? { voiceId: row.reel_voice_id } : {}),
                 ...(recraft ? { recraftStyle: {
                   styleId: recraft.styleId,
@@ -282,6 +282,8 @@ async function runRenderJobWithSupply(requestId: string, expectedAttempt?: numbe
           : await generateVideoFromScript({
               supabase: service,
               customerLogoUrl,
+              customerAccentColor: productionProfile?.brand?.colors?.[0],
+              ...(productionProfile?.category === "advertising" ? {endCardText:productionProfile.brand?.callToAction}:{}),
               requestId,
               artifactPrefix: `${requestId}/attempt-${row.render_attempts}`,
               script: row.script_json as GeneratedScript,

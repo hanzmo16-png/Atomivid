@@ -11,7 +11,7 @@ import { avatarDurationSelectorApplies } from "./validation";
 import { availableVideoDurations } from "@/lib/video/avatar/duration";
 import { fitForDuration, fitForMaximum, MAX_NARRATION_CHARS, narrationStats } from "@/lib/video/narration-fit";
 import { NarrationFitMeter } from "@/components/video/NarrationFitMeter";
-import { ChecklistView, useProductionCheck } from "@/components/video/ProductionChecklist";
+import { ChecklistView, useProductionCheck, useProductionProfileDraft } from "@/components/video/ProductionChecklist";
 import { acquireDraftKey, browserStorage, DRAFT_KEY_STORAGE, newKey } from "./draft-key";
 
 const STYLES = [
@@ -48,6 +48,11 @@ export function NewVideoForm({
   initialMode = "visual",
   initialTopic = "",
   initialAutoStyle = false,
+  initialStyle = null,
+  initialDuration = null,
+  initialLanguage = null,
+  productionProfileRef,
+  profileOwnerId="",
   blockAvatarReconciliation = false,
   maxAvatarDurationSeconds = 45,
   reelVoiceSelectionEnabled = false,
@@ -63,6 +68,12 @@ export function NewVideoForm({
   initialTopic?: string;
   /** Modo Automático de la portada: el estilo se deduce de la idea hasta que la persona lo cambie. */
   initialAutoStyle?: boolean;
+  /** Categoría comercial (/dashboard/crear): estilo, duración e idioma ya elegidos. Solo valores que este formulario ofrece. */
+  initialStyle?: string | null;
+  initialDuration?: number | null;
+  initialLanguage?: "es" | "en" | null;
+  productionProfileRef?: string;
+  profileOwnerId?: string;
   blockAvatarReconciliation?: boolean;
   maxAvatarDurationSeconds?: number;
   reelVoiceSelectionEnabled?: boolean;
@@ -71,8 +82,8 @@ export function NewVideoForm({
   fluxReelEnabled?: boolean;
 }) {
   const [mode, setMode] = useState<VideoMode>(avatarModeEnabled ? initialMode : "visual");
-  const [language, setLanguage] = useState<"es" | "en">("es");
-  const [duration, setDuration] = useState(30);
+  const [language, setLanguage] = useState<"es" | "en">(initialLanguage ?? "es");
+  const [duration, setDuration] = useState(initialDuration ?? 30);
   // Elevado desde AvatarFields (ver ese archivo) para poder ocultar el
   // selector 30/60/90 de aquí abajo cuando corresponda — contrato de
   // duración (RC QA 2026-09-25): "recording"/"tts_text" usan la duración
@@ -124,8 +135,8 @@ export function NewVideoForm({
   const [topic, setTopic] = useState(initialTopic.slice(0, 500));
   // Modo Automático (portada Simple UX): el estilo se elige a partir de la idea hasta que la persona lo cambie a mano.
   // Sin venir de la portada en Automático, el formulario queda como siempre (estilo sin elegir).
-  const [style, setStyleState] = useState<string>(() => (initialAutoStyle ? autoStyle(initialTopic) : ""));
-  const [styleTouched, setStyleTouched] = useState(!initialAutoStyle);
+  const [style, setStyleState] = useState<string>(() => (initialStyle && STYLES.includes(initialStyle) ? initialStyle : initialAutoStyle ? autoStyle(initialTopic) : ""));
+  const [styleTouched, setStyleTouched] = useState(!initialAutoStyle || Boolean(initialStyle));
   const setStyle = (v: string) => { setStyleTouched(true); setStyleState(v); };
   const [scriptChoice, setScriptChoice] = useState<ScriptChoice>("generated");
   const [ownText, setOwnText] = useState("");
@@ -133,10 +144,13 @@ export function NewVideoForm({
   const [ttsText, setTtsText] = useState("");
   const visualOwn = mode === "visual" && scriptChoice !== "generated";
   const textForCheck = mode === "visual" ? (visualOwn ? ownText : "") : avatarNarrationSource === "tts_text" ? ttsText : "";
-  const payload = { mode, topic, style, durationSeconds: selectedDuration, language, scriptChoice: mode === "visual" ? scriptChoice : "generated",
+  const profileDraft=useProductionProfileDraft(profileOwnerId,productionProfileRef,"short");
+  const initialProductionProfile=profileDraft.profile;
+  const profileBlocked=mode==="visual"&&Boolean(productionProfileRef&&!initialProductionProfile);
+  const payload = { ...(mode === "visual" && initialProductionProfile ? {productionProfile:initialProductionProfile}:{}), mode, topic, style, durationSeconds: selectedDuration, language, scriptChoice: mode === "visual" ? scriptChoice : "generated",
     ownText: textForCheck, adaptAccepted, avatarNarrationSource };
   const checkEnabled = Boolean(topic.trim() && style);
-  const checkState = useProductionCheck(payload, checkEnabled);
+  const checkState = useProductionCheck(payload, checkEnabled&&!profileBlocked);
   // The same functions the server enforces (form-production.ts → narration-fit.ts).
   // Fit of the own text (shown while «own» or «adapt» is chosen); it only BLOCKS when the text is narrated as is.
   const ownFit = visualOwn ? fitForDuration(narrationStats(ownText, language, "visual"), selectedDuration, availableDurations) : null;
@@ -146,14 +160,16 @@ export function NewVideoForm({
   const check = checkState.status === "done" ? checkState.check : null;
   const reconciliationBlocked = mode === "avatar" && blockAvatarReconciliation;
   const repeatBlockedByNewAvatarPhoto = mode === "avatar" && !avatarUsesExisting;
-  const disabledReason = reconciliationBlocked ? "Esta solicitud de avatar necesita conciliación antes de permitir otra creación." : !draftReady ? "Sincronizando borrador entre pestañas…" : repeatIntent && !repeatToken ? "No se puede identificar esta nueva solicitud de forma segura; actualiza el formulario." : localFit && !localFit.allowed ? "Corrige el texto o la duración antes de continuar; no se ha gastado nada."
+  const disabledReason = profileBlocked ? profileDraft.error??"Recuperando el brief privado…" : reconciliationBlocked ? "Esta solicitud de avatar necesita conciliación antes de permitir otra creación." : !draftReady ? "Sincronizando borrador entre pestañas…" : repeatIntent && !repeatToken ? "No se puede identificar esta nueva solicitud de forma segura; actualiza el formulario." : localFit && !localFit.allowed ? "Corrige el texto o la duración antes de continuar; no se ha gastado nada."
     : mode === "visual" && scriptChoice === "adapt" && !adaptAccepted ? "Acepta el costo de adaptar tu texto con IA o elige otra opción."
     : checkEnabled && checkState.status === "checking" ? "Comprobando datos, plan y recursos…"
     : check && check.outcome !== "ready" && (check.responsible === "cliente" || submitPays) ? check.next
     : null;
 
   return (
-    <form action={action} onSubmit={event => { if (!draftReady || reconciliationBlocked) event.preventDefault(); }} className="space-y-5">
+    <form action={action} onSubmit={event => { if (!draftReady || reconciliationBlocked || profileBlocked) event.preventDefault(); }} className="space-y-5">
+      {mode==="visual"&&productionProfileRef&&<input type="hidden" name="production_profile_ref" value={productionProfileRef}/>}
+      {mode === "visual" && initialProductionProfile && <input type="hidden" name="production_profile" value={JSON.stringify(initialProductionProfile)} />}
       <input type="hidden" name="submission_id" value={draftReady ? submissionId : ""} disabled={!draftReady} />
       {mode === "visual" && (
         <fieldset className="space-y-2.5">

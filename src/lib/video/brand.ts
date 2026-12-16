@@ -43,6 +43,7 @@ export const ProductionProfileSchema = z.object({
   category: z.enum(PRODUCTION_CATEGORIES),
   focus: z.enum(["documentary", "education"]).optional(),
   audience: z.string().trim().min(1).max(160).optional(),
+  direction: z.object({ narrative: z.string().max(180).optional(), tone: z.string().max(160).optional(), structure: z.string().max(160).optional(), visual: z.string().max(160).optional() }).strict().optional(),
   level: z.enum(["beginner", "intermediate", "advanced"]).optional(),
   brand: z.object({
     name: z.string().trim().min(1).max(120), slogan: z.string().trim().max(180).optional(),
@@ -72,7 +73,7 @@ export function resolveProductionProfile(raw: unknown, engine: ProductionEngine,
 export function productionProfileInstructions(p: ProductionProfile | undefined, engine: ProductionEngine): string {
   if (!p) return "";
   const rules = p.category === "advertising"
-    ? "PUBLICIDAD: presenta problema, propuesta de valor y beneficios aportados, prueba y UN CTA. No inventes precios, descuentos, plazos, certificaciones, comparaciones, características ni testimonios. Las afirmaciones del cliente son datos atribuidos, no verificación independiente. No añadas cifras ausentes de esos datos."
+    ? "PUBLICIDAD: conserva literalmente el nombre, eslogan y llamada a la acción proporcionados. Presenta problema, propuesta de valor y beneficios aportados, prueba y UN CTA. No inventes precios, descuentos, plazos, certificaciones, comparaciones, características ni testimonios. Las afirmaciones del cliente son datos atribuidos, no verificación independiente. No añadas cifras ausentes de esos datos."
     : p.category === "documentary_education" && p.focus === "education"
       ? "EDUCACIÓN: explica objetivos, conceptos y prerrequisitos; desarrolla ejemplos concretos en orden didáctico y cierra con una síntesis útil. Adapta vocabulario al nivel indicado; no confundas simplificación con hechos inventados."
       : p.category === "documentary_education"

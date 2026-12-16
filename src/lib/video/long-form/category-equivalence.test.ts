@@ -1,3 +1,4 @@
+import "@/lib/commercial/categories.test";
 // The shared contract/owner/asset tests run in the existing unit gate; no second CI pipeline.
 import "../ultra-quality.test";
 import { test } from "node:test";

@@ -209,19 +209,19 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
     const html = await o.p.content();
     ok("c5: El Duro no aparece para otra cuenta", !html.includes(DURO) && !/duro hans/i.test(html));
     const forced = await o.p.evaluate(async (v) => { const r = await fetch("/api/podcast", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "x", script: "A: hola que tal estás hoy\n\nB: muy bien gracias por preguntar", language: "es", voiceId: v, production: { mode: "conversation", style: "standard", dialogue: "A: hola que tal estás hoy\n\nB: muy bien gracias por preguntar", participants: [{ id: "A", voiceId: v }, { id: "B", voiceId: "VozCatalogoAna01" }] } }) }); return [r.status, await r.text()]; }, DURO);
-    ok("c5: forzar El Duro por API → rechazado", forced[0] === 400, forced.join(" "));
+    ok("c5: forzar El Duro por API → rechazado", forced[0] === 403 && /exclusivo del propietario/.test(forced[1]), forced.join(" "));
     const studioForced = await o.p.evaluate(async (v) => {
       const spec = { mode: "narracion", output: "audio", title: "Intruso estudio", language: "es", script: "Texto de prueba suficientemente largo para el esquema del estudio.", target_minutes: 1, participants: [{ id: "A", name: "X", voice_id: v, voice_kind: "clonada" }], visual: { provider: "solo_set" }, music: {}, budget_usd: 5 };
       const r = await fetch("/api/podcast/v3", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "create", spec }) });
       return [r.status, await r.text()];
     }, DURO);
-    ok("c5: estudio — otra cuenta fuerza El Duro simulado → rechazado", studioForced[0] === 400 && !/clonada"\s*:\s*"ok/.test(studioForced[1]), String(studioForced[1]).slice(0, 180));
+    ok("c5: estudio — otra cuenta fuerza El Duro simulado → rechazado", studioForced[0] === 403 && /exclusivo del propietario/.test(studioForced[1]) && !/clonada"\s*:\s*"ok/.test(studioForced[1]), String(studioForced[1]).slice(0, 180));
     const anyOwner = (await db.query("select id, audio_path from podcast_episodes where user_id=$1 and audio_path is not null limit 1", [OWNER.id])).rows[0];
     if (anyOwner) {
       const r = await o.p.goto(`${BASE}/dashboard/podcast/${anyOwner.id}`); const body = await o.p.content();
       ok("c5: página de episodio ajeno no accesible", r.status() === 404 || /no encontrado|404/i.test(body), String(r.status()));
       const t = await o.p.evaluate(async (id) => (await fetch(`/api/podcast/${id}/turns`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "ticket", mime: "audio/wav", size: 10 }) })).status, anyOwner.id);
-      ok("c5: API por turno de episodio ajeno → 404", t === 404, String(t));
+      ok("c5: API por turno ajeno → 403 exclusivo propietario", t === 403, String(t));
       const tok = await o.p.evaluate(() => { const k = Object.keys(localStorage).find((x) => x.includes("auth-token")); return k ? JSON.parse(localStorage.getItem(k)).access_token : null; }).catch(() => null) ?? (await o.ctx.cookies()).map((c) => c.value).join("");
       const st = (await fetch(`http://127.0.0.1:54821/storage/v1/object/videos/${anyOwner.audio_path}`, { headers: tok ? { authorization: `Bearer ${tok}` } : {} })).status; // fuera del navegador (CORS); sin firma y sin service role
       ok("c5: archivo privado ajeno no descargable sin firma", st >= 400, String(st));
@@ -312,7 +312,7 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
     // Aislamiento del video y topes
     const o = await session(OTHER, "intruso-c7");
     const vr = await o.p.evaluate(async (id) => (await fetch(`/api/podcast/${id}/video`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status, id);
-    ok("c7: otra cuenta no puede producir/ver el video ajeno (404)", vr === 404, String(vr));
+    ok("c7: otra cuenta no puede producir/ver el video ajeno (403 propietario)", vr === 403, String(vr));
     const vs = (await fetch(`http://127.0.0.1:54821/storage/v1/object/videos/${fin.video_path}`)).status;
     ok("c7: MP4 privado no descargable sin firma", vs >= 400, String(vs)); await o.ctx.close();
     const idB = await createEpisode(s.p, { tag: "c7-tope", title: "E2E caso 7 tope", conversation: true, script: "A: Texto nuevo nunca sintetizado para probar el tope de gasto.\n\nB: De acuerdo, sin presupuesto no debería narrarse nada.", voiceA: LEO, voiceB: ANA, nameA: "A", nameB: "B" });

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { ProductionProfileSchema, resolveProductionProfile, productionProfileInstructions, productionProfileIssues, type ProductionProfile } from "./brand";
-import { originalLogoDataUrl, loadOriginalBrandLogo, MAX_BRAND_LOGO_BYTES } from "./brand-asset";
+import { originalLogoDataUrl, loadOriginalBrandLogo, assertOriginalLogoDecodes, MAX_BRAND_LOGO_BYTES } from "./brand-asset";
 import { canAccessOwnerPodcast, isOwnerPodcastPath, canAccessLongFormBeta } from "./long-form/private-access";
 import { podcastWorkerOwnerAllowed } from "../podcast/v3/owner-check";
 import { buildScriptRequest, buildOwnScriptRequest } from "../ai/script";
@@ -10,7 +10,7 @@ import { scriptGenerationCeilingUsd } from "../supply/production-check";
 const owner = "11111111-1111-4111-8111-111111111111", other = "22222222-2222-4222-8222-222222222222";
 const confirmed = { id: owner, email_confirmed_at: "2026-12-16T00:00:00Z" };
 const env = { INTERNAL_PRODUCTION_OWNER_USER_ID: owner, BETA_QA_USER_IDS: other };
-const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6cWsAAAAASUVORK5CYII=", "base64");
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAABAAAAAICAYAAADwdn+XAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAF0lEQVQokWN4dn7+f0oww6gB/4dBGAAAOpipkD5b32AAAAAASUVORK5CYII=", "base64");
 const ad: ProductionProfile = {category:"advertising",brand:{name:"Marca",description:"Servicio aportado por el cliente",facts:[{claim:"Garantía de 2 años",evidence:"Ficha aportada por el cliente"}],callToAction:"Consulta condiciones",logo:{path:owner+"/brand/original.png",mime:"image/png",sha256:createHash("sha256").update(png).digest("hex")}}};
 test("owner gate ignores beta, email likeness and client roles, and needs confirmed identity",()=>{
  assert.equal(canAccessOwnerPodcast(confirmed,env),true);
@@ -128,4 +128,10 @@ test("disposable E2E schema matches the existing production context column, guar
  assert.ok(seed.indexOf("raise exception")<seed.indexOf("alter table public.video_requests"));
  const setup=readFileSync("scripts/harness/e2e/infra/setup.sh","utf8");
  assert.match(setup,/COMMON="INTERNAL_PRODUCTION_OWNER_USER_ID=\$OWNER_ID/);
+});
+
+test("a digest and valid image header never substitute for a successful full decode",async()=>{
+ const corrupt=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6cWsAAAAASUVORK5CYII=","base64");
+ await assert.rejects(assertOriginalLogoDecodes(corrupt),/decodificar/);
+ await assertOriginalLogoDecodes(png);
 });

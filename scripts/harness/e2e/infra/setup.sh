@@ -23,8 +23,15 @@ if ! node -e 'process.exit(+process.versions.node.split(".")[0] >= 22 ? 0 : 1)' 
 [ -d "$E2E_HOME/deps/node_modules/playwright" ] || npm install --silent --no-audit --no-fund --prefix "$E2E_HOME/deps" playwright@1.48.2 pg@8.13.1
 [ -d "$REPO/node_modules" ] || (cd "$REPO" && npm ci --no-audit --no-fund)
 # Chrome headless shell con H.264 (el de Playwright no reproduce MP4): el que usa Remotion
-(cd "$REPO" && npx remotion browser ensure >/dev/null)
-CHROME=$(ls "$REPO"/node_modules/.remotion/chrome-headless-shell/*/chrome-headless-shell-*/chrome-headless-shell | head -1)
+if [ -n "${E2E_CHROME:-}" ]; then
+  [ -x "$E2E_CHROME" ] || { echo "FAIL browser executable unavailable"; exit 1; }
+  CHROME="$E2E_CHROME"; CHROME_MODE="${REMOTION_CHROME_MODE:-chrome-for-testing}"
+  "$CHROME" --version
+else
+  (cd "$REPO" && npx remotion browser ensure >/dev/null)
+  CHROME=$(ls "$REPO"/node_modules/.remotion/chrome-headless-shell/*/chrome-headless-shell-*/chrome-headless-shell | head -1)
+  CHROME_MODE=headless-shell
+fi
 
 # Secretos locales aleatorios (nunca versionados)
 if [ ! -f "$E2E_HOME/secrets/jwt.env" ]; then (umask 077; echo "GW_JWT_SECRET=$(openssl rand -hex 32)" > "$E2E_HOME/secrets/jwt.env"); fi
@@ -58,7 +65,7 @@ GH_WORKER_REPO=local/test"
 printf '%s\n' "$COMMON" "SCRIPT_PROVIDER=anthropic" "ANTHROPIC_API_KEY=local-fake-anthropic" "ANTHROPIC_BASE_URL=http://127.0.0.1:54500" \
   "INTERNAL_PRODUCTION_OWNER_USER_ID=$OWNER_ID" "IMAGE_PROVIDER=openai" "OPENAI_API_KEY=local-fake-openai" > "$E2E_HOME/secrets/next.env"
 printf '%s\n' "$COMMON" "SCRIPT_PROVIDER=fixture" "IMAGE_PROVIDER=fixture" "ATOMIVID_WORKER_LOCAL_FIXTURE=1" \
-  "REMOTION_BROWSER_EXECUTABLE=$CHROME" "REMOTION_CHROME_MODE=headless-shell" "PATH=$PATH" "HOME=$HOME" \
+  "REMOTION_BROWSER_EXECUTABLE=$CHROME" "REMOTION_CHROME_MODE=$CHROME_MODE" "PATH=$PATH" "HOME=$HOME" \
   | node -e 'const l=require("fs").readFileSync(0,"utf8").trim().split("\n");console.log(JSON.stringify(Object.fromEntries(l.map(x=>[x.slice(0,x.indexOf("=")),x.slice(x.indexOf("=")+1)]))))' > "$E2E_HOME/secrets/worker-env.json"
 )
 echo "CHROME=$CHROME" > "$E2E_HOME/paths.env"; echo "PG_BIN=$PG_BIN" >> "$E2E_HOME/paths.env"; echo "PGPORT=$PGPORT" >> "$E2E_HOME/paths.env"

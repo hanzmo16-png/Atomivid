@@ -1,7 +1,8 @@
 /**
- * Simple UX — portada «¿Qué quieres crear hoy?» (T-20261030-1313-chatgpt-01). USD 0, todo en 127.0.0.1 (mismo arnés que
- * qa-aceptacion). Samsung 390x844 y escritorio 1440x900: tres formatos, idea, Automático por defecto, «Continuar» a las
- * rutas reales, cero desbordamiento horizontal, sin herramientas internas y sin envíos (POST) desde la portada.
+ * Portada (T-20261030-1313-chatgpt-01, actualizada con el rediseño comercial: docs/commercial-redesign). USD 0, todo en
+ * 127.0.0.1 (mismo arnés que qa-aceptacion). Samsung 390x844 y escritorio 1440x900: cuatro categorías, formulario de la
+ * categoría, «Continuar» a los formularios reales de los motores, cero desbordamiento horizontal, sin herramientas
+ * internas y sin envíos (POST) desde la portada.
  * Solo abre páginas y formularios: no crea solicitudes ni autoriza nada.
  *
  *   E2E_OUT=<dir> node home.cjs     (lanzado por infra/run-e2e.sh con E2E_SCRIPT=simple-ux/home.cjs)
@@ -47,57 +48,49 @@ const overflow = (p) => p.evaluate(() => document.documentElement.scrollWidth - 
 
       await home();
       await p.screenshot({ path: path.join(OUT, `${dev}-01-portada.png`), fullPage: true });
+      // Rediseño comercial (docs/commercial-redesign): la portada empieza por «¿Qué clase de video quieres producir?» con
+      // cuatro categorías sobre los motores Long Form y Reel. Podcast ya no es una opción pública de la portada.
       const root = p.getByTestId("crear-inicio");
-      check(`[${dev}] pregunta «¿Qué quieres crear hoy?»`, (await root.getByRole("heading", { level: 2 }).first().innerText()).includes("¿Qué quieres crear hoy?"));
-      const titles = (await root.locator('[role="radio"]').allInnerTexts()).map((t) => t.split("\n")[0]);
-      check(`[${dev}] solo tres opciones: Reel, Podcast y Video de YouTube`, titles.join("|") === "Reel|Podcast|Video de YouTube", titles);
-      check(`[${dev}] campo «Describe tu idea…»`, (await p.getByTestId("crear-idea").getAttribute("placeholder")) === "Describe tu idea…");
-      check(`[${dev}] Automático elegido por defecto; Personalizado disponible`, await p.getByTestId("crear-modo-auto").isChecked() && !(await p.getByTestId("crear-modo-custom").isChecked()));
-      check(`[${dev}] una sola acción principal «Continuar», deshabilitada con motivo hasta elegir`, (await root.locator("button:not([role=radio])").count()) === 1 && await p.getByTestId("crear-continuar").isDisabled() && /Elige/.test(await p.getByTestId("crear-motivo").innerText()));
+      check(`[${dev}] pregunta «¿Qué clase de video quieres producir?»`, (await root.getByRole("heading", { level: 2 }).first().innerText()).includes("¿Qué clase de video quieres producir?"));
+      const cats = await root.locator("[data-testid^=categoria-]").evaluateAll((li) => li.map((x) => x.getAttribute("data-testid")));
+      check(`[${dev}] cuatro categorías comerciales`, cats.join("|") === "categoria-youtube|categoria-reels|categoria-documental|categoria-publicidad", cats);
+      check(`[${dev}] Podcast no es una opción de la portada`, await root.locator("[data-testid=crear-podcast], [data-testid=categoria-podcast]").count() === 0);
       const ov = await overflow(p); check(`[${dev}] sin desplazamiento horizontal en la portada`, ov <= 1, `${ov}px`);
       const hrefs = await root.locator("a[href]").evaluateAll((a) => a.map((x) => x.getAttribute("href")));
-      check(`[${dev}] accesos secundarios solo a rutas existentes, sin herramientas internas`, hrefs.every((h) => ["#proyectos", "/dashboard/billing"].includes(h)), hrefs);
+      check(`[${dev}] la portada solo enlaza a categorías existentes y al plan`, hrefs.every((h) => /^\/dashboard\/crear\/(youtube|reels|documental|publicidad)$/.test(h) || h === "/dashboard/billing"), hrefs);
       const text = await root.innerText();
       check(`[${dev}] sin lenguaje técnico en la portada`, !/dry run|command center|log|github|visual-test|webhook|worker/i.test(text), text.slice(0, 200));
       check(`[${dev}] «Mis proyectos» sigue en la misma pantalla`, await p.locator("#proyectos").count() === 1);
 
-      // Reel en Automático: abre el formulario real con la idea y un estilo ya elegido.
-      await p.getByTestId("crear-reel").click(); await p.getByTestId("crear-idea").fill(IDEA);
+      // Reels: la tarjeta abre su formulario y «Continuar» abre el formulario real del Reel con la idea y el estilo.
+      await p.getByTestId("categoria-reels").locator("a").click(); await p.waitForURL(/\/dashboard\/crear\/reels/);
+      await p.getByTestId("brief-reels").waitFor();
+      await p.getByLabel("Tu idea").fill(IDEA); await p.getByTestId("contenido-terror").click();
       await p.screenshot({ path: path.join(OUT, `${dev}-02-reel-elegido.png`), fullPage: true });
-      await p.getByTestId("crear-continuar").click(); await p.waitForURL(/\/dashboard\/new\?formato=reel/);
+      await p.getByTestId("brief-continuar").click(); await p.waitForURL(/\/dashboard\/new\?formato=reel/);
       await p.locator("textarea#topic, input#topic").first().waitFor();
       check(`[${dev}] Reel abre /dashboard/new con la idea escrita`, (await p.locator("#topic").inputValue()) === IDEA);
-      check(`[${dev}] Reel Automático: estilo elegido según la idea`, (await p.locator("select#style").inputValue()) === "Historias de terror", await p.locator("select#style").inputValue());
+      check(`[${dev}] Reel: el tipo de contenido elegido llega como estilo`, (await p.locator("select#style").inputValue()) === "Historias de terror", await p.locator("select#style").inputValue());
       const ov2 = await overflow(p); check(`[${dev}] formulario del Reel sin desplazamiento horizontal`, ov2 <= 1, `${ov2}px`);
       await p.screenshot({ path: path.join(OUT, `${dev}-03-reel-formulario.png`), fullPage: true });
-      await p.goBack(); await p.getByTestId("crear-inicio").waitFor();
-      check(`[${dev}] volver atrás regresa a la portada`, /\/dashboard$|\/dashboard\?|\/dashboard#/.test(p.url()) || p.url().endsWith("/dashboard"), p.url());
-
-      // Reel en Personalizado: sin estilo automático.
-      await home(); await p.getByTestId("crear-reel").click(); await p.getByTestId("crear-idea").fill(IDEA); await p.getByTestId("crear-modo-custom").check();
-      await p.getByTestId("crear-continuar").click(); await p.waitForURL(/modo=personalizado/); await p.locator("select#style").waitFor();
-      check(`[${dev}] Reel Personalizado: el estilo lo elige la persona`, (await p.locator("select#style").inputValue()) === "");
+      await p.goBack(); await p.getByTestId("brief-reels").waitFor();
+      check(`[${dev}] volver atrás regresa al formulario de la categoría`, /\/dashboard\/crear\/reels/.test(p.url()), p.url());
 
       // Entrada directa a /dashboard/new: igual que antes (sin estilo automático).
       await p.goto(`${BASE}/dashboard/new`);
-      check(`[${dev}] /dashboard/new directo sin cambios`, await p.getByTestId("crear-inicio").count() === 0);
+      check(`[${dev}] /dashboard/new directo sin cambios`, await p.getByTestId("crear-inicio").count() === 0 && await p.getByTestId("desde-categoria").count() === 0);
 
-      // Podcast y YouTube: ruta real o «Disponible pronto».
-      for (const [id, re, field] of [["podcast", /\/dashboard\/podcast/, null], ["youtube", /\/dashboard\/long-form\/new/, "input[name=topic]"]]) {
-        await home(); const card = p.getByTestId(`crear-${id}`);
-        if ((await card.getAttribute("aria-disabled")) === "true") {
-          await card.click(); check(`[${dev}] ${id}: sin acceso se explica y no avanza`, await p.getByTestId("crear-continuar").isDisabled() && /Disponible pronto/.test(await p.getByTestId("crear-motivo").innerText()));
-          continue;
-        }
-        await card.click(); await p.getByTestId("crear-idea").fill(IDEA);
-        if (id === "podcast") {
-          const note = await p.getByTestId("crear-nota").innerText();
-          check(`[${dev}] podcast: Personalizado lleva la idea; Automático la escribe en contenido`, /Personalizado/.test(note) && /Automático/.test(note) && /paso de contenido/.test(note), note);
-        }
-        await p.getByTestId("crear-continuar").click(); await p.waitForURL(re);
-        if (field) check(`[${dev}] ${id}: abre su formulario con la idea como tema`, (await p.locator(field).inputValue()) === IDEA.slice(0, 200));
-        else check(`[${dev}] ${id}: abre la ruta real`, re.test(p.url()), p.url());
-        await p.screenshot({ path: path.join(OUT, `${dev}-04-${id}.png`), fullPage: true });
+      // YouTube: ruta real o «Disponible pronto» (sin enlace).
+      await home();
+      const yt = p.getByTestId("categoria-youtube");
+      if ((await yt.getAttribute("data-available")) !== "1") {
+        check(`[${dev}] youtube: sin acceso se explica y no tiene enlace`, await yt.locator("a").count() === 0 && /Disponible pronto/.test(await yt.innerText()));
+      } else {
+        await yt.locator("a").click(); await p.getByTestId("brief-youtube").waitFor();
+        await p.getByLabel("¿De qué trata tu video?").fill(IDEA.slice(0, 150));
+        await p.getByTestId("brief-continuar").click(); await p.waitForURL(/\/dashboard\/long-form\/new/);
+        check(`[${dev}] youtube: abre su formulario con la idea y el perfil como tema`, (await p.locator("input[name=topic]").inputValue()) === `${IDEA.slice(0, 150)} (documental cinematográfico)`);
+        await p.screenshot({ path: path.join(OUT, `${dev}-04-youtube.png`), fullPage: true });
       }
 
       // Podcast Personalizado: con un borrador en el paso 9, la entrada nueva abre Participantes y no lo borra.
@@ -119,11 +112,8 @@ const overflow = (p) => p.evaluate(() => document.documentElement.scrollWidth - 
       check(`[${dev}] /dashboard/podcast directo reanuda el borrador del paso 9`, /Paso 4 de 4: Revisar y generar/.test(resumed) && resumedBody.includes(PRIOR_TITLE), resumed);
       check(`[${dev}] la entrada directa no aparca el borrador`, await p.getByTestId("podcast-recuperar-borrador").count() === 0);
 
-      await home();
-      await p.getByTestId("crear-podcast").click();
-      await p.getByTestId("crear-idea").fill(IDEA);
-      await p.getByTestId("crear-modo-custom").check();
-      await p.getByTestId("crear-continuar").click();
+      // Podcast es un estudio privado del dueño (rediseño comercial): la entrada «Personalizado» se abre con su URL.
+      await p.goto(`${BASE}/dashboard/podcast?${new URLSearchParams({ modo: "personalizado", entrada: `nueva-${require("node:crypto").randomUUID()}`, idea: IDEA })}`);
       await p.waitForURL(/\/dashboard\/podcast\?/);
       await p.locator('[data-testid="podcast-wizard"][data-hydrated="1"]').waitFor();
       await p.getByTestId("wizard-step-title").filter({ hasText: "Contenido" }).waitFor();

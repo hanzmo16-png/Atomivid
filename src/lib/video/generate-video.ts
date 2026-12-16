@@ -87,12 +87,14 @@ export async function generateVideoFromScript({
   flux,
   endCardText = reelEndCardText(),
   customerLogoUrl,
+  customerAccentColor,
   beforeNewPaidCall,
 }: {
   /** Worker only: proves the attempt is still active right before each NEW paid submission (see active-attempt.ts). */
   beforeNewPaidCall?: () => Promise<void>;
   supabase: SupabaseClient;
   customerLogoUrl?: string;
+  customerAccentColor?: string;
   /** CTA opcional de cierre (últimos 1,5 s). Por defecto REEL_END_CARD_TEXT (apagado si está vacío). */
   endCardText?: string | null;
   /**
@@ -741,6 +743,7 @@ export async function generateVideoFromScript({
   const renderStartedAt = Date.now();
   const rawOutputPath = await renderVerticalReel({
     customerLogoUrl,
+  customerAccentColor,
     audioUrl,
     musicUrl,
     scenes: renderScenes,
@@ -881,6 +884,7 @@ async function uploadToStorage(
 
 async function renderVerticalReel({
   customerLogoUrl,
+  customerAccentColor,
   audioUrl,
   musicUrl,
   scenes,
@@ -890,6 +894,7 @@ async function renderVerticalReel({
   endCardText,
 }: {
   customerLogoUrl?: string;
+  customerAccentColor?: string;
   audioUrl: string;
   musicUrl?: string;
   scenes: Scene[];
@@ -911,13 +916,14 @@ async function renderVerticalReel({
 
   const inputProps = {
     customerLogoUrl,
+  customerAccentColor,
     audioUrl,
     musicUrl,
     scenes,
     captions,
     narrationGaps,
     durationSeconds,
-    accentColor: getAccentColor(),
+    accentColor: customerAccentColor ?? getAccentColor(),
     showLogo: shouldShowLogo(),
     endCardText,
   };
