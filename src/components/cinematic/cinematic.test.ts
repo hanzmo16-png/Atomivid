@@ -47,8 +47,12 @@ test("reducir movimiento, ahorro de datos y 2G → póster fijo; normal → vide
 
 test("estudios: rutas reales, permisos respetados, sin acceso → «Disponible pronto» sin enlace activo; Command Center solo dueño", () => {
   const none = studiosFor({ longForm: false, podcast: false, audioStudio: false, commandCenter: false });
-  assert.deepEqual(none.map((s) => [s.id, s.available]), [["long-form", false], ["reels", true], ["podcast", false], ["audio-podcast", false]]);
-  const all = studiosFor({ longForm: true, podcast: true, audioStudio: true, commandCenter: true });
+  // Rediseño comercial: Podcast y Audio Podcast solo se listan al dueño (estudios privados), marcados como internos.
+  assert.deepEqual(none.map((s) => [s.id, s.available]), [["long-form", false], ["reels", true]]);
+  const customer = studiosFor({ longForm: true, podcast: true, audioStudio: true, commandCenter: false });
+  assert.deepEqual(customer.map((s) => s.id), ["long-form", "reels"]);
+  const all = studiosFor({ longForm: true, podcast: true, audioStudio: true, commandCenter: true, owner: true });
+  assert.ok(all.filter((s) => s.id === "podcast" || s.id === "audio-podcast").every((s) => s.internal));
   assert.deepEqual(all.map((s) => s.href), ["/dashboard/long-form/new", "/dashboard/new?formato=reel", "/dashboard/podcast", "/dashboard/audio-studio", "/dashboard/command-center"]);
   for (const s of all) {
     const route = s.href.split("?")[0].replace("/dashboard", "src/app/dashboard");
@@ -88,6 +92,8 @@ test("duración medida en formato corto; sin medición válida no se muestra", (
 test("dock móvil solo en Inicio y Plan (no tapa las barras fijas de los estudios)", () => {
   assert.equal(dockVisibleOn("/dashboard"), true);
   assert.equal(dockVisibleOn("/dashboard/billing"), true);
+  assert.equal(dockVisibleOn("/dashboard/crear"), true);
+  assert.equal(dockVisibleOn("/dashboard/crear/publicidad"), false);
   assert.equal(dockVisibleOn("/dashboard/podcast"), false);
   assert.equal(dockVisibleOn("/dashboard/new"), false);
   assert.equal(dockVisibleOn("/dashboard/audio-studio"), false);

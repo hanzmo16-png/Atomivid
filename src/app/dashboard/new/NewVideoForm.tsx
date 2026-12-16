@@ -48,6 +48,9 @@ export function NewVideoForm({
   initialMode = "visual",
   initialTopic = "",
   initialAutoStyle = false,
+  initialStyle = null,
+  initialDuration = null,
+  initialLanguage = null,
   blockAvatarReconciliation = false,
   maxAvatarDurationSeconds = 45,
   reelVoiceSelectionEnabled = false,
@@ -63,6 +66,10 @@ export function NewVideoForm({
   initialTopic?: string;
   /** Modo Automático de la portada: el estilo se deduce de la idea hasta que la persona lo cambie. */
   initialAutoStyle?: boolean;
+  /** Categoría comercial (/dashboard/crear): estilo, duración e idioma ya elegidos. Solo valores que este formulario ofrece. */
+  initialStyle?: string | null;
+  initialDuration?: number | null;
+  initialLanguage?: "es" | "en" | null;
   blockAvatarReconciliation?: boolean;
   maxAvatarDurationSeconds?: number;
   reelVoiceSelectionEnabled?: boolean;
@@ -71,8 +78,8 @@ export function NewVideoForm({
   fluxReelEnabled?: boolean;
 }) {
   const [mode, setMode] = useState<VideoMode>(avatarModeEnabled ? initialMode : "visual");
-  const [language, setLanguage] = useState<"es" | "en">("es");
-  const [duration, setDuration] = useState(30);
+  const [language, setLanguage] = useState<"es" | "en">(initialLanguage ?? "es");
+  const [duration, setDuration] = useState(initialDuration ?? 30);
   // Elevado desde AvatarFields (ver ese archivo) para poder ocultar el
   // selector 30/60/90 de aquí abajo cuando corresponda — contrato de
   // duración (RC QA 2026-09-25): "recording"/"tts_text" usan la duración
@@ -124,8 +131,8 @@ export function NewVideoForm({
   const [topic, setTopic] = useState(initialTopic.slice(0, 500));
   // Modo Automático (portada Simple UX): el estilo se elige a partir de la idea hasta que la persona lo cambie a mano.
   // Sin venir de la portada en Automático, el formulario queda como siempre (estilo sin elegir).
-  const [style, setStyleState] = useState<string>(() => (initialAutoStyle ? autoStyle(initialTopic) : ""));
-  const [styleTouched, setStyleTouched] = useState(!initialAutoStyle);
+  const [style, setStyleState] = useState<string>(() => (initialStyle && STYLES.includes(initialStyle) ? initialStyle : initialAutoStyle ? autoStyle(initialTopic) : ""));
+  const [styleTouched, setStyleTouched] = useState(!initialAutoStyle || Boolean(initialStyle));
   const setStyle = (v: string) => { setStyleTouched(true); setStyleState(v); };
   const [scriptChoice, setScriptChoice] = useState<ScriptChoice>("generated");
   const [ownText, setOwnText] = useState("");

@@ -1,0 +1,263 @@
+{
+  "base": "http://127.0.0.1:3100",
+  "total": 64,
+  "failed": 0,
+  "results": [
+    {
+      "name": "cliente: 4 categorías; YouTube y Documentales «pronto», Reels y Publicidad disponibles",
+      "ok": true
+    },
+    {
+      "name": "cliente: las no disponibles no tienen enlace",
+      "ok": true
+    },
+    {
+      "name": "cliente: sin Podcast ni Audio Podcast en cabecera, fila de estudios ni tarjetas",
+      "ok": true
+    },
+    {
+      "name": "cliente: «Nuevo video» abre las categorías",
+      "ok": true
+    },
+    {
+      "name": "cliente teléfono: sin desborde horizontal en portada",
+      "ok": true
+    },
+    {
+      "name": "cliente-portada: axe WCAG 2.1 A/AA sin violaciones serias/críticas en los contenedores del rediseño",
+      "ok": true
+    },
+    {
+      "name": "cliente: /dashboard/crear/youtube sin permiso → 404",
+      "ok": true
+    },
+    {
+      "name": "categoría inexistente → 404",
+      "ok": true
+    },
+    {
+      "name": "los únicos errores durante los 404 provocados son esos 404",
+      "ok": true
+    },
+    {
+      "name": "cliente: Publicidad horizontal deshabilitada sin Long Form",
+      "ok": true
+    },
+    {
+      "name": "Publicidad: logotipo y colores se declaran no disponibles",
+      "ok": true
+    },
+    {
+      "name": "Publicidad vacía: 3 errores, en role=alert y con el foco",
+      "ok": true
+    },
+    {
+      "name": "Publicidad: sigue en la misma página (nada creado)",
+      "ok": true
+    },
+    {
+      "name": "Publicidad: el brief contiene todos los campos comerciales",
+      "ok": true
+    },
+    {
+      "name": "Publicidad: resumen muestra motor Reel y 15 s",
+      "ok": true
+    },
+    {
+      "name": "Publicidad teléfono: sin desborde horizontal",
+      "ok": true
+    },
+    {
+      "name": "cliente-publicidad: axe WCAG 2.1 A/AA sin violaciones serias/críticas en los contenedores del rediseño",
+      "ok": true
+    },
+    {
+      "name": "Continuar → formulario real del Reel con categoría",
+      "ok": true
+    },
+    {
+      "name": "Reel precargado: tema, estilo «Humor» y aviso de categoría",
+      "ok": true
+    },
+    {
+      "name": "Reel precargado: duración 15 s",
+      "ok": true
+    },
+    {
+      "name": "cliente: consola sin errores",
+      "ok": true
+    },
+    {
+      "name": "dueño phone: 4 categorías disponibles",
+      "ok": true
+    },
+    {
+      "name": "dueño phone: sin desborde en portada",
+      "ok": true
+    },
+    {
+      "name": "dueño phone: /dashboard/crear con h1",
+      "ok": true
+    },
+    {
+      "name": "dueño phone: formulario youtube sin desborde",
+      "ok": true
+    },
+    {
+      "name": "dueño phone: formulario reels sin desborde",
+      "ok": true
+    },
+    {
+      "name": "dueño phone: formulario documental sin desborde",
+      "ok": true
+    },
+    {
+      "name": "dueño phone: formulario publicidad sin desborde",
+      "ok": true
+    },
+    {
+      "name": "dueño phone: consola sin errores",
+      "ok": true
+    },
+    {
+      "name": "dueño small: 4 categorías disponibles",
+      "ok": true
+    },
+    {
+      "name": "dueño small: sin desborde en portada",
+      "ok": true
+    },
+    {
+      "name": "dueño small: /dashboard/crear con h1",
+      "ok": true
+    },
+    {
+      "name": "dueño small: formulario youtube sin desborde",
+      "ok": true
+    },
+    {
+      "name": "dueño small: formulario reels sin desborde",
+      "ok": true
+    },
+    {
+      "name": "dueño small: formulario documental sin desborde",
+      "ok": true
+    },
+    {
+      "name": "dueño small: formulario publicidad sin desborde",
+      "ok": true
+    },
+    {
+      "name": "dueño small: consola sin errores",
+      "ok": true
+    },
+    {
+      "name": "dueño tablet: 4 categorías disponibles",
+      "ok": true
+    },
+    {
+      "name": "dueño tablet: sin desborde en portada",
+      "ok": true
+    },
+    {
+      "name": "dueño tablet: /dashboard/crear con h1",
+      "ok": true
+    },
+    {
+      "name": "dueño tablet: formulario youtube sin desborde",
+      "ok": true
+    },
+    {
+      "name": "dueño tablet: formulario reels sin desborde",
+      "ok": true
+    },
+    {
+      "name": "dueño tablet: formulario documental sin desborde",
+      "ok": true
+    },
+    {
+      "name": "dueño tablet: formulario publicidad sin desborde",
+      "ok": true
+    },
+    {
+      "name": "dueño tablet: consola sin errores",
+      "ok": true
+    },
+    {
+      "name": "dueño desktop: 4 categorías disponibles",
+      "ok": true
+    },
+    {
+      "name": "dueño desktop: sin desborde en portada",
+      "ok": true
+    },
+    {
+      "name": "dueño: Podcast y Audio Podcast listados como privados",
+      "ok": true
+    },
+    {
+      "name": "dueño desktop: /dashboard/crear con h1",
+      "ok": true
+    },
+    {
+      "name": "dueño desktop: formulario youtube sin desborde",
+      "ok": true
+    },
+    {
+      "name": "duenio-youtube: axe WCAG 2.1 A/AA sin violaciones serias/críticas en los contenedores del rediseño",
+      "ok": true
+    },
+    {
+      "name": "dueño desktop: formulario reels sin desborde",
+      "ok": true
+    },
+    {
+      "name": "duenio-reels: axe WCAG 2.1 A/AA sin violaciones serias/críticas en los contenedores del rediseño",
+      "ok": true
+    },
+    {
+      "name": "dueño desktop: formulario documental sin desborde",
+      "ok": true
+    },
+    {
+      "name": "duenio-documental: axe WCAG 2.1 A/AA sin violaciones serias/críticas en los contenedores del rediseño",
+      "ok": true
+    },
+    {
+      "name": "dueño desktop: formulario publicidad sin desborde",
+      "ok": true
+    },
+    {
+      "name": "duenio-publicidad: axe WCAG 2.1 A/AA sin violaciones serias/críticas en los contenedores del rediseño",
+      "ok": true
+    },
+    {
+      "name": "YouTube: costo máximo del guion del servidor para 12 min",
+      "ok": true
+    },
+    {
+      "name": "YouTube → Long Form precargado (tema con perfil, 12 min, idioma)",
+      "ok": true
+    },
+    {
+      "name": "Documental: brief con audiencia, profundidad, tono, estructura y estilo visual",
+      "ok": true
+    },
+    {
+      "name": "Documental: brief > 200 bloquea sin navegar",
+      "ok": true
+    },
+    {
+      "name": "Reels: radios navegables con teclado (flecha mueve la selección)",
+      "ok": true
+    },
+    {
+      "name": "Publicidad horizontal → Long Form 3 min",
+      "ok": true
+    },
+    {
+      "name": "dueño desktop: consola sin errores",
+      "ok": true
+    }
+  ]
+}
