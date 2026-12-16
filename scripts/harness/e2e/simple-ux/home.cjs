@@ -89,7 +89,9 @@ const overflow = (p) => p.evaluate(() => document.documentElement.scrollWidth - 
         await yt.locator("a").click(); await p.getByTestId("brief-youtube").waitFor();
         await p.getByLabel("¿De qué trata tu video?").fill(IDEA.slice(0, 150));
         await p.getByTestId("brief-continuar").click(); await p.waitForURL(/\/dashboard\/long-form\/new/);
-        check(`[${dev}] youtube: abre su formulario con la idea y el perfil como tema`, (await p.locator("input[name=topic]").inputValue()) === `${IDEA.slice(0, 150)} (documental cinematográfico)`);
+        await p.waitForFunction(() => !!document.querySelector('input[name="production_profile"]')?.value);
+        const profile = JSON.parse(await p.locator('input[name="production_profile"]').inputValue());
+        check(`[${dev}] youtube: idea íntegra y dirección estructurada fuera de la URL`, (await p.locator("input[name=topic]").inputValue()) === IDEA.slice(0, 150) && profile.category === "youtube" && profile.direction?.narrative === "documental cinematográfico" && !new URL(p.url()).searchParams.has("production_profile"));
         await p.screenshot({ path: path.join(OUT, `${dev}-04-youtube.png`), fullPage: true });
       }
 
