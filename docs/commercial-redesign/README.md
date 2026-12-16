@@ -1,6 +1,6 @@
 # Rediseño comercial ATOMIVID — categorías sobre dos motores
 
-Rama `claude/commercial-redesign-20261216`, basada en `main` @ `a1c928915416a77180855d7692a90fef8a1f55eb`. Este cambio es solo de interfaz, navegación y experiencia. No incluye migraciones, secretos, proveedores de pago, cambios de datos, fusión ni despliegue; la integración y la liberación son de Codex.
+Rama `claude/commercial-redesign-20261216`, basada en la rama por defecto `claude/atomivid-mvp-setup-0079jv` @ `a1c928915416a77180855d7692a90fef8a1f55eb`. Este cambio es solo de interfaz, navegación y experiencia. No incluye migraciones, secretos, proveedores de pago, cambios de datos, fusión ni despliegue; la integración y la liberación son de Codex.
 
 ## Qué cambia para el cliente
 
