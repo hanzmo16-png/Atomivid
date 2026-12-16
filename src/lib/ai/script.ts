@@ -345,10 +345,12 @@ export async function regenerateScene({
   style,
   script,
   sceneIndex,
+  productionProfile,
 }: {
   topic: string;
   style: string;
   script: VideoScript;
+  productionProfile?: ProductionProfile;
   sceneIndex: number;
 }): Promise<VideoScriptScene> {
   const current = script.segments[sceneIndex];
@@ -369,7 +371,7 @@ export async function regenerateScene({
       "UNA SOLA escena de un guion ya existente, manteniendo el mismo " +
       "idioma, tono y continuidad con las escenas vecinas. No repitas la " +
       "versión anterior — dala un giro distinto (otro ángulo, otro dato, " +
-      "otra forma de decirlo) mientras encaja en el mismo lugar del guion.",
+      "otra forma de decirlo) mientras encaja en el mismo lugar del guion." + productionProfileInstructions(productionProfile,"short"),
     messages: [
       {
         role: "user" as const,

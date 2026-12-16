@@ -110,3 +110,22 @@ test("production pipeline rejects a non-owner before claim, ledger or any provid
  try {await assert.rejects(runEpisode({} as Parameters<typeof runEpisode>[0],ctx),/PODCAST_OWNER_REQUIRED/);assert.equal(claims,0);}
  finally {if(saved===undefined)delete process.env.INTERNAL_PRODUCTION_OWNER_USER_ID;else process.env.INTERNAL_PRODUCTION_OWNER_USER_ID=saved;}
 });
+
+test("persisted readiness and scene editing retain the same profile and financial controls",async()=>{
+ const {readFileSync}=await import("node:fs");
+ const readiness=readFileSync("src/app/api/generate/[id]/readiness/route.ts","utf8");
+ const scene=readFileSync("src/app/api/generate/[id]/script/regenerate-scene/route.ts","utf8");
+ assert.match(readiness,/long_form_production_plan, audiovisual_direction/);
+ assert.match(scene,/resolveProductionProfile\(videoRequest.audiovisual_direction\?\.productionProfile, "short", user.id\)/);
+ assert.match(scene,/scriptProvider.regenerateScene\(\{\s*productionProfile/);
+ assert.match(scene,/assertCanGenerate/);assert.match(scene,/sceneRegenerationsMax/);assert.match(scene,/productionProfileIssues/);
+});
+
+test("disposable E2E schema matches the existing production context column, guarded against production",async()=>{
+ const {readFileSync}=await import("node:fs");const seed=readFileSync("scripts/harness/e2e/infra/seed-config.sql","utf8");
+ assert.match(seed,/current_database\(\) <> 'atomivid'/);assert.match(seed,/inet_server_addr\(\)/);
+ assert.match(seed,/add column if not exists audiovisual_direction jsonb/);
+ assert.ok(seed.indexOf("raise exception")<seed.indexOf("alter table public.video_requests"));
+ const setup=readFileSync("scripts/harness/e2e/infra/setup.sh","utf8");
+ assert.match(setup,/COMMON="INTERNAL_PRODUCTION_OWNER_USER_ID=\$OWNER_ID/);
+});

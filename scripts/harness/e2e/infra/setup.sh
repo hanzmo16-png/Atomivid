@@ -41,7 +41,8 @@ server-port = 3001
 db-pool = 20
 CONF
 OWNER_ID=$(node -e 'console.log(require(process.argv[1])[0].id)' "$HERE/users.json"); OWNER_EMAIL=$(node -e 'console.log(require(process.argv[1])[0].email)' "$HERE/users.json")
-COMMON="NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321
+COMMON="INTERNAL_PRODUCTION_OWNER_USER_ID=$OWNER_ID
+NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321
 NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON
 SUPABASE_SERVICE_ROLE_KEY=$SERVICE
 VOICE_PROVIDER=fixture

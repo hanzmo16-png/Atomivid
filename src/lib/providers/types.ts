@@ -60,6 +60,7 @@ export interface ScriptProvider {
   planOwnScript(input: { scenes: string[]; style: string; durationSeconds: number; language?: ScriptLanguage; productionProfile?: ProductionProfile }): Promise<GeneratedScript>;
   /** Reescribe una sola escena (revisión/edición desde la UI). */
   regenerateScene(input: {
+    productionProfile?: ProductionProfile;
     topic: string;
     style: string;
     script: GeneratedScript;
