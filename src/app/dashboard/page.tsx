@@ -19,8 +19,10 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { LinkButton } from "@/components/ui/Button";
 import Link from "next/link";
 import { DraftKeyRotation } from "./DraftKeyRotation";
-import { CreateHome } from "@/components/dashboard/simple-create/CreateHome";
-import { createFormats, midFlow, splitHistory } from "@/components/dashboard/simple-create/home";
+import { midFlow, splitHistory } from "@/components/dashboard/simple-create/home";
+import { CategoryGrid } from "@/components/commercial/CategoryGrid";
+import { categoriesFor } from "@/lib/commercial/categories";
+import { isPlatformOwner } from "@/lib/commercial/owner";
 import { canAccessLongFormBeta } from "@/lib/video/long-form/private-access";
 import { studioFlagFor } from "@/lib/podcast/v3/studio";
 import { canAccessAudioStudio } from "@/lib/audio-studio/access";
@@ -124,13 +126,17 @@ export default async function DashboardPage({
 
   const hasProcessing = (requests ?? []).some((r) => r.status === "processing");
   const internalOwner = isInternalProductionOwner(user);
-  const formats = createFormats({ podcast: canAccessLongFormBeta(user) && studioFlagFor(user).enabled, youtube: canAccessLongFormBeta(user) });
+  // Rediseño comercial: cuatro categorías sobre los dos motores (Long Form y Reel). Mismo permiso de Long Form que su página.
+  const categories = categoriesFor({ longForm: canAccessLongFormBeta(user) });
   // Cinematic UI 1.0: mismos permisos que la cabecera (layout.tsx) y las páginas de cada estudio; aquí solo se leen.
+  // Podcast y Audio Podcast salen de la oferta pública: solo el dueño los ve (la restricción en servidor es de Codex).
+  const owner = isPlatformOwner(user);
   const studios = user ? studiosFor({
     longForm: canAccessLongFormBeta(user),
     podcast: canAccessLongFormBeta(user) && studioFlagFor(user).enabled,
     audioStudio: canAccessAudioStudio(user),
     commandCenter: isCommandCenterAdmin(user),
+    owner,
   }) : [];
   // Galería: solo producciones terminadas de esta cuenta, con las URLs ya firmadas arriba (nada nuevo se firma aquí).
   const showcase = showcaseItems((requests ?? []).filter((r) => !r.archived_at), (path) => videoUrlByPath.get(path));
@@ -154,8 +160,14 @@ export default async function DashboardPage({
       {!mid && (
         <>
           <CinematicHero />
-          <div id="crear" className="glass max-w-3xl scroll-mt-24 rounded-3xl p-5 sm:p-8">
-            <CreateHome formats={formats} subscriptionNeeded={!subscribed && !internalOwner} />
+          <div id="crear" className="scroll-mt-24" data-testid="crear-inicio">
+            <CategoryGrid categories={categories} />
+            {!subscribed && !internalOwner && (
+              <p className="glass mt-4 rounded-2xl px-4 py-3 text-sm text-ink" data-testid="crear-aviso-suscripcion">
+                Para producir necesitas una suscripción activa. Puedes configurar tu video y revisar el guion ahora.{" "}
+                <Link href="/dashboard/billing" className="inline-flex min-h-11 items-center font-medium text-accent underline">Ver planes</Link>
+              </p>
+            )}
           </div>
           <div className="mt-16"><StudioCards studios={studios} /></div>
           <div className="mt-16"><Showcase items={showcase} /></div>

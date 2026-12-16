@@ -83,6 +83,9 @@ export function ContentTypeStep({
   initialType = null,
   initialTopic = "",
   initialAutoStyle = false,
+  initialStyle = null,
+  initialDuration = null,
+  initialLanguage = null,
 }: {
   createVideoRequestAction: (formData: FormData) => void;
   avatarModeEnabled: boolean;
@@ -98,6 +101,10 @@ export function ContentTypeStep({
   initialType?: "reel" | null;
   initialTopic?: string;
   initialAutoStyle?: boolean;
+  /** Desde una categoría comercial (/dashboard/crear): valores ya validados por parseReelPrefill. */
+  initialStyle?: string | null;
+  initialDuration?: number | null;
+  initialLanguage?: "es" | "en" | null;
 }) {
   const [selected, setSelected] = useState<ContentType | null>(initialType);
 
@@ -113,6 +120,9 @@ export function ContentTypeStep({
       initialMode={mode === "avatar" ? "avatar" : "visual"}
       initialTopic={initialTopic}
       initialAutoStyle={initialAutoStyle}
+      initialStyle={initialStyle}
+      initialDuration={initialDuration}
+      initialLanguage={initialLanguage}
       blockAvatarReconciliation={blockAvatarReconciliation}
     />
   );

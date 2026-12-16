@@ -14,7 +14,8 @@ const ITEMS = [
 /** Pantallas de navegación donde aparece el dock. Dentro de un estudio no: sus barras de acción fijas (p. ej. «Generar
  * episodio» del asistente de Podcast, sticky bottom-0) quedarían tapadas. */
 export function dockVisibleOn(pathname: string): boolean {
-  return pathname === "/dashboard" || pathname === "/dashboard/billing" || pathname.startsWith("/dashboard/billing/");
+  return pathname === "/dashboard" || pathname === "/dashboard/billing" || pathname.startsWith("/dashboard/billing/")
+    || pathname === "/dashboard/crear";
 }
 
 /**
@@ -33,7 +34,7 @@ export function MobileDock() {
       <ul className="glass-strong mx-auto flex max-w-md items-center justify-between rounded-[28px] px-2 py-1.5 max-[359px]:px-1 shadow-[0_20px_50px_-12px_rgba(0,0,0,0.85)]">
         {ITEMS.map((it, i) => it === null ? (
           <li key="crear" className="-mt-7">
-            <Link href="/dashboard#crear" aria-label="Crear" data-testid="dock-crear"
+            <Link href="/dashboard/crear" aria-label="Crear" data-testid="dock-crear"
               className="flex size-16 items-center justify-center rounded-full bg-champagne text-obsidian shadow-[0_10px_30px_-6px_rgba(230,207,159,0.7)] ring-4 ring-obsidian transition-transform active:scale-95">
               <svg width="26" height="26" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z" /></svg>
             </Link>
