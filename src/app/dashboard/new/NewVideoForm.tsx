@@ -167,7 +167,7 @@ export function NewVideoForm({
     : null;
 
   return (
-    <form action={action} onSubmit={event => { if (!draftReady || reconciliationBlocked || profileBlocked) event.preventDefault(); }} className="space-y-5">
+    <form action={action} onSubmitCapture={event => { if (profileBlocked) event.preventDefault(); }} onSubmit={event => { if (!draftReady || reconciliationBlocked) event.preventDefault(); }} className="space-y-5">
       {mode==="visual"&&productionProfileRef&&<input type="hidden" name="production_profile_ref" value={productionProfileRef}/>}
       {mode === "visual" && initialProductionProfile && <input type="hidden" name="production_profile" value={JSON.stringify(initialProductionProfile)} />}
       <input type="hidden" name="submission_id" value={draftReady ? submissionId : ""} disabled={!draftReady} />
