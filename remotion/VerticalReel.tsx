@@ -29,6 +29,7 @@ export type Caption = {
 };
 
 export type VerticalReelProps = {
+  customerLogoUrl?: string;
   audioUrl: string;
   musicUrl?: string;
   durationSeconds: number;
@@ -55,6 +56,7 @@ export function VerticalReel({
   narrationGaps = [],
   accentColor = DEFAULT_ACCENT_COLOR,
   showLogo = false,
+  customerLogoUrl,
   endCardText: rawEndCardText = null,
 }: VerticalReelProps) {
   const { fps, durationInFrames } = useVideoConfig();
@@ -82,6 +84,7 @@ export function VerticalReel({
 
       <Captions captions={captions} accentColor={accentColor} />
 
+      {customerLogoUrl && <Img src={customerLogoUrl} alt="Logo original de la marca" style={{ position: "absolute", top: 48, right: 48, width: 160, height: 96, objectFit: "contain" }} />}
       {showLogo && <LogoBadge accentColor={accentColor} />}
 
       {endCard && (

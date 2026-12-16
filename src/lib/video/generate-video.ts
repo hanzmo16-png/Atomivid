@@ -86,11 +86,13 @@ export async function generateVideoFromScript({
   recraft,
   flux,
   endCardText = reelEndCardText(),
+  customerLogoUrl,
   beforeNewPaidCall,
 }: {
   /** Worker only: proves the attempt is still active right before each NEW paid submission (see active-attempt.ts). */
   beforeNewPaidCall?: () => Promise<void>;
   supabase: SupabaseClient;
+  customerLogoUrl?: string;
   /** CTA opcional de cierre (últimos 1,5 s). Por defecto REEL_END_CARD_TEXT (apagado si está vacío). */
   endCardText?: string | null;
   /**
@@ -738,6 +740,7 @@ export async function generateVideoFromScript({
   await onProgress?.("render");
   const renderStartedAt = Date.now();
   const rawOutputPath = await renderVerticalReel({
+    customerLogoUrl,
     audioUrl,
     musicUrl,
     scenes: renderScenes,
@@ -877,6 +880,7 @@ async function uploadToStorage(
 }
 
 async function renderVerticalReel({
+  customerLogoUrl,
   audioUrl,
   musicUrl,
   scenes,
@@ -885,6 +889,7 @@ async function renderVerticalReel({
   durationSeconds,
   endCardText,
 }: {
+  customerLogoUrl?: string;
   audioUrl: string;
   musicUrl?: string;
   scenes: Scene[];
@@ -905,6 +910,7 @@ async function renderVerticalReel({
   const serveUrl = await bundle({ entryPoint });
 
   const inputProps = {
+    customerLogoUrl,
     audioUrl,
     musicUrl,
     scenes,

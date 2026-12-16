@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
-import { canAccessLongFormBeta } from "@/lib/video/long-form/private-access";
+import { canAccessOwnerPodcast } from "@/lib/video/long-form/private-access";
 import { parseVersionSegment, validEpisodeId, versionFolder } from "@/lib/podcast/editor/contract";
 import { checkDelivery } from "@/lib/podcast/editor/verify";
 import { ownerEditorStorage } from "@/lib/podcast/editor/storage";
@@ -21,7 +21,7 @@ export async function POST(_request: Request, { params }: { params: Promise<{ ep
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "No autenticado" }, { status: 401 });
-  if (!canAccessLongFormBeta(user)) return NextResponse.json({ error: "Episodio no encontrado" }, { status: 404 });
+  if (!canAccessOwnerPodcast(user)) return NextResponse.json({ error: "Episodio no encontrado" }, { status: 404 });
 
   try {
     const storage = ownerEditorStorage(supabase);

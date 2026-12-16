@@ -1,4 +1,5 @@
 "use server";
+import { resolveProductionProfile } from "@/lib/video/brand";
 import { gatedVoiceSynthesize } from "@/lib/paid-calls/gated-providers";
 import { reelProviderSpendCap } from "@/lib/supply/reel-budget";
 import { resolveReelVoiceSelection } from "@/lib/video/reel-voices-server";
@@ -98,7 +99,10 @@ export async function createVideoRequest(formData: FormData) {
 
   // Checklist antes de generar (2026-10-18): the SAME validation the live checklist shows
   // (form-production.ts), enforced here so a direct POST cannot skip it. Nothing is paid by creating.
-  const form = formProduction({ mode, topic, style, durationSeconds, language,
+  let productionProfile;
+  try { productionProfile = resolveProductionProfile(formData.get("production_profile"), "short", user.id); }
+  catch { redirect(formErrorUrl("Revisa la categoría y los datos de marca y logo de tu cuenta.")); }
+  const form = formProduction({ productionProfile, mode, topic, style, durationSeconds, language,
     scriptChoice: String(formData.get("script_choice") ?? "generated") as ScriptChoice,
     ownText: String(formData.get(mode === "visual" ? "own_script_text" : "avatar_tts_text") ?? ""),
     adaptAccepted: formData.get("adapt_accepted") === "on",
@@ -175,6 +179,7 @@ export async function createVideoRequest(formData: FormData) {
       ...(reelVoiceId ? { reel_voice_id: reelVoiceId } : {}),
       ...recraftColumns,
       script_json: form.draft,
+      ...(productionProfile ? { audiovisual_direction: { productionProfile } } : {}),
     });
 
     if (error) {

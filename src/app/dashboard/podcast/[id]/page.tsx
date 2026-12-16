@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
-import { canAccessLongFormBeta } from "@/lib/video/long-form/private-access";
+import { canAccessOwnerPodcast } from "@/lib/video/long-form/private-access";
 import { estimatePodcast, isStalledRun, isStalledVideo, podcastCapacity } from "@/lib/podcast/episode";
 import { loadOwnedEpisode, podcastV2Enabled } from "@/lib/podcast/server";
 import { episodeSpentUsd, pendingNarration, productionSpend, readRunBudget } from "@/lib/podcast/pilot-server";
@@ -19,7 +19,7 @@ export default async function PodcastEpisodePage({ params }: { params: Promise<{
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect("/login");
-  if (!canAccessLongFormBeta(user)) notFound();
+  if (!canAccessOwnerPodcast(user)) notFound();
   const service = createServiceClient();
   const episode = await loadOwnedEpisode(service, user.id, id);
   if (!episode) notFound();

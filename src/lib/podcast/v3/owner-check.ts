@@ -53,3 +53,11 @@ export async function askAppIsStudioQaPilot(userId: string, env: Record<string, 
 export async function askAppIsInternalOwner(userId: string, env: Record<string, string | undefined> = process.env, fetchImpl: typeof fetch = fetch): Promise<boolean> {
   return (await askAppOwner(userId, env, fetchImpl))?.internalOwner === true;
 }
+
+/** Worker identity comes from the persisted episode, never a client role or a global enable flag. */
+export async function podcastWorkerOwnerAllowed(userId: string, env: Record<string, string | undefined> = process.env, fetchImpl: typeof fetch = fetch): Promise<boolean> {
+  if (!UUID.test(userId)) return false;
+  const owner = env.INTERNAL_PRODUCTION_OWNER_USER_ID?.trim().toLowerCase();
+  if (owner) return UUID.test(owner) && userId.toLowerCase() === owner;
+  return askAppIsInternalOwner(userId, env, fetchImpl);
+}

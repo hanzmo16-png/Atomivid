@@ -138,11 +138,11 @@ test("app reads the bucket with the owner's session, never the service role; rou
   const route = readFileSync("src/app/api/podcast-editor/[episode]/[version]/verify/route.ts", "utf8");
   assert.match(route, /createClient\(\)/);
   assert.doesNotMatch(route, /createServiceClient/);
-  assert.match(route, /canAccessLongFormBeta\(user\)/);
+  assert.match(route, /canAccessOwnerPodcast\(user\)/);
   assert.doesNotMatch(route, /console\.(log|info)\(.*(signedUrl|play|download)/);
   for (const page of ["src/app/dashboard/podcast/editor/page.tsx", "src/app/dashboard/podcast/editor/[episode]/[version]/page.tsx"]) {
     const src = readFileSync(page, "utf8");
-    assert.match(src, /canAccessLongFormBeta\(user\)\) notFound\(\)/, page);
+    assert.match(src, /canAccessOwnerPodcast\(user\)\) notFound\(\)/, page);
     assert.doesNotMatch(src, /createServiceClient/, page);
   }
 });

@@ -1,4 +1,5 @@
 "use server";
+import { resolveProductionProfile } from "@/lib/video/brand";
 
 import { after } from "next/server";
 import { redirect } from "next/navigation";
@@ -73,9 +74,12 @@ export async function createLongFormVideoRequest(formData: FormData) {
   if (sourcesRaw.length > 12000 || openQuestionsRaw.length > 4000) {
     longFormFormRedirect("Acorta las referencias a 12.000 caracteres y las preguntas a 4.000.", submittedFields);
   }
+  let productionProfile;
+  try { productionProfile = resolveProductionProfile(formData.get("production_profile"), "long_form", user.id); }
+  catch { longFormFormRedirect("Revisa la categoría, los datos de marca y el archivo de logo de tu cuenta.", submittedFields); }
   let job: {id:string;status:string};
   try {
-    job = await enqueueScriptJob(supabase, user, { ...submittedFields, language });
+    job = await enqueueScriptJob(supabase, user, { ...submittedFields, language, ...(productionProfile ? { productionProfile } : {}) });
   } catch {
     longFormFormRedirect("No se pudo guardar la preparación. No se inició ninguna generación; conserva los datos y vuelve al historial para comprobarlo.", submittedFields);
   }

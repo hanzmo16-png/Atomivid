@@ -1,3 +1,4 @@
+import { productionProfileInstructions, type ProductionProfile } from "@/lib/video/brand";
 import { supplyProtectedAnthropic } from "@/lib/supply/anthropic";
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
@@ -136,6 +137,7 @@ function countScriptWords(script: Pick<VideoScript, "segments">): number {
 const MAX_LENGTH_ATTEMPTS = 3;
 
 export type ScriptRequestInput = {
+  productionProfile?: ProductionProfile;
   topic: string;
   style: string;
   durationSeconds: number;
@@ -153,7 +155,7 @@ export type ScriptRequestInput = {
  * pre-spend estimate (scriptCallReservationsFor), so the estimate is computed from the very request
  * that will be sent — never from a separate guess of its size.
  */
-export function buildScriptRequest({ topic, style, durationSeconds, language = "es", sourceText }: ScriptRequestInput) {
+export function buildScriptRequest({ topic, style, durationSeconds, language = "es", sourceText, productionProfile }: ScriptRequestInput) {
   const targetWords = targetWordsFor(durationSeconds);
   const targetScenes = Math.max(3, Math.min(10, Math.round(durationSeconds / 5)));
   const minWords = Math.ceil(targetWords * 0.9);
@@ -176,7 +178,7 @@ export function buildScriptRequest({ topic, style, durationSeconds, language = "
 
 Idioma de la narración: ${LANGUAGE_NAME[language]} (obligatorio, sin excepción).
 Tema: ${topic}
-Estilo/tono: ${style}
+Estilo/tono: ${style}${productionProfileInstructions(productionProfile,"short")}
 Duración objetivo: ${durationSeconds} segundos (~${targetWords} palabras narradas en total)
 Número de escenas sugerido: ${targetScenes}
 
@@ -270,16 +272,17 @@ const OwnScenePlanSchema = z.object({
 });
 const OWN_PLAN_ATTEMPTS = 2;
 
-export type OwnScriptPlanInput = { scenes: string[]; style: string; durationSeconds: number; language?: "es" | "en" };
+export type OwnScriptPlanInput = {
+  productionProfile?: ProductionProfile; scenes: string[]; style: string; durationSeconds: number; language?: "es" | "en" };
 
 /** Prompts and parameters of the scene-planning call; shared with the pre-spend estimate like buildScriptRequest. */
-export function buildOwnScriptRequest({ scenes, style, durationSeconds, language = "es" }: OwnScriptPlanInput) {
+export function buildOwnScriptRequest({ scenes, style, durationSeconds, language = "es", productionProfile }: OwnScriptPlanInput) {
   const system = "Eres director visual de reels 'faceless'. La narración ya está escrita por el usuario y NO se puede " +
     "cambiar: no la reescribas, no la resumas y no la devuelvas. Tu trabajo es elegir, para cada escena dada, el material " +
     `visual de stock que mejor la ilustra. Los títulos y palabras destacadas van en ${LANGUAGE_NAME[language]}; las búsquedas visuales, en inglés.`;
   const numbered = scenes.map((t, i) => `${i + 1}. ${JSON.stringify(t)}`).join("\n");
   const base = `Narración del usuario, ya dividida en ${scenes.length} escenas (duración objetivo ${durationSeconds} s, estilo/tono: ${style}):
-${numbered}
+${numbered}${productionProfileInstructions(productionProfile,"short")}
 
 Devuelve exactamente ${scenes.length} entradas en "segments", una por escena y en el mismo orden. Para cada una da:
 - "visualQuery": el concepto visual principal (2-4 palabras en inglés) — igual a visualConcepts[0].

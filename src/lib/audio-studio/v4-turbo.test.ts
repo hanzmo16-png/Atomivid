@@ -203,8 +203,10 @@ test("worker de producción: inline nunca en producción; github despacha su pro
   const id = ids();
   const sent: { url: string; body: unknown; auth: string }[] = [];
   const okFetch = (async (url: string, init: RequestInit) => { sent.push({ url, body: JSON.parse(String(init.body)), auth: String((init.headers as Record<string, string>).Authorization) }); return new Response(null, { status: 204 }); }) as unknown as typeof fetch;
-  const env = { AUDIO_STUDIO_WORKER: "github", GH_WORKER_TOKEN: "tok-prueba", GH_WORKER_REPO: "o/r", VERCEL: "1" };
+  const env = { INTERNAL_PRODUCTION_OWNER_USER_ID: A, AUDIO_STUDIO_WORKER: "github", GH_WORKER_TOKEN: "tok-prueba", GH_WORKER_REPO: "o/r", VERCEL: "1" };
   assert.equal(await startWorker(store, voice, A, id, env, okFetch), "github");
+  assert.equal(await startWorker(store, voice, "22222222-2222-4222-8222-222222222222", id, env, okFetch), "apagado", "una cuenta ajena nunca despacha el worker");
+  assert.equal(sent.length, 1, "no se envió un segundo despacho");
   assert.equal(sent[0].url, "https://api.github.com/repos/o/r/dispatches");
   assert.deepEqual(sent[0].body, { event_type: "audio-studio-render", client_payload: { ownerId: A, projectId: id } });
   // Sin configuración, con error HTTP o sin voz: no hay despacho ni gasto, y no lanza.

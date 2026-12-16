@@ -1,3 +1,4 @@
+import { productionProfileIssues, type ProductionProfile } from "./brand";
 import { getScriptProvider } from "@/lib/providers/script";
 import type { GeneratedScript, ScriptLanguage } from "@/lib/providers/types";
 
@@ -25,21 +26,25 @@ export async function generateScriptForRequest({
   durationSeconds,
   language = "es",
   sourceText,
+  productionProfile,
 }: {
   topic: string;
   style: string;
   durationSeconds: number;
   language?: ScriptLanguage;
   sourceText?: string;
+  productionProfile?: ProductionProfile;
 }): Promise<{ script: GeneratedScript; providerName: string }> {
   const scriptProvider = getScriptProvider();
-  const script = await scriptProvider.generateScript({ topic, style, durationSeconds, language, ...(sourceText ? { sourceText } : {}) });
-  return { script, providerName: scriptProvider.name };
+  const script = await scriptProvider.generateScript({ topic, style, durationSeconds, language, ...(sourceText ? { sourceText } : {}), ...(productionProfile ? { productionProfile } : {}) });
+  const issues = productionProfileIssues(productionProfile, script.segments.map(s => s.text).join(" "));
+  if (issues.length) throw new Error(issues.join("; "));
+  return { script: productionProfile ? { ...script, productionProfile } : script, providerName: scriptProvider.name };
 }
 
 /** «Usar mi propio guion»: visuals for the customer's scenes; the narration is verified to be untouched. */
-export async function planOwnScriptForRequest(input: { scenes: string[]; style: string; durationSeconds: number; language?: ScriptLanguage }): Promise<{ script: GeneratedScript; providerName: string }> {
+export async function planOwnScriptForRequest(input: { scenes: string[]; style: string; durationSeconds: number; language?: ScriptLanguage; productionProfile?: ProductionProfile }): Promise<{ script: GeneratedScript; providerName: string }> {
   const scriptProvider = getScriptProvider();
   const script = await scriptProvider.planOwnScript(input);
-  return { script, providerName: scriptProvider.name };
+  return { script: input.productionProfile ? { ...script, productionProfile: input.productionProfile } : script, providerName: scriptProvider.name };
 }

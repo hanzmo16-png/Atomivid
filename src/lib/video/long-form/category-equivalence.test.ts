@@ -1,3 +1,5 @@
+// The shared contract/owner/asset tests run in the existing unit gate; no second CI pipeline.
+import "../ultra-quality.test";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { assessRelevance } from "./stock-selection";

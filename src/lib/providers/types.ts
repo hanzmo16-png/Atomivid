@@ -1,3 +1,4 @@
+import type { ProductionProfile } from "@/lib/video/brand";
 import type { ChargeOutcome } from "./charge-outcome";
 /**
  * Interfaces comunes de proveedor. Cada etapa del pipeline (guion, voz,
@@ -31,6 +32,7 @@ export type ScriptScene = {
 };
 
 export type GeneratedScript = {
+  productionProfile?: ProductionProfile;
   /** Complete draft awaiting a length edit; server blocks render until saved within range. */
   lengthReviewRequired?: boolean;
   title: string;
@@ -49,12 +51,13 @@ export interface ScriptProvider {
     language?: ScriptLanguage;
     /** «Adaptar con IA»: the customer's own text, accepted to be adapted to the duration. */
     sourceText?: string;
+    productionProfile?: ProductionProfile;
   }): Promise<GeneratedScript>;
   /**
    * «Usar mi propio guion»: visual fields for the customer's scenes. The returned scene texts MUST equal the
    * given scenes verbatim (the caller verifies it and refuses otherwise).
    */
-  planOwnScript(input: { scenes: string[]; style: string; durationSeconds: number; language?: ScriptLanguage }): Promise<GeneratedScript>;
+  planOwnScript(input: { scenes: string[]; style: string; durationSeconds: number; language?: ScriptLanguage; productionProfile?: ProductionProfile }): Promise<GeneratedScript>;
   /** Reescribe una sola escena (revisión/edición desde la UI). */
   regenerateScene(input: {
     topic: string;
