@@ -26,9 +26,9 @@ const INCLUDES = [
 export default async function NewVideoPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; blocked?: string; formato?: string; idea?: string; modo?: string; estilo?: string; duracion?: string; idioma?: string; categoria?: string; production_profile_ref?: string }>;
+  searchParams: Promise<{ error?: string; blocked?: string; formato?: string; idea?: string; modo?: string; estilo?: string; duracion?: string; idioma?: string; categoria?: string; reel_recovery_ref?: string; production_profile_ref?: string }>;
 }) {
-  const { error, blocked, formato, idea, modo, estilo, duracion, idioma, categoria, production_profile_ref } = await searchParams;
+  const { error, blocked, formato, idea, modo, estilo, duracion, idioma, categoria, production_profile_ref, reel_recovery_ref } = await searchParams;
   // Categoría comercial (/dashboard/crear/<id>): precarga estilo, duración e idioma. Solo valores que el formulario ofrece.
   const prefill = formato === "reel" ? parseReelPrefill({ estilo, duracion, idioma }) : { style: null, seconds: null, language: null };
   const fromCategory = isCategoryId(categoria) ? categoriesFor({ longForm: false }).find((c) => c.id === categoria) ?? null : null;
@@ -123,6 +123,8 @@ export default async function NewVideoPage({
             initialDuration={prefill.seconds}
             initialLanguage={prefill.language}
             productionProfileRef={production_profile_ref}
+            reelRecoveryRef={reel_recovery_ref}
+            commercialCategory={isCategoryId(categoria)?categoria:undefined}
             profileOwnerId={user?.id??""}
           />
         </Card>

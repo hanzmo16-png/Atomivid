@@ -54,3 +54,6 @@ for (const [name, visual, text] of REJECTED) {
     assert.equal(a.relevance, "irrelevant", `${text} → ${JSON.stringify(a)}`);
   });
 }
+
+// Keep private recovery in the existing commercial contract gate without editing package ownership.
+import "../../../app/dashboard/new/draft-key.test";

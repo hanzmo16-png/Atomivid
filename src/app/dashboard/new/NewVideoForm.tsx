@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, useMemo } from "react";
 import { Field, INPUT_CLASS } from "@/components/ui/Field";
 import { AvatarFields } from "./AvatarFields";
 import { autoStyle } from "@/components/dashboard/simple-create/home";
@@ -12,7 +12,7 @@ import { availableVideoDurations } from "@/lib/video/avatar/duration";
 import { fitForDuration, fitForMaximum, MAX_NARRATION_CHARS, narrationStats } from "@/lib/video/narration-fit";
 import { NarrationFitMeter } from "@/components/video/NarrationFitMeter";
 import { ChecklistView, useProductionCheck, useProductionProfileDraft } from "@/components/video/ProductionChecklist";
-import { acquireDraftKey, browserStorage, DRAFT_KEY_STORAGE, newKey } from "./draft-key";
+import { acquireDraftKey, browserStorage, DRAFT_KEY_STORAGE, newKey, saveReelRecovery, readReelRecovery } from "./draft-key";
 
 const STYLES = [
   "Motivacional",
@@ -41,7 +41,7 @@ type ScriptChoice = "generated" | "own" | "adapt";
  * el flag apagado este componente renderiza exactamente los mismos campos
  * que antes de que existiera el modo avatar, sin ningún control nuevo.
  */
-export function NewVideoForm({
+function VideoFormFields({
   action,
   avatarModeEnabled,
   existingAvatars,
@@ -52,6 +52,9 @@ export function NewVideoForm({
   initialDuration = null,
   initialLanguage = null,
   productionProfileRef,
+  reelRecoveryRef,
+  commercialCategory,
+  recoveredFields = {},
   profileOwnerId="",
   blockAvatarReconciliation = false,
   maxAvatarDurationSeconds = 45,
@@ -73,6 +76,9 @@ export function NewVideoForm({
   initialDuration?: number | null;
   initialLanguage?: "es" | "en" | null;
   productionProfileRef?: string;
+  reelRecoveryRef?: string;
+  commercialCategory?: string;
+  recoveredFields?: Record<string,string>;
   profileOwnerId?: string;
   blockAvatarReconciliation?: boolean;
   maxAvatarDurationSeconds?: number;
@@ -82,8 +88,8 @@ export function NewVideoForm({
   fluxReelEnabled?: boolean;
 }) {
   const [mode, setMode] = useState<VideoMode>(avatarModeEnabled ? initialMode : "visual");
-  const [language, setLanguage] = useState<"es" | "en">(initialLanguage ?? "es");
-  const [duration, setDuration] = useState(initialDuration ?? 30);
+  const [language, setLanguage] = useState<"es" | "en">(recoveredFields.language === "en" ? "en" : recoveredFields.language === "es" ? "es" : initialLanguage ?? "es");
+  const [duration, setDuration] = useState([15,30,60,90].includes(Number(recoveredFields.duration_seconds)) ? Number(recoveredFields.duration_seconds) : initialDuration ?? 30);
   // Elevado desde AvatarFields (ver ese archivo) para poder ocultar el
   // selector 30/60/90 de aquí abajo cuando corresponda — contrato de
   // duración (RC QA 2026-09-25): "recording"/"tts_text" usan la duración
@@ -105,8 +111,8 @@ export function NewVideoForm({
   const [draftReady, setDraftReady] = useState(false);
   // D5: one stable token per deliberate repeat action. Never rotate it on a failed/lost response.
   // The next visit to the form creates a NEW token; a resend of the same POST preserves the original.
-  const [repeatIntent, setRepeatIntent] = useState(false);
-  const [repeatToken, setRepeatToken] = useState("");
+  const [repeatIntent, setRepeatIntent] = useState(recoveredFields.repeat_intent === "on");
+  const [repeatToken, setRepeatToken] = useState(recoveredFields.repeat_request_token ?? "");
   const [avatarUsesExisting, setAvatarUsesExisting] = useState(false);
   const submissionIdRef = useRef(submissionId);
   const syncVersion = useRef(0);
@@ -132,21 +138,23 @@ export function NewVideoForm({
 
   // Checklist antes de generar (2026-10-18): «Crea mi guion» / «Usar mi propio guion», and the data the
   // server checks before the first paid call. Every change re-runs the check; an old answer is never current.
-  const [topic, setTopic] = useState(initialTopic.slice(0, 500));
+  const [topic, setTopic] = useState((recoveredFields.topic ?? initialTopic).slice(0, 500));
   // Modo Automático (portada Simple UX): el estilo se elige a partir de la idea hasta que la persona lo cambie a mano.
   // Sin venir de la portada en Automático, el formulario queda como siempre (estilo sin elegir).
-  const [style, setStyleState] = useState<string>(() => (initialStyle && STYLES.includes(initialStyle) ? initialStyle : initialAutoStyle ? autoStyle(initialTopic) : ""));
-  const [styleTouched, setStyleTouched] = useState(!initialAutoStyle || Boolean(initialStyle));
+  const [style, setStyleState] = useState<string>(() => (recoveredFields.style ?? (initialStyle && STYLES.includes(initialStyle) ? initialStyle : initialAutoStyle ? autoStyle(initialTopic) : "")));
+  const [styleTouched, setStyleTouched] = useState(Boolean(reelRecoveryRef) || !initialAutoStyle || Boolean(initialStyle));
   const setStyle = (v: string) => { setStyleTouched(true); setStyleState(v); };
-  const [scriptChoice, setScriptChoice] = useState<ScriptChoice>("generated");
-  const [ownText, setOwnText] = useState("");
-  const [adaptAccepted, setAdaptAccepted] = useState(false);
+  const [scriptChoice, setScriptChoice] = useState<ScriptChoice>(["own","adapt"].includes(recoveredFields.script_choice) ? recoveredFields.script_choice as ScriptChoice : "generated");
+  const [ownText, setOwnText] = useState(recoveredFields.own_script_text ?? "");
+  const [adaptAccepted, setAdaptAccepted] = useState(recoveredFields.adapt_accepted === "on");
   const [ttsText, setTtsText] = useState("");
   const visualOwn = mode === "visual" && scriptChoice !== "generated";
   const textForCheck = mode === "visual" ? (visualOwn ? ownText : "") : avatarNarrationSource === "tts_text" ? ttsText : "";
   const profileDraft=useProductionProfileDraft(profileOwnerId,productionProfileRef,"short");
   const initialProductionProfile=profileDraft.profile;
-  const profileBlocked=mode==="visual"&&Boolean(productionProfileRef&&!initialProductionProfile);
+  const [recoveryToken] = useState(() => reelRecoveryRef || productionProfileRef || newKey());
+  const [recoveryError,setRecoveryError] = useState("");
+  const profileBlocked=mode==="visual"&&Boolean((productionProfileRef&&!initialProductionProfile)||recoveryError);
   const payload = { ...(mode === "visual" && initialProductionProfile ? {productionProfile:initialProductionProfile}:{}), mode, topic, style, durationSeconds: selectedDuration, language, scriptChoice: mode === "visual" ? scriptChoice : "generated",
     ownText: textForCheck, adaptAccepted, avatarNarrationSource };
   const checkEnabled = Boolean(topic.trim() && style);
@@ -160,14 +168,23 @@ export function NewVideoForm({
   const check = checkState.status === "done" ? checkState.check : null;
   const reconciliationBlocked = mode === "avatar" && blockAvatarReconciliation;
   const repeatBlockedByNewAvatarPhoto = mode === "avatar" && !avatarUsesExisting;
-  const disabledReason = profileBlocked ? profileDraft.error??"Recuperando el brief privado…" : reconciliationBlocked ? "Esta solicitud de avatar necesita conciliación antes de permitir otra creación." : !draftReady ? "Sincronizando borrador entre pestañas…" : repeatIntent && !repeatToken ? "No se puede identificar esta nueva solicitud de forma segura; actualiza el formulario." : localFit && !localFit.allowed ? "Corrige el texto o la duración antes de continuar; no se ha gastado nada."
+  const disabledReason = profileBlocked ? recoveryError||profileDraft.error||"Recuperando el brief privado…" : reconciliationBlocked ? "Esta solicitud de avatar necesita conciliación antes de permitir otra creación." : !draftReady ? "Sincronizando borrador entre pestañas…" : repeatIntent && !repeatToken ? "No se puede identificar esta nueva solicitud de forma segura; actualiza el formulario." : localFit && !localFit.allowed ? "Corrige el texto o la duración antes de continuar; no se ha gastado nada."
     : mode === "visual" && scriptChoice === "adapt" && !adaptAccepted ? "Acepta el costo de adaptar tu texto con IA o elige otra opción."
     : checkEnabled && checkState.status === "checking" ? "Comprobando datos, plan y recursos…"
     : check && check.outcome !== "ready" && (check.responsible === "cliente" || submitPays) ? check.next
     : null;
 
   return (
-    <form action={action} onSubmitCapture={event => { if (profileBlocked) event.preventDefault(); }} onSubmit={event => { if (!draftReady || reconciliationBlocked) event.preventDefault(); }} className="space-y-5">
+    <form action={action} onSubmitCapture={event => {
+      if (profileBlocked) {event.preventDefault();return;}
+      if(mode === "visual" && draftReady){
+        let storage:Storage|null=null;try{storage=sessionStorage;}catch{/* fail closed */}
+        if(!saveReelRecovery(storage,profileOwnerId??"",recoveryToken,new FormData(event.currentTarget))){event.preventDefault();setRecoveryError("No se pudo conservar el formulario privado. Habilita el almacenamiento de esta pestaña antes de enviarlo; no se ha creado ni cobrado nada.");}
+      }
+    }} onSubmit={event => { if (!draftReady || reconciliationBlocked) event.preventDefault(); }} className="space-y-5">
+      {mode==="visual"&&<><input type="hidden" name="reel_recovery_ref" value={recoveryToken}/><input type="hidden" name="commercial_category" value={commercialCategory??""}/></>}
+      {recoveryError&&<p role="alert" className="text-danger">{recoveryError}</p>}
+      {reelRecoveryRef&&<p role="status">Formulario recuperado sin iniciar otra producción. Si habías adjuntado referencias locales, vuelve a seleccionarlas; no se reemplazan automáticamente.</p>}
       {mode==="visual"&&productionProfileRef&&<input type="hidden" name="production_profile_ref" value={productionProfileRef}/>}
       {mode === "visual" && initialProductionProfile && <input type="hidden" name="production_profile" value={JSON.stringify(initialProductionProfile)} />}
       <input type="hidden" name="submission_id" value={draftReady ? submissionId : ""} disabled={!draftReady} />
@@ -248,7 +265,7 @@ export function NewVideoForm({
       </Field>
 
       {mode === "visual" && reelVoiceSelectionEnabled && <ReelVoicePicker key={language} language={language} />}
-      {mode === "visual" && (recraftReelEnabled || fluxReelEnabled) && <ReelImageSourcePicker recraftAvailable={recraftReelEnabled} fluxAvailable={fluxReelEnabled} />}
+      {mode === "visual" && (recraftReelEnabled || fluxReelEnabled) && <ReelImageSourcePicker defaultSource={recoveredFields.reel_image_source as "default"|"recraft"|"flux"|undefined} recovered={recoveredFields} recraftAvailable={recraftReelEnabled} fluxAvailable={fluxReelEnabled} />}
 
       <Field id="style" label="Estilo / tono" hint={styleTouched ? undefined : "Elegido automáticamente según tu idea. Puedes cambiarlo."}>
         <select id="style" name="style" required value={style} onChange={(e) => setStyle(e.target.value)} className={INPUT_CLASS}>
@@ -387,4 +404,18 @@ export function NewVideoForm({
       <SubmitButton disabledReason={disabledReason} />
     </form>
   );
+}
+
+const recoverySubscribe=(changed:()=>void)=>{window.addEventListener("storage",changed);return()=>window.removeEventListener("storage",changed);};
+/** Mount editable fields after account-scoped recovery; never reset edits from an effect. */
+export function NewVideoForm(props:Parameters<typeof VideoFormFields>[0]) {
+  const hydrated=useSyncExternalStore(recoverySubscribe,()=>true,()=>false);
+  const snapshot=useSyncExternalStore(recoverySubscribe,()=>{
+    if(!props.reelRecoveryRef)return null;
+    try {const owner=props.profileOwnerId??"",ref=props.reelRecoveryRef;return sessionStorage.getItem(`atomivid:reel-recovery:v1:${owner.toLowerCase()}:${ref.toLowerCase()}`);}catch{return null;}
+  },()=>null);
+  const fields=useMemo(()=>readReelRecovery({getItem:()=>snapshot,setItem:()=>{},removeItem:()=>{}},props.profileOwnerId??"",props.reelRecoveryRef??""),[snapshot,props.profileOwnerId,props.reelRecoveryRef]);
+  if(props.reelRecoveryRef&&!hydrated)return <p role="status">Recuperando el formulario privado…</p>;
+  if(props.reelRecoveryRef&&!fields)return <p role="alert">No se pudo recuperar este formulario en tu cuenta y pestaña. Vuelve a Categorías; no se ha enviado nada.</p>;
+  return <VideoFormFields {...props} recoveredFields={fields??{}}/>;
 }

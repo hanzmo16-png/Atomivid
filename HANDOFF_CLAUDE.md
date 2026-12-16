@@ -27,3 +27,13 @@ Se conserva el gate beta existente: usuarios no habilitados ven YouTube y Docume
 ## Gates de liberación aún pendientes
 
 El guard vigente «Podcast Studio Premium intacto» rechaza cualquier cambio bajo las rutas de podcast, incluidos estos guardas de propietario. No se desactiva ni se amplía para obtener verde. Se requiere revisión formal del alcance junto con el backend antes de integrar. La restricción total del historial directo sigue bloqueada por las políticas de producción, que esta misión prohíbe modificar. CI de un commit previo no acredita el candidato integrado. No hay nueva generación pagada ni certificación cinematográfica real en esta misión.
+
+## Zero Waste — candidato estrictamente local
+
+Continuidad desde b941593e. No push, CI remota ni despliegues autorizados en esta misión. La propuesta existente421 se incorpora localmente conservando todas las exclusiones: **false + única rama principal true; el ignored build compara con VERCEL_GIT_PREVIOUS_SHA y construye ante historial faltante. No se cambia el cron.
+
+La compilación objetivo Vercel resuelve el inline ya prohibido a una frontera que falla cerrada; el worker real y las dos implementaciones audiovisuales no cambian. Se excluyen del trazado únicamente tests y capturas QA comerciales. No excluir indiscriminadamente docs/content ni FFmpeg: algunas rutas sí los requieren.
+
+Los errores de Reel conservan referencia opaca de recuperación por cuenta y pestaña. Se restaura tema, estilo, duración, idioma, guion propio, aceptación de adaptación y token de repetición; perfil de marca/logotipo se recupera por su referencia privada original. Archivos de referencia locales deben reseleccionarse: no se sustituyen ni se reconstruyen. Si storage no permite guardar o el borrador pertenece a otra cuenta, se bloquea el envío. La recuperación no participa en el fingerprint financiero ni rota la llave existente.
+
+Guard Audio y políticas RLS intactos; revisión formal y exclusividad total del historial siguen pendientes. No usar resultados locales como aprobación de CI del head remoto. No actuar en el corrector/WhatsApp/Premium ni usar presupuestos anteriores.

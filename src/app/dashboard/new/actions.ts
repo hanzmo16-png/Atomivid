@@ -57,10 +57,19 @@ const AVATAR_CONSENT_POLICY_VERSION = "2026-09-17";
 export async function createVideoRequest(formData: FormData) {
   const suppliedProfileRef=String(formData.get("production_profile_ref")??"");
   const profileForRecovery=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(suppliedProfileRef)?suppliedProfileRef:"";
-  const errorUrl=(message:string, options?:Parameters<typeof formErrorUrl>[1])=>{
-    const url=formErrorUrl(message,options);
-    return profileForRecovery ? url+"&production_profile_ref="+encodeURIComponent(profileForRecovery) : url;
+  const rawRecoveryRef=String(formData.get("reel_recovery_ref")??"");
+  const recoveryRef=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(rawRecoveryRef)?rawRecoveryRef:"";
+  const recoverUrl=(url:string)=>{
+    if(String(formData.get("mode")??"visual")!=="visual")return url;
+    const q=new URLSearchParams(url.split("?")[1]??"");
+    if(profileForRecovery)q.set("production_profile_ref",profileForRecovery);
+    if(recoveryRef)q.set("reel_recovery_ref",recoveryRef);
+    q.set("formato","reel");
+    const category=String(formData.get("commercial_category")??"");
+    if(["youtube","reels","documental","publicidad"].includes(category))q.set("categoria",category);
+    return "/dashboard/new?"+q.toString();
   };
+  const errorUrl=(message:string, options?:Parameters<typeof formErrorUrl>[1])=>recoverUrl(formErrorUrl(message,options));
   const topic = String(formData.get("topic") ?? "").trim();
   const style = String(formData.get("style") ?? "").trim();
   const durationSeconds = Number(formData.get("duration_seconds"));
@@ -69,7 +78,7 @@ export async function createVideoRequest(formData: FormData) {
 
   const commonError = validateCommonFields({ topic, style, durationSeconds, language });
   if (commonError) {
-    redirect(`/dashboard/new?error=${encodeURIComponent(commonError)}`);
+    redirect(errorUrl(commonError));
   }
 
   const supabase = await createClient();
@@ -95,12 +104,12 @@ export async function createVideoRequest(formData: FormData) {
   const avatarModeUiEnabled = flags.avatarModeEnabled || canPrepareAvatar(user);
   const modeResult = resolveMode(rawMode, avatarModeUiEnabled);
   if (!modeResult.ok) {
-    redirect(`/dashboard/new?error=${encodeURIComponent(modeResult.error)}`);
+    redirect(errorUrl(modeResult.error));
   }
   const mode = modeResult.mode;
 
   if (mode === "avatar" && !canPrepareAvatar(user)) {
-    redirect("/dashboard/new?error=Esta+prueba+privada+no+está+disponible+para+tu+cuenta");
+    redirect(recoverUrl("/dashboard/new?error=Esta+prueba+privada+no+está+disponible+para+tu+cuenta"));
   }
 
   // Checklist antes de generar (2026-10-18): the SAME validation the live checklist shows
@@ -116,8 +125,8 @@ export async function createVideoRequest(formData: FormData) {
     adaptAccepted: formData.get("adapt_accepted") === "on",
     avatarNarrationSource: String(formData.get("narration_source") ?? "tts"),
     maxAvatarSeconds: flags.maxAvatarDurationSeconds });
-  if (form.inputError) redirect(`/dashboard/new?error=${encodeURIComponent(form.inputError)}`);
-  if (form.fit && !form.fit.allowed) redirect(`/dashboard/new?error=${encodeURIComponent(form.fit.message)}`);
+  if (form.inputError) redirect(errorUrl(form.inputError));
+  if (form.fit && !form.fit.allowed) redirect(errorUrl(form.fit.message));
 
   // The request id comes from the draft key the browser shares between its tabs, the verified user and the
   // intent (submission-key.ts): a double click, a resend, a second tab or a re-submit after a lost response is
@@ -125,11 +134,11 @@ export async function createVideoRequest(formData: FormData) {
   const lookup = async (candidates: string[]) => {
     const { data, error } = await createServiceClient().from("video_requests").select("id").eq("user_id", user.id).in("id", candidates);
     // Fail closed: if existing ids cannot be read, an explicit repeat cannot pick a free ordinal safely.
-    if (error) redirect("/dashboard/new?error=No+se+pudo+comprobar+si+ya+existe+una+solicitud+igual.+No+se+ha+creado+nada.");
+    if (error) redirect(errorUrl("No se pudo comprobar si ya existe una solicitud igual. No se ha creado nada."));
     return new Set((data ?? []).map(r => r.id as string));
   };
   const resolved = await requestIdForSubmission(user.id, formData, lookup);
-  if (!resolved.requestId) redirect("/dashboard/new?error=No+se+pudo+verificar+la+identidad+de+esta+repetici%C3%B3n.+Actualiza+el+formulario+y+vuelve+a+revisarlo.");
+  if (!resolved.requestId) redirect(recoverUrl("/dashboard/new?error=No+se+pudo+verificar+la+identidad+de+esta+repetici%C3%B3n.+Actualiza+el+formulario+y+vuelve+a+revisarlo."));
   const requestId: string = resolved.requestId;
   const draftKey = resolved.draftKey;
   const created = createdUrl(draftKey);
@@ -168,7 +177,7 @@ export async function createVideoRequest(formData: FormData) {
     // Invalid configuration or an absent schema must stop creation, never silently drop the cap.
     let providerSpendCap: number;
     try { providerSpendCap = reelProviderSpendCap(); } catch {
-      redirect("/dashboard/new?error=No+se+pudo+verificar+el+presupuesto+del+Reel.+No+se+ha+creado+ni+cobrado+nada.+Contacta+al+soporte.");
+      redirect(recoverUrl("/dashboard/new?error=No+se+pudo+verificar+el+presupuesto+del+Reel.+No+se+ha+creado+ni+cobrado+nada.+Contacta+al+soporte."));
     }
     // Only the server can insert requests. Never let a browser write output paths,
     // paid-production approvals or worker state through the Data API.
@@ -193,8 +202,8 @@ export async function createVideoRequest(formData: FormData) {
     if (error) {
       // A concurrent identical submit lost the insert race: the request exists, nothing was paid.
       if (error.code === "23505") redirect(created);
-      if (error.code === "42703" || error.code === "PGRST204") redirect("/dashboard/new?error=El+control+de+presupuesto+necesita+una+actualizaci%C3%B3n.+No+se+ha+creado+ni+cobrado+nada.+Contacta+al+soporte.");
-      redirect(insertFailedRedirect("visual", error));
+      if (error.code === "42703" || error.code === "PGRST204") redirect(recoverUrl("/dashboard/new?error=El+control+de+presupuesto+necesita+una+actualizaci%C3%B3n.+No+se+ha+creado+ni+cobrado+nada.+Contacta+al+soporte."));
+      redirect(recoverUrl(insertFailedRedirect("visual", error)));
     }
 
     redirect(created);

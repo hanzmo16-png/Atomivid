@@ -763,21 +763,19 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
     await studioFlow(Sm, "c11-samsung", { ...MODES.find((x) => x.tag === "c10d"), title: "E2E samsung 390x844", voices: [DURO, LEO] }, { secondEpisode: true });
     await Sm.ctx.close();
     const So = await session(OTHER, "c11-samsung-otra", SAMSUNG);
-    await So.p.goto(`${BASE}/dashboard/podcast`); await So.p.locator('[data-testid="podcast-wizard"][data-hydrated="1"]').waitFor();
-    await So.p.evaluate(() => localStorage.setItem("atomivid.podcast.asistente.v2", JSON.stringify({ step: 3, modality: "audio", mode: "narracion", count: 1 })));
-    await So.p.reload(); await So.p.locator('[data-testid="podcast-wizard"][data-hydrated="1"]').waitFor();
-    const otherVoices = await So.p.locator('select[aria-label="Voz A"] option').evaluateAll((os) => os.map((o) => ({ value: o.value, disabled: o.disabled, text: o.textContent })));
-    ok("c11-samsung: otra cuenta no ve el clon concedido al dueño", !otherVoices.some((o) => o.value === DURO || /duro hans/i.test(o.text || "")), JSON.stringify(otherVoices.map((o) => o.value)));
-    const otherDuro = otherVoices.filter((o) => o.value === "CeFSZuaHs4SxcBxb9nCr");
-    ok("c11-samsung: sin concesión, El Duro real sigue «No disponible» para otra cuenta", otherDuro.length > 0 && otherDuro.every((o) => o.disabled && /No disponible/.test(o.text || "")), JSON.stringify(otherDuro));
+    await So.p.goto(`${BASE}/dashboard/podcast`);
+    const otherBody = await So.p.content();
+    ok("c11-samsung: otra cuenta no accede al asistente ni al clon privado", await So.p.locator('[data-testid="podcast-wizard"]').count() === 0 && !otherBody.includes(DURO) && !/duro hans/i.test(otherBody));
+    const otherCatalog = await So.p.evaluate(async()=>{const r=await fetch("/api/podcast/voices");return {status:r.status,body:await r.text()};});
+    ok("c11-samsung: otra cuenta no recibe catálogo privado", otherCatalog.status === 403 && !otherCatalog.body.includes(DURO));
     const otherApi = await So.p.evaluate(async (v) => {
       const spec = { mode: "narracion", output: "audio", title: "Intruso 390", language: "es", script: "Texto de prueba suficientemente largo para el esquema del estudio.", target_minutes: 1, participants: [{ id: "A", name: "X", voice_id: v, voice_kind: "clonada" }], visual: { provider: "solo_set" }, music: {}, budget_usd: 5 };
       const r = await fetch("/api/podcast/v3", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "create", spec }) });
       return r.status;
     }, DURO);
-    ok("c11-samsung: otra cuenta — la API del estudio rechaza El Duro simulado", otherApi === 400, String(otherApi));
+    ok("c11-samsung: otra cuenta — la API del estudio rechaza El Duro simulado", otherApi === 403, String(otherApi));
     const otherWidth = await So.p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-    ok("c11-samsung: paso voces de otra cuenta en 390×844 sin desbordamiento", otherWidth <= 1, `${otherWidth}px`);
+    ok("c11-samsung: denegación de acceso en 390×844 sin desbordamiento", otherWidth <= 1, `${otherWidth}px`);
     await So.ctx.close();
   }
   if (cases.includes("12")) {

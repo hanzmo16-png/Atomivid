@@ -3,6 +3,13 @@ import { withSentryConfig } from "@sentry/nextjs/config";
 import { securityHeaders } from "./src/lib/security-headers";
 
 const nextConfig: NextConfig = {
+  // Production already forbids inline rendering on Vercel. Resolve that unreachable
+  // worker to a fail-closed boundary at build time as well: lazy imports alone
+  // still trace Remotion, Chromium tooling and local audit assets into functions.
+  // Ordinary local/CI render workers keep the original implementation unchanged.
+  ...(process.env.VERCEL === "1" ? { turbopack: { resolveAlias: {
+    "@/lib/worker/inline": "./src/lib/worker/serverless-inline.ts",
+  } } } : {}),
   // The isolated browser harness must test the same unobstructed controls as production.
   // Next's development badge can cover Back on touch viewports. This disables only that badge
   // (Next still surfaces compile/runtime errors), never the error overlay or security observers.
@@ -31,6 +38,11 @@ const nextConfig: NextConfig = {
   // Remotion (y su webpack/esbuild internos) usan requires dinámicos por
   // plataforma que el bundler de Next no puede resolver estáticamente.
   serverExternalPackages: ["remotion", "@remotion/renderer", "@remotion/bundler", "@ffmpeg-installer/ffmpeg", "@ffprobe-installer/ffprobe"],
+  // Test entry points and generated commercial QA captures are not runtime assets.
+  // Keep content, public media, approvals, worker sources and all media binaries.
+  outputFileTracingExcludes: {
+    "/**/*": ["./src/**/*.test.ts", "./src/**/*.test.tsx", "./docs/commercial-redesign/evidencia/**/*"],
+  },
   outputFileTracingIncludes: {
     "/dashboard/avatar/prepare": ["./node_modules/@ffmpeg-installer/linux-x64/**", "./node_modules/@ffprobe-installer/linux-x64/**"],
     // Podcast narration/recording master audio inside the function (no ffmpeg on PATH there).

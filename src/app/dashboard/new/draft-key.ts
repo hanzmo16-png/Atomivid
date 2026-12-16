@@ -79,3 +79,25 @@ export function browserStorage(): KeyStorage | null {
     return null;
   }
 }
+
+/** Private error recovery: account + opaque tab reference, never query-string content. */
+const REEL_FIELDS = ["topic", "style", "duration_seconds", "language", "script_choice", "own_script_text", "adapt_accepted", "reel_image_source", "recraft_style_id", "recraft_style_match", "recraft_style_missing", "recraft_style_note", "repeat_intent", "repeat_request_token"] as const;
+function reelKey(owner: string, ref: string): string | null {
+  return UUID.test(owner) && UUID.test(ref) ? `atomivid:reel-recovery:v1:${owner.toLowerCase()}:${ref.toLowerCase()}` : null;
+}
+export function saveReelRecovery(storage: KeyStorage | null, owner: string, ref: string, form: FormData): boolean {
+  const key = reelKey(owner, ref); if (!storage || !key) return false;
+  const fields: Record<string, string> = {};
+  for (const name of REEL_FIELDS) { const v = form.get(name); if (typeof v === "string") { if(v.length > 30000)return false; fields[name] = v; } }
+  try { const raw = JSON.stringify(fields); storage.setItem(key, raw); return storage.getItem(key) === raw; } catch { return false; }
+}
+export function readReelRecovery(storage: KeyStorage | null, owner: string, ref: string): Record<string, string> | null {
+  const key = reelKey(owner, ref); if (!storage || !key) return null;
+  try {
+    const fields: unknown = JSON.parse(storage.getItem(key) ?? "null");
+    if (!fields || typeof fields !== "object" || Array.isArray(fields)) return null;
+    if (!["topic","style","duration_seconds","language","script_choice"].every(k => k in fields)) return null;
+    if (Object.entries(fields).some(([k,v]) => !REEL_FIELDS.includes(k as typeof REEL_FIELDS[number]) || typeof v !== "string" || v.length > 30000)) return null;
+    return fields as Record<string, string>;
+  } catch { return null; }
+}

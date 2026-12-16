@@ -182,6 +182,34 @@ const shot = (p, name) => p.screenshot({ path: path.join(OUT, `${name}.png`), fu
       const branded=JSON.parse(await p.locator('input[name="production_profile"]').inputValue());
       const expectedHash=require("node:crypto").createHash("sha256").update(logoBytes).digest("hex");
       check("logo original: referencia propia y SHA-256 llegan intactos al formulario real",branded.brand.logo.sha256===expectedHash && branded.brand.logo.path.endsWith(expectedHash+".png"));
+      // Real server-action error in the disposable database; no paid call and no request survives.
+      const recoveryProfileRef=require("node:crypto").randomUUID();
+      await p.evaluate(({owner,ref,profile})=>sessionStorage.setItem(`atomivid.production-profile.v1:${owner}:${ref}`,JSON.stringify(profile)),{owner:"11111111-1111-4111-8111-111111111111",ref:recoveryProfileRef,profile:branded});
+      await db.query(`create or replace function public.zero_waste_reject_fixture() returns trigger language plpgsql as $$ begin if new.topic='zero-waste-recovery-fixture' then raise exception 'isolated recovery fixture'; end if; return new; end $$`);
+      await db.query(`drop trigger if exists zero_waste_reject_fixture on public.video_requests`);
+      await db.query(`create trigger zero_waste_reject_fixture before insert on public.video_requests for each row execute function public.zero_waste_reject_fixture()`);
+      try {
+        for(const width of [1440,390,412]) {
+        await p.setViewportSize({width,height:width===1440?900:915});
+        await go(p,`${BASE}/dashboard/new?${new URLSearchParams({formato:"reel",categoria:"publicidad",idea:"zero-waste-recovery-fixture",estilo:"Educativo",duracion:"60",idioma:"en",production_profile_ref:recoveryProfileRef})}`);
+        await p.waitForFunction(()=>!!document.querySelector('input[name="production_profile"]')?.value);
+        const keyBefore=await p.locator('input[name="submission_id"]').inputValue();
+        const [actionResponse] = await Promise.all([p.waitForResponse(r=>r.request().method()==="POST"&&new URL(r.url()).pathname==="/dashboard/new"),p.getByRole("button",{name:"Crear solicitud",exact:true}).click()]);
+        await actionResponse.finished();
+        await p.waitForURL(u=>u.pathname==="/dashboard/new"&&u.searchParams.has("error"));
+        await p.getByRole("status").filter({hasText:"Formulario recuperado"}).waitFor();
+        check(`recuperación ${width}px: tema, idioma, duración y estilo sobreviven al error de inserción`,await p.locator('[name="topic"]').inputValue()==="zero-waste-recovery-fixture"&&await p.locator('[name="language"]').inputValue()==="en"&&await p.locator('[name="duration_seconds"]').inputValue()==="60"&&await p.locator('[name="style"]').inputValue()==="Educativo");
+        const recovered=JSON.parse(await p.locator('[name="production_profile"]').inputValue());
+        check(`recuperación ${width}px: categoría, marca y logo originales intactos`,await p.locator('[name="commercial_category"]').inputValue()==="publicidad"&&JSON.stringify(recovered)===JSON.stringify(branded));
+        check(`recuperación ${width}px: clave estable y perfil privado fuera de URL`,await p.locator('[name="submission_id"]').inputValue()===keyBefore&&!p.url().includes("brand")&&!p.url().includes("Caf%C3%A9"));
+        const [retryResponse] = await Promise.all([p.waitForResponse(r=>r.request().method()==="POST"&&new URL(r.url()).pathname==="/dashboard/new"),p.getByRole("button",{name:"Crear solicitud",exact:true}).click()]);
+        await retryResponse.finished();
+        await p.getByRole("button",{name:"Crear solicitud",exact:true}).waitFor();
+        await p.waitForURL(u=>u.pathname==="/dashboard/new"&&u.searchParams.has("error"));
+        check(`reintento ${width}px: sin nuevas filas ni operaciones pagadas`,Number((await db.query("select count(*) n from public.video_requests where topic='zero-waste-recovery-fixture'")).rows[0].n)===0);
+        }
+      } finally {await db.query("drop trigger if exists zero_waste_reject_fixture on public.video_requests");await db.query("drop function if exists public.zero_waste_reject_fixture()");}
+
     }
     check(`dueño ${vpName}: consola sin errores`, errors.length === 0, errors.slice(0, 5));
     await ctx.close();
