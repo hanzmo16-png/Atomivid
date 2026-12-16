@@ -242,7 +242,7 @@ test("worker: comprobación previa antes de cualquier cobro, bloqueo distinto de
   assert.match(w, /video_status: blocked \? "blocked" : "failed"/);
   assert.match(w, /review_status: "pending", publish_status: "held", retry_count: 0/);
   assert.match(w, /kind === "notices"[\s\S]*deliverPendingNotices\(service\)/, "app-recorded notices are delivered by the Actions bot");
-  assert.match(w, /dueScheduled\(service, EPISODE_COLUMNS, new Date\(\), 1\)/, "one production per scheduled tick");
+  assert.match(w, /dueScheduled\(service, EPISODE_COLUMNS, new Date\(\), 1, process\.env\.INTERNAL_PRODUCTION_OWNER_USER_ID/, "one production per scheduled tick");
   const wf = readFileSync(".github/workflows/podcast-video.yml", "utf8");
   assert.match(wf, /schedule:\n\s+- cron: "7,22,37,52 \* \* \* \*"/);
   assert.match(wf, /issues: write/);
@@ -277,7 +277,7 @@ test("tick programado: token en tabla de servicio, reclama y despacha; si el des
   assert.equal(await authorizedSchedulerTick(auth.service, token), true);
   assert.equal(await authorizedSchedulerTick(auth.service, "b".repeat(64)), false);
   assert.equal(await authorizedSchedulerTick(auth.service, null), false);
-  const due = [episode({ id: "e1", video_status: "scheduled", budget_usd: 6 }), episode({ id: "e2", video_status: "scheduled", budget_usd: 0 })];
+  const due = [episode({ id: "e1", user_id: "11111111-1111-4111-8111-111111111111", video_status: "scheduled", budget_usd: 6 }), episode({ id: "e2", user_id: "11111111-1111-4111-8111-111111111111", video_status: "scheduled", budget_usd: 0 })];
   const s = scriptedService((table, ops) => {
     if (table === "podcast_episodes" && ops.includes('select:["run_budget_usd"]')) return { data: { run_budget_usd: 6 }, error: null };
     if (table === "podcast_episodes" && ops.some((o) => o.startsWith("lte:"))) return { data: due };
@@ -286,7 +286,11 @@ test("tick programado: token en tabla de servicio, reclama y despacha; si el des
     return { data: null };
   });
   const dispatched: string[] = [];
-  const out = await runSchedulerTick(s.service, "*", async (id, kind) => { dispatched.push(`${id}:${kind}`); return false; });
+  const previousOwner=process.env.INTERNAL_PRODUCTION_OWNER_USER_ID;
+  process.env.INTERNAL_PRODUCTION_OWNER_USER_ID="11111111-1111-4111-8111-111111111111";
+  let out;
+  try { out = await runSchedulerTick(s.service, "*", async (id, kind) => { dispatched.push(`${id}:${kind}`); return false; }); }
+  finally { if(previousOwner===undefined)delete process.env.INTERNAL_PRODUCTION_OWNER_USER_ID;else process.env.INTERNAL_PRODUCTION_OWNER_USER_ID=previousOwner; }
   assert.deepEqual(out, { due: 2, dispatched: 0, blocked: 1, requeued: 1 });
   assert.deepEqual(dispatched, ["e1:video", "e2:notices"], "the over-budget production is never dispatched; its notice goes through the Actions bot");
   const eps = s.updates.filter((u) => u.table === "podcast_episodes").map((u) => u.patch.video_status);
@@ -308,4 +312,13 @@ test("presupuesto: leer el gasto histórico nunca escribe en el registro de pago
   assert.ok(ops.every((o) => /^(from|select|eq|order|range):/.test(o)), `only reads: ${ops.join(" ")}`);
   const broken = await episodeSpentUsd({ from: () => ({ select: () => ({ eq: async () => ({ data: null, error: { message: "down" } }) }) }), storage } as never, "x");
   assert.equal(broken, null, "unreadable ledger → null (callers fail closed)");
+});
+
+test("scheduler owner scope: a foreign historical project cannot be claimed, charged or changed",async()=>{
+ const {runSchedulerTick}=await import("./pilot-server");
+ const old=process.env.INTERNAL_PRODUCTION_OWNER_USER_ID;process.env.INTERNAL_PRODUCTION_OWNER_USER_ID="11111111-1111-4111-8111-111111111111";
+ let reads=0,dispatches=0;
+ const s=scriptedService((table,ops)=>{reads++;assert.equal(table,"podcast_episodes");assert.ok(ops.includes('eq:["user_id","11111111-1111-4111-8111-111111111111"]'));return {data:[episode({user_id:"22222222-2222-4222-8222-222222222222",video_status:"scheduled"})]};});
+ try {const out=await runSchedulerTick(s.service,"*",async()=>{dispatches++;return true;});assert.equal(out.dispatched,0);assert.equal(reads,1);assert.equal(dispatches,0);assert.equal(s.updates.length,0);}
+ finally {if(old===undefined)delete process.env.INTERNAL_PRODUCTION_OWNER_USER_ID;else process.env.INTERNAL_PRODUCTION_OWNER_USER_ID=old;}
 });

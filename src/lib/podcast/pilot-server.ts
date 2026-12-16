@@ -137,8 +137,10 @@ export async function deliverGithubNotice(service: SupabaseClient, notice: Notic
 }
 
 /** Productions whose scheduled start has come (oldest first). */
-export async function dueScheduled(service: SupabaseClient, columns: string, now = new Date(), limit = 3): Promise<PodcastEpisode[]> {
-  const { data } = await service.from("podcast_episodes").select(columns).eq("video_status", "scheduled").lte("scheduled_at", now.toISOString()).order("scheduled_at", { ascending: true }).limit(limit);
+export async function dueScheduled(service: SupabaseClient, columns: string, now = new Date(), limit = 3, ownerId?: string): Promise<PodcastEpisode[]> {
+  let query = service.from("podcast_episodes").select(columns).eq("video_status", "scheduled");
+  if (ownerId) query = query.eq("user_id", ownerId);
+  const { data } = await query.lte("scheduled_at", now.toISOString()).order("scheduled_at", { ascending: true }).limit(limit);
   return (data ?? []) as unknown as PodcastEpisode[];
 }
 
@@ -194,9 +196,12 @@ export async function authorizedSchedulerTick(service: SupabaseClient, presented
  * dispatch that keeps failing ends blocked by the attempt limit); a budget/attempt refusal blocks it with ONE notice.
  */
 export async function runSchedulerTick(service: SupabaseClient, columns: string, dispatch: (episodeId: string, kind?: "video" | "notices") => Promise<boolean>) {
-  const due = await dueScheduled(service, columns, new Date(), 3);
+  const ownerId = process.env.INTERNAL_PRODUCTION_OWNER_USER_ID?.trim().toLowerCase();
+  if (!ownerId || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(ownerId)) throw new Error("Podcast scheduler owner identity unavailable");
+  const due = await dueScheduled(service, columns, new Date(), 3, ownerId);
   const out = { due: due.length, dispatched: 0, blocked: 0, requeued: 0 };
   for (const ep of due) {
+    if (ep.user_id.toLowerCase() !== ownerId) continue; // no claim, budget mutation or notice for another account
     const claim = await claimScheduled(service, ep, await episodeSpend(service, ep.id), await readRunBudget(service, ep.id), await pendingNarration(service, ep));
     if (claim.claimed) {
       if (await dispatch(ep.id, "video")) { out.dispatched++; continue; }

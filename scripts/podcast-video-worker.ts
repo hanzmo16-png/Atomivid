@@ -80,7 +80,7 @@ async function main() {
   }
   if (kind === "scheduler") {
     // One production per tick: each one may take long; the next tick picks the next one.
-    const due = await pilot.dueScheduled(service, EPISODE_COLUMNS, new Date(), 1);
+    const due = await pilot.dueScheduled(service, EPISODE_COLUMNS, new Date(), 1, process.env.INTERNAL_PRODUCTION_OWNER_USER_ID?.trim().toLowerCase());
     log("SCHEDULER", { due: due.length });
     for (const ep of due) {
       if (!(await podcastWorkerOwnerAllowed(ep.user_id))) continue;
