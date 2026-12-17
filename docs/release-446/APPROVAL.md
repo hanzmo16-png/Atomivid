@@ -1,6 +1,6 @@
 # Aprobación pendiente — SOLO propuesta, no aplicar en producción
 
-El SQL `podcast-owner-rls.sql` añade cuatro políticas SELECT RESTRICTIVE: tres tablas históricas y Storage. Se conservan las políticas permisivas existentes, grants, filas, objetos, triggers y ledger. Service role conserva BYPASSRLS; el dueño solo conserva las filas que ya podía leer. Non-owner pierde lectura directa de podcast propio, no de Reel/LongForm. No se modifica Premium.
+El SQL `podcast-owner-rls.sql` añade cuatro políticas RESTRICTIVE: SELECT en tres tablas históricas y ALL en Storage (lectura y escritura de prefijos privados). Se conservan las políticas permisivas existentes, grants, filas, objetos, triggers y ledger. Service role conserva BYPASSRLS; el dueño solo conserva las filas que ya podía leer. Non-owner pierde lectura directa de podcast propio y operaciones directas de Storage en esos prefijos, no de Reel/LongForm. No se modifica Premium.
 
 Al aplicar, el operador debe verificar de forma privada que el UUID canónico coincide con INTERNAL_PRODUCTION_OWNER_USER_ID de producción y con auth.users confirmado. Suministrarlo solo durante esta transacción (`atomicvid.owner_uuid`); la política guarda una constante UUID, no consulta ese setting al leer. No se versiona un UUID inventado ni se eleva una cuenta QA. Sin UUID válido/confirmado la transacción falla completa.
 

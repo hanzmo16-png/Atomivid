@@ -34,7 +34,7 @@ BEGIN
   END IF;
   EXECUTE format($policy$
     CREATE POLICY podcast_assets_platform_owner_only ON storage.objects
-    AS RESTRICTIVE FOR SELECT TO public USING (
+    AS RESTRICTIVE FOR ALL TO public USING (
       NOT (bucket_id = 'podcast-editor' OR
         (bucket_id = 'videos' AND (split_part(name,'/',1) = 'audio-studio'
           OR split_part(name,'/',2) IN ('podcasts','podcast-studio'))))
