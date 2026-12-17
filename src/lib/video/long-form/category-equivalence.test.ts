@@ -57,3 +57,6 @@ for (const [name, visual, text] of REJECTED) {
 
 // Keep private recovery in the existing commercial contract gate without editing package ownership.
 import "../../../app/dashboard/new/draft-key.test";
+
+// Export contract regressions are part of the existing commercial gate.
+import "../deliverable-check.test";

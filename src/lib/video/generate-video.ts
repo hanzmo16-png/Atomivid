@@ -783,7 +783,9 @@ export async function generateVideoFromScript({
   // verlo/descargarlo se firma bajo demanda, después de validar dueño).
   await onProgress?.("uploading");
   // Control de costos (2026-10-18): only a playable file may become «completed».
-  await verifyDeliverableMp4(outputPath, { minSeconds: voice.durationSeconds * 0.5 });
+  await verifyDeliverableMp4(outputPath, { minSeconds: voice.durationSeconds * 0.5,
+    expected: {width:1080,height:1920,fps:30,durationSeconds:finalDurationSeconds,requireAudio:true,videoCodec:"h264"},
+  });
   const videoBuffer = await fs.readFile(outputPath);
   storageBytes += videoBuffer.byteLength;
   const { path: videoPath } = await uploadToStorage(
