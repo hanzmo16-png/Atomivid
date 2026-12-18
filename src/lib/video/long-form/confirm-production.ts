@@ -25,6 +25,7 @@ import { loadScriptSpentUsd, workerBudgetForPlan, previewWorkerAuthorization, ty
 import type { ObservedMax } from "./spend-cap";
 import { validatePackagingInput } from "./packaging";
 import { productPlan } from "./product-plan";
+import { newPlanBlock, planReceipt, PLAN_CHANGED } from "./plan-assurance";
 import { usesAnchoredVisuals, usesVisualIdentity } from "./production-plan-types";
 import { datedEventBlockMessage, datedEventEvidenceBlockers } from "./dated-event-preflight";
 import type { ProductionPlanBeatInput } from "./production-plan";
@@ -82,6 +83,7 @@ export async function confirmLongFormProduction(
     requestId: string;
     userId: string;
     strategy: unknown;
+    expectedReceipt?: string;
     packaging?: unknown;
     nowIso?: string;
     /** Cuenta con Cinematic V6 (cinematic-v6-access.ts, decidido server-side). Sin él, el plan es v3. */
@@ -125,6 +127,9 @@ export async function confirmLongFormProduction(
 ): Promise<ConfirmProductionResult> {
   if (!isVisualStrategyValue(input.strategy)) return { ok: false, status: 400, error: "Estrategia visual inválida" };
   const strategy = input.strategy;
+  const changed = (plan: ProductionPlan) => input.expectedReceipt !== undefined &&
+    (plan.strategy !== strategy || input.expectedReceipt !== planReceipt(plan));
+  const conflict = { ok: false, status: 409, error: PLAN_CHANGED } as const;
   // Presentación (portada/miniatura): revalidada aquí; el navegador nunca decide si es legible.
   const packagingCheck = validatePackagingInput(input.packaging);
   if (!packagingCheck.ok) return { ok: false, status: 400, error: packagingCheck.error };
@@ -143,6 +148,7 @@ export async function confirmLongFormProduction(
   }
 
   if (data.long_form_confirmed_at && isProductionPlan(data.long_form_production_plan)) {
+    if (changed(data.long_form_production_plan)) return conflict;
     return { ok: true, plan: data.long_form_production_plan, confirmedAt: data.long_form_confirmed_at, alreadyConfirmed: true };
   }
   if (data.status !== "script_ready") {
@@ -182,6 +188,9 @@ export async function confirmLongFormProduction(
       materialGapImages,
     }),
   });
+  const blocked = newPlanBlock(plan, input.cinematicV6 === true);
+  if (blocked) return { ok: false, status: 409, error: blocked };
+  if (changed(plan)) return conflict;
   if (material.status === "unavoidable_gap") {
     return { ok: false, status: 409, error: `No se puede confirmar: ${materialBlockText(material, strategy)} No se confirmó ni se cobró nada.` };
   }
@@ -256,6 +265,7 @@ export async function confirmLongFormProduction(
     .eq("id", input.requestId)
     .maybeSingle<{ long_form_production_plan: unknown; long_form_confirmed_at: string | null }>();
   if (winner?.long_form_confirmed_at && isProductionPlan(winner.long_form_production_plan)) {
+    if (changed(winner.long_form_production_plan)) return conflict;
     return { ok: true, plan: winner.long_form_production_plan, confirmedAt: winner.long_form_confirmed_at, alreadyConfirmed: true };
   }
   return { ok: false, status: 409, error: "El estado cambió justo antes de confirmar. Intenta de nuevo." };

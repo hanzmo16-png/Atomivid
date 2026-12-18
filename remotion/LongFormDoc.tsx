@@ -33,6 +33,7 @@ import {
   type ShotDirection,
   type SoundCue,
 } from "./long-form-direction";
+import { impactMotion } from "./impact-motion";
 import { type NarrationGap, musicVolumeAtSeconds, voiceVolumeAtSeconds } from "./audio-mix";
 import { LARGE_CARD, provenanceLabel, type SceneProvenance } from "./long-form-card-fit";
 import { coverWindowSeconds, fitCover, type CoverSpec } from "./cover-rules";
@@ -425,11 +426,16 @@ function DirectedShot({ scene, shot, progress, filter }: { scene: LongFormShotSc
       </AbsoluteFill>
     );
   }
+  const motion = impactMotion(shot.impact, progress, scene.endSeconds - scene.startSeconds, asset.mediaType === "video");
   if (shot.scale === "MEDIUM") {
-    const m = mediumTransform(progress, shot.focus ?? { x: 0.5, y: 0.5 });
+    const m = mediumTransform(motion.medium, shot.focus ?? { x: 0.5, y: 0.5 });
     return <AbsoluteFill>{media({ width: "100%", height: "100%", objectFit: "cover", transform: m.transform, transformOrigin: m.transformOrigin })}</AbsoluteFill>;
   }
-  if (shot.wide === "bleed") return <AbsoluteFill>{media({ width: "100%", height: "100%", objectFit: "cover" })}</AbsoluteFill>;
+  if (shot.wide === "bleed") {
+    const push = shot.role === "CONTEXT" || shot.role === "ATMOSPHERE" ? motion.wide : 1;
+    return <AbsoluteFill style={{ overflow: "hidden" }}>{media({ width: "100%", height: "100%", objectFit: "cover",
+      ...(push > 1 ? { transform: "scale(" + push + ")" } : {}) })}</AbsoluteFill>;
+  }
   // WIDE "field": la imagen completa, quieta, en un campo negro diseñado.
   const box = wideFieldBox(width, height);
   return (

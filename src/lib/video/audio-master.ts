@@ -72,7 +72,7 @@ export async function measureLoudness(filePath: string): Promise<LoudnessMeasure
   const filter =
     `loudnorm=I=${LOUDNESS_TARGET.INTEGRATED_LUFS}:TP=${LOUDNESS_TARGET.TRUE_PEAK_DBTP}:` +
     `LRA=${LOUDNESS_TARGET.LRA}:print_format=json`;
-  const { stderr } = await runFfmpeg(["-i", filePath, "-af", filter, "-f", "null", "-"]);
+  const { stderr } = await runFfmpeg(["-i", filePath, "-map", "0:a:0", "-vn", "-af", filter, "-f", "null", "-"]);
   const json = parseLoudnormJson(stderr);
   return {
     integratedLufs: Number(json.input_i),

@@ -30,12 +30,13 @@ import { probeOutput, sha256File, transcodeToFit, type OutputMediaMetrics } from
 import { OutputUploadError, uploadOutputFile, type UploadAttemptLog } from "./output-upload";
 import { generateDiagnosticId } from "../render-error";
 import { assertNoLongBlackIntervals } from "./long-form-qc";
+import { checkFinalAudio } from "../delivery-quality";
 
 /** A failed check of an existing canonical object must block before production can restart. */
 export class NativeOutputQcError extends LongFormOutputError {
-  constructor(public readonly cause: unknown) {
+  constructor(public readonly cause: unknown, reason = "native_black_qc_failed") {
     super("output_invalid", generateDiagnosticId(), {
-      reason: "native_black_qc_failed",
+      reason,
       message: cause instanceof Error ? cause.message.slice(0, 500) : String(cause).slice(0, 500),
     });
     this.name = "NativeOutputQcError";
@@ -48,6 +49,11 @@ export async function assertNativeOutputQc(filePath: string): Promise<void> {
     await assertNoLongBlackIntervals(filePath, 2, { timeoutMs: 600_000 });
   } catch (err) {
     throw new NativeOutputQcError(err);
+  }
+  try {
+    await checkFinalAudio(filePath);
+  } catch (err) {
+    throw new NativeOutputQcError(err, "native_audio_qc_failed");
   }
 }
 
@@ -74,12 +80,15 @@ export type LongFormOutputState = {
   /** Costos de generation_costs ya registrados para esta salida (una sola vez). */
   costsRecorded?: boolean;
   nativeBlackQc?: "passed-v1";
+  nativeAudioQc?: "passed-v1";
   failure?: { category: string; diagnosticId: string; detail: Record<string, unknown> };
   keptLocalCopy?: string | null;
   updatedAtIso: string;
 };
 
 export type OutputFinalizeDeps = {
+  /** Synthetic test renders only. Real workers always use measured mastering. */
+  masterForDelivery?: (path: string) => Promise<string>;
   /** Test seam only; production defaults to full-file ffmpeg blackdetect. */
   assertFileQc?: (filePath: string) => Promise<void>;
   probe: (filePath: string) => Promise<OutputMediaMetrics>;
@@ -170,7 +179,7 @@ export async function reconcileExistingOutput(requestId: string, deps: Pick<Outp
   const state = await deps.readState(requestId).catch(() => null);
   const size = await deps.objectSize(objectPath);
   if (size === null || size <= 0) return null;
-  if (state?.status === "UPLOADED" && state.delivered && state.nativeBlackQc === "passed-v1") {
+  if (state?.status === "UPLOADED" && state.delivered && state.nativeBlackQc === "passed-v1" && state.nativeAudioQc === "passed-v1") {
     // Measured with ffprobe when it was delivered: reuse only the same object.
     return state.delivered.bytes === size && playable(state.delivered) ? { videoPath: objectPath, state } : null;
   }
@@ -305,7 +314,7 @@ export async function finalizeLongFormOutput(
     try {
       await (deps.assertFileQc ?? assertNativeOutputQc)(uploadPath);
     } catch (err) {
-      return fail("output_invalid", { reason: "native_black_qc_failed", message: err instanceof NativeOutputQcError ? err.adminDetail.message : err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500) });
+      return fail("output_invalid", { reason: err instanceof NativeOutputQcError ? err.adminDetail.reason : "native_black_qc_failed", message: err instanceof NativeOutputQcError ? err.adminDetail.message : err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500) });
     }
     const tu = now();
     try {
@@ -358,6 +367,7 @@ export async function finalizeLongFormOutput(
     timingsMs,
     costsRecorded: false,
     nativeBlackQc: "passed-v1",
+    nativeAudioQc: "passed-v1",
     updatedAtIso: new Date(now()).toISOString(),
   };
   // El objeto ya está en Storage: un fallo al escribir el estado no invalida
@@ -396,6 +406,7 @@ export function memoryOutputDeps(opts: {
   const deps: OutputFinalizeDeps = {
     // Synthetic bytes are exclusively a deterministic test seam, never production QC evidence.
     async assertFileQc() {},
+    async masterForDelivery(filePath) { return filePath; },
     async probe(filePath) {
       calls.probe += 1;
       const bytes = (await fs.stat(filePath)).size;

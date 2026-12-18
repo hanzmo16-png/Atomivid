@@ -339,6 +339,8 @@ export async function generateDocumentaryScript(input: {
   onEditorialApproved?: (report: EditorialReport) => void;
   /** Cuenta con Cinematic V6 (decidido server-side): el plan visual declara clase, identidad, prueba e impacto. Sin él, el contrato de producción. */
   cinematicV6?: boolean;
+  /** Only newly queued scripts: do not change stored prompts on replay. */
+  openingContract?: "v6-opening-v1";
 }): Promise<(Pick<NarrativeBeat, "type" | "purpose" | "narration" | "claims" | "emotionalTone"> & { visuals?: { description: string; motion: boolean }[] })[]> {
   if (input.researchPack.sources.length === 0) {
     throw new Error(
@@ -582,7 +584,14 @@ No añadas notas de producción, listas de tomas ni indicaciones visuales a la n
                   "En un beat con una persona, su movimiento físico (entra, sube, camina) es IDENTITY, nunca TRANSITION. " +
                   "EVIDENCE solo para la prueba de ESTE hecho, con evidence.sourceIds; la ilustración genérica es PLACE, PROCESS o METAPHOR. " +
                   "Hasta dos búsquedas alternativas del mismo contenido. Descripciones de máximo 15 palabras. " +
-                  "Declara impact (1–3) e impactReason según el peso narrativo de cada momento, no según su clase; sin cuotas ni rotación."
+                  (input.openingContract !== "v6-opening-v1" ? "Declara impact (1–3) e impactReason según el peso narrativo de cada momento, no según su clase; sin cuotas ni rotación." :
+                  "Declara impact (1–3) e impactReason por peso narrativo. Mantén identidad y época; varía escala en vez de repetir el mismo plano. " +
+                  (i === 0 ? "En los primeros 15 s abre con el hecho o pregunta central y una imagen de impacto 3 que lo sustente, nunca una tarjeta ni una prueba inventada. " : "") +
+                  (input.productionProfile?.category === "advertising"
+                    ? "Muestra uso verificable y resultado respaldado; reserva el cierre para la acción solicitada. No recrees el logo."
+                    : input.productionProfile?.focus === "education"
+                      ? "Alterna concepto, ejemplo concreto y consecuencia; da tiempo de lectura a la evidencia."
+                      : "Conecta contexto, acción y consecuencia. Reserva los detalles para evidencia verificable."))
                 : "Hasta dos búsquedas alternativas del mismo contenido. Descripciones de máximo 15 palabras."),
               cinematic ? (input.referenceContract ? ReferencedVisualsSchema : BeatVisualsSchema) : (input.referenceContract ? ProductReferencedVisualsSchema : ProductBeatVisualsSchema)),
             messages: [{ role: "user" as const, content: JSON.stringify({ topic: input.researchPack.topic,

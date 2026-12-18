@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { safeParseJsonResponse } from "@/lib/http/safe-json";
+import { newPlanBlock, planLabel, planReceipt, PLAN_CHANGED } from "@/lib/video/long-form/plan-assurance";
 import { classifyClientFetchError } from "@/lib/http/client-error";
 import {
   VISUAL_STRATEGIES,
@@ -222,14 +223,16 @@ export function PlanSummary({ plan }: { plan: ProductionPlan }) {
 export function ConfigureProduction({
   requestId,
   plans: defaultPlans,
+  cinematicV6 = false,
   preflight: defaultPreflight,
   recraftPlans,
   recraftPreflight,
   fluxPlans,
   fluxPreflight,
-  visual,
+  visual: fallbackVisual,
+  visualByStrategy,
   summary,
-  visualBlockText = null,
+  visualBlockText: fallbackText = null,
   defaultPackaging,
   ownChannel = false,
   language = "es",
@@ -238,6 +241,7 @@ export function ConfigureProduction({
 }: {
   requestId: string;
   plans: Record<VisualStrategy, ProductionPlan>;
+  cinematicV6?: boolean;
   preflight?: Record<VisualStrategy, StrategyPreflight>;
   /** Present only when this account may choose «Imágenes IA con Recraft» (decided on the server). */
   recraftPlans?: Record<VisualStrategy, ProductionPlan>;
@@ -246,6 +250,7 @@ export function ConfigureProduction({
   fluxPlans?: Record<VisualStrategy, ProductionPlan>;
   fluxPreflight?: Record<VisualStrategy, StrategyPreflight>;
   visual?: VisualCheck;
+  visualByStrategy?: Partial<Record<VisualStrategy, { check: VisualCheck; message: string | null }>>;
   summary?: PreflightSummary;
   visualBlockText?: string | null;
   /** Presentación para YouTube inicial (activada por defecto solo en los canales propios). */
@@ -292,7 +297,7 @@ export function ConfigureProduction({
   const cooldownSeconds = Math.max(0, Math.ceil((cooldownUntil - nowMs) / 1000));
 
   async function handleRefresh() {
-    if (refreshing || cooldownSeconds > 0) return;
+    if (inFlight.current || loading || refreshing || cooldownSeconds > 0) return;
     setRefreshing(true);
     setRefreshError(null);
     const started = Date.now();
@@ -321,12 +326,18 @@ export function ConfigureProduction({
 
   // Known, certain refusals are shown here and enforced on the server; "Sin verificar" is checked at the click.
   const selectedPreflight = livePreflight?.[strategy];
-  const blockedReason = !selectedPreflight ? null
+  const selectedPlan = plans[strategy];
+  const assessment = visualByStrategy?.[strategy];
+  const visual = assessment?.check ?? fallbackVisual;
+  const visualBlockText = assessment ? assessment.message : fallbackText;
+  const engineLabel = planLabel(selectedPlan);
+  const receipt = planReceipt(selectedPlan);
+  const blockedReason = newPlanBlock(selectedPlan, cinematicV6) ?? (!selectedPreflight ? null
     : !selectedPreflight.withinLimit ? (selectedPreflight.authorization?.userMessage ?? "El costo estimado supera el límite autorizado.")
-    : visual && !visual.ready ? "Falta material visual verificado (ver Comprobación previa)."
+    : visual && !visual.ready ? (visualBlockText ?? "Revisa el material visual.")
     : selectedPreflight.providers.some((p) => p.verdict === "Insuficiente") ? "Un proveedor no tiene capacidad suficiente (ver Comprobación previa)."
     : selectedPreflight.material?.status === "unavoidable_gap" ? `Material de archivo: ${materialBlockText(selectedPreflight.material, strategy)}`
-    : null;
+    : null);
   // El desglose se abre solo si hay algo que el cliente debe ver: un bloqueo, un proveedor sin verificar o material por comprobar.
   const needsReview = Boolean(blockedReason)
     || Boolean(selectedPreflight?.providers.some((p) => p.verdict !== "Suficiente"))
@@ -337,7 +348,7 @@ export function ConfigureProduction({
 
   async function handleConfirm() {
     // Synchronous guard: a second click before React re-renders sends nothing (the server stays the real guard).
-    if (inFlight.current || loading || blockedReason) return;
+    if (inFlight.current || loading || refreshing || !packagingValid || blockedReason) return;
     inFlight.current = true;
     setLoading(true);
     setError(null);
@@ -348,15 +359,17 @@ export function ConfigureProduction({
         // Recraft choice (+ optional reference images) or FLUX travels as multipart; the server validates everything.
         const body = new FormData(imageForm.current);
         body.set("strategy", strategy);
+        body.set("expected_receipt", receipt);
         if (packaging) body.set("packaging", JSON.stringify(packaging));
         if (voiceId) body.set("voice_id", voiceId);
         confirmInit = { method: "POST", body };
       } else {
-        confirmInit = { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ strategy, ...(packaging ? { packaging } : {}), ...(voiceId ? { voice_id: voiceId } : {}) }) };
+        confirmInit = { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ strategy, expected_receipt: receipt, ...(packaging ? { packaging } : {}), ...(voiceId ? { voice_id: voiceId } : {}) }) };
       }
       const confirmRes = await fetch(`/api/generate/${requestId}/confirm-production`, confirmInit);
-      const confirmResult = await safeParseJsonResponse(confirmRes);
+      const confirmResult = await safeParseJsonResponse<{ plan: ProductionPlan }>(confirmRes);
       if (!confirmResult.ok) throw new Error(confirmResult.error);
+      if (!confirmResult.data?.plan || planReceipt(confirmResult.data.plan) !== receipt) throw new Error(PLAN_CHANGED);
       confirmed = true;
 
       const renderRes = await fetch(`/api/generate/${requestId}/render`, { method: "POST" });
@@ -407,7 +420,7 @@ export function ConfigureProduction({
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-                      <p className="font-medium text-ink">{VISUAL_STRATEGY_LABEL[option]}</p>
+                      <p className="font-medium text-ink">{option === "cinematic" && plan.version !== 6 ? "Más recursos IA · estándar" : VISUAL_STRATEGY_LABEL[option]}</p>
                       <p className="text-sm tabular-nums text-ink-muted">{subtotal != null ? `subtotal ${USD.format(subtotal)}` : `~${USD.format(plan.estimatedProviderCostUsd)}`}</p>
                     </div>
                     <p className="mt-0.5 text-sm text-ink-muted">{VISUAL_STRATEGY_DESCRIPTION[option]}</p>
@@ -431,8 +444,11 @@ export function ConfigureProduction({
         </Card>
       )}
 
-      {/* Interfaz sencilla (T-LF100): el resumen y el botón quedan a la vista; el desglose técnico se pliega. Sin `open`
-          controlado por React (un nuevo render lo cerraría bajo el cliente): se abre una vez si hay algo que revisar. */}
+      <p role="status" className="mt-4 rounded-lg border border-border p-4 text-sm">
+        Plan seleccionado: {engineLabel}. {selectedPlan.version === 6
+          ? "La producción requiere verificación del material y de la apertura."
+          : "La estrategia de recursos no activa Cinematic V6."}
+      </p>
       <details ref={detailsRef} className="mt-4 rounded-md border border-border px-4 py-3">
         <summary className="cursor-pointer text-sm font-medium text-ink">Ver plan y costos detallados</summary>
         <div className="mt-3">
@@ -442,7 +458,7 @@ export function ConfigureProduction({
         {summary && selectedPreflight && visual && (
           <div className="mt-4 border-t border-border pt-3">
             <h2 className="text-sm font-medium text-ink">Comprobación previa</h2>
-            <PreflightPanel summary={summary} preflight={selectedPreflight} visual={visual} visualBlockText={visualBlockText}
+            <PreflightPanel summary={{ ...summary, engine: engineLabel }} preflight={selectedPreflight} visual={visual} visualBlockText={visualBlockText}
               refresh={{ onRefresh: handleRefresh, loading: refreshing, cooldownSeconds, checkedAt, error: refreshError }} />
           </div>
         )}
@@ -475,7 +491,7 @@ export function ConfigureProduction({
           } : null,
         }} />
         <div className="mt-3 flex flex-col gap-2 sm:items-start">
-        <Button type="button" onClick={handleConfirm} loading={loading} disabled={!packagingValid || !!blockedReason} className="w-full sm:w-auto">
+        <Button type="button" onClick={handleConfirm} loading={loading} disabled={refreshing || !packagingValid || !!blockedReason} className="w-full sm:w-auto">
           {loading ? "Confirmando…" : "Confirmar y generar video"}
         </Button>
         <p className="text-xs text-ink-faint">Nada se genera ni se cobra hasta que confirmes.</p>

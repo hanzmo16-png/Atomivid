@@ -34,21 +34,27 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (!canAccessLongFormBeta(user)) return NextResponse.json({ error: "Long Form no está disponible para tu cuenta." }, { status: 403 });
 
   let strategy: unknown, packaging: unknown, rawVoice: unknown, form: FormData | null = null;
+  let receipt: unknown;
   try {
     if ((request.headers.get("content-type") ?? "").toLowerCase().startsWith("multipart/form-data")) {
       form = await request.formData();
       strategy = form.get("strategy");
+      if (form.has("expected_receipt")) receipt = form.getAll("expected_receipt").length === 1 ? form.get("expected_receipt") : null;
       rawVoice = form.get("voice_id");
       const rawPackaging = form.get("packaging");
       packaging = typeof rawPackaging === "string" && rawPackaging.trim() ? JSON.parse(rawPackaging) : undefined;
     } else {
-      const body = (await request.json()) as { strategy?: unknown; packaging?: unknown; voice_id?: unknown } | null;
+      const body = (await request.json()) as { expected_receipt?: unknown; strategy?: unknown; packaging?: unknown; voice_id?: unknown } | null;
       strategy = body?.strategy;
+      receipt = body?.expected_receipt;
       rawVoice = body?.voice_id;
       packaging = body?.packaging;
     }
   } catch {
     return NextResponse.json({ error: "Cuerpo de la solicitud inválido" }, { status: 400 });
+  }
+  if (receipt !== undefined && (typeof receipt !== "string" || !receipt.length || receipt.length > 4096)) {
+    return NextResponse.json({ error: "Referencia de plan inválida" }, { status: 400 });
   }
 
   try {
@@ -116,6 +122,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       requestId: id,
       userId: user.id,
       strategy,
+      expectedReceipt: receipt,
       packaging,
       cinematicV6: cinematicV6Enabled(user),
       ...(recraft ? { recraft } : {}),

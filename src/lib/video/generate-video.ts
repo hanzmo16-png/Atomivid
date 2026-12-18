@@ -1,6 +1,6 @@
 import { SupplyUnavailableError } from "@/lib/supply/policy";
 import { attestOutput, attestationPath } from "@/lib/video/output-attestation";
-import { verifyDeliverableMp4 } from "@/lib/video/deliverable-check";
+import { masterForDelivery, verifyReelMaster } from "@/lib/video/delivery-quality";
 import { reelNarration } from "./reel-narration";
 import { getPricingConfig } from "@/lib/billing/pricing";
 import { gatedMusicTrack, gatedVoiceSynthesize, type PaidCallDeps } from "@/lib/paid-calls/gated-providers";
@@ -27,7 +27,6 @@ import { recordVideoGeneration } from "@/lib/billing/usage";
 import { splitIntoBeats } from "@/lib/video/scene-beats";
 import { createFootageSelectionState, selectFootageForScene } from "@/lib/video/footage-select";
 import { checkDuration, assertNarrationDuration, reelFinalDurationSeconds, reelSpeedToFit } from "@/lib/video/duration-check";
-import { LOUDNESS_TARGET, masterAudioLoudness } from "@/lib/video/audio-master";
 import { buildEmphasisSet } from "@/lib/video/caption-emphasis";
 import { getAccentColor, reelEndCardText, shouldShowLogo } from "@/lib/video/brand";
 import { guardNewPaidCalls } from "@/lib/paid-calls/active-attempt";
@@ -754,38 +753,10 @@ export async function generateVideoFromScript({
   });
   const renderMs = Date.now() - renderStartedAt;
 
-  // 7b. Masterizar el loudness del archivo final — causa raíz confirmada
-  // de "la mezcla general está demasiado baja para redes sociales"
-  // (audio-master.ts). Si ffmpeg no está disponible (p. ej. en desarrollo
-  // local sin instalarlo), se sube el archivo sin masterizar en vez de
-  // tumbar todo el render — se advierte claramente, nunca en silencio.
-  let outputPath = rawOutputPath;
-  try {
-    const masteredPath = rawOutputPath.replace(/\.mp4$/, ".mastered.mp4");
-    // F3 (T-20261019-1602): el MP4 corto también lleva moov al inicio — se reproduce y descarga de forma progresiva sin bajar el archivo entero.
-    // END GAME C: AAC a 48 kHz (estándar de Shorts/Reels); sin la opción quedaba a 96 kHz tras loudnorm.
-    const mastering = await masterAudioLoudness(rawOutputPath, masteredPath, { faststart: true, sampleRate: 48000 });
-    outputPath = masteredPath;
-    console.log(
-      "[atomivid:audio] masterización de loudness",
-      JSON.stringify({ requestId, target: LOUDNESS_TARGET, ...mastering }),
-    );
-  } catch (err) {
-      if (err instanceof SupplyUnavailableError) throw err;
-    console.warn(
-      `[atomivid:audio] ${requestId} — no se pudo masterizar el loudness (¿falta ffmpeg?), ` +
-        "se sube el video sin normalizar:",
-      err instanceof Error ? err.message : err,
-    );
-  }
-
-  // 8. Subir el video renderizado (se referencia por su ruta; la URL para
-  // verlo/descargarlo se firma bajo demanda, después de validar dueño).
+  // Never publish the raw render or retry paid generation on an inconclusive QC result.
+  const outputPath = await masterForDelivery(rawOutputPath);
+  await verifyReelMaster(outputPath, finalDurationSeconds, voice.durationSeconds * 0.5);
   await onProgress?.("uploading");
-  // Control de costos (2026-10-18): only a playable file may become «completed».
-  await verifyDeliverableMp4(outputPath, { minSeconds: voice.durationSeconds * 0.5,
-    expected: {width:1080,height:1920,fps:30,durationSeconds:finalDurationSeconds,requireAudio:true,videoCodec:"h264"},
-  });
   const videoBuffer = await fs.readFile(outputPath);
   storageBytes += videoBuffer.byteLength;
   const { path: videoPath } = await uploadToStorage(

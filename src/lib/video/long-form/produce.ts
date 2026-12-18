@@ -34,8 +34,8 @@ import path from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildCaptions } from "../captions";
 import { buildEmphasisSet } from "../caption-emphasis";
-import { LOUDNESS_TARGET } from "../audio-master";
-import { masterLongFormAudio } from "./mastering";
+import { DeliverableUnverifiedError } from "../deliverable-check";
+import { masterForDelivery } from "../delivery-quality";
 export { LONG_FORM_TRUE_PEAK_MARGIN_DB } from "./mastering";
 import { VIDEO_TAIL_SECONDS } from "../script-pacing";
 import { compositionDurationSeconds } from "./composition-duration";
@@ -737,6 +737,9 @@ export async function generateLongFormVideoFromScript({
   if (sequences && usesImpactDirection(plan)) {
     const hook = hookStatus(shotScenes);
     console.info(`[atomivid:long-form:produce] ${requestId} — gancho v6: ${hook.status} (${hook.reason})`);
+    if (hook.status !== "HOOK_FILLED") {
+      throw new DeliverableUnverifiedError("V6: " + hook.status + " — " + hook.reason);
+    }
   }
 
   const emphasisSet = buildEmphasisSet([]);
@@ -834,21 +837,15 @@ export async function generateLongFormVideoFromScript({
   const keepAlive = () =>
     withHeartbeat(() => onProgress?.("rendering", { completed: lastReportedFrames, total: Math.max(lastReportedFrames, 1), label: "fotogramas" }));
   try {
-    const masteredPath = rawOutputPath.replace(/\.mp4$/, ".mastered.mp4");
-    const mastering = await keepAlive()(() => masterLongFormAudio(rawOutputPath, masteredPath));
-    outputPath = masteredPath;
-    console.log("[atomivid:long-form:produce] masterización de loudness", JSON.stringify({ requestId, target: LOUDNESS_TARGET, ...mastering }));
+    outputPath = await keepAlive()(() => (outputDeps.masterForDelivery ?? masterForDelivery)(rawOutputPath));
   } catch (err) {
-    console.warn(
-      `[atomivid:long-form:produce] ${requestId} — no se pudo masterizar el loudness (¿falta ffmpeg?), se sube sin normalizar:`,
-      err instanceof Error ? err.message : err,
-    );
+    if (err instanceof DeliverableUnverifiedError) throw err;
+    throw new DeliverableUnverifiedError("long-form mastering failed");
   }
 
   // El render quema los subtítulos en la imagen y no deja pista ni archivo.
   // Se muxan aquí (copia de video y audio) y el SRT se sube junto al MP4.
-  // Un archivo que no es un MP4 legible — las pruebas escriben bytes falsos,
-  // igual que cuando falta ffmpeg para masterizar — no tumba la entrega.
+  // La simulación puede inyectar bytes sintéticos; la ruta nativa exige un máster válido.
   // Si el MP4 sí se lee y los cues no son válidos o el mux deja tracks: 0,
   // attachLongFormSubtitles lanza y no se publica un video sin subtítulos.
   let subtitleSidecar: { directory: string; sidecarPath: string } | null = null;

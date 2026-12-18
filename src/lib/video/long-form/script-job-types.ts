@@ -13,6 +13,7 @@ export const ScriptJobFieldsSchema = z.object({
 });
 export type ScriptJobFields = z.infer<typeof ScriptJobFieldsSchema>;
 export type ScriptJobInput = { fields: ScriptJobFields; creativeHistory: CreativeHistoryEntry[]; recoverLegacyOperator: boolean; referenceContract?: "catalog-v1"; writerContract?: "fragments-v1";
+ openingContract?: "v6-opening-v1";
  /** «Empezar desde cero»: sal que abre un proyecto nuevo en el registro de gasto (ninguna respuesta del intento
   * fallido se reutiliza). Ausente en todos los trabajos anteriores, cuyo proyecto no cambia. */
  freshStart?: string;

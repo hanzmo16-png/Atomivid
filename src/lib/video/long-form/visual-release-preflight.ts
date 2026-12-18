@@ -13,6 +13,7 @@ import { PLAN_ESTIMATE_AVAILABILITY, registryAvailability, resolveSequences, use
 import { planSequenceShots } from "./sequence-direction";
 import { planShotsFromScript, type ProductionPlan, type ProductionPlanBeatInput } from "./production-plan";
 import { usesImpactDirection } from "./production-plan-types";
+import { plannedHookStatus } from "./impact-direction";
 import { LongFormVisualQualityError } from "./visual-report";
 
 /** Same constant the renderer enforces at runtime (max share of scenes that may end as text cards). */
@@ -56,6 +57,9 @@ export async function visualReleasePreflight(input: {
 }): Promise<VisualReleasePreflight> {
   const { plan, beats } = input;
   const v5 = usesSequences(plan);
+  if (usesImpactDirection(plan) && (!v5 || !plan.sequences?.length)) {
+    return { blockers: ["SEQUENCE_CONTRACT: V6 sin secuencias"], coverage: null, verifiedAssets: VerifiedAssetRegistry.empty(), plannedShotCount: 0 };
+  }
   if (v5) {
     const check = validateSequenceIntents(plan.sequences, beats);
     if (usesImpactDirection(plan)) check.errors.push(...validateImpactIntents(plan.sequences!));
@@ -70,6 +74,10 @@ export async function visualReleasePreflight(input: {
   const sequences = v5 ? resolveSequences(plan.sequences!, registryAvailability(verifiedAssets)) : undefined;
   const plannedShots = sequences ? planSequenceShots(beats, sequences).shots : estimate;
   const blockers = planReleaseBlockers(plannedShots).map((f) => `${f.code}: ${f.detail} (${f.shots.join(", ")})`);
+  if (sequences && usesImpactDirection(plan)) {
+    const opening = plannedHookStatus(sequences, plannedShots);
+    if (opening.status !== "HOOK_FILLED") blockers.push(opening.status + ": " + opening.reason);
+  }
   const coverage = heroCoverage(plannedShots, verifiedAssets, MAX_TEXT_FALLBACK_RATIO);
   const missing = [...coverage.heroMissingRequiredIdentities, ...coverage.heroMissingRequiredEvidence, ...coverage.missingIdentities, ...coverage.missingEvidence];
   blockers.push(...coverage.blockers.map((b) => `HERO_COVERAGE ${b} (faltan: ${[...new Set(missing)].join(", ") || "—"})`));

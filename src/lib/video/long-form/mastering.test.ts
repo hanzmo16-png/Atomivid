@@ -44,6 +44,9 @@ test("la CLI local usa la misma masterización que el worker (nunca masterAudioL
   const produce = await fs.readFile(path.join(process.cwd(), "src/lib/video/long-form/produce.ts"), "utf8");
   assert.match(cli, /masterLongFormAudio\(rawOutputPath, masteredPath\)/);
   assert.doesNotMatch(cli, /masterAudioLoudness\(/);
-  assert.match(produce, /masterLongFormAudio\(rawOutputPath, masteredPath\)/);
+  const shared = await fs.readFile(path.join(process.cwd(), "src/lib/video/delivery-quality.ts"), "utf8");
+  assert.match(produce, /outputDeps\.masterForDelivery \?\? masterForDelivery\)\(rawOutputPath\)/);
+  assert.match(shared, /await masterLongFormAudio\(raw, output\)/);
+  assert.match(shared, /assertDeliveryMix\(result\.after\)/);
   assert.doesNotMatch(produce, /masterAudioLoudness\(/);
 });

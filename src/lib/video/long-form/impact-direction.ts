@@ -7,9 +7,9 @@
  *
  *   escenas v5 (directSequenceScenes, ya verificadas) → directImpactScenes → LongFormDoc
  *
- * El impacto NUNCA elige ni aprueba un recurso, nunca cambia la velocidad del
- * zoom, el color, el número de planos ni la dirección de la cámara (que sigue
- * decidida por el rol). Solo decide el encuadre (a sangre o en campo), la
+ * El impacto no elige ni aprueba un recurso. El renderer modula el movimiento
+ * de la imagen por impacto, sin cambiar los tiempos, el color ni el número
+ * de planos. Aquí se decide el encuadre (a sangre o en campo), la
  * jerarquía tipográfica (año/nombre) y la revelación del documento curado.
  */
 import type { LongFormShotScene } from "../../../../remotion/LongFormDoc";

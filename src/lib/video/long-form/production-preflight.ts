@@ -167,6 +167,8 @@ export function visualBlockMessage(v: VisualCheck): string {
   if (v.missingHeroEvidence) parts.push(`${v.missingHeroEvidence} prueba(s) de la apertura sin material verificado`);
   if (v.textCardRatio !== null && v.textCardRatio > v.maxTextCardRatio) parts.push(`${Math.round(v.textCardRatio * 100)} % de escenas acabarían en tarjeta de texto (máximo ${Math.round(v.maxTextCardRatio * 100)} %)`);
   if (v.codes.includes("OPENING_TEXT_CARD_RUN")) parts.push("3 o más tarjetas seguidas en los primeros 30 s");
+  if (v.codes.includes("NO_HOOK_DECLARED")) parts.push("el guion V6 necesita un momento visual de impacto 3 en los primeros 15 segundos");
+  if (v.codes.includes("HOOK_UNFILLED")) parts.push("falta el recurso de apertura V6; una tarjeta no lo sustituye");
   // Internal codes (SEQUENCE_CONTRACT, CLASSIFICATION_INTEGRITY_GAP_IN_HERO…) stay in the logs, never in the customer text.
   const detail = parts.length ? parts.join("; ") : "hay escenas clave sin material verificado";
   return `Esta producción no puede iniciar todavía: ${detail}. Falta curar material verificado; no se confirmó, reservó ni cobró nada.`;

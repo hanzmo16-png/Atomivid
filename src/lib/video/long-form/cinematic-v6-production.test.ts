@@ -202,13 +202,18 @@ test("confirm-production: v6 solo con cinematicV6 del servidor; sin él, v3; una
   // Ya confirmado en v3: activar V6 después no lo reescribe.
   const again = await confirmLongFormProduction(other.client, { requestId: "req-1", userId: "user-1", strategy: "balanced", cinematicV6: true, visualGate: async () => ready });
   assert.equal(again.ok && again.alreadyConfirmed && again.plan.version, 3);
-  // Guion anterior (sin impacto) de una cuenta habilitada: v3.
+  // Una cuenta V6 no puede confirmar un plan nuevo degradado a V3.
   // P0 T-20261019-1553: sin la fecha de calendario (el caso fechado en v3 se rechaza; ver confirm-production.test.ts).
   const legacyScript = documentary180sFixture();
   legacyScript.beats = legacyScript.beats.map((b) => ({ ...b, narration: b.narration.replace("El 15 de agosto de 1914", "En agosto de 1914") }));
   const legacy = fakeService({ ...base, script_json: legacyScript, topic: legacyScript.topic });
   const rl = await confirmLongFormProduction(legacy.client, { requestId: "req-1", userId: "user-1", strategy: "balanced", cinematicV6: true });
-  assert.equal(rl.ok && rl.plan.version, 3);
+  assert.equal(rl.ok, false);
+  if (!rl.ok) { assert.equal(rl.status, 409); assert.match(rl.error, /V6/); }
+  assert.equal(legacy.row.long_form_confirmed_at, null);
+  const stale = await confirmLongFormProduction(other.client, { requestId: "req-1", userId: "user-1", strategy: "balanced", expectedReceipt: "stale" });
+  assert.equal(stale.ok, false);
+  if (!stale.ok) assert.equal(stale.status, 409);
 });
 
 async function executeOffline(cinematicV6: boolean, registry: boolean) {

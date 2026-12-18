@@ -12,7 +12,7 @@ import {
 import { ConfigureProduction } from "./ConfigureProduction";
 import { DurationNotice } from "./DurationNotice";
 import { defaultPackaging, isOwnChannelAccount } from "@/lib/video/long-form/packaging";
-import { PRODUCT_DEFAULT_PLAN_VERSION, usesAnchoredVisuals } from "@/lib/video/long-form/production-plan-types";
+import { usesAnchoredVisuals } from "@/lib/video/long-form/production-plan-types";
 import { configurePlansWithMaterial, createMaterialSearchCache, materialCheckProviderWithDeadline, type MaterialPlanCheck } from "@/lib/video/long-form/material-plan";
 import { cinematicV6Enabled } from "@/lib/video/long-form/cinematic-v6-access";
 import { recraftAllowedFor } from "@/lib/video/recraft-access";
@@ -71,7 +71,6 @@ export default async function ConfigureLongFormProductionPage({ params }: { para
   ]);
   const results = withMaterial.results;
   const plans = Object.fromEntries(VISUAL_STRATEGIES.map((s) => [s, results[s].plan])) as Record<VisualStrategy, ProductionPlan>;
-  const engine = results.balanced;
   // Pre-flight (read-only, server-side): same capacity rule as the start click and same visual gate as the worker.
   const service = createServiceClient();
   // «Imágenes IA con Recraft» (pilot account or general release): the same plans priced/pinned for Recraft, and their
@@ -95,17 +94,26 @@ export default async function ConfigureLongFormProductionPage({ params }: { para
   const [preflight, recraftPreflight, fluxPreflight] = await Promise.all([check(plans, withMaterial.material),
     recraftPlans && recraftWithMaterial ? check(recraftPlans, recraftWithMaterial.material) : Promise.resolve(undefined),
     fluxPlans && fluxWithMaterial ? check(fluxPlans, fluxWithMaterial.material) : Promise.resolve(undefined)]);
-  const visual = await visualCheck(service, { requestId: id, plan: plans.balanced, beats: beats as ProductionPlanBeatInput[], topic: script.topic || data.topic })
-    .catch((): VisualCheck => ({ applies: true, ready: false, codes: [VISUAL_CHECK_UNAVAILABLE], missingHeroIdentities: 0, missingHeroEvidence: 0, textCardRatio: null, maxTextCardRatio: 0.25, verifiedAssets: 0 }));
+  // Version and sequence density can differ by strategy. Reuse identical visual contracts.
+  const visualCache = new Map<string, Promise<VisualCheck>>();
+  const assessments = await Promise.all(VISUAL_STRATEGIES.map(async strategy => {
+    const plan = plans[strategy];
+    const key = JSON.stringify([plan.version, plan.sequences]);
+    const pending = visualCache.get(key) ?? visualCheck(service, { requestId: id, plan, beats: beats as ProductionPlanBeatInput[], topic: script.topic || data.topic })
+      .catch((): VisualCheck => ({ applies: true, ready: false, codes: [VISUAL_CHECK_UNAVAILABLE], missingHeroIdentities: 0, missingHeroEvidence: 0, textCardRatio: null, maxTextCardRatio: 0.25, verifiedAssets: 0 }));
+    visualCache.set(key, pending);
+    const check = await pending;
+    return [strategy, { check, message: check.ready ? null : visualBlockMessage(check) }] as const;
+  }));
   // Datos originales del formulario (lectura del propio dueño, RLS) para «Cambiar duración»; sin ellos, solo el tema.
   const { data: sourceJob } = await supabase.from("documentary_script_jobs").select("input").eq("request_id", id).eq("user_id", user.id).maybeSingle();
   const formFields = (sourceJob?.input as { fields?: Record<string, unknown> } | null)?.fields ?? null;
   const summary = {
     modality: "Documental largo (Long Form, 16:9)",
-    engine: engine.engine === "cinematic-v6" ? "Cinematic V6 (plan v6)" : `Plan estándar (v${plans.balanced.version})`,
+    engine: "Según el plan seleccionado",
     requestedSeconds: data.duration_seconds ?? null,
     voice: plans.balanced.providers.voice === "elevenlabs" ? "ElevenLabs · la voz que elijas abajo (predeterminada del producto si no eliges)" : plans.balanced.providers.voice,
-    curationPath: visual.applies && canCurateAssets(user) ? `/dashboard/admin/curation/${id}` : null,
+    curationPath: assessments.some(([, a]) => a.check.applies) && canCurateAssets(user) ? `/dashboard/admin/curation/${id}` : null,
   };
 
   return (
@@ -169,13 +177,8 @@ export default async function ConfigureLongFormProductionPage({ params }: { para
         </ol>
       </details>
 
-      {cinematicV6 && <p role="status" className="mt-4 rounded-lg border border-border p-4 text-sm">
-        {engine.engine === "cinematic-v6"
-          ? "Cinematic V6 activo para este guion (plan v6). Requiere material verificado y curado para las escenas de identidad y prueba; si falta, la producción se detiene antes de cualquier gasto."
-          : `Este guion se producirá con el plan estándar (v${PRODUCT_DEFAULT_PLAN_VERSION}): ${engine.reason}.`}
-      </p>}
-
       <ConfigureProduction
+        cinematicV6={cinematicV6}
         requestId={id}
         plans={plans}
         preflight={preflight}
@@ -183,9 +186,8 @@ export default async function ConfigureLongFormProductionPage({ params }: { para
         recraftPreflight={recraftPreflight}
         fluxPlans={fluxPlans}
         fluxPreflight={fluxPreflight}
-        visual={visual}
+        visualByStrategy={Object.fromEntries(assessments)}
         summary={summary}
-        visualBlockText={visual.ready ? null : visualBlockMessage(visual)}
         ownChannel={ownChannel}
         language={data.language === "en" ? "en" : "es"}
         topic={data.topic}

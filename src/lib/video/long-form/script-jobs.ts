@@ -29,7 +29,7 @@ export async function enqueueScriptJob(session: SupabaseClient, user: {id:string
  if(readError) throw new Error("No se pudo comprobar la solicitud guardada.");
  if(existing) return existing as {id:string;status:string};
  const creativeHistory=await loadCreativeHistory(session,user.id);
- const input:ScriptJobInput={fields,creativeHistory,recoverLegacyOperator:isInternalProductionOwner(user),referenceContract:"catalog-v1",writerContract:FRAGMENT_CONTRACT};
+ const input:ScriptJobInput={fields,creativeHistory,recoverLegacyOperator:isInternalProductionOwner(user),referenceContract:"catalog-v1",writerContract:FRAGMENT_CONTRACT,openingContract:"v6-opening-v1"};
  const {error}=await service.from("documentary_script_jobs").upsert({user_id:user.id,input_hash:inputHash,topic:fields.topic,input},
    {onConflict:"user_id,input_hash",ignoreDuplicates:true});
  if(error) throw new Error("No se pudo guardar la preparación. No se inició ninguna generación.");
@@ -68,7 +68,7 @@ export async function runScriptJobStep(id:string, service=createServiceClient(),
    input.recoverLegacyOperator && isInternalProductionOwner(owner.user),async()=>{
     await update({stage:"Investigando fuentes"});
     const researchPack=await (deps.research??researchDocumentary)({topic:fields.topic,references:parseSources(fields.sources),openQuestions:parseOpenQuestions(fields.openQuestions)});
-    const beats=await generateDocumentaryScript({researchPack,creativeHistory:input.creativeHistory,referenceContract:input.referenceContract,writerContract:input.writerContract,extraEditorialRounds:job.editorial_rounds??0,mode:"curiosity_documentary",language:fields.language,
+    const beats=await generateDocumentaryScript({researchPack,openingContract:input.openingContract,creativeHistory:input.creativeHistory,referenceContract:input.referenceContract,writerContract:input.writerContract,extraEditorialRounds:job.editorial_rounds??0,mode:"curiosity_documentary",language:fields.language,
      targetDurationSeconds:Number(fields.durationMinutes)*60,productionProfile:fields.productionProfile,cinematicV6:cinematicV6Enabled(owner.user),allowVisualSceneRepair:(job.retry_count??0)>0,writerAttempt:job.retry_count??0,onStage:stage=>update({stage}),
      onDraft:draft=>update({editorial_checkpoint:draft}),onEditorialApproved:r=>{editorial=r;}});
     if(!editorial) throw new Error("Editorial approval missing");
