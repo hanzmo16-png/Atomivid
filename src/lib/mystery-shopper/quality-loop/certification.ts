@@ -2,6 +2,7 @@
  * This projection neither admits paid work nor changes historical checks, reservations or STOP.
  */
 import type { Cycle, Product } from './model';
+import { evaluateFrontierQuality, isFreshAuthenticCycle } from './frontier-quality';
 
 const PRODUCTS: readonly Product[] = ['youtube', 'reels', 'audio-podcast', 'video-podcast'];
 const FINANCIAL = new Set(['BALANCE_UNKNOWN', 'BALANCE_STALE', 'BALANCE_ESTIMATED', 'FREE_CAPACITY_UNKNOWN', 'FREE_CAPACITY_NOT_POSITIVE', 'CROSS_PRODUCT_LEDGER_UNVERIFIED']);
@@ -10,10 +11,7 @@ const MIXED = new Set(['OBSERVATION_MISSING', 'ADMISSION_UNVERIFIED_OR_REFUSED',
 export const OBSERVED_LABEL = { PASS: 'Aprobadas en el alcance observado', FAIL: 'Fallo funcional observado', PENDING: 'Verificación funcional pendiente' } as const;
 
 export function certificationReport(cycle: Cycle | null | undefined, now: string) {
-  const age = cycle ? Date.parse(now) - Date.parse(cycle.finishedAt) : NaN;
-  const authentic = !!cycle && cycle.scope === 'authenticated-readonly' && cycle.trigger !== 'fixture'
-    && cycle.authenticated && /^[a-f0-9]{40}$/.test(cycle.sha ?? '') && cycle.sha === cycle.runnerSha
-    && Number.isFinite(age) && age >= 0 && age <= 75 * 60_000;
+  const authentic = isFreshAuthenticCycle(cycle, now);
   const globalIds = ['qa-auth', 'deployed-sha', 'deployment-sha-stability'];
   return PRODUCTS.map(product => {
     const checks = cycle?.checks.filter(c => c.product === product) ?? [];
@@ -38,6 +36,7 @@ export function certificationReport(cycle: Cycle | null | undefined, now: string
         missingChecks: missing, failedChecks: [...functional, ...shared].filter(c => c.state === 'FAIL').map(c => c.id),
         // IDs already belong to the public check vocabulary; no balances or upstream messages.
         blockedChecks: [...functional, ...shared].filter(c => c.state === 'BLOCKED').map(c => c.id) },
+      frontierQuality: evaluateFrontierQuality(cycle, product, now),
       newGeneration: { state: 'NOT_EVALUATED' as const, label: 'Generación nueva: no evaluada en este ciclo',
         reason: 'El ciclo de solo lectura no crea trabajos; los archivos existentes no certifican una generación nueva.' },
       financialAudit: { state: 'PENDING' as const, label: 'Auditoría financiera pendiente',
@@ -54,14 +53,16 @@ export function certificationReport(cycle: Cycle | null | undefined, now: string
 export function certificationMarkdown(cycle: Cycle, now: string): string {
   const rows = certificationReport(cycle, now);
   return '\n### Certificación funcional y auditoría financiera\n\n'
-    + '| Producto | Interfaz y archivos existentes | Generación nueva | Auditoría financiera |\n|---|---|---|---|\n'
-    + rows.map(r => `| ${r.product} | ${r.observedFunctionality.label} | No evaluada en este ciclo | Pendiente |`).join('\n')
-    + '\n\nLos saldos no invalidan una función observada. Una generación nueva requiere su propia prueba real; esta tabla no autoriza gasto. Los controles originales y sus bloqueos se conservan.\n';
+    + '| Producto | Interfaz y archivos existentes | Calidad L1/L2/L3 | Generación nueva | Auditoría financiera |\n|---|---|---|---|---|\n'
+    + rows.map(r => `| ${r.product} | ${r.observedFunctionality.label} | ${r.frontierQuality.technical}/${r.frontierQuality.reference}/${r.frontierQuality.creative} | No evaluada en este ciclo | Pendiente |`).join('\n')
+    + '\n\nL1 = integridad del archivo; L2 = fidelidad al guion/referencia; L3 = dirección creativa. BLOCKED significa no acreditado; no se presume calidad cinematográfica. Los saldos no invalidan una función observada. Una generación nueva requiere su propia prueba real; esta tabla no autoriza gasto. Los controles originales y sus bloqueos se conservan.\n';
 }
 
 /** A client may expire server evidence, but may never upgrade a server refusal using its clock. */
 export function clientCertificationReport(cycle: Cycle | null | undefined, now: string, server: ReturnType<typeof certificationReport> | undefined) {
   return certificationReport(cycle, now).map(row => {
+    const serverRow = server?.find(s => s.product === row.product);
+    if (serverRow?.frontierQuality?.technical !== 'PASS' && row.frontierQuality.technical === 'PASS') row = { ...row, frontierQuality: { ...row.frontierQuality, technical: 'BLOCKED', assetSha256: null, reasons: ['SERVER_EVIDENCE_REQUIRED'] } };
     if (row.observedFunctionality.state !== 'PASS' || server?.find(s => s.product === row.product)?.observedFunctionality.state === 'PASS') return row;
     return { ...row, observedFunctionality: { ...row.observedFunctionality, state: 'PENDING', label: OBSERVED_LABEL.PENDING } };
   });

@@ -18,6 +18,8 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, existsSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { fromAqlDefect, fromCiFailure, fromCustomerJob, upsertDossier } from "./detect";
+import { aqlSentinelBlock } from "./aql-sentinel-gate";
+import type { Queue } from "../mystery-shopper/quality-loop/model";
 import { GitHubQueueStore, STATE_BRANCH } from "../mystery-shopper/quality-loop/github-store";
 import { applyDecision, classify, loadPolicyFromBase, type LoadedPolicy } from "./policy";
 import { parseBudget, reserve, settle, callPermitted, costFromUsage, maxCostUsd, BUDGET_PATH, initialLedger, type CostLedger, type BudgetConfig, type CallRequest, type Reservation } from "./cost-guard";
@@ -177,6 +179,11 @@ async function claimCmd() {
   const sig = signals[0]; const done = (v: ClaimFile) => { out("claim.json", v); setOutput("claimed", v.outcome === "CLAIMED" ? "true" : "false"); console.log(`claim: ${v.outcome} ${v.code ?? ""}`); };
   if (!sig) return done({ outcome: "NO_SIGNAL" });
   if (sig.sha !== baseSha) return done({ outcome: "BLOCKED", code: "SIGNAL_SHA_NOT_BASE" });
+  if (sig.origin === "mystery-shopper") {
+    const queue = await new GitHubQueueStore(REPO, token).read().then(r => r.state).catch(() => null);
+    const block = aqlSentinelBlock(queue, sig.aqlDefectId, baseSha, new Date().toISOString());
+    if (block) return done({ outcome: "BLOCKED", code: block });
+  }
   if (!policy) return done({ outcome: "BLOCKED", code: "NO_POLICY_ON_BASE" });
   const at = () => new Date().toISOString();
   // Modelo, precio y presupuesto ANTES de persistir nada: una configuración incompleta no debe «quemar» el expediente.
@@ -212,6 +219,11 @@ async function claimCmd() {
     const req = buildRepairRequest({ dossier: fresh, files, model: m.name, serviceTier: m.serviceTier, maxOutputTokens: caps.maxOutputTokens });
     if (req.inputUpperBoundTokens > caps.maxInputTokens) throw new StopError("INPUT_EXCEEDS_CALL_CAP", `${req.inputUpperBoundTokens}>${caps.maxInputTokens}`);
     const call: CallRequest = { mode: "metered", model: `openai:${m.name}`, maxInputTokens: req.inputUpperBoundTokens, maxOutputTokens: req.maxOutputTokens, maxReasoningTokens: 0 };
+    if (fresh.origin === "mystery-shopper") {
+      const queue = await new GitHubQueueStore(REPO, token).read().then(r => r.state).catch(() => null);
+      const block = aqlSentinelBlock(queue, fresh.aqlDefectId, baseSha, at());
+      if (block) throw new StopError(block);
+    }
     const reservation = await casUpdate(ledger, l => reserve(l, budget, call, fresh.id, runId, at()));
     done({ outcome: "CLAIMED", dossier: fresh, claim, reservation, correctorSlug: slug, foreign,
       request: { model: m.name, sha256: req.sha256, inputUpperBoundTokens: req.inputUpperBoundTokens, maxOutputTokens: req.maxOutputTokens, serviceTier: m.serviceTier } });
@@ -230,6 +242,18 @@ function publicStateDoc<T>(name: "state" | "cost"): T | null {
   try { return JSON.parse(git("show", `refs/corrector-state:corrector/${name}.json`)) as T; } catch { return null; }
 }
 
+/** Read fresh AQL state anonymously: isolated model job gets no additional credential. */
+function assertLiveAql(dossier: Dossier, baseSha: string) {
+  if (dossier.origin !== "mystery-shopper") return;
+  let queue: Queue | null = null;
+  try {
+    execFileSync("git", ["fetch", "-q", "--depth=1", `https://github.com/${REPO}.git`, `+refs/heads/${STATE_BRANCH}:refs/corrector-aql-state`], { stdio: "ignore", timeout: 30_000 });
+    queue = JSON.parse(git("show", "refs/corrector-aql-state:state.json")) as Queue;
+  } catch { /* Fail closed. */ }
+  const block = aqlSentinelBlock(queue, dossier.aqlDefectId, baseSha, new Date().toISOString());
+  if (block) throw new StopError(block);
+}
+
 export type ModelFile = { outcome: "PATCH_READY" | "NO_EDITS" | "STOPPED" | "MODEL_ERROR"; code?: string; dossierId: string; reservationId: string; requestSha256: string;
   call?: Omit<CallOutcome, "output"> & { edits: number }; diagnosis?: string; patchSha256?: string; supervisor?: Supervisor["log"] };
 
@@ -245,6 +269,7 @@ async function modelPrecheck() {
   if (!r || r.state !== "OPEN" || r.runId !== runId || r.dossierId !== c.dossier!.id) throw new StopError("RESERVATION_NOT_OPEN_ON_STATE_BRANCH");
   const permit = callPermitted(l, budgetAt(baseSha), r.id, runId, c.dossier!.id, new Date().toISOString());
   if (permit) throw new StopError(`COST_GUARD:${permit}`);
+  assertLiveAql(c.dossier!, baseSha);
   if (remoteBaseSha() !== baseSha) throw new StopError("BASE_SHA_MOVED");
   if (stopRequested()) throw new StopError("STOP_REQUESTED");
   console.log(`precheck OK: reserva ${r.id} máx USD ${r.maxUsd.toFixed(4)}`);
@@ -268,6 +293,7 @@ async function modelCmd() {
     if (req.sha256 !== c.request!.sha256 || req.inputUpperBoundTokens !== c.request!.inputUpperBoundTokens) throw new StopError("REQUEST_DIFFERS_FROM_RESERVATION");
     const reserved = maxCostUsd({ mode: "metered", model: `openai:${m.name}`, maxInputTokens: req.inputUpperBoundTokens, maxOutputTokens: req.maxOutputTokens, maxReasoningTokens: 0 }, budget);
     if (reserved === null || Math.abs(reserved - res.maxUsd) > 1e-9) throw new StopError("RESERVATION_AMOUNT_MISMATCH");
+    assertLiveAql(d, baseSha);
     // Revalidación justo antes de llamar (estado público fresco): interruptor de gasto, bloqueos y período.
     const permit = callPermitted(publicStateDoc<CostLedger>("cost"), budget, res.id, runId, d.id, new Date().toISOString());
     if (permit) throw new StopError(`COST_GUARD:${permit}`);
