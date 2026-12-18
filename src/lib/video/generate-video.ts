@@ -1,6 +1,7 @@
 import { SupplyUnavailableError } from "@/lib/supply/policy";
 import { attestOutput, attestationPath } from "@/lib/video/output-attestation";
 import { masterForDelivery, verifyReelMaster } from "@/lib/video/delivery-quality";
+import { verifyDeliverableMp4 } from "@/lib/video/deliverable-check";
 import { reelNarration } from "./reel-narration";
 import { getPricingConfig } from "@/lib/billing/pricing";
 import { gatedMusicTrack, gatedVoiceSynthesize, type PaidCallDeps } from "@/lib/paid-calls/gated-providers";
@@ -755,7 +756,12 @@ export async function generateVideoFromScript({
 
   // Never publish the raw render or retry paid generation on an inconclusive QC result.
   const outputPath = await masterForDelivery(rawOutputPath);
-  await verifyReelMaster(outputPath, finalDurationSeconds, voice.durationSeconds * 0.5);
+  // Keep the existing financial delivery gate and delegate its SINGLE full decode to V6.
+  await verifyDeliverableMp4(outputPath, {
+    minSeconds: voice.durationSeconds * 0.5,
+    expected: { width: 1080, height: 1920, fps: 30, durationSeconds: finalDurationSeconds, requireAudio: true, videoCodec: "h264" },
+    decode: p => verifyReelMaster(p, finalDurationSeconds, voice.durationSeconds * 0.5),
+  });
   await onProgress?.("uploading");
   const videoBuffer = await fs.readFile(outputPath);
   storageBytes += videoBuffer.byteLength;
