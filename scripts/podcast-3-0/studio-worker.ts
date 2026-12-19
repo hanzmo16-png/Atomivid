@@ -1,3 +1,5 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { podcastWorkerOwnerAllowed } from "../../src/lib/podcast/v3/owner-check";
 /**
  * Worker de Podcast 3.0 (estudio). Se ejecuta en el runner de podcast-video.yml con JOB_KIND=studio.
  * Proveedores REALES (adapters.ts, «real adapter (untested live)»); todo cargo pasa por el libro podcast_studio_operations
@@ -36,19 +38,21 @@ export async function studioWorkerEnabled(episodeId: string, env: Record<string,
   return askQa(uid).catch(() => false);
 }
 
-export async function runStudioJob(episodeId: string) {
-  if (!(await studioWorkerEnabled(episodeId))) {
-    // App y worker desalineados (la app autorizó, el worker no tiene el interruptor): no se genera NI se cobra, y el
-    // episodio no queda «autorizado» para siempre: pasa a «failed» con el motivo (se puede reintentar al alinear).
+/** Admission precedes spec parsing, providers, model downloads, disk and all status writes.
+ * The optional trusted service is an internal test port, never taken from a request or CLI payload. */
+export async function runStudioJob(episodeId: string, injectedService?: SupabaseClient) {
+  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(episodeId)) throw new Error("EPISODE_ID missing");
+  const service = injectedService ?? (await import("../../src/lib/supabase/service")).createServiceClient();
+  const { data: identity, error: identityError } = await service.from("podcast_studio_episodes")
+    .select("id,user_id,status").eq("id", episodeId).maybeSingle();
+  if (identityError || !identity || identity.status !== "authorized") { console.log("STUDIO_NOT_AUTHORIZED"); return; }
+  if (!(await podcastWorkerOwnerAllowed(identity.user_id))) { console.log("STUDIO_OWNER_DENIED"); return; }
+  if (!(await studioWorkerEnabled(episodeId, process.env, { ownerOf: async () => identity.user_id }))) {
     console.log("STUDIO_DISABLED");
-    if (/^[0-9a-f-]{36}$/i.test(episodeId) && process.env.SUPABASE_SERVICE_ROLE_KEY) {
-      const { createServiceClient } = await import("../../src/lib/supabase/service");
-      await createServiceClient().from("podcast_studio_episodes").update({ status: "failed", error: "El estudio no está activado en el generador para esta cuenta (interruptor o piloto del dueño). No se hizo ningún cargo.", updated_at: new Date().toISOString() }).eq("id", episodeId).eq("status", "authorized");
-    }
+    await service.from("podcast_studio_episodes").update({ status: "failed", error: "El estudio no está activado en el generador para esta cuenta (interruptor o piloto del dueño). No se hizo ningún cargo.", updated_at: new Date().toISOString() })
+      .eq("id", episodeId).eq("user_id", identity.user_id).eq("status", "authorized");
     return;
   }
-  if (!/^[0-9a-f-]{36}$/i.test(episodeId)) throw new Error("EPISODE_ID missing");
-  const { createServiceClient } = await import("../../src/lib/supabase/service");
   const { STUDIO_TABLE, STUDIO_OPS_TABLE, STUDIO_COLUMNS, supabaseStudioLedger, supabaseRunGuard } = await import("../../src/lib/podcast/v3/store");
   const { StudioSpec } = await import("../../src/lib/podcast/v3/spec");
   const { runEpisode, studioRunErrorFailsEpisode } = await import("../../src/lib/podcast/v3/pipeline");
@@ -58,9 +62,8 @@ export async function runStudioJob(episodeId: string) {
   const { progressRecord, stagesFor } = await import("../../src/lib/podcast/v3/progress");
   const { heygenAvatarProvider } = await import("../../src/lib/providers/avatar/heygen");
   const { stillSource } = await import("../../src/lib/podcast/v3/still-source");
-  const service = createServiceClient();
   const BUCKET = "videos";
-  const { data: row } = await service.from(STUDIO_TABLE).select(STUDIO_COLUMNS).eq("id", episodeId).single();
+  const { data: row } = await service.from(STUDIO_TABLE).select(STUDIO_COLUMNS).eq("id", episodeId).eq("user_id", identity.user_id).single();
   if (!row || row.status !== "authorized") { console.log("STUDIO_NOT_AUTHORIZED"); return; }
   const spec = StudioSpec.parse(row.spec);
   const owner = row.user_id as string;
@@ -191,7 +194,7 @@ export async function runStudioJob(episodeId: string) {
   // último avance se reescribe con la hora actual para que la página distinga «trabajando» de «sin respuesta». Cada
   // escritura se ESPERA (progress-writer.ts): un `void` sobre la consulta perezosa de Supabase no enviaba nada.
   const { createProgressWriter } = await import("../../src/lib/podcast/v3/progress-writer");
-  const writer = createProgressWriter(async (p) => await service.from(STUDIO_TABLE).update({ progress: p, updated_at: new Date().toISOString() }).eq("id", episodeId).eq("status", "generating"));
+  const writer = createProgressWriter(async (p) => await service.from(STUDIO_TABLE).update({ progress: p, updated_at: new Date().toISOString() }).eq("id", episodeId).eq("user_id", owner).eq("status", "generating"));
   const write = (p: import("../../src/lib/podcast/v3/progress").StudioProgress) => writer.push(p);
   const progress = write;
   const beat = setInterval(() => writer.beat(), 45_000);
@@ -211,14 +214,14 @@ export async function runStudioJob(episodeId: string) {
       // Duración pedida, estimada y MEDIDA (ffprobe): una desviación grave queda registrada y se muestra en la tarjeta.
       result: { duration: r.durationSeconds, duration_check: deliveredDuration(spec, r.durationSeconds), lufs: r.lufs, true_peak: r.truePeak, music: r.musicTrack, mood: r.mood, shots: r.plan.shots.map((s) => ({ kind: s.kind, speaker: s.speaker, start: s.start, end: s.end, label: s.label ?? null })), providers: r.providers,
         // Podcast 2.1: línea de tiempo de labios por segmento y su verificación contra la voz real (nadie habla fuera de su turno).
-        lips: lipTimeline(r.plan).map((x) => ({ start: x.start, end: x.end, shot: x.shot, A: x.lips.A, B: x.lips.B })), lip_violations: lipViolations(lipTimeline(r.plan), r.timeline), coverage: shotCoverage(r.plan) }, error: null, updated_at: new Date().toISOString() }).eq("id", episodeId);
+        lips: lipTimeline(r.plan).map((x) => ({ start: x.start, end: x.end, shot: x.shot, A: x.lips.A, B: x.lips.B })), lip_violations: lipViolations(lipTimeline(r.plan), r.timeline), coverage: shotCoverage(r.plan) }, error: null, updated_at: new Date().toISOString() }).eq("id", episodeId).eq("user_id", owner);
     console.log("STUDIO_READY", JSON.stringify(publicStudioCompletion(r)));
   } catch (e) {
     clearInterval(beat);
     await writer.flush();
     if (!studioRunErrorFailsEpisode(e)) { console.log("STUDIO_DUPLICATE"); return; }
     const msg = e instanceof Error ? e.message.slice(0, 400) : "Error";
-    await service.from(STUDIO_TABLE).update({ status: "failed", error: msg, updated_at: new Date().toISOString() }).eq("id", episodeId);
+    await service.from(STUDIO_TABLE).update({ status: "failed", error: msg, updated_at: new Date().toISOString() }).eq("id", episodeId).eq("user_id", owner);
     console.log("STUDIO_FAILED");
     throw e;
   }

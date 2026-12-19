@@ -135,3 +135,38 @@ test("a digest and valid image header never substitute for a successful full dec
  await assert.rejects(assertOriginalLogoDecodes(corrupt),/decodificar/);
  await assertOriginalLogoDecodes(png);
 });
+
+test("full Studio worker refuses foreign jobs before network, disk or any status write, even with global enable", async () => {
+ const { runStudioJob } = await import("../../../scripts/podcast-3-0/studio-worker");
+ const { randomUUID } = await import("node:crypto");
+ const { existsSync } = await import("node:fs");
+ const { tmpdir } = await import("node:os");
+ const { join } = await import("node:path");
+ const keys=["INTERNAL_PRODUCTION_OWNER_USER_ID","PODCAST_V3_ENABLED","PODCAST_V3_OWNER_PILOT","SUPABASE_SERVICE_ROLE_KEY"];
+ const saved=Object.fromEntries(keys.map(k=>[k,process.env[k]])); const priorFetch=globalThis.fetch;
+ try {
+  process.env.INTERNAL_PRODUCTION_OWNER_USER_ID=owner;
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+  let network=0;globalThis.fetch=(async()=>{network++;throw new Error("unexpected network");}) as typeof fetch;
+  for(const enabled of ["1","0"]){
+   process.env.PODCAST_V3_ENABLED=enabled;process.env.PODCAST_V3_OWNER_PILOT="0";
+   const id=randomUUID();let reads=0,writes=0;const service={from(table:string){assert.equal(table,"podcast_studio_episodes");return {select(columns:string){assert.equal(columns,"id,user_id,status");return {eq(){return {maybeSingle:async()=>{reads++;return {data:{id,user_id:other,status:"authorized"},error:null};}};}};},update(){writes++;throw new Error("foreign write");}};},get storage(){throw new Error("foreign storage");}};
+   await runStudioJob(id,service as never);assert.equal(reads,1);assert.equal(writes,0);assert.equal(network,0);assert.equal(existsSync(join(tmpdir(),"studio",id)),false);
+  }
+  delete process.env.INTERNAL_PRODUCTION_OWNER_USER_ID;process.env.PODCAST_V3_ENABLED="1";
+  let writes=0;const service={from(){return {select(){return {eq(){return {maybeSingle:async()=>({data:{user_id:owner,status:"authorized"},error:null})};}};},update(){writes++;throw new Error("unverified owner write");}};}};
+  await runStudioJob(randomUUID(),service as never);assert.equal(writes,0);assert.equal(network,0);
+ } finally {globalThis.fetch=priorFetch;for(const k of keys){if(saved[k]===undefined)delete process.env[k];else process.env[k]=saved[k];}}
+});
+
+test("disabled Studio changes only a verified owner's authorized row; invalid/unreadable jobs fail closed", async()=>{
+ const { runStudioJob }=await import("../../../scripts/podcast-3-0/studio-worker");
+ const saved=process.env.INTERNAL_PRODUCTION_OWNER_USER_ID, enabled=process.env.PODCAST_V3_ENABLED,pilot=process.env.PODCAST_V3_OWNER_PILOT;
+ process.env.INTERNAL_PRODUCTION_OWNER_USER_ID=owner;process.env.PODCAST_V3_ENABLED="0";process.env.PODCAST_V3_OWNER_PILOT="0";
+ try {
+  const calls:unknown[][]=[];const service={from(){return {select(){return {eq(){return {maybeSingle:async()=>({data:{user_id:owner,status:"authorized"},error:null})};}};},update(patch:unknown){calls.push([patch]);const q={eq(k:string,v:unknown){calls.push([k,v]);return q;}};return q;}};}};
+  await runStudioJob("33333333-3333-4333-8333-333333333333",service as never);assert.equal(calls.length,4);assert.deepEqual(calls.slice(1),[["id","33333333-3333-4333-8333-333333333333"],["user_id",owner],["status","authorized"]]);
+  await assert.rejects(runStudioJob("invalid",{from(){throw new Error("must not read");}} as never),/EPISODE_ID/);
+  await runStudioJob("33333333-3333-4333-8333-333333333333",{from(){return {select(){return {eq(){return {maybeSingle:async()=>({data:null,error:{message:"offline"}})};}};},update(){throw new Error("must not write");}};}} as never);
+ } finally {for(const [k,v] of [["INTERNAL_PRODUCTION_OWNER_USER_ID",saved],["PODCAST_V3_ENABLED",enabled],["PODCAST_V3_OWNER_PILOT",pilot]]){if(v===undefined)delete process.env[k!];else process.env[k!]=v;}}
+});
