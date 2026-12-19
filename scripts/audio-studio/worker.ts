@@ -1,3 +1,4 @@
+import { podcastWorkerOwnerAllowed } from "../../src/lib/podcast/v3/owner-check";
 /**
  * Worker de producción de Audio Podcast Studio (lo ejecuta `.github/workflows/audio-studio-worker.yml`).
  * Relee el proyecto desde Storage y llama a `renderProject`, que solo avanza si hay una autorización de gasto guardada
@@ -22,6 +23,7 @@ async function main() {
   if (!isUuid(ownerId ?? "") || !isUuid(projectId ?? "")) { console.log("RESULTADO ERROR identificadores inválidos"); process.exit(2); }
   const voice = voiceAvailability(process.env, (m) => modelRate(m).rate, { owner: workerOwnerIsInternal(ownerId, process.env) });
   if (!voice.ok || (voice.voice.mode !== "elevenlabs" && voice.voice.mode !== "demo")) { console.log(`RESULTADO SIN_VOZ ${voice.ok ? voice.voice.mode : voice.reason} (no se generó nada, USD 0)`); return; }
+  if (!(await podcastWorkerOwnerAllowed(ownerId))) { console.log("RESULTADO RECHAZADO estudio exclusivo del propietario; sin cargos"); return; }
   const url = process.env.SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) { console.log("RESULTADO ERROR falta configuración de Storage"); process.exit(2); }

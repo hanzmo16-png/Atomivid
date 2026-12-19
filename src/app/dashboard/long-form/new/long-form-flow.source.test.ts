@@ -45,7 +45,7 @@ test("page.tsx declara maxDuration explícito — los Server Actions heredan el 
 test("page.tsx usa SubmitButton (useFormStatus) en vez de un <Button type=\"submit\"> estático sin estado", () => {
   const source = readPage();
   assert.match(source, /import\s*\{\s*SubmitButton\s*\}\s*from\s*"\.\/SubmitButton"/);
-  assert.match(source, /<SubmitButton\s*\/>/);
+  assert.match(source, /<SubmitButton\s+ownerId=\{user\?\.id\?\?""\}\s+profileRef=\{production_profile_ref\}\/>/);
   assert.ok(
     !/<Button type="submit" className="w-full">\s*Generar guion/.test(source),
     "el botón estático sin estado de carga no debe seguir en page.tsx",
@@ -58,7 +58,7 @@ test("SubmitButton.tsx: usa useFormStatus para mostrar estado de carga y protege
   assert.match(source, /import\s*\{\s*useFormStatus\s*\}\s*from\s*"react-dom"/);
   assert.match(source, /const \{ pending \} = useFormStatus\(\)/);
   assert.match(source, /loading=\{pending\}/, "debe mostrar el spinner ya establecido por Button.tsx mientras está pendiente");
-  assert.match(source, /disabled=\{pending\}/, "el botón debe deshabilitarse mientras está pendiente, para que un segundo click no dispare un segundo submit");
+  assert.match(source, /disabled=\{pending\|\|Boolean\(profileRef&&!draft.profile\)\}/, "el botón debe deshabilitarse mientras está pendiente, para que un segundo click no dispare un segundo submit");
   assert.match(source, /pending \? "Guardando preparación…" : "Crear y revisar guion"/);
 });
 
@@ -164,9 +164,11 @@ test("longFormFormRedirect (actions.ts): reenvía topic/duration_minutes/sources
   const source = readActions();
   assert.match(
     source,
-    /function longFormFormRedirect\(\s*error: string,\s*fields: \{ topic: string; durationMinutes: string; sources: string; openQuestions: string; language: string \},?\s*\): never \{/,
+    /function longFormFormRedirect\(\s*error: string,\s*fields: \{ topic: string; durationMinutes: string; sources: string; openQuestions: string; language: string; production_profile_ref\?: string \},?\s*\): never \{/,
   );
-  assert.match(source, /new URLSearchParams\(\{\s*error,\s*topic: fields\.topic,\s*duration_minutes: fields\.durationMinutes,\s*sources: fields\.sources,\s*open_questions: fields\.openQuestions,\s*language: fields\.language,?\s*\}\)/);
+  for(const pair of ["topic: fields.topic","duration_minutes: fields.durationMinutes","sources: fields.sources","open_questions: fields.openQuestions","language: fields.language"]) assert.ok(source.includes(pair),pair);
+  assert.match(source,/production_profile_ref:fields.production_profile_ref/);
+  assert.doesNotMatch(source,/production_profile:fields\.production_profile/,"private profile content must never enter a redirect URL");
   // Los 4 redirects recuperables del formulario (topic/duración/fuentes/
   // proveedor) deben usar el helper, no un redirect(...) crudo que pierda
   // los valores ya escritos.

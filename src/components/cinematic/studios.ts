@@ -19,7 +19,8 @@ export type Studio = {
   internal?: boolean;
 };
 
-export type StudioAccess = { longForm: boolean; podcast: boolean; audioStudio: boolean; commandCenter: boolean };
+/** owner: dueño de la plataforma (isPlatformOwner). Podcast y Audio Podcast solo se listan para él (estudios privados). */
+export type StudioAccess = { longForm: boolean; podcast: boolean; audioStudio: boolean; commandCenter: boolean; owner?: boolean };
 
 export const STUDIO_SOON = "Disponible pronto para tu cuenta";
 
@@ -27,9 +28,13 @@ export function studiosFor(access: StudioAccess): Studio[] {
   const list: Studio[] = [
     { id: "long-form", title: "Long Form Studio", tagline: "Documentales horizontales con guion investigado, narración y dirección visual.", href: "/dashboard/long-form/new", available: access.longForm, image: "/cinematic/cosmos-landscape-poster.jpg", art: "cinema" },
     { id: "reels", title: "Reels Studio", tagline: "Video vertical corto para TikTok, Reels y Shorts, listo para publicar.", href: "/dashboard/new?formato=reel", available: true, image: "/cinematic/cosmos-portrait-poster.jpg", art: "vertical" },
-    { id: "podcast", title: "Podcast Studio", tagline: "Una o dos personas conversando en un estudio real, con avatar y música.", href: "/dashboard/podcast", available: access.podcast, image: "/cinematic/studio-moderno.jpg", art: "photo" },
-    { id: "audio-podcast", title: "Audio Podcast Studio", tagline: "Episodios solo de audio con voces naturales, listos para escuchar.", href: "/dashboard/audio-studio", available: access.audioStudio, image: "/cinematic/studio-calido.jpg", art: "photo" },
   ];
+  // Rediseño comercial: Podcast audiovisual y Audio Podcast dejan la oferta pública. Se conservan íntegros y solo el dueño
+  // los ve, marcados como privados. Ocultar no es seguridad: el cierre de rutas y APIs va en el contrato con Codex.
+  if (access.owner) list.push(
+    { id: "podcast", title: "Podcast Studio", tagline: "Privado. Una o dos personas conversando en un estudio real, con avatar y música.", href: "/dashboard/podcast", available: access.podcast, image: "/cinematic/studio-moderno.jpg", art: "photo", internal: true },
+    { id: "audio-podcast", title: "Audio Podcast Studio", tagline: "Privado. Episodios solo de audio con voces naturales.", href: "/dashboard/audio-studio", available: access.audioStudio, image: "/cinematic/studio-calido.jpg", art: "photo", internal: true },
+  );
   if (access.commandCenter) list.push({ id: "command-center", title: "Command Center", tagline: "Panel del dueño: estado de la plataforma, costos y cliente misterioso.", href: "/dashboard/command-center", available: true, image: null, art: "panel", internal: true });
   return list;
 }

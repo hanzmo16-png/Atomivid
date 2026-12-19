@@ -1,3 +1,5 @@
+import { loadOriginalBrandLogo } from "../brand-asset";
+import { resolveProductionProfile } from "../brand";
 import { cinematicV6Enabled } from "./cinematic-v6-access";
 import { DocumentaryResponseError } from "./json-response";
 import { SupplyUnavailableError, nextPeriodMessage } from "@/lib/supply/policy";
@@ -21,6 +23,7 @@ import { withOwnerCorrections } from "./owner-corrections-registry";
 
 export async function enqueueScriptJob(session: SupabaseClient, user: {id:string; email_confirmed_at?:string}, rawFields: ScriptJobFields, service: SupabaseClient=createServiceClient()) {
  const fields=ScriptJobFieldsSchema.parse(rawFields);
+ resolveProductionProfile(fields.productionProfile,"long_form",user.id);
  const inputHash=stableHash({fields,version:"durable-documentary-v1"},32);
  const {data:existing,error:readError}=await service.from("documentary_script_jobs").select("id,status").eq("user_id",user.id).eq("input_hash",inputHash).maybeSingle();
  if(readError) throw new Error("No se pudo comprobar la solicitud guardada.");
@@ -56,6 +59,7 @@ export async function runScriptJobStep(id:string, service=createServiceClient(),
   const {data:owner,error:ownerError}=await service.auth.admin.getUserById(job.user_id);
   if(ownerError || !canAccessLongFormBeta(owner?.user)) throw new Error("Script job access unavailable");
   const input=job.input as ScriptJobInput, fields=ScriptJobFieldsSchema.parse(input.fields);
+  if(fields.productionProfile?.brand?.logo) await loadOriginalBrandLogo(fields.productionProfile,"long_form",job.user_id,service.storage.from("videos"));
   let editorial:EditorialReport|undefined;
   if(input.referenceContract!==undefined && input.referenceContract!=="catalog-v1")throw new Error("Unsupported saved reference contract");
   if(input.writerContract!==undefined && input.writerContract!==FRAGMENT_CONTRACT)throw new Error("Unsupported saved writer contract");
@@ -65,14 +69,14 @@ export async function runScriptJobStep(id:string, service=createServiceClient(),
     await update({stage:"Investigando fuentes"});
     const researchPack=await (deps.research??researchDocumentary)({topic:fields.topic,references:parseSources(fields.sources),openQuestions:parseOpenQuestions(fields.openQuestions)});
     const beats=await generateDocumentaryScript({researchPack,creativeHistory:input.creativeHistory,referenceContract:input.referenceContract,writerContract:input.writerContract,extraEditorialRounds:job.editorial_rounds??0,mode:"curiosity_documentary",language:fields.language,
-     targetDurationSeconds:Number(fields.durationMinutes)*60,cinematicV6:cinematicV6Enabled(owner.user),allowVisualSceneRepair:(job.retry_count??0)>0,writerAttempt:job.retry_count??0,onStage:stage=>update({stage}),
+     targetDurationSeconds:Number(fields.durationMinutes)*60,productionProfile:fields.productionProfile,cinematicV6:cinematicV6Enabled(owner.user),allowVisualSceneRepair:(job.retry_count??0)>0,writerAttempt:job.retry_count??0,onStage:stage=>update({stage}),
      onDraft:draft=>update({editorial_checkpoint:draft}),onEditorialApproved:r=>{editorial=r;}});
     if(!editorial) throw new Error("Editorial approval missing");
     // Owner corrections (e8048599) apply to the FINISHED script, after every paid response was reused or made:
     // applying them earlier would change the request fingerprints. All or nothing; a failure stops before persisting.
     return withOwnerCorrections(id,{topic:fields.topic,beats:beats.map((b,i)=>({id:`beat-${i+1}`,...b})),editorial,sources:researchPack.sources});
    },job.resubmit_allowance??0));
-  const {error:finishError}=await service.rpc("finish_documentary_script_job",{p_id:id,p_token:token,p_script:script});
+  const {error:finishError}=await service.rpc("finish_documentary_script_job",{p_id:id,p_token:token,p_script:fields.productionProfile ? {...script,productionProfile:fields.productionProfile} : script});
   if(finishError) throw new Error("Could not persist approved script");
   return {state:"completed"};
  } catch(error) {

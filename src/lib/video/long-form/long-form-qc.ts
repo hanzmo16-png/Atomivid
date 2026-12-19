@@ -266,7 +266,7 @@ export function parseBlackDetectOutput(stderr: string): BlackInterval[] {
  * casi negros, ordenados. FAIL-CLOSED: si el archivo no existe, no tiene video o ffmpeg no termina bien (código ≠ 0,
  * timeout, salida truncada), lanza `BlackDetectFailedError`; nunca devuelve `[]` sin haber analizado el video.
  */
-export async function detectBlackIntervals(filePath: string, options: BlackDetectOptions = {}): Promise<BlackInterval[]> {
+export async function detectBlackIntervals(filePath: string, options: BlackDetectOptions & { strictDecode?: boolean } = {}): Promise<BlackInterval[]> {
   const o = { ...BLACK_DETECT_DEFAULTS, ...options };
   const d = checkedNumber("minDurationSeconds", o.minDurationSeconds, 0, 3600, true);
   const picTh = checkedNumber("pictureBlackRatio", o.pictureBlackRatio, 0, 1);
@@ -283,7 +283,7 @@ export async function detectBlackIntervals(filePath: string, options: BlackDetec
     // `file:` impide que una ruta se interprete como protocolo/opción; los umbrales son números validados arriba.
     ({ stderr } = await run(
       ffmpegInstaller.path,
-      ["-hide_banner", "-nostats", "-nostdin", "-i", `file:${abs}`, "-map", "0:v:0", "-vf", `blackdetect=d=${d}:pic_th=${picTh}:pix_th=${pixTh}`, "-an", "-sn", "-dn", "-f", "null", "-"],
+      ["-hide_banner", "-nostats", "-nostdin", ...(o.strictDecode ? ["-xerror"] : []), "-i", `file:${abs}`, "-map", "0:v:0", "-vf", `blackdetect=d=${d}:pic_th=${picTh}:pix_th=${pixTh}`, ...(o.strictDecode ? ["-map", "0:a:0"] : ["-an"]), "-sn", "-dn", "-f", "null", "-"],
       { timeout, maxBuffer: 8 * 1024 * 1024, killSignal: "SIGKILL" },
     ));
   } catch (err) {
@@ -306,7 +306,7 @@ export function evaluateBlackIntervals(intervals: BlackInterval[], maxAllowedSec
 }
 
 /** Analiza y lanza `LongFormQcFailedError` si algún tramo excede el máximo; propaga `BlackDetectFailedError` si no pudo analizar. */
-export async function assertNoLongBlackIntervals(filePath: string, maxAllowedSeconds = DEFAULT_MAX_BLACK_SECONDS, options?: BlackDetectOptions): Promise<BlackInterval[]> {
+export async function assertNoLongBlackIntervals(filePath: string, maxAllowedSeconds = DEFAULT_MAX_BLACK_SECONDS, options?: BlackDetectOptions & { strictDecode?: boolean }): Promise<BlackInterval[]> {
   const intervals = await detectBlackIntervals(filePath, options);
   const issues = evaluateBlackIntervals(intervals, maxAllowedSeconds);
   if (issues.length > 0) throw new LongFormQcFailedError(issues);

@@ -1,3 +1,5 @@
+import { loadOriginalBrandLogo } from "@/lib/video/brand-asset";
+import { resolveProductionProfile, type ProductionProfile } from "@/lib/video/brand";
 import { ScriptSchema } from "@/lib/ai/script";
 import { scriptLengthReview } from "@/lib/video/script-length-review";
 import { scriptBlockState } from "@/lib/supply/script-intent";
@@ -32,6 +34,7 @@ import type { GeneratedScript, ScriptLanguage } from "@/lib/providers/types";
 export const maxDuration = 60;
 
 type VideoRequestRow = {
+  audiovisual_direction?: { productionProfile?: ProductionProfile } | null;
   id: string;
   user_id: string;
   mode: string;
@@ -63,7 +66,7 @@ async function loadOwnedRequest(id: string, userId: string) {
 
   const { data: videoRequest, error } = await service
     .from("video_requests")
-    .select("id, user_id, mode, topic, style, duration_seconds, status, language, recorded_audio_path, render_attempts, script_json, error_message")
+    .select("id, user_id, mode, topic, style, duration_seconds, status, language, recorded_audio_path, render_attempts, script_json, error_message, audiovisual_direction")
     .eq("id", id)
     .single<VideoRequestRow>();
 
@@ -154,6 +157,8 @@ export async function POST(
     // atomically by pi_submit_with_supply, and the render reserves its envelope with the real script).
     // Guion propio: the customer's draft (or, to re-plan an own script already planned, its scenes as they
     // are now). The same draft is what the check sizes, what the call receives and what a failure keeps.
+    const productionProfile = resolveProductionProfile(videoRequest.audiovisual_direction?.productionProfile, "short", user.id);
+    if (productionProfile?.brand?.logo) await loadOriginalBrandLogo(productionProfile, "short", user.id, service.storage.from("videos"));
     const stored = videoRequest.script_json;
     const draft: OwnScriptDraft | null = isOwnScriptDraft(stored) ? stored
       : stored && scriptSourceOf(stored) === "own" && Array.isArray(stored.segments)
@@ -162,7 +167,7 @@ export async function POST(
     const check = await checkProductionForRequest({ service, user, ownerId: user.id, stage: "before_script", requestId: id,
       fit: draft ? draftFit(draft, videoRequest.duration_seconds, videoRequest.language) : null,
       request: { mode: videoRequest.mode, duration_seconds: videoRequest.duration_seconds, language: videoRequest.language,
-        topic: videoRequest.topic, style: videoRequest.style, recorded_audio_path: videoRequest.recorded_audio_path, script_json: draft } });
+        audiovisual_direction: videoRequest.audiovisual_direction, topic: videoRequest.topic, style: videoRequest.style, recorded_audio_path: videoRequest.recorded_audio_path, script_json: draft } });
     if (check.outcome !== "ready") {
       return NextResponse.json(checkResponseBody(check), { status: checkHttpStatus(check) });
     }
@@ -172,7 +177,7 @@ export async function POST(
       generate: async () => {
         if (draft?.source === "own") {
           const result = await withScriptGenerationContext(id, () => planOwnScriptForRequest({
-            scenes: draft.segments.map(s => s.text), style: videoRequest.style, durationSeconds: videoRequest.duration_seconds, language: videoRequest.language,
+            scenes: draft.segments.map(s => s.text), style: videoRequest.style, durationSeconds: videoRequest.duration_seconds, language: videoRequest.language, productionProfile,
           }));
           // By construction the model never returns the narration; this re-check refuses any provider that does.
           if (!narrationPreserved(draft, result.script)) throw new OwnNarrationChangedError();
@@ -186,6 +191,7 @@ export async function POST(
           durationSeconds: videoRequest.duration_seconds,
           language: videoRequest.language,
           sourceText: draft?.source === "adapt" ? draft.ownText : undefined,
+          productionProfile,
         }));
 
         const quality = checkScriptQuality(result.script, {

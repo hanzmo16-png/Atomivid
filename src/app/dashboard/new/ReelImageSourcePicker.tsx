@@ -17,12 +17,13 @@ function listedFiles(input: HTMLInputElement | null): RecraftClientFile[] {
  */
 export type ImageSourceChoice = "default" | "recraft" | "flux";
 
-export function ReelImageSourcePicker({ format = "reel", disabled = false, onSourceChange, defaultSource, recraftAvailable = true, fluxAvailable = false }: {
+export function ReelImageSourcePicker({ format = "reel", disabled = false, onSourceChange, defaultSource, recovered, recraftAvailable = true, fluxAvailable = false }: {
   /** "reel": one image per scene (9:16). "long_form": the plan's AI images (16:9); archive footage stays as planned. */
   format?: "reel" | "long_form";
   disabled?: boolean;
   onSourceChange?: (source: ImageSourceChoice) => void;
   defaultSource?: ImageSourceChoice;
+  recovered?: Record<string,string>;
   /** Decided on the server (recraftAllowedFor / fluxAllowedFor). FLUX is the second selectable provider. */
   recraftAvailable?: boolean;
   fluxAvailable?: boolean;
@@ -106,7 +107,7 @@ export function ReelImageSourcePicker({ format = "reel", disabled = false, onSou
           </p>
           <label className="block">
             <span>Identificador de estilo guardado</span>
-            <input ref={styleRef} name="recraft_style_id" type="text" autoComplete="off" placeholder="Pega el identificador del estilo guardado" aria-describedby={inlineMessage ? `${ruleId} ${alertId}` : ruleId} className="mt-1 w-full rounded border border-border px-2 py-1" onChange={() => publish(false)} onBlur={() => publish(true)} onInvalid={() => publish(true)} />
+            <input ref={styleRef} name="recraft_style_id" defaultValue={recovered?.recraft_style_id} type="text" autoComplete="off" placeholder="Pega el identificador del estilo guardado" aria-describedby={inlineMessage ? `${ruleId} ${alertId}` : ruleId} className="mt-1 w-full rounded border border-border px-2 py-1" onChange={() => publish(false)} onBlur={() => publish(true)} onInvalid={() => publish(true)} />
             <span className="mt-1 block text-xs text-ink-muted">Un identificador de solicitud del proveedor no es un estilo guardado.</span>
           </label>
           <label className="block">
@@ -116,7 +117,7 @@ export function ReelImageSourcePicker({ format = "reel", disabled = false, onSou
           {inlineMessage && <p id={alertId} role="alert" className="text-sm text-danger">{inlineMessage}</p>}
           <label className="block">
             <span>Ajuste del estilo</span>
-            <select name="recraft_style_match" defaultValue="" className="mt-1 block w-full min-w-0 max-w-full rounded border border-border px-2 py-1">
+            <select name="recraft_style_match" defaultValue={recovered?.recraft_style_match??""} className="mt-1 block w-full min-w-0 max-w-full rounded border border-border px-2 py-1">
               <option value="">Predeterminado</option>
               <option value="precise">Preciso</option>
               <option value="flexible">Flexible</option>
@@ -124,14 +125,14 @@ export function ReelImageSourcePicker({ format = "reel", disabled = false, onSou
           </label>
           <label className="block">
             <span>Si Recraft crea el estilo pero no devuelve su identificador</span>
-            <select name="recraft_style_missing" defaultValue="stop" className="mt-1 block w-full min-w-0 max-w-full rounded border border-border px-2 py-1">
+            <select name="recraft_style_missing" defaultValue={recovered?.recraft_style_missing??"stop"} className="mt-1 block w-full min-w-0 max-w-full rounded border border-border px-2 py-1">
               <option value="stop">Detener y conservar la imagen pagada (recomendado)</option>
               <option value="same_references">Continuar con las mismas referencias (hasta USD 0,005 más por imagen; el plan ya lo cubre)</option>
             </select>
           </label>
           <label className="block">
             <span>Nota de estilo (opcional, tus palabras)</span>
-            <input name="recraft_style_note" type="text" maxLength={300} className="mt-1 w-full rounded border border-border px-2 py-1" />
+            <input name="recraft_style_note" defaultValue={recovered?.recraft_style_note} type="text" maxLength={300} className="mt-1 w-full rounded border border-border px-2 py-1" />
           </label>
         </div>
       )}

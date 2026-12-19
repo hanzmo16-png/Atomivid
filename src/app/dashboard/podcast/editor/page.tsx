@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { canAccessLongFormBeta } from "@/lib/video/long-form/private-access";
+import { canAccessOwnerPodcast } from "@/lib/video/long-form/private-access";
 import { ownerEditorStorage } from "@/lib/podcast/editor/storage";
 import { checkDelivery, type DeliveryStatus } from "@/lib/podcast/editor/verify";
 import { DELIVERY_LABEL } from "./labels";
@@ -14,7 +14,7 @@ export default async function PodcastEditorResultsPage() {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect("/login");
-  if (!canAccessLongFormBeta(user)) notFound();
+  if (!canAccessOwnerPodcast(user)) notFound();
 
   let rows: { episodeId: string; version: number; status: DeliveryStatus }[] = [];
   let readError: string | null = null;

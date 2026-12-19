@@ -130,6 +130,7 @@ export type LongFormCaption = {
 };
 
 export type LongFormDocProps = {
+  customerLogoUrl?: string;
   audioUrl: string;
   musicUrl?: string;
   /** Undefined preserves legacy music; [] explicitly requests silence. */
@@ -160,6 +161,7 @@ export function LongFormDoc({
   narrationGaps = [],
   accentColor = DEFAULT_ACCENT_COLOR,
   showLogo = false,
+  customerLogoUrl,
   opening,
 }: LongFormDocProps) {
   const { fps, durationInFrames } = useVideoConfig();
@@ -209,6 +211,7 @@ export function LongFormDoc({
       {opening && scenes.length > 0 && <OpeningCover spec={opening} firstSceneEndSeconds={scenes[0].endSeconds} labelsTopLeft={Boolean(provenanceLabel(scenes[0].provenance) || scenes[0].creditText || scenes[0].pending)} />}
       <Captions captions={captions} accentColor={accentColor} directed={directed} />
 
+      {customerLogoUrl && <Img src={customerLogoUrl} alt="Logo original de la marca" style={{ position: "absolute", top: 48, right: 48, width: 160, height: 96, objectFit: "contain" }} />}
       {showLogo && <LogoBadge accentColor={accentColor} />}
 
       {audioUrl && (

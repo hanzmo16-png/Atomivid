@@ -86,11 +86,15 @@ export async function generateVideoFromScript({
   recraft,
   flux,
   endCardText = reelEndCardText(),
+  customerLogoUrl,
+  customerAccentColor,
   beforeNewPaidCall,
 }: {
   /** Worker only: proves the attempt is still active right before each NEW paid submission (see active-attempt.ts). */
   beforeNewPaidCall?: () => Promise<void>;
   supabase: SupabaseClient;
+  customerLogoUrl?: string;
+  customerAccentColor?: string;
   /** CTA opcional de cierre (últimos 1,5 s). Por defecto REEL_END_CARD_TEXT (apagado si está vacío). */
   endCardText?: string | null;
   /**
@@ -738,6 +742,8 @@ export async function generateVideoFromScript({
   await onProgress?.("render");
   const renderStartedAt = Date.now();
   const rawOutputPath = await renderVerticalReel({
+    customerLogoUrl,
+  customerAccentColor,
     audioUrl,
     musicUrl,
     scenes: renderScenes,
@@ -777,7 +783,9 @@ export async function generateVideoFromScript({
   // verlo/descargarlo se firma bajo demanda, después de validar dueño).
   await onProgress?.("uploading");
   // Control de costos (2026-10-18): only a playable file may become «completed».
-  await verifyDeliverableMp4(outputPath, { minSeconds: voice.durationSeconds * 0.5 });
+  await verifyDeliverableMp4(outputPath, { minSeconds: voice.durationSeconds * 0.5,
+    expected: {width:1080,height:1920,fps:30,durationSeconds:finalDurationSeconds,requireAudio:true,videoCodec:"h264"},
+  });
   const videoBuffer = await fs.readFile(outputPath);
   storageBytes += videoBuffer.byteLength;
   const { path: videoPath } = await uploadToStorage(
@@ -877,6 +885,8 @@ async function uploadToStorage(
 }
 
 async function renderVerticalReel({
+  customerLogoUrl,
+  customerAccentColor,
   audioUrl,
   musicUrl,
   scenes,
@@ -885,6 +895,8 @@ async function renderVerticalReel({
   durationSeconds,
   endCardText,
 }: {
+  customerLogoUrl?: string;
+  customerAccentColor?: string;
   audioUrl: string;
   musicUrl?: string;
   scenes: Scene[];
@@ -905,13 +917,15 @@ async function renderVerticalReel({
   const serveUrl = await bundle({ entryPoint });
 
   const inputProps = {
+    customerLogoUrl,
+  customerAccentColor,
     audioUrl,
     musicUrl,
     scenes,
     captions,
     narrationGaps,
     durationSeconds,
-    accentColor: getAccentColor(),
+    accentColor: customerAccentColor ?? getAccentColor(),
     showLogo: shouldShowLogo(),
     endCardText,
   };

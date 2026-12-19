@@ -1,3 +1,4 @@
+import { ProductionProfileDraftInput } from "@/components/video/ProductionChecklist";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { canAccessLongFormBeta } from "@/lib/video/long-form/private-access";
@@ -38,6 +39,7 @@ export default async function NewLongFormVideoPage({
     sources?: string;
     open_questions?: string;
     language?: string;
+    production_profile_ref?: string;
   }>;
 }) {
   // QA real (2026-09-25, "FORM STATE LOST ON ERROR"): tras un error
@@ -46,7 +48,7 @@ export default async function NewLongFormVideoPage({
   // aquí como defaultValue para que nunca tenga que volver a escribir
   // tema/fuentes/preguntas. Sin submit previo, estos params no existen y
   // los campos quedan vacíos/con su default de siempre (7 minutos).
-  const { error, topic, duration_minutes: durationMinutes, sources, open_questions: openQuestions, language } = await searchParams;
+  const { error, topic, duration_minutes: durationMinutes, sources, open_questions: openQuestions, language, production_profile_ref } = await searchParams;
   const supabase = await createClient();
   const {
     data: { user },
@@ -73,6 +75,7 @@ export default async function NewLongFormVideoPage({
 
       <Card className="mt-6 p-6">
         <form action={createLongFormVideoRequest} className="space-y-4">
+          <ProductionProfileDraftInput ownerId={user?.id??""} reference={production_profile_ref} engine="long_form"/>
           <Field id="topic" label="¿De qué trata tu video?">
             <input
               id="topic"
@@ -151,7 +154,7 @@ export default async function NewLongFormVideoPage({
             ceilings={configuredScriptCostCeilings().ceilings}
             initialMinutes={Number(durationMinutes) || 0}
           />
-          <SubmitButton />
+          <SubmitButton ownerId={user?.id??""} profileRef={production_profile_ref}/>
           <p className="text-xs text-ink-faint">
             Escribir el guion tarda unos minutos y usa créditos del proveedor. La voz y las imágenes solo se producen después de
             que revises el guion y confirmes el costo.

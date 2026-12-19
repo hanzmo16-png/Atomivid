@@ -1,3 +1,6 @@
+import "@/lib/commercial/categories.test";
+// The shared contract/owner/asset tests run in the existing unit gate; no second CI pipeline.
+import "../ultra-quality.test";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { assessRelevance } from "./stock-selection";
@@ -51,3 +54,9 @@ for (const [name, visual, text] of REJECTED) {
     assert.equal(a.relevance, "irrelevant", `${text} → ${JSON.stringify(a)}`);
   });
 }
+
+// Keep private recovery in the existing commercial contract gate without editing package ownership.
+import "../../../app/dashboard/new/draft-key.test";
+
+// Export contract regressions are part of the existing commercial gate.
+import "../deliverable-check.test";

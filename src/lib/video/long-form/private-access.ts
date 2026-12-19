@@ -18,3 +18,12 @@ export function isBetaQaUser(user: BetaUser, env: Record<string, string | undefi
 export function canAccessLongFormBeta(user: BetaUser, env: Record<string, string | undefined> = process.env): boolean {
   return canPrepareAvatar(user, env.AVATAR_PREPARATION_OWNER_EMAIL, env) || isInternalProductionOwner(user, env) || isBetaQaUser(user, env);
 }
+
+/** Podcast is an owner-only product. Beta/QA/admin membership grants no entitlement. */
+export function canAccessOwnerPodcast(user: BetaUser, env: Record<string, string | undefined> = process.env): boolean {
+  return isInternalProductionOwner(user, env);
+}
+export function isOwnerPodcastPath(pathname: string): boolean {
+  return ["/api/podcast", "/api/podcast-editor", "/api/audio-studio", "/dashboard/podcast", "/dashboard/audio-studio"]
+    .some(prefix => pathname === prefix || pathname.startsWith(prefix + "/"));
+}

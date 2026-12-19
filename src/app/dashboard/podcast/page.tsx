@@ -4,7 +4,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
-import { canAccessLongFormBeta } from "@/lib/video/long-form/private-access";
+import { canAccessOwnerPodcast } from "@/lib/video/long-form/private-access";
 import { getPricingConfig } from "@/lib/billing/pricing";
 import { scriptDailyCapUsd } from "@/lib/podcast/v3/script-cost";
 import { listAccountVoices, VoicesUnavailableError, type AccountVoice } from "@/lib/podcast/voices";
@@ -31,7 +31,7 @@ export default async function PodcastPage({ searchParams }: { searchParams: Prom
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect("/login");
-  if (!canAccessLongFormBeta(user)) notFound();
+  if (!canAccessOwnerPodcast(user)) notFound();
   const service = createServiceClient();
   // Biblioteca limpia: con la marca de archivo si su columna ya existe (migración 20261030170000); si no, como antes.
   // Todas las del dueño por páginas con cursor (updated_at, id): sin el tope invisible de 100 (T-20261031-1910, B3).

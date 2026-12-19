@@ -10,6 +10,9 @@ on:
       - ".github/workflows/simple-ux-home.yml"
       - "scripts/harness/e2e/simple-ux/**"
       - "src/components/dashboard/simple-create/**"
+      - "src/components/commercial/**"
+      - "src/lib/commercial/**"
+      - "src/app/dashboard/crear/**"
       - "src/app/dashboard/page.tsx"
       - "src/app/dashboard/new/**"
       - "src/components/video/RequestCard.tsx"
@@ -34,7 +37,7 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci --no-audit --no-fund
       - name: Pruebas unitarias de la portada, del historial y del formulario del Reel
-        run: node --import tsx --test src/components/dashboard/simple-create/*.test.ts src/lib/video/job-error.test.ts src/app/dashboard/new/ContentTypeStep.render.test.tsx
+        run: node --import tsx --test src/components/dashboard/simple-create/*.test.ts src/lib/commercial/categories.test.ts src/lib/video/job-error.test.ts src/app/dashboard/new/ContentTypeStep.render.test.tsx
       - name: Dependencias del sistema
         run: |
           sudo apt-get update -q
@@ -53,6 +56,10 @@ jobs:
           grep -q '^RESULTADO' "$E2E_HOME/out/simple-home.log" || { echo "::error::simple-home terminó sin RESULTADO"; [ "$code" = 0 ] && code=1; }
           echo "::notice title=simple-ux-home::$(grep -E '^RESULTADO' "$E2E_HOME/out/simple-home.log" | tail -1)"
           exit $code
+      - name: Categorías comerciales y brief privado (fixture autenticada, cero generación)
+        env:
+          AXE_DIR: ${{ github.workspace }}
+        run: E2E_SCRIPT=commercial/commercial-e2e.cjs bash scripts/harness/e2e/infra/run-e2e.sh commercial
       - name: Ningún proveedor real contactado
         if: always()
         run: |
@@ -68,3 +75,5 @@ jobs:
           path: |
             .e2e-local/out/simple-home
             .e2e-local/out/simple-home.log
+            .e2e-local/out/commercial
+            .e2e-local/out/commercial.log

@@ -1,3 +1,4 @@
+import type { ProductionProfile } from "@/lib/video/brand";
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
@@ -21,8 +22,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   if (!user) return NextResponse.json({ error: "No autenticado" }, { status: 401 });
   const service = createServiceClient();
   const { data: row, error } = await service.from("video_requests")
-    .select("id, user_id, mode, topic, style, duration_seconds, language, status, recorded_audio_path, script_json, long_form_production_plan")
+    .select("id, user_id, mode, topic, style, duration_seconds, language, status, recorded_audio_path, script_json, long_form_production_plan, audiovisual_direction")
     .eq("id", id).maybeSingle<{ id: string; user_id: string; mode: string; topic: string; style: string; duration_seconds: number; language: ScriptLanguage;
+      audiovisual_direction?: { productionProfile?: ProductionProfile } | null;
       status: string; recorded_audio_path: string | null; script_json: unknown; long_form_production_plan: never }>();
   // Same answer for «missing» and «someone else's», so ids cannot be enumerated.
   if (error || !row || row.user_id !== user.id) return NextResponse.json({ error: "Solicitud no encontrada" }, { status: 404 });

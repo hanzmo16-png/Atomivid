@@ -40,3 +40,8 @@ test("inline.ts nunca importa run-job/generate-video de forma estática (solo de
 test("inlineWorker expone el nombre correcto", () => {
   assert.equal(inlineWorker.name, "inline");
 });
+
+test("serverless boundary rejects an inline trigger without importing or executing the renderer", async () => {
+  const { inlineWorker: blocked } = await import("./serverless-inline");
+  await assert.rejects(() => blocked.trigger({ requestId: "fixture-denied" }), /inline no está permitido/);
+});

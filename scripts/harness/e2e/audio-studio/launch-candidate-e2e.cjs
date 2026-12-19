@@ -161,9 +161,9 @@ const unreachable = (p, sel) => p.evaluate(async (s) => {
       const { ctx, p } = await login(browser, OTHER, DEVICES["movil-390x844"]);
       p.on("request", (r) => { if (/\/api\/audio-studio\//.test(r.url()) && r.method() !== "GET") mutations.push(`otra ${r.method()} ${r.url()}`); });
       await p.goto(`${BASE}/dashboard/audio-studio?archivados=1`);
-      const ok = await p.getByTestId("audio-studio").waitFor().then(() => true, () => false);
-      if (ok) check("[otra cuenta] estado vacío comprensible", /No hay episodios archivados/.test(await p.getByTestId("audio-library-empty").innerText().catch(() => "")));
-      else check("[otra cuenta] sin acceso al estudio (404 controlado)", (await p.content()).includes("404"));
+      check("[otra cuenta] estudio privado: redirección al dashboard, sin biblioteca ni editor", new URL(p.url()).pathname === "/dashboard" && await p.getByTestId("audio-studio").count() === 0 && await p.getByTestId("audio-editor").count() === 0);
+      const denied = await p.request.get(`${BASE}/api/audio-studio/projects`);
+      check("[otra cuenta] biblioteca API privada → 403", denied.status() === 403);
       await shot(p, "otra-cuenta-vacio");
       await ctx.close();
     }

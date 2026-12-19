@@ -10,6 +10,7 @@ import { canAccessLongFormBeta } from "@/lib/video/long-form/private-access";
 import { studioFlagFor } from "@/lib/podcast/v3/studio";
 import { canAccessAudioStudio } from "@/lib/audio-studio/access";
 import { MobileDock } from "@/components/cinematic/MobileDock";
+import { isPlatformOwner } from "@/lib/commercial/owner";
 
 export default async function DashboardLayout({
   children,
@@ -32,9 +33,12 @@ export default async function DashboardLayout({
   const showCommandCenter = isCommandCenterAdmin(user);
   // Podcast (estudio audiovisual): mismo gate que la página /dashboard/podcast + interruptor del estudio
   // (PODCAST_V3_ENABLED=1, piloto del dueño, o activado por defecto solo en Vercel Preview). Solo navegación.
-  const showPodcast = canAccessLongFormBeta(user) && studioFlagFor(user).enabled;
+  // Rediseño comercial: Podcast y Audio Podcast son estudios privados del dueño (isPlatformOwner). Esto solo decide la
+  // navegación; el cierre en servidor de sus rutas y APIs es parte del contrato con Codex (docs/commercial-redesign).
+  const owner = isPlatformOwner(user);
+  const showPodcast = owner && canAccessLongFormBeta(user) && studioFlagFor(user).enabled;
   // Audio Podcast Studio 1.0: módulo aparte (solo audio). Solo navegación.
-  const showAudioStudio = canAccessAudioStudio(user);
+  const showAudioStudio = owner && canAccessAudioStudio(user);
 
   return (
     <div className="min-h-screen">
@@ -104,7 +108,7 @@ export default async function DashboardLayout({
               Mi plan
             </NavLink>
             <Link
-              href="/dashboard/new"
+              href="/dashboard/crear"
               className="inline-flex min-h-11 items-center whitespace-nowrap rounded-full bg-champagne px-3 text-sm font-medium text-obsidian shadow-[0_6px_20px_-8px_rgba(230,207,159,0.7)] transition-colors hover:bg-champagne-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-champagne"
             >
               Nuevo video

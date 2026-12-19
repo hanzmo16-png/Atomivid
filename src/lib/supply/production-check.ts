@@ -1,3 +1,4 @@
+import { resolveProductionProfile, type ProductionProfile } from "@/lib/video/brand";
 /**
  * «¿Puede Atomicvid hacer esta producción?» — answered on the server BEFORE the first paid call
  * (the script) and again before the render with the real script. It reuses the existing controls and
@@ -68,6 +69,7 @@ export type ChecklistItem = { id: ChecklistId; label: string; status: ChecklistS
 export type ChecklistId = "input" | "fit" | "plan" | "providers" | "processing" | "balances" | "budget" | "operations";
 
 export type CheckRequest = {
+  audiovisual_direction?: { productionProfile?: ProductionProfile } | null;
   mode: string | null;
   duration_seconds: number;
   language?: ScriptLanguage | null;
@@ -92,14 +94,14 @@ export function narrationCharsCeiling(durationSeconds: number): number {
 }
 
 /** USD ceiling of every call a script generation may make, with the ledger's own reservation formula. */
-export function scriptGenerationCeilingUsd(input: { topic: string; style: string; durationSeconds: number; language?: ScriptLanguage | null; sourceText?: string }): number {
+export function scriptGenerationCeilingUsd(input: { topic: string; style: string; durationSeconds: number; language?: ScriptLanguage | null; sourceText?: string; productionProfile?: ProductionProfile }): number {
   return ceilingOf(scriptCallParamsFor({ topic: input.topic, style: input.style, durationSeconds: input.durationSeconds,
-    language: input.language === "en" ? "en" : "es", sourceText: input.sourceText }));
+    language: input.language === "en" ? "en" : "es", sourceText: input.sourceText, productionProfile: input.productionProfile }));
 }
 
 /** «Usar mi propio guion»: ceiling of the scene-planning calls (visuals only; the narration is the customer's). */
-export function ownScriptPlanCeilingUsd(input: { scenes: string[]; style: string; durationSeconds: number; language?: ScriptLanguage | null }): number {
-  return ceilingOf(ownScriptCallParamsFor({ scenes: input.scenes, style: input.style, durationSeconds: input.durationSeconds, language: input.language === "en" ? "en" : "es" }));
+export function ownScriptPlanCeilingUsd(input: { scenes: string[]; style: string; durationSeconds: number; language?: ScriptLanguage | null; productionProfile?: ProductionProfile }): number {
+  return ceilingOf(ownScriptCallParamsFor({ scenes: input.scenes, style: input.style, durationSeconds: input.durationSeconds, language: input.language === "en" ? "en" : "es", productionProfile: input.productionProfile }));
 }
 
 function ceilingOf(calls: unknown[]): number {
@@ -125,7 +127,7 @@ function basisFor(provider: string, stage: ProductionEstimate["stage"], unit: st
  * proven.
  */
 export function productionDemands(row: CheckRequest, voiceProvider: string, stage: ProductionEstimate["stage"], opts: {
-  flags?: FeatureFlags; scriptProvider?: string;
+  flags?: FeatureFlags; scriptProvider?: string; ownerId?: string;
   /** F40: new Director material the owner is about to approve (same input the render route reserves for). */
   directorMaterialUsd?: number;
 } = {}): { demands: JobSupplyDemand[]; lines: EstimateLine[] } {
@@ -145,8 +147,8 @@ export function productionDemands(row: CheckRequest, voiceProvider: string, stag
   const demands = new Map(base.map(d => [d.provider, { ...d }]));
   if (stage === "before_script" && mode !== "long_form" && !row.recorded_audio_path && (opts.scriptProvider ?? "anthropic") === "anthropic") {
     const usd = own === "own" && draft
-      ? ownScriptPlanCeilingUsd({ scenes: draft.segments.map(s => s.text), style: row.style ?? "", durationSeconds: row.duration_seconds, language: row.language })
-      : scriptGenerationCeilingUsd({ topic: row.topic ?? "", style: row.style ?? "", durationSeconds: row.duration_seconds, language: row.language, sourceText: draft?.ownText });
+      ? ownScriptPlanCeilingUsd({ scenes: draft.segments.map(s => s.text), style: row.style ?? "", durationSeconds: row.duration_seconds, language: row.language, productionProfile: resolveProductionProfile(row.audiovisual_direction?.productionProfile,"short",opts.ownerId) })
+      : scriptGenerationCeilingUsd({ topic: row.topic ?? "", style: row.style ?? "", durationSeconds: row.duration_seconds, language: row.language, sourceText: draft?.ownText, productionProfile: resolveProductionProfile(row.audiovisual_direction?.productionProfile, "short", opts.ownerId) });
     if (!Number.isFinite(usd) || !(usd > 0)) throw new SupplyUnavailableError("anthropic", "job cost unverified");
     const prev = demands.get("anthropic");
     demands.set("anthropic", { provider: "anthropic", unit: "usd", units: usd + (prev?.units ?? 0), usd: usd + (prev?.usd ?? 0) });
@@ -277,7 +279,7 @@ export async function checkProduction(args: {
   let demands: JobSupplyDemand[] = [];
   let demandsError = false;
   try {
-    const d = productionDemands(args.request, args.voiceProvider, args.stage, { flags: args.flags, scriptProvider: args.scriptProvider, directorMaterialUsd: args.directorMaterialUsd });
+    const d = productionDemands(args.request, args.voiceProvider, args.stage, { flags: args.flags, scriptProvider: args.scriptProvider, ownerId: args.ownerId, directorMaterialUsd: args.directorMaterialUsd });
     demands = d.demands;
     estimate = { stage: args.stage, lines: d.lines, ceilingUsd: Math.round(d.lines.reduce((s, l) => s + l.usd, 0) * 100) / 100,
       note: args.stage === "before_script" ? "Techo conservador antes del guion; se recalcula con el guion real antes del video." : "Techo con el guion real; es el que se reserva al iniciar el video." };

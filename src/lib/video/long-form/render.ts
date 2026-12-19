@@ -24,6 +24,7 @@ import { LEGACY_LONG_FORM_ENCODING, LONG_FORM_ENCODING_PROFILE, renderMaxVideoKb
 const COMPOSITION_ID = "LongFormDoc";
 
 export type RenderLongFormDocInput = {
+  customerLogoUrl?: string;
   audioUrl: string;
   musicUrl?: string;
   soundCues?: SoundCue[];
@@ -94,6 +95,7 @@ export async function renderLongFormDoc(input: RenderLongFormDocInput): Promise<
   const serveUrl = await bundle({ entryPoint });
 
   const inputProps = {
+    customerLogoUrl: input.customerLogoUrl,
     audioUrl: input.audioUrl,
     musicUrl: input.musicUrl,
     soundCues: input.soundCues,

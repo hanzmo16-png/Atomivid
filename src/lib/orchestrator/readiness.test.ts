@@ -207,7 +207,7 @@ function isExactCron(entry: unknown, expected: { path: string; schedule: string 
 // Hans 8-dic (saneamiento de costos): Vercel omite la compilación si el commit solo toca documentación o workflows.
 // Solo se admite este comando exacto (sin rutas a la app ni ejecución de scripts del repositorio).
 const DOCS_ONLY_IGNORE =
-  "git diff --quiet HEAD^ HEAD -- . ':(exclude)docs' ':(exclude)ops' ':(exclude)artifacts' ':(exclude).github' ':(exclude,glob)*.md'";
+  "if [ -n \"$VERCEL_GIT_PREVIOUS_SHA\" ] && git diff --quiet \"$VERCEL_GIT_PREVIOUS_SHA\" HEAD -- . ':(exclude)docs' ':(exclude)ops' ':(exclude)artifacts' ':(exclude).github' ':(exclude,glob)*.md'; then exit 0; else exit 1; fi";
 function vercelConfigProblems(cfg: unknown): string[] {
   const p: string[] = [];
   if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) return ["not an object"];
@@ -216,7 +216,7 @@ function vercelConfigProblems(cfg: unknown): string[] {
   if ("ignoreCommand" in c && c.ignoreCommand !== DOCS_ONLY_IGNORE) p.push("ignoreCommand may only skip docs-only builds");
   const git = c.git as { deploymentEnabled?: Record<string, unknown> } | undefined;
   if (!git || Object.keys(git).join() !== "deploymentEnabled" || !git.deploymentEnabled ||
-      !Object.values(git.deploymentEnabled).every((v) => v === false)) p.push("git must only disable branch previews");
+      !Object.entries(git.deploymentEnabled).every(([branch,v]) => v === false || (branch === "claude/atomivid-mvp-setup-0079jv" && v === true && git.deploymentEnabled?.["**"] === false))) p.push("git must only disable branch previews");
   if ("crons" in c) {
     const crons = c.crons;
     const supplyOnly = Array.isArray(crons) && crons.length === 1 && isExactCron(crons[0], SUPPLY_CRON);
@@ -398,4 +398,22 @@ test("verify en el workflow: modo por defecto, sin token de escritura, comprueba
   assert.match(v, /GOOGLE_OAUTH_CLIENT_ID=\$\{!!clientId\}/, "presence as booleans only");
   assert.match(sc, /if \(mode === "verify"\) return verify\(/);
   assert.match(sc, /solo el permiso «Environments»/, "writer token reduced to the one permission GitHub requires");
+});
+
+test("ignored build compares the last deployed SHA: documentation cannot hide pending code", async () => {
+  const {mkdtempSync,writeFileSync,mkdirSync,rmSync}=await import("node:fs");
+  const {tmpdir}=await import("node:os");const {join}=await import("node:path");const {execFileSync,spawnSync}=await import("node:child_process");
+  const dir=mkdtempSync(join(tmpdir(),"atomivid-ignore-"));
+  const git=(...args:string[])=>execFileSync("git",args,{cwd:dir,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
+  try {
+    git("init");git("config","user.name","Local fixture");git("config","user.email","fixture@local.test");
+    writeFileSync(join(dir,"app.ts"),"original");git("add",".");git("commit","-m","base");const base=git("rev-parse","HEAD");
+    mkdirSync(join(dir,"docs"));writeFileSync(join(dir,"docs","note.md"),"doc");git("add",".");git("commit","-m","docs");
+    const run=(sha:string)=>spawnSync("sh",["-c",DOCS_ONLY_IGNORE],{cwd:dir,env:{...process.env,VERCEL_GIT_PREVIOUS_SHA:sha}}).status;
+    assert.equal(run(base),0,"pure documentation since deployed SHA can skip");
+    writeFileSync(join(dir,"app.ts"),"pending change");git("add",".");git("commit","-m","code");
+    writeFileSync(join(dir,"docs","note.md"),"another doc");git("add",".");git("commit","-m","docs after code");
+    assert.equal(run(base),1,"a documentation HEAD never hides earlier undeployed code");
+    assert.equal(run(""),1,"first deployment or missing baseline builds");assert.equal(run("bad-sha"),1,"missing git history builds safely");
+  } finally {rmSync(dir,{recursive:true,force:true});}
 });

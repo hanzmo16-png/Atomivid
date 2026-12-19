@@ -1,3 +1,4 @@
+import { podcastWorkerOwnerAllowed } from "../src/lib/podcast/v3/owner-check";
 /**
  * Podcast worker (GitHub Actions, .github/workflows/podcast-video.yml). Dispatched by the app with only the
  * episode id. Two jobs:
@@ -79,9 +80,10 @@ async function main() {
   }
   if (kind === "scheduler") {
     // One production per tick: each one may take long; the next tick picks the next one.
-    const due = await pilot.dueScheduled(service, EPISODE_COLUMNS, new Date(), 1);
+    const due = await pilot.dueScheduled(service, EPISODE_COLUMNS, new Date(), 1, process.env.INTERNAL_PRODUCTION_OWNER_USER_ID?.trim().toLowerCase());
     log("SCHEDULER", { due: due.length });
     for (const ep of due) {
+      if (!(await podcastWorkerOwnerAllowed(ep.user_id))) continue;
       const claim = await pilot.claimScheduled(service, ep, await pilot.episodeSpend(service, ep.id), await pilot.readRunBudget(service, ep.id), await pilot.pendingNarration(service, ep));
       log("SCHEDULED_CLAIM", { claimed: claim.claimed, blocked: !claim.claimed && !!claim.blocked });
       if (claim.claimed) await produce(ep.id);
@@ -97,6 +99,7 @@ async function main() {
   if (kind === "narration") {
     const { runGeneration } = await import("../src/lib/podcast/server");
     const episode = (await service.from("podcast_episodes").select(EPISODE_COLUMNS).eq("id", episodeId).single()).data as import("../src/lib/podcast/episode").PodcastEpisode | null;
+    if (episode && !(await podcastWorkerOwnerAllowed(episode.user_id))) { log("SKIP", { reason: "podcast owner required" }); return; }
     if (!episode) { log("SKIP", { reason: "episode not found" }); return; }
     if (episode.status === "ready") { log("SKIP", { reason: "already narrated" }); return; }
     // Background narration started from the page: same authorisation as the short one (its estimate, as an upper
@@ -130,6 +133,7 @@ async function produce(episodeId: string) {
   const load = async () => (await service.from("podcast_episodes").select(EPISODE_COLUMNS).eq("id", episodeId).single()).data as Episode | null;
   let episode = await load();
   if (!episode) { log("SKIP", { reason: "episode not found" }); return; }
+  if (!(await podcastWorkerOwnerAllowed(episode.user_id))) { log("SKIP", { reason: "podcast owner required" }); return; }
 
   // Video: only the run the app queued (its token) may proceed; a newer request supersedes this one.
   const token = episode.video_run_token;
