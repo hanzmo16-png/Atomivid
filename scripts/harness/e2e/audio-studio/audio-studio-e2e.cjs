@@ -270,28 +270,33 @@ const shot = (p, name) => p.screenshot({ path: path.join(OUT, `${name}.png`), fu
       await ctx.close();
     }
 
-    // 9. Aislamiento: otra cuenta con acceso no ve ni abre ni edita los proyectos del dueño (UI y API).
+    // 9. Exclusividad: no-owner no entra al estudio ni lee/edita/genera/descarga (UI y API).
     const { ctx, p } = await login(browser, OTHER, DEVICES["desktop-1440"]);
-    await p.goto(`${BASE}/dashboard/audio-studio`); await p.getByTestId("audio-studio").waitFor();
+    await p.goto(`${BASE}/dashboard/audio-studio`);
+    check("[aislamiento] no propietario redirigido fuera del estudio", new URL(p.url()).pathname === "/dashboard" && await p.getByTestId("audio-studio").count() === 0, p.url());
     const theirs = await p.getByTestId("audio-library-item").allInnerTexts().catch(() => []);
     check("[aislamiento] la otra cuenta no ve el episodio inicial del dueño ni sus episodios", !theirs.some((t) => t === SEED_TITLE || t.startsWith("Conversación")), theirs);
     const r = await p.goto(`${BASE}/dashboard/audio-studio/${ownerProjectId}`);
-    check("[aislamiento] abrir el proyecto ajeno por URL da 404", r?.status() === 404, r?.status());
+    check("[aislamiento] abrir URL ajena no entrega editor ni proyecto", new URL(p.url()).pathname === "/dashboard" && await p.getByTestId("audio-editor").count() === 0, r?.status());
     const api = await p.evaluate(async (id) => {
       const get = await fetch(`/api/audio-studio/projects/${id}`); const put = await fetch(`/api/audio-studio/projects/${id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ revision: 1, title: "robado" }) });
       const act = await fetch(`/api/audio-studio/projects/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "archivar" }) });
       const trav = await fetch(`/api/audio-studio/projects/..%2F..%2F11111111-1111-4111-8111-111111111111%2F${id}`);
       return [get.status, put.status, act.status, trav.status];
     }, ownerProjectId);
-    check("[aislamiento] API: leer, editar y archivar ajeno → 404; ruta con ../ → 404", api.every((s) => s === 404), api);
+    check("[aislamiento] API: leer, editar, archivar y traversal rechazados al no propietario → 403", api.every((s) => s === 403), api);
     if (ownerAudioId) {
       const a = await p.request.get(`${BASE}/api/audio-studio/projects/${ownerAudioId}/audio?descargar=1`, { maxRedirects: 0 });
-      check("[aislamiento] el MP3 del dueño no se puede descargar desde otra cuenta (404)", a.status() === 404, a.status());
+      check("[aislamiento] el MP3 del dueño no se puede descargar desde otra cuenta (403)", a.status() === 403, a.status());
       const g = await p.evaluate(async (id) => (await fetch(`/api/audio-studio/projects/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "remezclar", revision: 1 }) })).status, ownerAudioId);
-      check("[aislamiento] remezclar/generar proyecto ajeno → 404", g === 404, g);
+      check("[aislamiento] remezclar/generar proyecto ajeno → 403", g === 403, g);
     }
     const csrf = await p.evaluate(async () => (await fetch("/api/audio-studio/projects", { method: "POST", headers: { "Content-Type": "text/plain" }, body: JSON.stringify({ title: "csrf" }) })).status);
-    check("[seguridad] POST que no es JSON (formulario de otro sitio) → 415", csrf === 415, csrf);
+    check("[seguridad] no propietario tampoco accede con POST text/plain", csrf === 403, csrf);
+    const permitted = await login(browser, OWNER, DEVICES["desktop-1440"]);
+    const ownerCsrf = await permitted.p.evaluate(async () => (await fetch("/api/audio-studio/projects", { method: "POST", headers: { "Content-Type": "text/plain" }, body: JSON.stringify({ title: "csrf" }) })).status);
+    check("[seguridad] propietario: POST que no es JSON sigue rechazado → 415", ownerCsrf === 415, ownerCsrf);
+    await permitted.ctx.close();
     await ctx.close();
     // Sin sesión: la API responde 401.
     const anon = await browser.newContext(); const ap = await anon.newPage();

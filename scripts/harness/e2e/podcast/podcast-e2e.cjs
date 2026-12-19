@@ -1033,7 +1033,7 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
     const ov = await W().evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     ok("c16: móvil 390×844 sin desbordamiento horizontal", ov <= 1, `${ov}px`);
     const So = await session(OTHER, "c16-otra", MOB); await So.p.goto(`${BASE}/dashboard/podcast`);
-    ok("c16: la otra cuenta no ve los episodios del dueño", await So.p.getByTestId(`studio-episode-${R}`).count() === 0 && await So.p.getByTestId(`studio-episode-${O}`).count() === 1);
+    ok("c16: no propietario no accede ni a biblioteca propia ni ajena", new URL(So.p.url()).pathname === "/dashboard" && await So.p.getByTestId(`studio-episode-${R}`).count() === 0 && await So.p.getByTestId(`studio-episode-${O}`).count() === 0);
     await So.ctx.close();
     // Escritorio 1440×900 con la misma cuenta autorizada: misma secuencia unificada que en el móvil, sin desbordamiento.
     const Sd = await session(OWNER, "c16-escritorio", { viewport: { width: 1440, height: 900 } });
@@ -1172,11 +1172,12 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
     }
     // Aislamiento: la otra cuenta no ve ninguno, no puede archivarlos (404) ni leer su estado (404).
     const So = await session(OTHER, "c19-otra", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-    await So.p.goto(`${BASE}/dashboard/podcast?mostrar=500`); await So.p.getByTestId("biblioteca-vistas").waitFor();
+    await So.p.goto(`${BASE}/dashboard/podcast?mostrar=500`);
+    ok("c19: no propietario redirigido, sin filtros privados", new URL(So.p.url()).pathname === "/dashboard" && await So.p.getByTestId("biblioteca-vistas").count() === 0);
     const theirs = await So.p.locator('[data-testid^="studio-episode-c19"], [data-testid^="episodio-v2-c19"]').count();
     const o = await So.p.evaluate(async (x) => { const a = await fetch("/api/podcast/library", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "studio", id: x, action: "archive" }) }); const g = await fetch(`/api/podcast/v3/${x}`); return { a: a.status, g: g.status }; }, ids19.s[2]);
     const untouched = (await db.query("select archived_at from public.podcast_studio_episodes where id=$1", [ids19.s[2]])).rows[0].archived_at;
-    ok("c19: la otra cuenta no ve los 150, archivar responde 404, leer estado responde 404 y nada cambia", theirs === 0 && o.a === 404 && o.g === 404 && untouched === null, JSON.stringify({ theirs, ...o }));
+    ok("c19: la otra cuenta no ve los 150, archivar y leer estado responden 403, nada cambia", theirs === 0 && o.a === 403 && o.g === 403 && untouched === null, JSON.stringify({ theirs, ...o }));
     await So.ctx.close();
     const keep = (await db.query("select (select count(*) from public.podcast_studio_episodes where id = any($1))::int + (select count(*) from public.podcast_episodes where id = any($2))::int n", [ids19.s, ids19.v])).rows[0].n;
     ok("c19: cero borrado: las 150 filas siguen en la base", keep === 150, String(keep));
