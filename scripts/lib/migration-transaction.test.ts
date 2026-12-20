@@ -63,3 +63,27 @@ test("malformed wrappers, trailing literals and quoted string-mode changes fail 
  }
  assert.equal(migrationTransactionBody("SELECT 1; 'not silently discarded';"),"SELECT 1; 'not silently discarded';");
 });
+
+test("PostgreSQL CR line endings cannot hide transaction controls and Unicode is not SQL whitespace", async () => {
+ for (const sql of [
+  "SELECT 1; --comment\rCOMMIT; SELECT 2;",
+  "SELECT 1; --comment\rROLLBACK; SELECT 2;",
+  "SELECT 1; --comment\r\nCOMMIT; SELECT 2;",
+  "BEGIN\u00a0;SELECT 1;COMMIT;",
+  "BEGIN;SELECT 1;COMMIT\u2028;",
+ ]) {
+  let calls=0;await assert.rejects(applyMigrationTransaction({query:async()=>{calls++;return {rows:[]};}},"endings",sql),/MIGRATION_TRANSACTION_CONTROL_REFUSED/);assert.equal(calls,0);
+ }
+ assert.equal(migrationTransactionBody("BEGIN;--comment\rSELECT 1;COMMIT;"),"--comment\rSELECT 1;");
+ assert.equal(migrationTransactionBody("SELECT 'unicode\u00a0literal';"),"SELECT 'unicode\u00a0literal';");
+});
+
+test("Unicode-escaped SET names fail closed instead of concealing a string-mode change", async () => {
+ for (const sql of [
+  String.raw`SET U&"standard\005fconforming_strings"=off;SELECT 1;`,
+  String.raw`SET LOCAL U&"standard_conforming_str\0069ngs"=off;SELECT 1;`,
+  String.raw`SET SESSION U&"standard!005fconforming_strings" UESCAPE '!'=off;`,
+ ]) {
+  let calls=0;await assert.rejects(applyMigrationTransaction({query:async()=>{calls++;return {rows:[]};}},"unicode",sql),/MIGRATION_TRANSACTION_CONTROL_REFUSED/);assert.equal(calls,0);
+ }
+});

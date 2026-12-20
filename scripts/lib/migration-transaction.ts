@@ -6,7 +6,7 @@ function statements(sql: string): Statement[] {
   const out: Statement[] = [];
   let start = 0, i = 0, words: string[] = [], tokens: string[] = [], tokenStart = 0;
   while (i < sql.length) {
-    if (sql.startsWith("--", i)) { const end = sql.indexOf("\n", i + 2); i = end < 0 ? sql.length : end + 1; continue; }
+    if (sql.startsWith("--", i)) { const rest = /[\r\n]/.exec(sql.slice(i + 2)); i = rest ? i + 2 + rest.index + 1 : sql.length; continue; }
     if (sql.startsWith("/*", i)) {
       let depth = 1; i += 2;
       while (i < sql.length && depth) {
@@ -50,7 +50,7 @@ function statements(sql: string): Statement[] {
     }
     const word = /^[A-Za-z_][A-Za-z_0-9$]*/.exec(sql.slice(i));
     if (word) { if (!tokens.length) tokenStart = i; words.push(word[0].toUpperCase()); tokens.push(word[0].toUpperCase()); i += word[0].length; }
-    else { if (!/\s/.test(sql[i])) { if (!tokens.length) tokenStart = i; tokens.push("<other>"); } i++; }
+    else { if (!/[ \t\n\r\f\v]/.test(sql[i])) { if (!tokens.length) tokenStart = i; tokens.push("<other>"); } i++; }
   }
   if (tokens.length) out.push({ start, tokenStart, end: sql.length, words, tokens });
   return out;
@@ -69,10 +69,12 @@ export function migrationTransactionBody(sql: string): string {
     inner = list.slice(1, -1);
   }
   if (!inner.length) throw new Error("MIGRATION_EMPTY");
-  for (const { words } of inner) {
+  for (const { words, tokens } of inner) {
     if (["BEGIN", "COMMIT", "END", "ROLLBACK", "ABORT", "SAVEPOINT", "RELEASE", "START"].includes(words[0])
         || (words[0] === "PREPARE" && words[1] === "TRANSACTION")
-        || (words[0] === "SET" && words.includes("STANDARD_CONFORMING_STRINGS")))
+        || (words[0] === "SET" && words.includes("STANDARD_CONFORMING_STRINGS"))
+        // Do not attempt PostgreSQL Unicode-escape decoding: ambiguous SET names fail closed.
+        || (words[0] === "SET" && words.includes("U") && tokens.includes("<quoted>")))
       throw new Error("MIGRATION_TRANSACTION_CONTROL_REFUSED");
   }
   return body;
