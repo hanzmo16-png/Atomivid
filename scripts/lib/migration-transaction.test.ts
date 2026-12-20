@@ -46,3 +46,20 @@ test("official destructive detector and target restrictions are not relaxed by t
  assert.match(s,/path\.join\(process\.cwd\(\), "supabase", "migrations"\)/);
  assert.doesNotMatch(s,/APPROVED_EXACT_SQL_EXCEPTION|--force|approvedSqlHash/);
 });
+
+// Reproductions from independent review of 805f97f: no SQL may be silently discarded.
+test("malformed wrappers, trailing literals and quoted string-mode changes fail closed", async () => {
+ for (const sql of [
+  "BEGIN 123;SELECT 1;COMMIT;",
+  "BEGIN;SELECT 1;COMMIT 123;",
+  "BEGIN;SELECT 1;COMMIT;'ignored trailing statement';",
+  "BEGIN;SELECT 1;COMMIT;123;",
+  'SET "standard_conforming_strings"=off;SELECT 1;',
+  'BEGIN;SET "standard_conforming_strings"=off;COMMIT;',
+ ]) {
+  let calls=0;
+  await assert.rejects(applyMigrationTransaction({query:async()=>{calls++;return {rows:[]};}},"review",sql),/MIGRATION_TRANSACTION_CONTROL_REFUSED/);
+  assert.equal(calls,0,sql);
+ }
+ assert.equal(migrationTransactionBody("SELECT 1; 'not silently discarded';"),"SELECT 1; 'not silently discarded';");
+});

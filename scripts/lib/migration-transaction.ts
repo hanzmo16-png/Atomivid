@@ -1,10 +1,10 @@
 /** Transaction ownership only. This does NOT admit SQL or replace the destructive-SQL detector.
  * Call only after the official selector, authorization, backup and original SQL safety checks. */
-type Statement = { start: number; tokenStart: number; end: number; words: string[] };
+type Statement = { start: number; tokenStart: number; end: number; words: string[]; tokens: string[] };
 
 function statements(sql: string): Statement[] {
   const out: Statement[] = [];
-  let start = 0, i = 0, words: string[] = [], tokenStart = 0;
+  let start = 0, i = 0, words: string[] = [], tokens: string[] = [], tokenStart = 0;
   while (i < sql.length) {
     if (sql.startsWith("--", i)) { const end = sql.indexOf("\n", i + 2); i = end < 0 ? sql.length : end + 1; continue; }
     if (sql.startsWith("/*", i)) {
@@ -18,7 +18,9 @@ function statements(sql: string): Statement[] {
       continue;
     }
     if (sql[i] === "'" || sql[i] === '"') {
+      if (!tokens.length) tokenStart = i;
       const quote = sql[i];
+      const quoteStart = i;
       const escaped = quote === "'" && /e/i.test(sql[i - 1] ?? "") && (i < 2 || !/[\w$]/.test(sql[i - 2]));
       let closed = false; i++;
       while (i < sql.length) {
@@ -30,23 +32,27 @@ function statements(sql: string): Statement[] {
         i++;
       }
       if (!closed) throw new Error("MIGRATION_UNTERMINATED_QUOTE");
+      tokens.push("<quoted>");
+      if (quote === '"') words.push(sql.slice(quoteStart + 1, i - 1).replace(/""/g, '"').toUpperCase());
       continue;
     }
     const dollar = /^\$(?:[A-Za-z_][A-Za-z_0-9]*)?\$/.exec(sql.slice(i));
     if (dollar) {
+      if (!tokens.length) tokenStart = i;
+      tokens.push("<literal>");
       const end = sql.indexOf(dollar[0], i + dollar[0].length);
       if (end < 0) throw new Error("MIGRATION_UNTERMINATED_DOLLAR_QUOTE");
       i = end + dollar[0].length; continue;
     }
     if (sql[i] === ";") {
-      if (words.length) out.push({ start, tokenStart, end: i + 1, words });
-      start = ++i; words = []; continue;
+      if (tokens.length) out.push({ start, tokenStart, end: i + 1, words, tokens });
+      start = ++i; words = []; tokens = []; continue;
     }
     const word = /^[A-Za-z_][A-Za-z_0-9$]*/.exec(sql.slice(i));
-    if (word) { if (!words.length) tokenStart = i; words.push(word[0].toUpperCase()); i += word[0].length; }
-    else i++;
+    if (word) { if (!tokens.length) tokenStart = i; words.push(word[0].toUpperCase()); tokens.push(word[0].toUpperCase()); i += word[0].length; }
+    else { if (!/\s/.test(sql[i])) { if (!tokens.length) tokenStart = i; tokens.push("<other>"); } i++; }
   }
-  if (words.length) out.push({ start, tokenStart, end: sql.length, words });
+  if (tokens.length) out.push({ start, tokenStart, end: sql.length, words, tokens });
   return out;
 }
 
@@ -57,8 +63,8 @@ export function migrationTransactionBody(sql: string): string {
   const list = statements(sql);
   if (!list.length) throw new Error("MIGRATION_EMPTY");
   let body = sql, inner = list;
-  if (list.length >= 2 && list[0].words.length === 1 && list[0].words[0] === "BEGIN"
-      && list.at(-1)!.words.length === 1 && list.at(-1)!.words[0] === "COMMIT") {
+  if (list.length >= 2 && list[0].tokens.length === 1 && list[0].tokens[0] === "BEGIN"
+      && list.at(-1)!.tokens.length === 1 && list.at(-1)!.tokens[0] === "COMMIT") {
     body = sql.slice(list[0].end, list.at(-1)!.tokenStart);
     inner = list.slice(1, -1);
   }
