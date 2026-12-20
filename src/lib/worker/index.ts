@@ -1,6 +1,6 @@
 import { githubActionsQaWorker } from "./github-actions-qa";
 import type { RenderWorker } from "./types";
-import { inlineWorker } from "./inline";
+import { inlineWorker } from "@/lib/worker/inline";
 import { githubActionsWorker } from "./github-actions";
 import { MissingEnvVarError } from "@/lib/env-errors";
 

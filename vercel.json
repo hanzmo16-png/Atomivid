@@ -16,7 +16,9 @@
       "corrector/state": false,
       "corrector/*": false,
       "claude/vercel-ahorro": false,
-      "claude/audio-incident-4693": false
+      "claude/audio-incident-4693": false,
+      "**": false,
+      "claude/atomivid-mvp-setup-0079jv": true
     }
   },
   "crons": [
@@ -25,5 +27,5 @@
       "schedule": "*/5 * * * *"
     }
   ],
-  "ignoreCommand": "git diff --quiet HEAD^ HEAD -- . ':(exclude)docs' ':(exclude)ops' ':(exclude)artifacts' ':(exclude).github' ':(exclude,glob)*.md'"
+  "ignoreCommand": "if [ -n \"$VERCEL_GIT_PREVIOUS_SHA\" ] && git diff --quiet \"$VERCEL_GIT_PREVIOUS_SHA\" HEAD -- . ':(exclude)docs' ':(exclude)ops' ':(exclude)artifacts' ':(exclude).github' ':(exclude,glob)*.md'; then exit 0; else exit 1; fi"
 }

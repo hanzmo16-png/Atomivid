@@ -1,3 +1,4 @@
+import { podcastWorkerOwnerAllowed } from "./owner-check";
 /**
  * Podcast 3.0 — orquestador de un episodio de estudio (modos A/B/C). Los proveedores se INYECTAN:
  *  - en pruebas/demos: simulados (mocks.ts), etiquetados «mock»;
@@ -258,6 +259,10 @@ export async function runEpisode(spec: StudioSpec, ctx: { owner: string; episode
   /** Tarifas del episodio autorizado (las de la estimación guardada). */ rates?: StudioRates;
   /** Autorización duradera del dueño (`authorized_at` del episodio): viaja en el comprobante de cada operación de pago. */
   authorizationRef?: string | null }): Promise<RunResult> {
+  // Enforced below the worker's global/QA enable flags, before claim, storage or paid adapters.
+  const fixtureOnly = [ctx.providers.tts, ctx.providers.avatar, ctx.providers.images, ...(ctx.providers.director ? [ctx.providers.director] : [])].every(p => p?.label === "mock");
+  if ((process.env.NODE_ENV === "production" || !fixtureOnly) && !(await podcastWorkerOwnerAllowed(ctx.owner)))
+    throw new Error("PODCAST_OWNER_REQUIRED: no se inicia trabajo ni se realiza ningún cargo.");
   const token = createHash("sha1").update(`${ctx.episode}:${Date.now()}:${Math.random()}`).digest("hex");
   if (!(await ctx.guard.acquire(ctx.episode, token))) throw new DuplicateRunError();
   const progress = ctx.onProgress ?? (() => {});

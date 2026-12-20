@@ -1,3 +1,4 @@
+import { resolveProductionProfile, productionProfileIssues, type ProductionProfile } from "@/lib/video/brand";
 import { assertCanGenerate } from "@/lib/billing/quota";
 import { persistScriptChange, ScriptPersistenceError } from "@/lib/video/script-persistence";
 import { SupplyUnavailableError } from "@/lib/supply/policy";
@@ -19,6 +20,7 @@ import type { GeneratedScript } from "@/lib/providers/types";
 export const maxDuration = 60;
 
 type VideoRequestRow = {
+  audiovisual_direction?: { productionProfile?: ProductionProfile } | null;
   id: string;
   user_id: string;
   mode: string | null;
@@ -59,7 +61,7 @@ export async function POST(
 
     const { data: videoRequest, error } = await service
       .from("video_requests")
-      .select("id, user_id, mode, topic, style, status, script_json, recorded_audio_path, render_attempts")
+      .select("id, user_id, mode, topic, style, status, script_json, recorded_audio_path, render_attempts, audiovisual_direction")
       .eq("id", id)
       .single<VideoRequestRow>();
 
@@ -101,6 +103,7 @@ export async function POST(
       return NextResponse.json({ error: `Ya regeneraste escenas ${used} veces en este video, el máximo permitido. No se hizo ninguna llamada de pago; tu guion se conserva y puedes editar el texto de la escena a mano.` }, { status: 429 });
     }
 
+    const productionProfile = resolveProductionProfile(videoRequest.audiovisual_direction?.productionProfile, "short", user.id);
     let newScene;
     try {
       const scriptProvider = getScriptProvider();
@@ -115,6 +118,7 @@ export async function POST(
       }
 
       newScene = await withSupplyContext(id, () => scriptProvider.regenerateScene({
+        productionProfile,
         topic: videoRequest.topic,
         style: videoRequest.style,
         script: videoRequest.script_json as GeneratedScript,
@@ -142,6 +146,10 @@ export async function POST(
     // regenerating a scene of an own script refreshes only its visual fields.
     if (scriptSourceOf(videoRequest.script_json) === "own") {
       newScene = { ...newScene, text: current.text, emphasisWords: newScene.emphasisWords?.filter(w => current.text.includes(w)) };
+    }
+    if (scriptSourceOf(videoRequest.script_json) !== "own") {
+      const issues = productionProfileIssues(productionProfile, newScene.text);
+      if (issues.length) throw new Error(issues.join("; "));
     }
     segments[sceneIndex] = newScene;
     const script: GeneratedScript = { ...videoRequest.script_json, segments };

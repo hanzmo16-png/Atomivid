@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { canAccessLongFormBeta } from "@/lib/video/long-form/private-access";
+import { canAccessOwnerPodcast } from "@/lib/video/long-form/private-access";
 import { parseVersionSegment, validEpisodeId } from "@/lib/podcast/editor/contract";
 import { ownerEditorStorage } from "@/lib/podcast/editor/storage";
 import { checkDelivery } from "@/lib/podcast/editor/verify";
@@ -15,7 +15,7 @@ export default async function PodcastEditorVersionPage({ params }: { params: Pro
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect("/login");
-  if (!canAccessLongFormBeta(user)) notFound();
+  if (!canAccessOwnerPodcast(user)) notFound();
 
   const status = await checkDelivery(ownerEditorStorage(supabase), episode, version, { hashes: false }).catch(() => null);
   return (

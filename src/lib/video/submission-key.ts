@@ -1,3 +1,4 @@
+import { ProductionProfileSchema } from "./brand";
 /**
  * Id of a new video request (PR #149, corrección 2, 2026-10-18). Server only.
  *
@@ -50,6 +51,10 @@ export async function intentFingerprint(formData: FormData): Promise<Record<stri
       refs.push({ sha256: createHash("sha256").update(Buffer.from(await f.arrayBuffer())).digest("hex"), size: f.size, type: f.type });
     }
     if (refs.length) out.recraft_style_refs = refs;
+  }
+  const profile = formData.get("production_profile");
+  if (String(formData.get("mode") ?? "visual").trim() === "visual" && typeof profile === "string" && profile.trim()) {
+    out.production_profile = ProductionProfileSchema.parse(JSON.parse(profile));
   }
   return out;
 }

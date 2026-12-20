@@ -11,6 +11,7 @@ import { canAccessLongFormBeta } from "@/lib/video/long-form/private-access";
 import { createServiceClient } from "@/lib/supabase/service";
 import { normalQuotaPreview, type NormalQuotaPreview } from "@/lib/billing/quota";
 import { PlanQuotaNote } from "./PlanQuotaNote";
+import { categoriesFor, isCategoryId, parseReelPrefill } from "@/lib/commercial/categories";
 
 const INCLUDES = [
   // The script source is chosen in the form; this static list must hold for both (T46 E).
@@ -25,9 +26,12 @@ const INCLUDES = [
 export default async function NewVideoPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; blocked?: string; formato?: string; idea?: string; modo?: string }>;
+  searchParams: Promise<{ error?: string; blocked?: string; formato?: string; idea?: string; modo?: string; estilo?: string; duracion?: string; idioma?: string; categoria?: string; reel_recovery_ref?: string; production_profile_ref?: string }>;
 }) {
-  const { error, blocked, formato, idea, modo } = await searchParams;
+  const { error, blocked, formato, idea, modo, estilo, duracion, idioma, categoria, production_profile_ref, reel_recovery_ref } = await searchParams;
+  // Categoría comercial (/dashboard/crear/<id>): precarga estilo, duración e idioma. Solo valores que el formulario ofrece.
+  const prefill = formato === "reel" ? parseReelPrefill({ estilo, duracion, idioma }) : { style: null, seconds: null, language: null };
+  const fromCategory = isCategoryId(categoria) ? categoriesFor({ longForm: false }).find((c) => c.id === categoria) ?? null : null;
   const flags = getFeatureFlags();
   const auth = await createClient();
   const { data: { user } } = await auth.auth.getUser();
@@ -79,6 +83,14 @@ export default async function NewVideoPage({
         Describe el tema y revisa el guion antes de que se produzca el video final.
       </p>
 
+      {fromCategory && !error && (
+        <div className="mt-4" data-testid="desde-categoria">
+          <Alert tone="info">
+            Configuración traída de «{fromCategory.title}». Revisa el tema, el estilo y la duración; la solicitud se crea solo cuando pulses el botón final.
+          </Alert>
+        </div>
+      )}
+
       {error && (
         <Alert tone="danger" role="alert">
           <span className="[&::first-letter]:uppercase">{error.replaceAll("+", " ")}</span>
@@ -107,6 +119,13 @@ export default async function NewVideoPage({
             initialType={formato === "reel" ? "reel" : null}
             initialTopic={typeof idea === "string" ? idea.slice(0, 500) : ""}
             initialAutoStyle={formato === "reel" && modo !== "personalizado"}
+            initialStyle={prefill.style}
+            initialDuration={prefill.seconds}
+            initialLanguage={prefill.language}
+            productionProfileRef={production_profile_ref}
+            reelRecoveryRef={reel_recovery_ref}
+            commercialCategory={isCategoryId(categoria)?categoria:undefined}
+            profileOwnerId={user?.id??""}
           />
         </Card>
 

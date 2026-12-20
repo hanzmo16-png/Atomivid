@@ -1,3 +1,5 @@
+import { resolveProductionProfile, type ProductionProfile } from "./brand";
+import { loadOriginalBrandLogo } from "./brand-asset";
 import { supplyGuardRequired } from "@/lib/supply/server";
 import { AttemptNoLongerActiveError } from "@/lib/paid-calls/active-attempt";
 import { classifyPaidFailure, isRenderEngineFailure, RENDER_ENGINE_CUSTOMER_MESSAGE } from "./render-engine-error";
@@ -57,6 +59,7 @@ type JobRow = {
   progress_stage: string | null;
   user_id: string;
   script_json: GeneratedScript | null;
+  audiovisual_direction?: { productionProfile?: ProductionProfile } | null;
   style: string | null;
   topic: string | null;
   language: ScriptLanguage | null;
@@ -98,7 +101,7 @@ async function runRenderJobWithSupply(requestId: string, expectedAttempt?: numbe
   const { data: row, error: readError } = await service
     .from("video_requests")
     .select(
-      "status, render_attempts, progress_stage, user_id, script_json, style, topic, language, duration_seconds, mode, avatar_id, avatar_voice_id, avatar_provider_video_job_id, recorded_audio_path, avatar_narration_source, long_form_production_plan, long_form_confirmed_at, director_requested, reel_voice_id",
+      "status, render_attempts, progress_stage, user_id, script_json, style, topic, language, duration_seconds, mode, avatar_id, avatar_voice_id, avatar_provider_video_job_id, recorded_audio_path, avatar_narration_source, long_form_production_plan, long_form_confirmed_at, audiovisual_direction, director_requested, reel_voice_id",
     )
     .eq("id", requestId)
     .single<JobRow>();
@@ -161,6 +164,10 @@ async function runRenderJobWithSupply(requestId: string, expectedAttempt?: numbe
   };
 
   try {
+    const productionProfile = mode === "avatar" ? undefined : resolveProductionProfile(
+      row.audiovisual_direction?.productionProfile ?? row.script_json?.productionProfile,
+      mode === "long_form" ? "long_form" : "short", row.user_id);
+    const customerLogoUrl = productionProfile?.brand?.logo ? await loadOriginalBrandLogo(productionProfile, mode === "long_form" ? "long_form" : "short", row.user_id, service.storage.from("videos")) : undefined;
     if (mode === "avatar" && !row.avatar_id) throw new Error("Falta el avatar asociado a esta solicitud.");
     if (mode !== "long_form" && !row.script_json) throw new Error("No hay guion guardado para renderizar.");
     if (mode === "long_form" && !isLongFormScriptJson(row.script_json)) {
@@ -258,7 +265,7 @@ async function runRenderJobWithSupply(requestId: string, expectedAttempt?: numbe
               language: row.language ?? undefined,
               plan: longFormPlan as ProductionPlan,
               onProgress: onLongFormProgress,
-              runtime: { attempt: row.render_attempts, requestedDurationSeconds: row.duration_seconds,
+              runtime: { customerLogoUrl, customerAccentColor: productionProfile?.brand?.colors?.[0], attempt: row.render_attempts, requestedDurationSeconds: row.duration_seconds,
                 ...(row.reel_voice_id ? { voiceId: row.reel_voice_id } : {}),
                 ...(recraft ? { recraftStyle: {
                   styleId: recraft.styleId,
@@ -274,6 +281,9 @@ async function runRenderJobWithSupply(requestId: string, expectedAttempt?: numbe
             })
           : await generateVideoFromScript({
               supabase: service,
+              customerLogoUrl,
+              customerAccentColor: productionProfile?.brand?.colors?.[0],
+              ...(productionProfile?.category === "advertising" ? {endCardText:productionProfile.brand?.callToAction}:{}),
               requestId,
               artifactPrefix: `${requestId}/attempt-${row.render_attempts}`,
               script: row.script_json as GeneratedScript,

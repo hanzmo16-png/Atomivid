@@ -209,19 +209,19 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
     const html = await o.p.content();
     ok("c5: El Duro no aparece para otra cuenta", !html.includes(DURO) && !/duro hans/i.test(html));
     const forced = await o.p.evaluate(async (v) => { const r = await fetch("/api/podcast", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "x", script: "A: hola que tal estás hoy\n\nB: muy bien gracias por preguntar", language: "es", voiceId: v, production: { mode: "conversation", style: "standard", dialogue: "A: hola que tal estás hoy\n\nB: muy bien gracias por preguntar", participants: [{ id: "A", voiceId: v }, { id: "B", voiceId: "VozCatalogoAna01" }] } }) }); return [r.status, await r.text()]; }, DURO);
-    ok("c5: forzar El Duro por API → rechazado", forced[0] === 400, forced.join(" "));
+    ok("c5: forzar El Duro por API → rechazado", forced[0] === 403 && /exclusivo del propietario/.test(forced[1]), forced.join(" "));
     const studioForced = await o.p.evaluate(async (v) => {
       const spec = { mode: "narracion", output: "audio", title: "Intruso estudio", language: "es", script: "Texto de prueba suficientemente largo para el esquema del estudio.", target_minutes: 1, participants: [{ id: "A", name: "X", voice_id: v, voice_kind: "clonada" }], visual: { provider: "solo_set" }, music: {}, budget_usd: 5 };
       const r = await fetch("/api/podcast/v3", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "create", spec }) });
       return [r.status, await r.text()];
     }, DURO);
-    ok("c5: estudio — otra cuenta fuerza El Duro simulado → rechazado", studioForced[0] === 400 && !/clonada"\s*:\s*"ok/.test(studioForced[1]), String(studioForced[1]).slice(0, 180));
+    ok("c5: estudio — otra cuenta fuerza El Duro simulado → rechazado", studioForced[0] === 403 && /exclusivo del propietario/.test(studioForced[1]) && !/clonada"\s*:\s*"ok/.test(studioForced[1]), String(studioForced[1]).slice(0, 180));
     const anyOwner = (await db.query("select id, audio_path from podcast_episodes where user_id=$1 and audio_path is not null limit 1", [OWNER.id])).rows[0];
     if (anyOwner) {
       const r = await o.p.goto(`${BASE}/dashboard/podcast/${anyOwner.id}`); const body = await o.p.content();
       ok("c5: página de episodio ajeno no accesible", r.status() === 404 || /no encontrado|404/i.test(body), String(r.status()));
       const t = await o.p.evaluate(async (id) => (await fetch(`/api/podcast/${id}/turns`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "ticket", mime: "audio/wav", size: 10 }) })).status, anyOwner.id);
-      ok("c5: API por turno de episodio ajeno → 404", t === 404, String(t));
+      ok("c5: API por turno ajeno → 403 exclusivo propietario", t === 403, String(t));
       const tok = await o.p.evaluate(() => { const k = Object.keys(localStorage).find((x) => x.includes("auth-token")); return k ? JSON.parse(localStorage.getItem(k)).access_token : null; }).catch(() => null) ?? (await o.ctx.cookies()).map((c) => c.value).join("");
       const st = (await fetch(`http://127.0.0.1:54821/storage/v1/object/videos/${anyOwner.audio_path}`, { headers: tok ? { authorization: `Bearer ${tok}` } : {} })).status; // fuera del navegador (CORS); sin firma y sin service role
       ok("c5: archivo privado ajeno no descargable sin firma", st >= 400, String(st));
@@ -312,7 +312,7 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
     // Aislamiento del video y topes
     const o = await session(OTHER, "intruso-c7");
     const vr = await o.p.evaluate(async (id) => (await fetch(`/api/podcast/${id}/video`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status, id);
-    ok("c7: otra cuenta no puede producir/ver el video ajeno (404)", vr === 404, String(vr));
+    ok("c7: otra cuenta no puede producir/ver el video ajeno (403 propietario)", vr === 403, String(vr));
     const vs = (await fetch(`http://127.0.0.1:54821/storage/v1/object/videos/${fin.video_path}`)).status;
     ok("c7: MP4 privado no descargable sin firma", vs >= 400, String(vs)); await o.ctx.close();
     const idB = await createEpisode(s.p, { tag: "c7-tope", title: "E2E caso 7 tope", conversation: true, script: "A: Texto nuevo nunca sintetizado para probar el tope de gasto.\n\nB: De acuerdo, sin presupuesto no debería narrarse nada.", voiceA: LEO, voiceB: ANA, nameA: "A", nameB: "B" });
@@ -763,21 +763,19 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
     await studioFlow(Sm, "c11-samsung", { ...MODES.find((x) => x.tag === "c10d"), title: "E2E samsung 390x844", voices: [DURO, LEO] }, { secondEpisode: true });
     await Sm.ctx.close();
     const So = await session(OTHER, "c11-samsung-otra", SAMSUNG);
-    await So.p.goto(`${BASE}/dashboard/podcast`); await So.p.locator('[data-testid="podcast-wizard"][data-hydrated="1"]').waitFor();
-    await So.p.evaluate(() => localStorage.setItem("atomivid.podcast.asistente.v2", JSON.stringify({ step: 3, modality: "audio", mode: "narracion", count: 1 })));
-    await So.p.reload(); await So.p.locator('[data-testid="podcast-wizard"][data-hydrated="1"]').waitFor();
-    const otherVoices = await So.p.locator('select[aria-label="Voz A"] option').evaluateAll((os) => os.map((o) => ({ value: o.value, disabled: o.disabled, text: o.textContent })));
-    ok("c11-samsung: otra cuenta no ve el clon concedido al dueño", !otherVoices.some((o) => o.value === DURO || /duro hans/i.test(o.text || "")), JSON.stringify(otherVoices.map((o) => o.value)));
-    const otherDuro = otherVoices.filter((o) => o.value === "CeFSZuaHs4SxcBxb9nCr");
-    ok("c11-samsung: sin concesión, El Duro real sigue «No disponible» para otra cuenta", otherDuro.length > 0 && otherDuro.every((o) => o.disabled && /No disponible/.test(o.text || "")), JSON.stringify(otherDuro));
+    await So.p.goto(`${BASE}/dashboard/podcast`);
+    const otherBody = await So.p.content();
+    ok("c11-samsung: otra cuenta no accede al asistente ni al clon privado", await So.p.locator('[data-testid="podcast-wizard"]').count() === 0 && !otherBody.includes(DURO) && !/duro hans/i.test(otherBody));
+    const otherCatalog = await So.p.evaluate(async()=>{const r=await fetch("/api/podcast/voices");return {status:r.status,body:await r.text()};});
+    ok("c11-samsung: otra cuenta no recibe catálogo privado", otherCatalog.status === 403 && !otherCatalog.body.includes(DURO));
     const otherApi = await So.p.evaluate(async (v) => {
       const spec = { mode: "narracion", output: "audio", title: "Intruso 390", language: "es", script: "Texto de prueba suficientemente largo para el esquema del estudio.", target_minutes: 1, participants: [{ id: "A", name: "X", voice_id: v, voice_kind: "clonada" }], visual: { provider: "solo_set" }, music: {}, budget_usd: 5 };
       const r = await fetch("/api/podcast/v3", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "create", spec }) });
       return r.status;
     }, DURO);
-    ok("c11-samsung: otra cuenta — la API del estudio rechaza El Duro simulado", otherApi === 400, String(otherApi));
+    ok("c11-samsung: otra cuenta — la API del estudio rechaza El Duro simulado", otherApi === 403, String(otherApi));
     const otherWidth = await So.p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-    ok("c11-samsung: paso voces de otra cuenta en 390×844 sin desbordamiento", otherWidth <= 1, `${otherWidth}px`);
+    ok("c11-samsung: denegación de acceso en 390×844 sin desbordamiento", otherWidth <= 1, `${otherWidth}px`);
     await So.ctx.close();
   }
   if (cases.includes("12")) {
@@ -1035,7 +1033,7 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
     const ov = await W().evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     ok("c16: móvil 390×844 sin desbordamiento horizontal", ov <= 1, `${ov}px`);
     const So = await session(OTHER, "c16-otra", MOB); await So.p.goto(`${BASE}/dashboard/podcast`);
-    ok("c16: la otra cuenta no ve los episodios del dueño", await So.p.getByTestId(`studio-episode-${R}`).count() === 0 && await So.p.getByTestId(`studio-episode-${O}`).count() === 1);
+    ok("c16: no propietario no accede ni a biblioteca propia ni ajena", new URL(So.p.url()).pathname === "/dashboard" && await So.p.getByTestId(`studio-episode-${R}`).count() === 0 && await So.p.getByTestId(`studio-episode-${O}`).count() === 0);
     await So.ctx.close();
     // Escritorio 1440×900 con la misma cuenta autorizada: misma secuencia unificada que en el móvil, sin desbordamiento.
     const Sd = await session(OWNER, "c16-escritorio", { viewport: { width: 1440, height: 900 } });
@@ -1174,11 +1172,12 @@ const fixtures = () => { require(path.join(REPO, "node_modules/tsx/dist/cjs/api/
     }
     // Aislamiento: la otra cuenta no ve ninguno, no puede archivarlos (404) ni leer su estado (404).
     const So = await session(OTHER, "c19-otra", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-    await So.p.goto(`${BASE}/dashboard/podcast?mostrar=500`); await So.p.getByTestId("biblioteca-vistas").waitFor();
+    await So.p.goto(`${BASE}/dashboard/podcast?mostrar=500`);
+    ok("c19: no propietario redirigido, sin filtros privados", new URL(So.p.url()).pathname === "/dashboard" && await So.p.getByTestId("biblioteca-vistas").count() === 0);
     const theirs = await So.p.locator('[data-testid^="studio-episode-c19"], [data-testid^="episodio-v2-c19"]').count();
     const o = await So.p.evaluate(async (x) => { const a = await fetch("/api/podcast/library", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "studio", id: x, action: "archive" }) }); const g = await fetch(`/api/podcast/v3/${x}`); return { a: a.status, g: g.status }; }, ids19.s[2]);
     const untouched = (await db.query("select archived_at from public.podcast_studio_episodes where id=$1", [ids19.s[2]])).rows[0].archived_at;
-    ok("c19: la otra cuenta no ve los 150, archivar responde 404, leer estado responde 404 y nada cambia", theirs === 0 && o.a === 404 && o.g === 404 && untouched === null, JSON.stringify({ theirs, ...o }));
+    ok("c19: la otra cuenta no ve los 150, archivar y leer estado responden 403, nada cambia", theirs === 0 && o.a === 403 && o.g === 403 && untouched === null, JSON.stringify({ theirs, ...o }));
     await So.ctx.close();
     const keep = (await db.query("select (select count(*) from public.podcast_studio_episodes where id = any($1))::int + (select count(*) from public.podcast_episodes where id = any($2))::int n", [ids19.s, ids19.v])).rows[0].n;
     ok("c19: cero borrado: las 150 filas siguen en la base", keep === 150, String(keep));

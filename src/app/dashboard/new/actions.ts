@@ -1,4 +1,5 @@
 "use server";
+import { resolveProductionProfile } from "@/lib/video/brand";
 import { gatedVoiceSynthesize } from "@/lib/paid-calls/gated-providers";
 import { reelProviderSpendCap } from "@/lib/supply/reel-budget";
 import { resolveReelVoiceSelection } from "@/lib/video/reel-voices-server";
@@ -54,6 +55,21 @@ const MAX_AVATAR_TTS_TEXT_LENGTH = MAX_NARRATION_CHARS;
 const AVATAR_CONSENT_POLICY_VERSION = "2026-09-17";
 
 export async function createVideoRequest(formData: FormData) {
+  const suppliedProfileRef=String(formData.get("production_profile_ref")??"");
+  const profileForRecovery=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(suppliedProfileRef)?suppliedProfileRef:"";
+  const rawRecoveryRef=String(formData.get("reel_recovery_ref")??"");
+  const recoveryRef=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(rawRecoveryRef)?rawRecoveryRef:"";
+  const recoverUrl=(url:string)=>{
+    if(String(formData.get("mode")??"visual")!=="visual")return url;
+    const q=new URLSearchParams(url.split("?")[1]??"");
+    if(profileForRecovery)q.set("production_profile_ref",profileForRecovery);
+    if(recoveryRef)q.set("reel_recovery_ref",recoveryRef);
+    q.set("formato","reel");
+    const category=String(formData.get("commercial_category")??"");
+    if(["youtube","reels","documental","publicidad"].includes(category))q.set("categoria",category);
+    return "/dashboard/new?"+q.toString();
+  };
+  const errorUrl=(message:string, options?:Parameters<typeof formErrorUrl>[1])=>recoverUrl(formErrorUrl(message,options));
   const topic = String(formData.get("topic") ?? "").trim();
   const style = String(formData.get("style") ?? "").trim();
   const durationSeconds = Number(formData.get("duration_seconds"));
@@ -62,7 +78,7 @@ export async function createVideoRequest(formData: FormData) {
 
   const commonError = validateCommonFields({ topic, style, durationSeconds, language });
   if (commonError) {
-    redirect(`/dashboard/new?error=${encodeURIComponent(commonError)}`);
+    redirect(errorUrl(commonError));
   }
 
   const supabase = await createClient();
@@ -88,24 +104,29 @@ export async function createVideoRequest(formData: FormData) {
   const avatarModeUiEnabled = flags.avatarModeEnabled || canPrepareAvatar(user);
   const modeResult = resolveMode(rawMode, avatarModeUiEnabled);
   if (!modeResult.ok) {
-    redirect(`/dashboard/new?error=${encodeURIComponent(modeResult.error)}`);
+    redirect(errorUrl(modeResult.error));
   }
   const mode = modeResult.mode;
 
   if (mode === "avatar" && !canPrepareAvatar(user)) {
-    redirect("/dashboard/new?error=Esta+prueba+privada+no+está+disponible+para+tu+cuenta");
+    redirect(recoverUrl("/dashboard/new?error=Esta+prueba+privada+no+está+disponible+para+tu+cuenta"));
   }
 
   // Checklist antes de generar (2026-10-18): the SAME validation the live checklist shows
   // (form-production.ts), enforced here so a direct POST cannot skip it. Nothing is paid by creating.
-  const form = formProduction({ mode, topic, style, durationSeconds, language,
+  if(suppliedProfileRef&&!profileForRecovery) redirect(errorUrl("La referencia del brief no es válida; vuelve a Categorías."));
+  if(formData.get("production_profile_ref")&&!formData.get("production_profile")) redirect(errorUrl("No se recuperó el brief privado de esta pestaña. Vuelve a Categorías; no se ha generado nada."));
+  let productionProfile;
+  try { productionProfile = resolveProductionProfile(formData.get("production_profile"), "short", user.id); }
+  catch { redirect(errorUrl("Revisa la categoría y los datos de marca y logo de tu cuenta.")); }
+  const form = formProduction({ productionProfile, mode, topic, style, durationSeconds, language,
     scriptChoice: String(formData.get("script_choice") ?? "generated") as ScriptChoice,
     ownText: String(formData.get(mode === "visual" ? "own_script_text" : "avatar_tts_text") ?? ""),
     adaptAccepted: formData.get("adapt_accepted") === "on",
     avatarNarrationSource: String(formData.get("narration_source") ?? "tts"),
     maxAvatarSeconds: flags.maxAvatarDurationSeconds });
-  if (form.inputError) redirect(`/dashboard/new?error=${encodeURIComponent(form.inputError)}`);
-  if (form.fit && !form.fit.allowed) redirect(`/dashboard/new?error=${encodeURIComponent(form.fit.message)}`);
+  if (form.inputError) redirect(errorUrl(form.inputError));
+  if (form.fit && !form.fit.allowed) redirect(errorUrl(form.fit.message));
 
   // The request id comes from the draft key the browser shares between its tabs, the verified user and the
   // intent (submission-key.ts): a double click, a resend, a second tab or a re-submit after a lost response is
@@ -113,11 +134,11 @@ export async function createVideoRequest(formData: FormData) {
   const lookup = async (candidates: string[]) => {
     const { data, error } = await createServiceClient().from("video_requests").select("id").eq("user_id", user.id).in("id", candidates);
     // Fail closed: if existing ids cannot be read, an explicit repeat cannot pick a free ordinal safely.
-    if (error) redirect("/dashboard/new?error=No+se+pudo+comprobar+si+ya+existe+una+solicitud+igual.+No+se+ha+creado+nada.");
+    if (error) redirect(errorUrl("No se pudo comprobar si ya existe una solicitud igual. No se ha creado nada."));
     return new Set((data ?? []).map(r => r.id as string));
   };
   const resolved = await requestIdForSubmission(user.id, formData, lookup);
-  if (!resolved.requestId) redirect("/dashboard/new?error=No+se+pudo+verificar+la+identidad+de+esta+repetici%C3%B3n.+Actualiza+el+formulario+y+vuelve+a+revisarlo.");
+  if (!resolved.requestId) redirect(recoverUrl("/dashboard/new?error=No+se+pudo+verificar+la+identidad+de+esta+repetici%C3%B3n.+Actualiza+el+formulario+y+vuelve+a+revisarlo."));
   const requestId: string = resolved.requestId;
   const draftKey = resolved.draftKey;
   const created = createdUrl(draftKey);
@@ -130,23 +151,23 @@ export async function createVideoRequest(formData: FormData) {
     let reelVoiceId: string | null;
     try { reelVoiceId = await resolveReelVoiceSelection(formData.get("reel_voice_id"), language === "en" ? "en" : "es", user); }
     catch {
-      redirect(formErrorUrl("No se pudo confirmar la voz seleccionada. Vuelve a elegirla o usa la voz predeterminada; no se ha creado ni cobrado nada."));
+      redirect(errorUrl("No se pudo confirmar la voz seleccionada. Vuelve a elegirla o usa la voz predeterminada; no se ha creado ni cobrado nada."));
     }
     // «Imágenes IA con Recraft»: explicit per-video choice, validated here (never trusted from the browser).
     // Reference images are stored in our bucket; nothing is sent to fal.ai and nothing is paid at creation.
     const refFiles = formData.getAll("recraft_style_refs").filter((f): f is File => typeof f !== "string" && f.size > 0);
     // «Imágenes IA con FLUX» (second selectable provider): no style, nothing stored, permitted from the session only.
     const fluxChosen = String(formData.get("reel_image_source") ?? "").trim() === "flux";
-    if (fluxChosen && !fluxAllowedFor(user)) redirect(formErrorUrl("Las imágenes IA con FLUX no están disponibles para esta cuenta todavía. No se ha creado ni cobrado nada."));
+    if (fluxChosen && !fluxAllowedFor(user)) redirect(errorUrl("Las imágenes IA con FLUX no están disponibles para esta cuenta todavía. No se ha creado ni cobrado nada."));
     const recraftChoice = fluxChosen ? { source: "default" as const } : parseRecraftSelection({ source: formData.get("reel_image_source"), styleId: formData.get("recraft_style_id"),
       match: formData.get("recraft_style_match"), styleNote: formData.get("recraft_style_note"), referenceCount: refFiles.length, onMissingStyleId: formData.get("recraft_style_missing") }, recraftAllowedFor(user));
-    if ("error" in recraftChoice) redirect(formErrorUrl(recraftChoice.error));
+    if ("error" in recraftChoice) redirect(errorUrl(recraftChoice.error));
     let recraftColumns: Record<string, unknown> = fluxChosen ? { reel_image_source: "flux" } : {};
     if (recraftChoice.source === "recraft") {
       let referencePaths: string[] = [];
       if (!recraftChoice.styleId) {
         const stored = await storeRecraftReferences(createServiceClient(), `${requestId}/recraft-style`, refFiles);
-        if ("error" in stored) redirect(formErrorUrl(stored.error));
+        if ("error" in stored) redirect(errorUrl(stored.error));
         referencePaths = stored.paths;
       }
       recraftColumns = { reel_image_source: "recraft", reel_recraft_style: { styleId: recraftChoice.styleId, referencePaths,
@@ -156,7 +177,7 @@ export async function createVideoRequest(formData: FormData) {
     // Invalid configuration or an absent schema must stop creation, never silently drop the cap.
     let providerSpendCap: number;
     try { providerSpendCap = reelProviderSpendCap(); } catch {
-      redirect("/dashboard/new?error=No+se+pudo+verificar+el+presupuesto+del+Reel.+No+se+ha+creado+ni+cobrado+nada.+Contacta+al+soporte.");
+      redirect(recoverUrl("/dashboard/new?error=No+se+pudo+verificar+el+presupuesto+del+Reel.+No+se+ha+creado+ni+cobrado+nada.+Contacta+al+soporte."));
     }
     // Only the server can insert requests. Never let a browser write output paths,
     // paid-production approvals or worker state through the Data API.
@@ -175,13 +196,14 @@ export async function createVideoRequest(formData: FormData) {
       ...(reelVoiceId ? { reel_voice_id: reelVoiceId } : {}),
       ...recraftColumns,
       script_json: form.draft,
+      ...(productionProfile ? { audiovisual_direction: { productionProfile } } : {}),
     });
 
     if (error) {
       // A concurrent identical submit lost the insert race: the request exists, nothing was paid.
       if (error.code === "23505") redirect(created);
-      if (error.code === "42703" || error.code === "PGRST204") redirect("/dashboard/new?error=El+control+de+presupuesto+necesita+una+actualizaci%C3%B3n.+No+se+ha+creado+ni+cobrado+nada.+Contacta+al+soporte.");
-      redirect(insertFailedRedirect("visual", error));
+      if (error.code === "42703" || error.code === "PGRST204") redirect(recoverUrl("/dashboard/new?error=El+control+de+presupuesto+necesita+una+actualizaci%C3%B3n.+No+se+ha+creado+ni+cobrado+nada.+Contacta+al+soporte."));
+      redirect(recoverUrl(insertFailedRedirect("visual", error)));
     }
 
     redirect(created);
@@ -289,7 +311,7 @@ export async function createVideoRequest(formData: FormData) {
     Boolean(existingAvatarId),
     photoFileForSizeCheck instanceof File && photoFileForSizeCheck.size > 0,
   )) {
-    redirect(formErrorUrl(
+    redirect(errorUrl(
       "No se creó otro avatar. Concilia la creación anterior y selecciona el avatar confirmado antes de repetir el video.",
       { blockAvatarReconciliation: true },
     ));
@@ -403,10 +425,10 @@ export async function createVideoRequest(formData: FormData) {
       },
     }, photoPath);
 
-    if (claim.kind === "upload_failed") redirect(formErrorUrl(`No se pudo subir la fotografía: ${claim.message}`));
-    if (claim.kind === "provider_failed") redirect(formErrorUrl(claim.message));
-    if (claim.kind === "uncertain") redirect(formErrorUrl(CLAIM_MESSAGES.uncertain));
-    if (claim.kind === "in_flight" || claim.kind === "not_recorded") redirect(formErrorUrl(CLAIM_MESSAGES[claim.kind]));
+    if (claim.kind === "upload_failed") redirect(errorUrl(`No se pudo subir la fotografía: ${claim.message}`));
+    if (claim.kind === "provider_failed") redirect(errorUrl(claim.message));
+    if (claim.kind === "uncertain") redirect(errorUrl(CLAIM_MESSAGES.uncertain));
+    if (claim.kind === "in_flight" || claim.kind === "not_recorded") redirect(errorUrl(CLAIM_MESSAGES[claim.kind]));
     // Stale is an uncertain provider outcome, not permission for a new paid intent. Keep the draft identity so a
     // reload/resend remains pinned to the existing claim until an operator reconciles it.
     if (claim.kind === "stale") redirect(formErrorUrl(CLAIM_MESSAGES.stale, { blockAvatarReconciliation: true }));
@@ -511,4 +533,32 @@ function insertFailedRedirect(mode: "visual" | "avatar", error: { code?: string 
   const ref = randomUUID().slice(0, 8);
   console.error("[dashboard/new] insert failed", { ref, mode, code: error.code ?? null, message: error.message ?? null });
   return `/dashboard/new?error=${encodeURIComponent(`No se pudo crear la solicitud. No se ha creado ni cobrado nada. Intenta de nuevo en un momento. (Código: ${ref})`)}`;
+}
+
+/** Original brand upload on the existing private bucket. Content-addressed and non-billable. */
+export async function uploadProductionBrandLogo(form: FormData): Promise<
+  {ok:true;logo:NonNullable<NonNullable<import("@/lib/video/brand").ProductionProfile["brand"]>["logo"]>} | {ok:false;error:string}
+> {
+  const session=await createClient();const {data:{user}}=await session.auth.getUser();
+  if(!user?.email_confirmed_at)return {ok:false,error:"Inicia sesión con tu cuenta confirmada."};
+  const file=form.get("logo");
+  if(!file||typeof file==="string"||file.size<1||file.size>2*1024*1024)return {ok:false,error:"El logo debe ser PNG, JPEG o WebP y ocupar hasta 2 MiB."};
+  try {
+    const service=createServiceClient();const {assertCanGenerate}=await import("@/lib/billing/quota");
+    const access=await assertCanGenerate(service,user.id,"visual",user);
+    if(!access.allowed)return {ok:false,error:"Tu plan debe permitir crear contenido para guardar una marca."};
+    const bytes=Buffer.from(await file.arrayBuffer());const {sniffImage}=await import("@/lib/video/long-form/curation-upload");
+    const info=sniffImage(bytes);if("error" in info)return {ok:false,error:"El archivo no es una imagen compatible."};
+    const sha256=createHash("sha256").update(bytes).digest("hex");
+    const logo={path:`${user.id}/brand/${sha256}.${info.mime==="image/png"?"png":info.mime==="image/jpeg"?"jpg":"webp"}`,sha256,mime:info.mime};
+    const {originalLogoDataUrl,loadOriginalBrandLogo,assertOriginalLogoDecodes}=await import("@/lib/video/brand-asset");
+    originalLogoDataUrl(bytes,logo); // dimensions and digest, before storage; no generated replacement
+    await assertOriginalLogoDecodes(bytes);
+    const bucket=service.storage.from("videos");
+    const saved=await bucket.upload(logo.path,bytes,{contentType:logo.mime,upsert:false});
+    if(saved.error){ // lost acknowledgement / duplicate: read and reconcile, never upload automatically again
+      await loadOriginalBrandLogo({category:"advertising",brand:{name:"Carga original",description:"Archivo aportado",facts:[{claim:"Logo original",evidence:"SHA-256 del archivo aportado"}],callToAction:"Conservar original",logo}},"short",user.id,bucket);
+    }
+    return {ok:true,logo};
+  } catch {return {ok:false,error:"No se confirmó la carga del logo. Tu archivo se conserva; un reintento manual verifica la misma referencia sin duplicarla."};}
 }

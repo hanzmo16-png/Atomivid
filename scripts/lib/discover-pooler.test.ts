@@ -42,3 +42,6 @@ test("isNetworkReachabilityError: NUNCA confunde un fallo de autenticación (SQL
   assert.equal(isNetworkReachabilityError({ code: "28P01" }), false);
   assert.equal(isNetworkReachabilityError(undefined), false);
 });
+
+// The existing DB-tool unit gate also verifies official migration transaction ownership.
+import "./migration-transaction.test";

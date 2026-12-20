@@ -158,6 +158,8 @@ export type LongFormRuntime = {
   videoProvider?: VideoProvider | null;
   synthesizeBeat?: BeatSynthesizer;
   uploadArtifact?: (objectPath: string, buffer: Buffer, contentType: string) => Promise<{ path: string; url: string }>;
+  customerLogoUrl?: string;
+  customerAccentColor?: string;
   render?: (input: RenderLongFormDocInput) => Promise<string>;
   /** Render de la miniatura (por defecto renderLongFormThumbnail); inyectable en pruebas. */
   renderThumbnail?: (input: import("../../../../remotion/LongFormThumbnail").LongFormThumbnailProps) => Promise<string>;
@@ -798,6 +800,8 @@ export async function generateLongFormVideoFromScript({
     }
   }
   const rawOutputPath = await (runtime.render ?? renderLongFormDoc)({
+    customerLogoUrl: runtime.customerLogoUrl,
+    accentColor: runtime.customerAccentColor,
     ...(opening ? { opening } : {}),
     audioUrl: audioUpload.url,
     musicUrl: runtime.soundCues ? undefined : musicUrl,

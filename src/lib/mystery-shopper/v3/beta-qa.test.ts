@@ -13,11 +13,11 @@ test("BETA_QA_USER_IDS vacío o ausente: nadie entra (comportamiento previo inta
   assert.equal(canAccessLongFormBeta(qa, { BETA_QA_USER_IDS: " , no-uuid " }), false);
 });
 
-test("solo el UUID listado y con correo confirmado entra a Long Form y Audio Studio", () => {
+test("QA confirmada conserva Long Form; Audio permanece exclusivo del propietario", () => {
   const env = { BETA_QA_USER_IDS: `${OTHER}, ${QA.toUpperCase()}` };
   assert.equal(isBetaQaUser(qa, env), true);
   assert.equal(canAccessLongFormBeta(qa, env), true);
-  assert.equal(canAccessAudioStudio(qa, env), true);
+  assert.equal(canAccessAudioStudio(qa, env), false);
   assert.equal(canAccessLongFormBeta({ ...qa, email_confirmed_at: undefined }, env), false);
   assert.equal(canAccessLongFormBeta({ ...qa, id: "99999999-2222-3333-4444-555555555555" }, env), false);
   assert.equal(canAccessLongFormBeta(null, env), false);
@@ -32,5 +32,7 @@ test("la cuenta QA no se vuelve dueña ni salta el interruptor del módulo", () 
 test("dueño y cuenta interna siguen entrando igual", () => {
   const owner = { id: OTHER, email: "owner@x.test", email_confirmed_at: "2026-11-24T00:00:00Z" };
   assert.equal(canAccessLongFormBeta(owner, { INTERNAL_PRODUCTION_OWNER_USER_ID: OTHER }), true);
+  assert.equal(canAccessAudioStudio(owner, { INTERNAL_PRODUCTION_OWNER_USER_ID: OTHER }), true);
+  assert.equal(canAccessAudioStudio({ ...owner, email_confirmed_at: undefined }, { INTERNAL_PRODUCTION_OWNER_USER_ID: OTHER }), false);
   assert.equal(canAccessLongFormBeta(owner, { AVATAR_PREPARATION_OWNER_EMAIL: "OWNER@x.test" }), true);
 });

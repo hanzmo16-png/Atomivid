@@ -1,3 +1,4 @@
+import type { ProductionProfile } from "./brand";
 /**
  * The new-video form as the production check sees it. ONE function used by the live checklist endpoint
  * (POST /api/production-check, read-only) and by the server action that creates the request, so what the
@@ -11,6 +12,7 @@ import type { CheckRequest, ProductionEstimate } from "@/lib/supply/production-c
 
 export type ScriptChoice = "generated" | "own" | "adapt";
 export type FormProductionInput = {
+  productionProfile?: ProductionProfile;
   mode: VideoMode;
   topic: string;
   style: string;
@@ -56,7 +58,7 @@ export function formProduction(input: FormProductionInput): FormProduction {
 
   const draft = input.mode === "visual" && input.scriptChoice !== "generated" && stats?.text
     ? buildOwnScriptDraft(stats.text, input.topic, input.durationSeconds, input.scriptChoice === "adapt" ? "adapt" : "own") : null;
-  const base = { mode: input.mode, duration_seconds: input.durationSeconds, language, topic: input.topic, style: input.style };
+  const base = { ...(input.productionProfile ? { audiovisual_direction: { productionProfile: input.productionProfile } } : {}), mode: input.mode, duration_seconds: input.durationSeconds, language, topic: input.topic, style: input.style };
   if (input.mode === "avatar" && input.avatarNarrationSource !== "tts") {
     // Avatar with own text or audio: no script call; the next paid step is the voice (text) or the avatar.
     const seconds = stats ? Math.max(1, Math.ceil(stats.estimate.max)) : input.durationSeconds;

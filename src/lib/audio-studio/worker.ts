@@ -43,6 +43,7 @@ export async function startWorker(
 ): Promise<WorkerMode> {
   const mode = workerMode(env);
   if (!voice.ok || mode === "apagado") return "apagado";
+  if (mode === "github" && !workerOwnerIsInternal(ownerId, env)) return "apagado";
   if (mode === "inline") {
     setTimeout(() => { renderProject({ store, voice: voice.voice, paidSupply, musicDir: env.AUDIO_STUDIO_MUSIC_DIR || undefined }, ownerId, id).catch((e) => console.error("[audio-studio] worker", (e as Error).message)); }, 0);
     return "inline";

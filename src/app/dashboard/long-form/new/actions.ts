@@ -1,4 +1,5 @@
 "use server";
+import { resolveProductionProfile } from "@/lib/video/brand";
 
 import { after } from "next/server";
 import { redirect } from "next/navigation";
@@ -21,10 +22,11 @@ const MAX_DURATION_MINUTES = 30;
  */
 function longFormFormRedirect(
   error: string,
-  fields: { topic: string; durationMinutes: string; sources: string; openQuestions: string; language: string },
+  fields: { topic: string; durationMinutes: string; sources: string; openQuestions: string; language: string; production_profile_ref?: string },
 ): never {
   const params = new URLSearchParams({
     error,
+    ...(fields.production_profile_ref ? {production_profile_ref:fields.production_profile_ref}:{}),
     topic: fields.topic,
     duration_minutes: fields.durationMinutes,
     sources: fields.sources,
@@ -54,8 +56,11 @@ export async function createLongFormVideoRequest(formData: FormData) {
   const sourcesRaw = String(formData.get("sources") ?? "");
   const openQuestionsRaw = String(formData.get("open_questions") ?? "");
   const language = String(formData.get("language") ?? "es");
-  const submittedFields = { topic, durationMinutes: durationMinutesRaw, sources: sourcesRaw, openQuestions: openQuestionsRaw, language };
+  const rawProfileRef=String(formData.get("production_profile_ref")??"");
+  const profileRef=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(rawProfileRef)?rawProfileRef:"";
+  const submittedFields = { topic, durationMinutes: durationMinutesRaw, sources: sourcesRaw, openQuestions: openQuestionsRaw, language, production_profile_ref: profileRef };
 
+  if(rawProfileRef&&!profileRef) longFormFormRedirect("La referencia del brief no es válida; vuelve a Categorías.",submittedFields);
   if (language !== "es" && language !== "en") {
     longFormFormRedirect("Selecciona español o inglés para la narración.", submittedFields);
   }
@@ -73,9 +78,13 @@ export async function createLongFormVideoRequest(formData: FormData) {
   if (sourcesRaw.length > 12000 || openQuestionsRaw.length > 4000) {
     longFormFormRedirect("Acorta las referencias a 12.000 caracteres y las preguntas a 4.000.", submittedFields);
   }
+  if(formData.get("production_profile_ref")&&!formData.get("production_profile")) longFormFormRedirect("No se recuperó el brief privado de esta pestaña; vuelve a Categorías. No se ha generado nada.",submittedFields);
+  let productionProfile;
+  try { productionProfile = resolveProductionProfile(formData.get("production_profile"), "long_form", user.id); }
+  catch { longFormFormRedirect("Revisa la categoría, los datos de marca y el archivo de logo de tu cuenta.", submittedFields); }
   let job: {id:string;status:string};
   try {
-    job = await enqueueScriptJob(supabase, user, { ...submittedFields, language });
+    job = await enqueueScriptJob(supabase, user, { ...submittedFields, language, ...(productionProfile ? { productionProfile } : {}) });
   } catch {
     longFormFormRedirect("No se pudo guardar la preparación. No se inició ninguna generación; conserva los datos y vuelve al historial para comprobarlo.", submittedFields);
   }

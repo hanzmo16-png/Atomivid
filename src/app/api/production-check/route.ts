@@ -1,3 +1,4 @@
+import { resolveProductionProfile } from "@/lib/video/brand";
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
@@ -26,7 +27,10 @@ export async function POST(request: Request) {
   const flags = getFeatureFlags();
   const modeResult = resolveMode(String(body.mode ?? "visual"), flags.avatarModeEnabled || canPrepareAvatar(user));
   const mode = modeResult.ok ? modeResult.mode : "visual";
-  const form = formProduction({
+  let productionProfile;
+  try { productionProfile = resolveProductionProfile(body.productionProfile, "short", user.id); }
+  catch { return NextResponse.json({ error: "Perfil de producción inválido." }, { status: 400 }); }
+  const form = formProduction({ productionProfile,
     mode,
     topic: String(body.topic ?? "").trim(),
     style: String(body.style ?? "").trim(),

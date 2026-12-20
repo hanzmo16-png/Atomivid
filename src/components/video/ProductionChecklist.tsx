@@ -1,6 +1,8 @@
 "use client";
+import Link from "next/link";
 
-import { useEffect, useState } from "react";
+import { resolveProductionProfile, type ProductionProfile, type ProductionEngine } from "@/lib/video/brand";
+import { useMemo, useSyncExternalStore, useEffect, useState } from "react";
 import { Alert } from "@/components/ui/Alert";
 
 export type ChecklistItemView = { id: string; label: string; status: "ok" | "warning" | "blocked" | "unverified" | "not_applicable"; detail: string; responsible: "nadie" | "cliente" | "atomicvid" };
@@ -80,4 +82,36 @@ export function useProductionCheck(payload: Record<string, unknown>, enabled: bo
   }, [key, enabled]);
   // An answer for other data is stale by definition.
   return state.key === key ? state : { status: enabled ? "checking" : "idle", check: state.check, key: state.key };
+}
+
+/** Private structured brief stays in this tab, scoped to the authenticated account; URLs carry only a random ref. */
+const profileSubscription=(changed:()=>void)=>{window.addEventListener("storage",changed);return()=>window.removeEventListener("storage",changed);};
+const profileServerSnapshot=()=>null;
+const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+function profileKey(ownerId:string,reference:string):string|null {
+  return uuid.test(ownerId)&&uuid.test(reference)?`atomivid.production-profile.v1:${ownerId.toLowerCase()}:${reference.toLowerCase()}`:null;
+}
+export function stashProductionProfile(ownerId:string,profile:ProductionProfile,engine:ProductionEngine):string {
+  const checked=resolveProductionProfile(profile,engine,ownerId),reference=crypto.randomUUID(),key=profileKey(ownerId,reference);
+  if(!key||!checked)throw new Error("No se pudo identificar el borrador de esta cuenta.");
+  sessionStorage.setItem(key,JSON.stringify(checked));return reference;
+}
+export function useProductionProfileDraft(ownerId:string,reference:string|undefined,engine:ProductionEngine) {
+  const key=reference?profileKey(ownerId,reference):null;
+  const hydrated=useSyncExternalStore(profileSubscription,()=>true,()=>false);
+  const raw=useSyncExternalStore(profileSubscription,()=>{try{return key?sessionStorage.getItem(key):null;}catch{return null;}},profileServerSnapshot);
+  return useMemo(()=>{
+    if(!reference||!hydrated)return {profile:undefined,error:null};
+    if(!key||!raw)return {profile:undefined,error:"El brief no está disponible en esta cuenta y pestaña. Vuelve a Categorías; no se ha generado ni cobrado nada."};
+    try{return {profile:resolveProductionProfile(raw,engine,ownerId),error:null};}
+    catch{return {profile:undefined,error:"El perfil guardado no es válido para este motor. Vuelve a Categorías; no se ha generado ni cobrado nada."};}
+  },[raw,key,reference,engine,ownerId,hydrated]);
+}
+export function ProductionProfileDraftInput({ownerId,reference,engine}:{ownerId:string;reference?:string;engine:ProductionEngine}) {
+  const draft=useProductionProfileDraft(ownerId,reference,engine);
+  return <>
+    {reference&&<input type="hidden" name="production_profile_ref" value={reference}/>}
+    {draft.profile&&<input type="hidden" name="production_profile" value={JSON.stringify(draft.profile)}/>}
+    {reference&&draft.error&&<Alert tone="warning">{draft.error} <Link href="/dashboard/crear" className="underline">Volver a Categorías</Link></Alert>}
+  </>;
 }

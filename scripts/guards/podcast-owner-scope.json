@@ -1,0 +1,46 @@
+{
+  "base": "a1c928915416a77180855d7692a90fef8a1f55eb",
+  "purpose": "Owner-only entitlement tightening, scheduler/worker denial and tests. No financial thresholds, paid adapters, storage writes or Premium UI changes. Exact blobs only; any later edit requires a new review.",
+  "files": {
+    "src/app/dashboard/podcast/[id]/page.tsx": {
+      "before": "ec408bbc621ccac5a892e7142b11ffecacb7967c6af14ae837de7281a3095c9a",
+      "after": "ad4b1fb1295c4d517516e382dade7472700336a72e0f70a315bd99896e436682"
+    },
+    "src/app/dashboard/podcast/editor/[episode]/[version]/page.tsx": {
+      "before": "81b8149d9ab692cd724afb45f1332a8e931780a59661d16aece9bbb44019e9f4",
+      "after": "2e804c8251a09e8bd1cdf090523583d1b42062a5d8ba212b6ef58340bc9d303b"
+    },
+    "src/app/dashboard/podcast/editor/page.tsx": {
+      "before": "5976b1049ebfa3304b4ef19eff846d9f4305c731fb8b598f2166cdf89f245e51",
+      "after": "237deb1e2c9779c407d6a32a1583971fa9d7e6d5e98668dc2a18682e5aeee64b"
+    },
+    "src/app/dashboard/podcast/page.tsx": {
+      "before": "97428bf61cde088baee9230c7b09992a07f35dd20c451805c63e385d934037b9",
+      "after": "43db0a972937bcb7ed56f4ecaef1854ed54f6c133dd9aa38238173c5262cb8de"
+    },
+    "src/lib/podcast/auth.ts": {
+      "before": "249d3c3bfa8e74f27a475245e9386a5711634aca038ceecf3d3a3c2963a2df7e",
+      "after": "aeb7dd7d970e8725828134ae3f60bef009a9d71302a5840f6b709ce23092fa96"
+    },
+    "src/lib/podcast/editor/editor.test.ts": {
+      "before": "d54311c035a6bc5448fb79021f48fc9a82da00364ad36a760492e52484bdb6a9",
+      "after": "5e6a54110747d6f2e4a9740565bf8eeb0077f5c98c691d5da8b3e18608918124"
+    },
+    "src/lib/podcast/pilot-server.ts": {
+      "before": "a356c7df9f1fb5777d088980f15796fc9f6d70a0b6bc29100f4957fbd73e269a",
+      "after": "bd57734f1551ee8b1250e829a62f3b8198e1dac69c40278bf7e929ee7cd4f07a"
+    },
+    "src/lib/podcast/pilot.test.ts": {
+      "before": "80490b668d51ccd4211383523658376e17344ecf636298a643dff7900c220079",
+      "after": "0d17ab4368b7a0aaadec9f5464f8bea53c931eafa91bb8d52261a05ce0533488"
+    },
+    "src/lib/podcast/v3/owner-check.ts": {
+      "before": "0f14f1e6c2b2435c37d361054bb0eeab950f99a7ad0f105f5f24cd46997fb9fe",
+      "after": "1ab6ebf747f625d4257645e7fc0f0c3511a93fef5639c86afb4766615b49af90"
+    },
+    "src/lib/podcast/v3/pipeline.ts": {
+      "before": "4a951de2adeaa71e7e68720185c65e37a4a1c00dfcf16e24fb2a654d073bd62c",
+      "after": "2786e25d785fb30d65becd234d88463113a42d80a05bca3630aca367096da388"
+    }
+  }
+}
