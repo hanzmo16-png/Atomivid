@@ -2,12 +2,13 @@
  * Call only after the official selector, authorization, backup and original SQL safety checks. */
 type Statement = { start: number; tokenStart: number; end: number; words: string[]; tokens: string[] };
 
-function statements(sql: string): Statement[] {
+function statements(sql: string, comment?: (start: number, end: number) => void): Statement[] {
   const out: Statement[] = [];
   let start = 0, i = 0, words: string[] = [], tokens: string[] = [], tokenStart = 0;
   while (i < sql.length) {
-    if (sql.startsWith("--", i)) { const rest = /[\r\n]/.exec(sql.slice(i + 2)); i = rest ? i + 2 + rest.index + 1 : sql.length; continue; }
+    if (sql.startsWith("--", i)) { const rest = /[\r\n]/.exec(sql.slice(i + 2)); const end = rest ? i + 2 + rest.index : sql.length; comment?.(i, end); i = rest ? end + 1 : end; continue; }
     if (sql.startsWith("/*", i)) {
+      const commentStart = i;
       let depth = 1; i += 2;
       while (i < sql.length && depth) {
         if (sql.startsWith("/*", i)) { depth++; i += 2; }
@@ -15,6 +16,7 @@ function statements(sql: string): Statement[] {
         else i++;
       }
       if (depth) throw new Error("MIGRATION_UNTERMINATED_COMMENT");
+      comment?.(commentStart, i);
       continue;
     }
     if (sql[i] === "'" || sql[i] === '"') {
@@ -106,4 +108,30 @@ export async function applyMigrationTransaction(client: MigrationClient, name: s
     catch (rollbackError) { throw new MigrationStateUncertainError("rollback", { cause: rollbackError }); }
     throw cause;
   }
+}
+
+/** Conservative detection VIEW ONLY: never rewrite the SQL buffer sent to PostgreSQL.
+ * Preserve every legacy hit, then add whole-input matches with top-level comments masked.
+ * Quoted strings/identifiers and dollar bodies remain intact, including function-body SQL.
+ * This is not a full PostgreSQL security parser or permission to execute arbitrary migrations. */
+export function migrationDestructiveLines(sql: string, destructivePattern: RegExp): string[] {
+  const legacy = sql.split("\n").map((line, i) => ({ line, i: i + 1 }))
+    .filter(({ line }) => new RegExp(destructivePattern.source, "i").test(line.split("--")[0]))
+    .map(({ line, i }) => `  línea ${i}: ${line.trim()}`);
+  const spans: [number, number][] = [];
+  statements(sql, (start, end) => spans.push([start, end]));
+  let cursor = 0, view = "";
+  for (const [start, end] of spans) {
+    view += sql.slice(cursor, start) + sql.slice(start, end).replace(/[^\r\n]/g, " ");
+    cursor = end;
+  }
+  view += sql.slice(cursor);
+  const lines = sql.split(/\r\n|\r|\n/);
+  const pattern = new RegExp(destructivePattern.source, "gi");
+  const added: string[] = [];
+  for (const match of view.matchAll(pattern)) {
+    const lineNumber = sql.slice(0, match.index).split(/\r\n|\r|\n/).length;
+    added.push(`  línea ${lineNumber}: ${lines[lineNumber - 1].trim()}`);
+  }
+  return [...new Set([...legacy, ...added])];
 }

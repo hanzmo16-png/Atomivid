@@ -39,7 +39,7 @@
  *      aplicar solo esa migración, si ya está pendiente)
  */
 import fs from "node:fs/promises";
-import { applyMigrationTransaction } from "./lib/migration-transaction";
+import { applyMigrationTransaction, migrationDestructiveLines } from "./lib/migration-transaction";
 import path from "node:path";
 import { resolveConnection, connectResolved, MISSING_CREDENTIAL_MESSAGE } from "./lib/supabase-db";
 import { computeSchemaSnapshot, type MigrationSummaryEntry } from "./lib/migration-schema-map";
@@ -52,14 +52,7 @@ export {};
 const DESTRUCTIVE_PATTERN = /\b(drop\s+table|drop\s+column|truncate|delete\s+from|update\s+public\.|alter\s+column\s+\w+\s+type|rename\s+(table|column))\b/i;
 
 function findDestructiveLines(sql: string): string[] {
-  return sql
-    .split("\n")
-    .map((line, i) => ({ line, i: i + 1 }))
-    .filter(({ line }) => {
-      const withoutComment = line.split("--")[0];
-      return DESTRUCTIVE_PATTERN.test(withoutComment);
-    })
-    .map(({ line, i }) => `  línea ${i}: ${line.trim()}`);
+  return migrationDestructiveLines(sql, DESTRUCTIVE_PATTERN);
 }
 
 async function main() {

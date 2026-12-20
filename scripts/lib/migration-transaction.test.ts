@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { applyMigrationTransaction, migrationTransactionBody, MigrationStateUncertainError, type MigrationClient } from "./migration-transaction";
+import { applyMigrationTransaction, migrationDestructiveLines, migrationTransactionBody, MigrationStateUncertainError, type MigrationClient } from "./migration-transaction";
 
 test("only an outer exact wrapper is removed; function bodies and quoted transaction words survive", () => {
  const body="\ncreate function f() returns text language plpgsql as $f$BEGIN RETURN 'COMMIT; BEGIN;'; END$f$;\n";
@@ -86,4 +86,23 @@ test("Unicode-escaped SET names fail closed instead of concealing a string-mode 
  ]) {
   let calls=0;await assert.rejects(applyMigrationTransaction({query:async()=>{calls++;return {rows:[]};}},"unicode",sql),/MIGRATION_TRANSACTION_CONTROL_REFUSED/);assert.equal(calls,0);
  }
+});
+
+const protectedPattern = /\b(drop\s+table|drop\s+column|truncate|delete\s+from|update\s+public\.|alter\s+column\s+\w+\s+type|rename\s+(table|column))\b/i;
+test("destructive detector retains all legacy rejections and closes CR/literal gaps", () => {
+ const cases = [
+  "SELECT 1;--comment\rUPDATE public.synthetic_fixture SET x=1;",
+  "SELECT '--literal'; UPDATE public.synthetic_fixture SET x=1;",
+  "UPDATE\npublic.synthetic_fixture SET x=1;",
+  "UPDATE/* comment */public.synthetic_fixture SET x=1;",
+  "DO $$ BEGIN UPDATE public.synthetic_fixture SET x=1; END $$;",
+ ];
+ for (const sql of cases) assert.ok(migrationDestructiveLines(sql,protectedPattern).length>0, sql);
+ for (const sql of ["DROP TABLE t;","ALTER TABLE t DROP COLUMN x;","TRUNCATE t;","DELETE FROM t;","UPDATE public.t SET x=1;","ALTER TABLE t ALTER COLUMN x TYPE text;","ALTER TABLE t RENAME COLUMN x TO y;"]) {
+  const legacy=sql.split("\n").map((line,i)=>({line,i:i+1})).filter(({line})=>protectedPattern.test(line.split("--")[0])).map(({line,i})=>`  línea ${i}: ${line.trim()}`);
+  const actual=migrationDestructiveLines(sql,protectedPattern);for(const hit of legacy)assert.ok(actual.includes(hit));
+ }
+ assert.deepEqual(migrationDestructiveLines("-- UPDATE public.t SET x=1;\rSELECT 1;",protectedPattern),[]);
+ assert.deepEqual(migrationDestructiveLines("SELECT '--literal';",protectedPattern),[]);
+ assert.throws(()=>migrationDestructiveLines("SELECT 1; /* unfinished",protectedPattern),/UNTERMINATED/);
 });
