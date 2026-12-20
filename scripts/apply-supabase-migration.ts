@@ -39,6 +39,7 @@
  *      aplicar solo esa migración, si ya está pendiente)
  */
 import fs from "node:fs/promises";
+import { applyMigrationTransaction } from "./lib/migration-transaction";
 import path from "node:path";
 import { resolveConnection, connectResolved, MISSING_CREDENTIAL_MESSAGE } from "./lib/supabase-db";
 import { computeSchemaSnapshot, type MigrationSummaryEntry } from "./lib/migration-schema-map";
@@ -166,16 +167,12 @@ async function main() {
       }
 
       console.log(`[apply-supabase-migration] Aplicando "${migrationName}"...`);
-      await client.query("BEGIN");
       try {
-        await client.query(sql);
-        await client.query("insert into public._migrations_applied (name) values ($1)", [migrationName]);
-        await client.query("COMMIT");
+        await applyMigrationTransaction(client, migrationName, sql);
         console.log(`[apply-supabase-migration] "${migrationName}" aplicada y confirmada correctamente.`);
         applied.push(migrationName);
       } catch (err) {
-        await client.query("ROLLBACK");
-        console.error(`[apply-supabase-migration] FALLÓ "${migrationName}" — revertida, no se intentan las siguientes.`);
+        console.error(`[apply-supabase-migration] FALLÓ "${migrationName}" — aplicación detenida; no se intentan las siguientes. Un COMMIT/ROLLBACK no confirmado exige conciliación.`);
         throw err;
       }
     }

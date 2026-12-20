@@ -1,0 +1,101 @@
+/** Transaction ownership only. This does NOT admit SQL or replace the destructive-SQL detector.
+ * Call only after the official selector, authorization, backup and original SQL safety checks. */
+type Statement = { start: number; tokenStart: number; end: number; words: string[] };
+
+function statements(sql: string): Statement[] {
+  const out: Statement[] = [];
+  let start = 0, i = 0, words: string[] = [], tokenStart = 0;
+  while (i < sql.length) {
+    if (sql.startsWith("--", i)) { const end = sql.indexOf("\n", i + 2); i = end < 0 ? sql.length : end + 1; continue; }
+    if (sql.startsWith("/*", i)) {
+      let depth = 1; i += 2;
+      while (i < sql.length && depth) {
+        if (sql.startsWith("/*", i)) { depth++; i += 2; }
+        else if (sql.startsWith("*/", i)) { depth--; i += 2; }
+        else i++;
+      }
+      if (depth) throw new Error("MIGRATION_UNTERMINATED_COMMENT");
+      continue;
+    }
+    if (sql[i] === "'" || sql[i] === '"') {
+      const quote = sql[i];
+      const escaped = quote === "'" && /e/i.test(sql[i - 1] ?? "") && (i < 2 || !/[\w$]/.test(sql[i - 2]));
+      let closed = false; i++;
+      while (i < sql.length) {
+        if (escaped && sql[i] === "\\") { i += 2; continue; }
+        if (sql[i] === quote) {
+          if (sql[i + 1] === quote) { i += 2; continue; }
+          i++; closed = true; break;
+        }
+        i++;
+      }
+      if (!closed) throw new Error("MIGRATION_UNTERMINATED_QUOTE");
+      continue;
+    }
+    const dollar = /^\$(?:[A-Za-z_][A-Za-z_0-9]*)?\$/.exec(sql.slice(i));
+    if (dollar) {
+      const end = sql.indexOf(dollar[0], i + dollar[0].length);
+      if (end < 0) throw new Error("MIGRATION_UNTERMINATED_DOLLAR_QUOTE");
+      i = end + dollar[0].length; continue;
+    }
+    if (sql[i] === ";") {
+      if (words.length) out.push({ start, tokenStart, end: i + 1, words });
+      start = ++i; words = []; continue;
+    }
+    const word = /^[A-Za-z_][A-Za-z_0-9$]*/.exec(sql.slice(i));
+    if (word) { if (!words.length) tokenStart = i; words.push(word[0].toUpperCase()); i += word[0].length; }
+    else i++;
+  }
+  if (words.length) out.push({ start, tokenStart, end: sql.length, words });
+  return out;
+}
+
+/** Read the ORIGINAL bytes for the safety detector first. Remove only an exact outer BEGIN/COMMIT pair.
+ * Inner/top-level transaction controls fail closed; function/string/comment bodies remain byte-identical.
+ * Lexing assumes PostgreSQL standard_conforming_strings=on, verified by applyMigrationTransaction. */
+export function migrationTransactionBody(sql: string): string {
+  const list = statements(sql);
+  if (!list.length) throw new Error("MIGRATION_EMPTY");
+  let body = sql, inner = list;
+  if (list.length >= 2 && list[0].words.length === 1 && list[0].words[0] === "BEGIN"
+      && list.at(-1)!.words.length === 1 && list.at(-1)!.words[0] === "COMMIT") {
+    body = sql.slice(list[0].end, list.at(-1)!.tokenStart);
+    inner = list.slice(1, -1);
+  }
+  if (!inner.length) throw new Error("MIGRATION_EMPTY");
+  for (const { words } of inner) {
+    if (["BEGIN", "COMMIT", "END", "ROLLBACK", "ABORT", "SAVEPOINT", "RELEASE", "START"].includes(words[0])
+        || (words[0] === "PREPARE" && words[1] === "TRANSACTION")
+        || (words[0] === "SET" && words.includes("STANDARD_CONFORMING_STRINGS")))
+      throw new Error("MIGRATION_TRANSACTION_CONTROL_REFUSED");
+  }
+  return body;
+}
+
+export type MigrationClient = { query(sql: string, values?: unknown[]): Promise<{ rows?: Record<string, unknown>[] }> };
+export class MigrationStateUncertainError extends Error {
+  constructor(readonly phase: "commit" | "rollback", options: { cause: unknown }) {
+    super(`MIGRATION_${phase.toUpperCase()}_UNCONFIRMED: reconcile the migration record before retrying`, options);
+    this.name = "MigrationStateUncertainError";
+  }
+}
+
+/** DDL and its bookkeeping share ONE real transaction. No retries, force flags, SQL allowlists or new grants. */
+export async function applyMigrationTransaction(client: MigrationClient, name: string, originalSql: string): Promise<void> {
+  const body = migrationTransactionBody(originalSql);
+  const settings = await client.query("SHOW standard_conforming_strings");
+  if (settings.rows?.[0]?.standard_conforming_strings !== "on") throw new Error("MIGRATION_STRING_MODE_UNVERIFIED");
+  await client.query("BEGIN");
+  let committing = false;
+  try {
+    await client.query(body);
+    await client.query("insert into public._migrations_applied (name) values ($1)", [name]);
+    committing = true;
+    await client.query("COMMIT");
+  } catch (cause) {
+    if (committing) throw new MigrationStateUncertainError("commit", { cause });
+    try { await client.query("ROLLBACK"); }
+    catch (rollbackError) { throw new MigrationStateUncertainError("rollback", { cause: rollbackError }); }
+    throw cause;
+  }
+}

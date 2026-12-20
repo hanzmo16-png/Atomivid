@@ -1,0 +1,48 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { applyMigrationTransaction, migrationTransactionBody, MigrationStateUncertainError, type MigrationClient } from "./migration-transaction";
+
+test("only an outer exact wrapper is removed; function bodies and quoted transaction words survive", () => {
+ const body="\ncreate function f() returns text language plpgsql as $f$BEGIN RETURN 'COMMIT; BEGIN;'; END$f$;\n";
+ assert.equal(migrationTransactionBody("-- before\nBEGIN;"+body+"COMMIT; -- after"),body);
+ const plain="select 'BEGIN;COMMIT;', E'escaped\\\' ;COMMIT;', \"COMMIT\"; /* nested /* COMMIT; */ still comment */";
+ assert.equal(migrationTransactionBody(plain),plain);
+});
+test("partial, extra and alternative transaction controls fail before the first DB call", async()=>{
+ for(const sql of ["BEGIN;SELECT 1;","SELECT 1;COMMIT;","BEGIN;SELECT 1;COMMIT;COMMIT;","BEGIN;SAVEPOINT x;COMMIT;","BEGIN;ROLLBACK;COMMIT;","END;","ABORT;","PREPARE TRANSACTION 'x';","START TRANSACTION;","BEGIN;SELECT 1;COMMIT AND CHAIN;","SET standard_conforming_strings=off;SELECT 1;"]){
+  let calls=0;await assert.rejects(applyMigrationTransaction({query:async()=>{calls++;return {rows:[]};}},"x",sql),/MIGRATION_/);assert.equal(calls,0,sql);
+ }
+});
+test("unterminated dollar quotes, strings and nested comments are rejected",()=>{
+ for(const sql of ["select $$unterminated;", "select 'unfinished;", 'select "unfinished;', "/* outer /* inner */", "-- only comment"])
+  assert.throws(()=>migrationTransactionBody(sql),/MIGRATION_/);
+});
+function client(failAt?:string, mode="on") {
+ const calls:{sql:string;values?:unknown[]}[]=[];
+ const db:MigrationClient={async query(sql,values){calls.push({sql,values});if(sql===failAt)throw new Error("fixture fault");return {rows:sql.startsWith("SHOW")?[{standard_conforming_strings:mode}]:[]};}};
+ return {db,calls};
+}
+test("one transaction includes DDL and parameterized migration name before COMMIT",async()=>{
+ const c=client();await applyMigrationTransaction(c.db,"name');COMMIT;--","BEGIN;CREATE TABLE t(x int);COMMIT;");
+ assert.deepEqual(c.calls.map(x=>x.sql),["SHOW standard_conforming_strings","BEGIN","CREATE TABLE t(x int);","insert into public._migrations_applied (name) values ($1)","COMMIT"]);
+ assert.deepEqual(c.calls[3].values,["name');COMMIT;--"]);
+});
+test("failure before bookkeeping or at bookkeeping rolls back, never commits",async()=>{
+ for(const point of ["CREATE TABLE t(x int);","insert into public._migrations_applied (name) values ($1)"]){const c=client(point);await assert.rejects(applyMigrationTransaction(c.db,"x","BEGIN;CREATE TABLE t(x int);COMMIT;"),/fixture fault/);assert.equal(c.calls.at(-1)!.sql,"ROLLBACK");assert.ok(!c.calls.some(x=>x.sql==="COMMIT"));}
+});
+test("lost COMMIT acknowledgement is uncertain and never retried or declared rolled back",async()=>{
+ const c=client("COMMIT");await assert.rejects(applyMigrationTransaction(c.db,"x","select 1;"),e=>e instanceof MigrationStateUncertainError&&e.phase==="commit");assert.equal(c.calls.filter(x=>x.sql==="COMMIT").length,1);assert.ok(!c.calls.some(x=>x.sql==="ROLLBACK"));
+});
+test("rollback failure and unknown SQL string mode stay explicit and fail closed",async()=>{
+ const c=client(undefined,"off");await assert.rejects(applyMigrationTransaction(c.db,"x","select 1;"),/MIGRATION_STRING_MODE_UNVERIFIED/);assert.equal(c.calls.length,1);
+ const db:MigrationClient={async query(sql){if(sql.startsWith("SHOW"))return {rows:[{standard_conforming_strings:"on"}]};if(sql!=="BEGIN")throw new Error("transport down");return {rows:[]};}};
+ await assert.rejects(applyMigrationTransaction(db,"x","select 1;"),e=>e instanceof MigrationStateUncertainError&&e.phase==="rollback");
+});
+test("official destructive detector and target restrictions are not relaxed by transaction handling",()=>{
+ const s=readFileSync("scripts/apply-supabase-migration.ts","utf8");
+ assert.match(s,/const DESTRUCTIVE_PATTERN = \/\\b\(drop\\s\+table/);
+ assert.ok(s.indexOf("const destructiveLines = findDestructiveLines(sql)")<s.indexOf("await applyMigrationTransaction(client, migrationName, sql)"));
+ assert.match(s,/path\.join\(process\.cwd\(\), "supabase", "migrations"\)/);
+ assert.doesNotMatch(s,/APPROVED_EXACT_SQL_EXCEPTION|--force|approvedSqlHash/);
+});
