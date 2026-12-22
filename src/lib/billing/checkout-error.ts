@@ -23,6 +23,22 @@ export class CheckoutUrlMissingError extends Error {
   }
 }
 
+/** El usuario ya tiene una suscripción viva, pendiente o en estado no-terminal (en BD o en Stripe). */
+export class ExistingSubscriptionError extends Error {
+  constructor(public readonly status: string) {
+    super("El usuario ya tiene una suscripción o pago en curso");
+    this.name = "ExistingSubscriptionError";
+  }
+}
+
+/** Otra solicitud concurrente del mismo usuario ya está creando una sesión de pago. */
+export class ConcurrentCheckoutError extends Error {
+  constructor() {
+    super("Ya existe un inicio de pago concurrente para esta cuenta");
+    this.name = "ConcurrentCheckoutError";
+  }
+}
+
 /**
  * Mensaje seguro para mostrar en /dashboard/billing?error=... — nunca
  * incluye claves, tokens ni el contenido crudo de error.message de Stripe
@@ -33,6 +49,23 @@ export class CheckoutUrlMissingError extends Error {
  * tampoco es secreto — para que el problema sea accionable sin adivinar.
  */
 export function classifyBillingError(error: unknown): string {
+  if (error instanceof ExistingSubscriptionError) {
+    if (error.status === "incomplete") {
+      return "Tienes un pago pendiente de confirmación en Stripe. Espera unos minutos y actualiza el estado antes de intentar de nuevo. No se te cobró nada.";
+    }
+    if (error.status === "paused") {
+      return "Tu suscripción está pausada. Para reactivarla o cambiar de plan usa «Administrar suscripción». No se te cobró nada.";
+    }
+    if (error.status === "past_due" || error.status === "unpaid") {
+      return "Tu suscripción tiene un pago pendiente. Actualiza tu método de pago en «Administrar suscripción». No se te cobró nada.";
+    }
+    return "Ya tienes una suscripción en curso. Para cambiar de plan usa «Administrar suscripción». No se te cobró nada.";
+  }
+
+  if (error instanceof ConcurrentCheckoutError) {
+    return "Ya estamos iniciando un pago para tu cuenta. Espera unos segundos; no se te cobró nada.";
+  }
+
   if (error instanceof MissingEnvVarError) {
     return `Falta configurar ${error.varName} en el servidor. Contacta al soporte.`;
   }
@@ -57,7 +90,7 @@ export function classifyBillingError(error: unknown): string {
   }
 
   if (error instanceof SupabaseQueryError) {
-    return "No se pudo verificar tu cuenta de facturación. Intenta de nuevo en un momento.";
+    return "No se pudo verificar tu cuenta de facturación. No se te cobró nada; intenta de nuevo en un momento.";
   }
 
   if (error instanceof CheckoutUrlMissingError) {
@@ -74,6 +107,18 @@ export function classifyBillingError(error: unknown): string {
  * correos completos ni valores secretos".
  */
 export function logBillingError(context: string, error: unknown): void {
+  if (error instanceof ExistingSubscriptionError) {
+    console.error(`[billing] ${context}: suscripción existente bloqueó nuevo checkout`, {
+      status: error.status,
+    });
+    return;
+  }
+
+  if (error instanceof ConcurrentCheckoutError) {
+    console.error(`[billing] ${context}: solicitud de checkout concurrente rechazada`);
+    return;
+  }
+
   if (error instanceof MissingEnvVarError) {
     console.error(`[billing] ${context}: variable de entorno ausente`, {
       varName: error.varName,

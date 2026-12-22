@@ -1,7 +1,17 @@
+import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { STATUS_LABEL, isSubscriptionActive } from "@/lib/billing/subscription";
+import {
+  STATUS_LABEL,
+  isKnownSubscriptionStatus,
+  isSubscriptionActive,
+  isSubscriptionPaused,
+  isSubscriptionPaymentIssue,
+  isSubscriptionPending,
+  isSubscriptionTerminated,
+} from "@/lib/billing/subscription";
 import { PLAN_CONFIGS, PLAN_ORDER, getPlanByPriceId, isPlanPurchasable, stripeMode, type PlanConfig } from "@/lib/billing/plans";
 import { createCheckoutSession, createPortalSession } from "./actions";
+import { BillingSubmitButton } from "./BillingSubmitButton";
 import { Card } from "@/components/ui/Card";
 import { Alert } from "@/components/ui/Alert";
 import { Badge } from "@/components/ui/Badge";
@@ -16,6 +26,22 @@ type SubscriptionRow = {
   cancel_at_period_end: boolean;
 };
 
+function VerificationUnavailableView() {
+  return (
+    <div className="mx-auto max-w-3xl">
+      <h1 className="text-2xl font-bold text-ink">Facturación</h1>
+      <div className="mt-4">
+        <Alert tone="danger">
+          No pudimos verificar tu suscripción en este momento. No vuelvas a pagar; tu plan no se ha modificado. Intenta consultar el estado de nuevo.
+        </Alert>
+      </div>
+      <Link href="/dashboard/billing" className="mt-4 inline-flex min-h-11 items-center font-semibold text-accent underline">
+        Volver a consultar
+      </Link>
+    </div>
+  );
+}
+
 export default async function BillingPage({
   searchParams,
 }: {
@@ -26,7 +52,16 @@ export default async function BillingPage({
 
   const {
     data: { user },
+    error: authError,
   } = await supabase.auth.getUser();
+
+  if (authError) {
+    return <VerificationUnavailableView />;
+  }
+
+  if (!user) {
+    redirect("/login");
+  }
 
   if (isInternalProductionOwner(user)) {
     return (
@@ -57,28 +92,31 @@ export default async function BillingPage({
   const { data, error: subscriptionError } = await supabase
     .from("subscriptions")
     .select("status, price_id, current_period_end, cancel_at_period_end")
-    .eq("user_id", user?.id ?? "")
+    .eq("user_id", user.id)
     .maybeSingle();
 
   // A failed verification is not proof of an absent subscription. Never offer
   // another checkout (or claim payment success) while the read is uncertain.
   if (subscriptionError) {
-    return (
-      <div className="mx-auto max-w-3xl">
-        <h1 className="text-2xl font-bold text-ink">Facturación</h1>
-        <Alert tone="danger">No pudimos verificar tu suscripción. No vuelvas a pagar; tu plan no se ha modificado. Intenta consultar el estado de nuevo.</Alert>
-        <Link href="/dashboard/billing" className="mt-4 inline-flex min-h-11 items-center font-semibold text-accent underline">
-          Volver a consultar
-        </Link>
-      </div>
-    );
+    return <VerificationUnavailableView />;
   }
 
   const subscription = data as SubscriptionRow | null;
   const status = subscription?.status ?? "none";
+
+  // Fail closed on any unrecognized Stripe status so a new/unexpected status never offers a duplicate purchase.
+  if (!isKnownSubscriptionStatus(status)) {
+    return <VerificationUnavailableView />;
+  }
+
   const active = isSubscriptionActive(status);
   // Pago de renovación fallido: la suscripción sigue viva en Stripe (no se puede comprar otra) y se resuelve en el portal.
-  const paymentIssue = !active && (status === "past_due" || status === "unpaid");
+  const paymentIssue = !active && isSubscriptionPaymentIssue(status);
+  const paused = !active && isSubscriptionPaused(status);
+  const pendingConfirmation = !active && isSubscriptionPending(status);
+  const terminated = !active && isSubscriptionTerminated(status);
+  const blockedFromNewCheckout = active || paymentIssue || paused || pendingConfirmation;
+  const awaitingWebhookReturn = !blockedFromNewCheckout && !error && checkout === "success";
   // null cuando la suscripción es de un plan heredado o desconocido — ver
   // el mismo fallback aplicado en quota.ts (assertCanGenerate).
   const currentPlan = active ? getPlanByPriceId(subscription?.price_id) : null;
@@ -94,11 +132,23 @@ export default async function BillingPage({
         {stripeMode() === "test" && (
           <Alert tone="warning">Entorno de prueba de Stripe: aquí no se cobra dinero real y las suscripciones son de prueba.</Alert>
         )}
-        {checkout === "success" && (
-          <Alert tone="success">¡Listo! Tu suscripción está siendo procesada.</Alert>
+        {active && !error && checkout === "success" && (
+          <Alert tone="success">Tu suscripción está activa.</Alert>
+        )}
+        {awaitingWebhookReturn && (
+          <Alert tone="info">
+            Regresaste del proceso de pago, pero aún no recibimos la confirmación final de Stripe. Si completaste el pago, actualiza el estado en unos segundos; no vuelvas a pagar.
+          </Alert>
         )}
         {checkout === "canceled" && (
           <Alert tone="warning">El pago fue cancelado. Puedes intentarlo de nuevo cuando quieras.</Alert>
+        )}
+        {terminated && !error && !awaitingWebhookReturn && (
+          <Alert tone="info">
+            {status === "incomplete_expired"
+              ? "Tu intento de pago anterior expiró sin activarse. Puedes elegir un plan para intentar de nuevo."
+              : "Tu suscripción anterior fue cancelada. Puedes elegir un plan cuando quieras volver a activar tu cuenta."}
+          </Alert>
         )}
         {error && <Alert tone="danger">{error}</Alert>}
       </div>
@@ -139,9 +189,12 @@ export default async function BillingPage({
 
             <div className="mt-6">
               <form action={createPortalSession}>
-                <Button type="submit" variant="secondary">
-                  Administrar suscripción
-                </Button>
+                <BillingSubmitButton
+                  variant="secondary"
+                  className="min-h-11"
+                  idleLabel="Administrar suscripción"
+                  pendingLabel="Abriendo portal..."
+                />
               </form>
             </div>
           </div>
@@ -154,25 +207,55 @@ export default async function BillingPage({
             Tu suscripción tiene un pago pendiente. Actualiza tu método de pago para seguir generando videos.
           </p>
           <form action={createPortalSession} className="mt-4">
-            <Button type="submit" variant="secondary">
-              Administrar suscripción
-            </Button>
+            <BillingSubmitButton
+              variant="secondary"
+              className="min-h-11"
+              idleLabel="Administrar suscripción"
+              pendingLabel="Abriendo portal..."
+            />
           </form>
         </Card>
       )}
 
-      {!active && !paymentIssue && checkout === "success" && (
+      {paused && (
         <Card className="mt-6 p-6">
           <p className="text-sm text-ink">
-            Estamos confirmando tu pago con Stripe. Suele tardar unos segundos; no vuelvas a pagar.
+            Tu suscripción está pausada. Para reactivarla o cambiar de plan, gestiónala desde el portal de Stripe sin iniciar otra compra.
           </p>
-          <Link href="/dashboard/billing" className="mt-3 inline-block text-sm font-semibold text-accent underline">
+          <form action={createPortalSession} className="mt-4">
+            <BillingSubmitButton
+              variant="secondary"
+              className="min-h-11"
+              idleLabel="Administrar suscripción"
+              pendingLabel="Abriendo portal..."
+            />
+          </form>
+        </Card>
+      )}
+
+      {pendingConfirmation && (
+        <Card className="mt-6 p-6">
+          <p className="text-sm text-ink">
+            Tienes un pago pendiente de confirmación en Stripe. No vuelvas a pagar; actualiza el estado en unos momentos para verificar si quedó activo o expiró.
+          </p>
+          <Link href="/dashboard/billing" className="mt-3 inline-flex min-h-11 items-center text-sm font-semibold text-accent underline">
             Actualizar estado
           </Link>
         </Card>
       )}
 
-      {!active && !paymentIssue && checkout !== "success" && (
+      {awaitingWebhookReturn && (
+        <Card className="mt-6 p-6">
+          <p className="text-sm text-ink">
+            Aún esperamos la confirmación oficial de Stripe. Suele tardar unos segundos; no vuelvas a pagar antes de actualizar el estado.
+          </p>
+          <Link href="/dashboard/billing" className="mt-3 inline-flex min-h-11 items-center text-sm font-semibold text-accent underline">
+            Actualizar estado
+          </Link>
+        </Card>
+      )}
+
+      {!blockedFromNewCheckout && !awaitingWebhookReturn && (
         <div className="mt-6 grid gap-4 sm:grid-cols-3">
           {PLAN_ORDER.map((id) => (
             <PlanCard key={id} plan={PLAN_CONFIGS[id]} />
@@ -208,9 +291,11 @@ function PlanCard({ plan }: { plan: PlanConfig }) {
 
         {isPlanPurchasable(plan.id) ? (
           <form action={createCheckoutSessionForPlan} className="mt-6">
-            <Button type="submit" className="min-h-11 w-full">
-              Elegir {plan.name}
-            </Button>
+            <BillingSubmitButton
+              className="min-h-11 w-full"
+              idleLabel={`Elegir ${plan.name}`}
+              pendingLabel="Abriendo pago..."
+            />
           </form>
         ) : (
           <div className="mt-6">

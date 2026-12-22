@@ -6,6 +6,6 @@ export async function POST(request: Request) {
   return handleStripeWebhook(request, {
     stripe: getStripe,
     service: createServiceClient,
-    webhookSecret: () => process.env.STRIPE_WEBHOOK_SECRET,
+    webhookSecret: () => process.env.STRIPE_WEBHOOK_SECRET?.trim() || undefined,
   });
 }

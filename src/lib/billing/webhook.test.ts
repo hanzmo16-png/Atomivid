@@ -108,3 +108,149 @@ test("unsupported events are acknowledged without subscription writes", async ()
   assert.equal(f.writes.length, 0);
   assert.equal(f.reads(), 0);
 });
+
+test("missing or non-numeric current_period_end does not crash the webhook with 500", async () => {
+  const f = fixture();
+  const sdk = new Stripe("sk_test_local_only");
+  const subNoPeriod = {
+    ...subscription,
+    status: "incomplete",
+    items: { data: [{ price: { id: "price_test" } }] },
+  } as unknown as Stripe.Subscription;
+  const deps: WebhookDependencies = {
+    ...f.deps,
+    stripe: () => ({
+      webhooks: sdk.webhooks,
+      subscriptions: { retrieve: async () => subNoPeriod } as unknown as Stripe["subscriptions"],
+    }),
+  };
+  const response = await handleStripeWebhook(f.request("customer.subscription.created"), deps);
+  assert.equal(response.status, 200);
+  assert.equal(f.writes.length, 1);
+  assert.equal((f.writes[0] as { current_period_end: string | null }).current_period_end, null);
+});
+
+test("webhook secret with surrounding whitespace still verifies Stripe signatures", async () => {
+  const f = fixture();
+  const deps: WebhookDependencies = {
+    ...f.deps,
+    webhookSecret: () => "  whsec_local_only\n",
+  };
+  const response = await handleStripeWebhook(f.request(), deps);
+  assert.equal(response.status, 200);
+  assert.equal(f.writes.length, 1);
+});
+
+test("invoice.payment_failed and invoice.paid synchronize Stripe's live subscription state", async () => {
+  const sdk = new Stripe("sk_test_local_only");
+  for (const [eventType, liveStatus] of [
+    ["invoice.payment_failed", "past_due"],
+    ["invoice.paid", "active"],
+  ] as const) {
+    const f = fixture();
+    const deps: WebhookDependencies = {
+      ...f.deps,
+      stripe: () => ({
+        webhooks: sdk.webhooks,
+        subscriptions: {
+          retrieve: async () => ({ ...subscription, status: liveStatus }),
+        } as unknown as Stripe["subscriptions"],
+      }),
+    };
+    const payload = JSON.stringify({
+      id: `evt_${eventType}`,
+      type: eventType,
+      data: {
+        object: {
+          id: "in_test",
+          customer: "cus_test",
+          parent: { subscription_details: { subscription: "sub_test" } },
+        },
+      },
+    });
+    const req = new Request("https://example.test/api/stripe/webhook", {
+      method: "POST",
+      body: payload,
+      headers: { "stripe-signature": sdk.webhooks.generateTestHeaderString({ payload, secret: "whsec_local_only" }) },
+    });
+    const response = await handleStripeWebhook(req, deps);
+    assert.equal(response.status, 200, eventType);
+    assert.equal(f.writes.length, 1, eventType);
+    assert.equal((f.writes[0] as { status: string }).status, liveStatus, eventType);
+  }
+});
+
+test("checkout.session.completed falls back to subscription metadata when client_reference_id is missing", async () => {
+  const f = fixture();
+  const sdk = new Stripe("sk_test_local_only");
+  const payload = JSON.stringify({
+    id: "evt_checkout_completed",
+    type: "checkout.session.completed",
+    data: {
+      object: {
+        id: "cs_test",
+        mode: "subscription",
+        client_reference_id: null,
+        customer: "cus_test",
+        subscription: "sub_test",
+      },
+    },
+  });
+  const req = new Request("https://example.test/api/stripe/webhook", {
+    method: "POST",
+    body: payload,
+    headers: { "stripe-signature": sdk.webhooks.generateTestHeaderString({ payload, secret: "whsec_local_only" }) },
+  });
+  const response = await handleStripeWebhook(req, f.deps);
+  assert.equal(response.status, 200);
+  assert.equal(f.writes.length, 1);
+  assert.equal((f.writes[0] as { user_id: string }).user_id, "user-test");
+});
+
+test("a delayed incomplete event for an old attempt never overwrites a live replacement subscription", async () => {
+  const sdk = new Stripe("sk_test_local_only");
+  const writes: unknown[] = [];
+  const service = {
+    from: () => ({
+      select: () => ({
+        eq: () => ({
+          maybeSingle: async () => ({
+            data: { status: "active", stripe_subscription_id: "sub_replacement" },
+            error: null,
+          }),
+        }),
+      }),
+      upsert: async (value: unknown) => {
+        writes.push(value);
+        return { error: null };
+      },
+    }),
+  } as unknown as ReturnType<WebhookDependencies["service"]>;
+  const incompleteSub = {
+    ...subscription,
+    id: "sub_old_incomplete",
+    status: "incomplete",
+  } as unknown as Stripe.Subscription;
+  const deps: WebhookDependencies = {
+    stripe: () => ({
+      webhooks: sdk.webhooks,
+      subscriptions: { retrieve: async () => incompleteSub } as unknown as Stripe["subscriptions"],
+    }),
+    service: () => service,
+    webhookSecret: () => "whsec_local_only",
+  };
+  const payload = JSON.stringify({
+    id: "evt_incomplete",
+    type: "customer.subscription.created",
+    data: { object: incompleteSub },
+  });
+  const req = new Request("https://example.test/api/stripe/webhook", {
+    method: "POST",
+    body: payload,
+    headers: { "stripe-signature": sdk.webhooks.generateTestHeaderString({ payload, secret: "whsec_local_only" }) },
+  });
+  const response = await handleStripeWebhook(req, deps);
+  assert.equal(response.status, 200);
+  assert.equal(writes.length, 0);
+});
+

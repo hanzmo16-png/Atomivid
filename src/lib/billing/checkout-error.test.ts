@@ -133,3 +133,14 @@ test("logBillingError nunca imprime la clave secreta ni el mensaje crudo de Stri
   assert.ok(!serialized.includes(FAKE_SECRET));
   assert.ok(calls.length === 4);
 });
+
+test("classifyBillingError cubre ExistingSubscriptionError, ConcurrentCheckoutError y garantiza 'No se te cobró nada' en SupabaseQueryError", async () => {
+  const { ExistingSubscriptionError, ConcurrentCheckoutError } = await import("./checkout-error");
+  assert.match(classifyBillingError(new SupabaseQueryError("08006")), /No se te cobró nada/);
+  assert.match(classifyBillingError(new ExistingSubscriptionError("active")), /Administrar suscripción/);
+  assert.match(classifyBillingError(new ExistingSubscriptionError("paused")), /pausada/i);
+  assert.match(classifyBillingError(new ExistingSubscriptionError("past_due")), /pago pendiente/i);
+  assert.match(classifyBillingError(new ExistingSubscriptionError("incomplete")), /confirmación/i);
+  assert.match(classifyBillingError(new ConcurrentCheckoutError()), /No se te cobró nada/i);
+});
+
