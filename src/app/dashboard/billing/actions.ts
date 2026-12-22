@@ -15,6 +15,7 @@ import {
   type StripeCustomerSummary,
   type StripeSubscriptionSummary,
 } from "@/lib/billing/checkout";
+import { createSupabaseCheckoutStore } from "@/lib/billing/persistence";
 import {
   ExistingSubscriptionError,
   NoSubscriptionError,
@@ -87,6 +88,29 @@ async function retrieveStripeCustomer(stripe: Stripe, customerId: string): Promi
       return { id: customer.id, deleted: true, metadata: null };
     }
     return { id: customer.id, deleted: false, metadata: customer.metadata };
+  } catch (err) {
+    if (err instanceof Error && "code" in err && (err as { code?: string }).code === "resource_missing") {
+      return null;
+    }
+    throw err;
+  }
+}
+
+async function retrieveStripeCheckoutSession(
+  stripe: Stripe,
+  sessionId: string,
+): Promise<OpenCheckoutSessionSummary | null> {
+  try {
+    const s = await stripe.checkout.sessions.retrieve(sessionId, { expand: ["line_items"] });
+    return {
+      id: s.id,
+      status: s.status,
+      mode: s.mode,
+      url: s.url,
+      client_reference_id: s.client_reference_id,
+      priceId: s.line_items?.data?.[0]?.price?.id ?? null,
+      created: s.created,
+    };
   } catch (err) {
     if (err instanceof Error && "code" in err && (err as { code?: string }).code === "resource_missing") {
       return null;
@@ -191,7 +215,7 @@ export async function createCheckoutSession(planId: PlanId) {
   // Same gate as the page, enforced on the server: no checkout while this deployment cannot sell the plan.
   if (!isPlanPurchasable(planId)) redirect(`/dashboard/billing?error=${encodeURIComponent("Todavía no aceptamos pagos para este plan. No iniciamos ningún cobro.")}`);
 
-  // Una sola lectura a Supabase (evita ventana TOCTOU entre estado y customer_id) + verificación fail-closed.
+  // Lectura rápida fail-closed + coordinación distribuida persistente vía RPC en PostgreSQL.
   const service = createServiceClient();
   let storedRecord: StoredSubscriptionRecord;
   try {
@@ -222,8 +246,11 @@ export async function createCheckoutSession(planId: PlanId) {
     const stripe = getStripe();
 
     checkoutUrl = await buildCheckoutUrl(user, {
+      planId,
+      checkoutStore: createSupabaseCheckoutStore(service),
       createCheckoutSession: (params, options) => stripe.checkout.sessions.create(params, options),
       getExistingCustomerId: async () => storedRecord.stripe_customer_id,
+      retrieveCheckoutSession: (sessionId) => retrieveStripeCheckoutSession(stripe, sessionId),
       retrieveCustomer: (customerId) => retrieveStripeCustomer(stripe, customerId),
       searchCustomersByUserId: (userId) => searchAllCustomersByUserId(stripe, userId),
       searchSubscriptionsByUserId: (userId) => searchAllSubscriptionsByUserId(stripe, userId),

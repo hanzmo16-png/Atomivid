@@ -420,5 +420,131 @@ test("adversarial: concurrent duplicate deliveries of the same event.id serializ
   assert.equal(retrieveCalls, 2, "durable duplicate event must not re-call Stripe");
 });
 
+test("persistenceStore: deduplication, in_progress 503, stale claim fencing, ownership conflict, and failure release", async () => {
+  const { default: Stripe } = await import("stripe");
+  const { handleStripeWebhook } = await import("./webhook");
+  const sdk = new Stripe("sk_test_x");
+
+  const subscription = {
+    id: "sub_persist_1",
+    customer: "cus_persist_1",
+    status: "active",
+    metadata: { supabase_user_id: "00000000-0000-4000-8000-000000000101" },
+    cancel_at_period_end: false,
+    items: { data: [{ current_period_end: 1800000000, price: { id: "price_starter" } }] },
+  };
+
+  const makeReq = (id: string, type = "customer.subscription.updated") => {
+    const payload = JSON.stringify({ id, type, data: { object: subscription } });
+    return new Request("https://example.test/api/stripe/webhook", {
+      method: "POST",
+      body: payload,
+      headers: { "stripe-signature": sdk.webhooks.generateTestHeaderString({ payload, secret: "whsec_local_only" }) },
+    });
+  };
+
+  const fakeService = {
+    from(table: string) {
+      if (table === "marketing_events") return { async upsert() { return { error: null }; } };
+      const chain = {
+        select() { return chain; },
+        eq() { return chain; },
+        async maybeSingle() { return { data: null, error: null }; },
+      };
+      return chain;
+    },
+  };
+
+  // 1. Duplicate event -> 200 without calling Stripe
+  let stripeRetrieveCalls = 0;
+  const dupRes = await handleStripeWebhook(makeReq("evt_p_dup"), {
+    stripe: () => ({
+      webhooks: sdk.webhooks,
+      subscriptions: { retrieve: async () => { stripeRetrieveCalls++; return subscription as never; } },
+    }) as never,
+    service: () => fakeService as never,
+    webhookSecret: () => "whsec_local_only",
+    persistenceStore: () => ({
+      claimEvent: async () => ({ outcome: "duplicate", status: "processed", attemptCount: 1 }),
+      applySubscription: async () => { throw new Error("must not apply"); },
+      completeEvent: async () => { throw new Error("must not complete"); },
+    }),
+  });
+  assert.equal(dupRes.status, 200);
+  assert.equal(stripeRetrieveCalls, 0);
+
+  // 2. Concurrent in_progress event -> 503 without calling Stripe
+  const inProgRes = await handleStripeWebhook(makeReq("evt_p_busy"), {
+    stripe: () => ({
+      webhooks: sdk.webhooks,
+      subscriptions: { retrieve: async () => { stripeRetrieveCalls++; return subscription as never; } },
+    }) as never,
+    service: () => fakeService as never,
+    webhookSecret: () => "whsec_local_only",
+    persistenceStore: () => ({
+      claimEvent: async () => ({ outcome: "in_progress", attemptCount: 1 }),
+      applySubscription: async () => { throw new Error("must not apply"); },
+      completeEvent: async () => { throw new Error("must not complete"); },
+    }),
+  });
+  assert.equal(inProgRes.status, 503);
+  assert.equal(stripeRetrieveCalls, 0);
+
+  // 3. Stale claim_token rejected at applySubscription -> 503
+  const staleRes = await handleStripeWebhook(makeReq("evt_p_stale"), {
+    stripe: () => ({
+      webhooks: sdk.webhooks,
+      subscriptions: { retrieve: async () => subscription as never },
+    }) as never,
+    service: () => fakeService as never,
+    webhookSecret: () => "whsec_local_only",
+    persistenceStore: () => ({
+      claimEvent: async () => ({ outcome: "claimed", claimToken: "tok-1", attemptCount: 1 }),
+      applySubscription: async () => ({ applied: false, reason: "stale_claim_token" }),
+      completeEvent: async () => ({ ok: true }),
+    }),
+  });
+  assert.equal(staleRes.status, 503);
+
+  // 4. Cross-account ownership_conflict at applySubscription -> 200 ignored
+  const conflictRes = await handleStripeWebhook(makeReq("evt_p_conflict"), {
+    stripe: () => ({
+      webhooks: sdk.webhooks,
+      subscriptions: { retrieve: async () => subscription as never },
+    }) as never,
+    service: () => fakeService as never,
+    webhookSecret: () => "whsec_local_only",
+    persistenceStore: () => ({
+      claimEvent: async () => ({ outcome: "claimed", claimToken: "tok-2", attemptCount: 1 }),
+      applySubscription: async () => ({ applied: false, reason: "ownership_conflict" }),
+      completeEvent: async () => ({ ok: true }),
+    }),
+  });
+  assert.equal(conflictRes.status, 200);
+  assert.deepEqual(await conflictRes.json(), { received: true, ignored: "ownership_mismatch" });
+
+  // 5. Interruption before DB commit (Stripe retrieve fails) -> releases claim with token + returns 500
+  const completeCalls: Array<{ action: string; claimToken: string }> = [];
+  const stripeFailRes = await handleStripeWebhook(makeReq("evt_p_fail_stripe"), {
+    stripe: () => ({
+      webhooks: sdk.webhooks,
+      subscriptions: { retrieve: async () => { throw new Error("stripe_timeout"); } },
+    }) as never,
+    service: () => fakeService as never,
+    webhookSecret: () => "whsec_local_only",
+    persistenceStore: () => ({
+      claimEvent: async () => ({ outcome: "reclaimed", claimToken: "tok-reclaim", attemptCount: 2 }),
+      applySubscription: async () => { throw new Error("must not apply"); },
+      completeEvent: async (input) => {
+        completeCalls.push({ action: input.action, claimToken: input.claimToken });
+        return { ok: true };
+      },
+    }),
+  });
+  assert.equal(stripeFailRes.status, 500);
+  assert.deepEqual(completeCalls, [{ action: "release", claimToken: "tok-reclaim" }]);
+});
+
+
 
 

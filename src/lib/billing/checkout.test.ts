@@ -473,7 +473,27 @@ test("createCheckoutSession server action bloquea authError, estados no-terminal
                 async upsert(row) { globalThis.__actionUpserts.push(row); return { error: null } },
                 update(row) { return { eq() { return { async eq() { globalThis.__actionUpserts.push(row); return { error: null } } } } } },
               };
-            }
+            },
+            async rpc(fn, args) {
+              if (fn === "billing_checkout_begin") {
+                return {
+                  data: {
+                    action: "acquired",
+                    attempt_id: "00000000-0000-4000-8000-000000000001",
+                    plan_id: args.p_plan_id,
+                    price_id: args.p_price_id,
+                    idempotency_key: "billing:checkout:00000000-0000-4000-8000-000000000001",
+                    stripe_customer_id: globalThis.__actionSubQuery?.data?.stripe_customer_id ?? null,
+                    stripe_session_id: null,
+                    checkout_url: null,
+                    lock_token: "00000000-0000-4000-8000-000000000002",
+                    fence_version: 1,
+                  },
+                  error: null,
+                };
+              }
+              return { data: { ok: true }, error: null };
+            },
           };
         }`, loader: "js" }));
       builder.onLoad({ filter: /\/lib\/stripe\/client\.ts$/ }, () => ({ contents: `
@@ -1122,6 +1142,172 @@ test("commercial lifecycle: full 12-step Reels journey preserves Starter $19/15,
     }
   }
 });
+
+test("checkoutStore: fencing before/after Stripe, safeToExpire protection, deterministic 4xx vs uncertain timeout, and RPC parsers", async () => {
+  const { ConcurrentCheckoutError, SupabaseQueryError } = await import("./checkout-error");
+  const {
+    parseCheckoutBeginResult,
+    parseFencedMutationResult,
+    parseWebhookApplyResult,
+    parseWebhookClaimResult,
+  } = await import("./persistence");
+
+  // 1. Parser defensive checks
+  assert.throws(() => parseCheckoutBeginResult(null), SupabaseQueryError);
+  assert.throws(() => parseCheckoutBeginResult({ action: "bogus" }), SupabaseQueryError);
+  assert.throws(() => parseFencedMutationResult("bad"), SupabaseQueryError);
+  assert.throws(() => parseWebhookClaimResult({ outcome: "bogus" }), SupabaseQueryError);
+  assert.throws(() => parseWebhookApplyResult(null), SupabaseQueryError);
+  assert.deepEqual(
+    parseFencedMutationResult({ ok: false, reason: "stale_lock_owner", safe_to_expire: false }),
+    { ok: false, reason: "stale_lock_owner", safeToExpire: false },
+  );
+
+  const baseLease = {
+    attemptId: "00000000-0000-4000-8000-000000000201",
+    planId: "starter" as const,
+    priceId: FAKE_PRICE_ID,
+    idempotencyKey: "billing:checkout:00000000-0000-4000-8000-000000000201",
+    stripeCustomerId: "cus_fenced_1",
+    stripeSessionId: null,
+    checkoutUrl: null,
+    lockToken: "00000000-0000-4000-8000-000000000202",
+    fenceVersion: 1,
+  };
+
+  // 2. Interruption BEFORE Stripe: extendLease rejected -> Stripe createCheckoutSession is NEVER called
+  let stripeCreateCalls = 0;
+  await assert.rejects(
+    () => buildCheckoutUrl(
+      { id: "u-fence-1", email: "f1@example.test" },
+      {
+        planId: "starter",
+        priceId: FAKE_PRICE_ID,
+        siteUrl: FAKE_SITE_URL,
+        getExistingCustomerId: async () => "cus_fenced_1",
+        retrieveCustomer: async () => ({ id: "cus_fenced_1", deleted: false, metadata: { supabase_user_id: "u-fence-1" } }),
+        listCustomerSubscriptions: async () => [],
+        listOpenCheckoutSessions: async () => [],
+        createCheckoutSession: async () => { stripeCreateCalls++; return { id: "cs_never", url: "https://checkout.stripe.test/never" } as never; },
+        checkoutStore: {
+          beginAttempt: async () => ({ action: "acquired", ...baseLease }),
+          extendLease: async () => ({ ok: false, reason: "stale_lock_owner" }),
+          recordSession: async () => ({ ok: true }),
+          transitionAttempt: async () => ({ ok: true }),
+        },
+      },
+    ),
+    ConcurrentCheckoutError,
+  );
+  assert.equal(stripeCreateCalls, 0, "stale owner before Stripe must never call Stripe");
+
+  // 3. Interruption AFTER Stripe with safeToExpire=false (new owner recovered same session) -> MUST NOT expire!
+  const expiredSessions: string[] = [];
+  await assert.rejects(
+    () => buildCheckoutUrl(
+      { id: "u-fence-2", email: "f2@example.test" },
+      {
+        planId: "starter",
+        priceId: FAKE_PRICE_ID,
+        siteUrl: FAKE_SITE_URL,
+        getExistingCustomerId: async () => "cus_fenced_2",
+        retrieveCustomer: async () => ({ id: "cus_fenced_2", deleted: false, metadata: { supabase_user_id: "u-fence-2" } }),
+        listCustomerSubscriptions: async () => [],
+        listOpenCheckoutSessions: async () => [],
+        expireCheckoutSession: async (id) => { expiredSessions.push(id); },
+        createCheckoutSession: async () => ({ id: "cs_recovered_by_other", url: "https://checkout.stripe.test/rec" } as never),
+        checkoutStore: {
+          beginAttempt: async () => ({ action: "acquired", ...baseLease }),
+          extendLease: async () => ({ ok: true }),
+          recordSession: async () => ({ ok: false, reason: "stale_lock_owner", safeToExpire: false }),
+          transitionAttempt: async () => ({ ok: true }),
+        },
+      },
+    ),
+    ConcurrentCheckoutError,
+  );
+  assert.deepEqual(expiredSessions, [], "stale owner MUST NOT expire a session owned or being reconciled by another owner");
+
+  // 4. Interruption AFTER Stripe with safeToExpire=true (attempt already abandoned/switched) -> expires orphan!
+  const expiredOrphans: string[] = [];
+  await assert.rejects(
+    () => buildCheckoutUrl(
+      { id: "u-fence-3", email: "f3@example.test" },
+      {
+        planId: "starter",
+        priceId: FAKE_PRICE_ID,
+        siteUrl: FAKE_SITE_URL,
+        getExistingCustomerId: async () => "cus_fenced_3",
+        retrieveCustomer: async () => ({ id: "cus_fenced_3", deleted: false, metadata: { supabase_user_id: "u-fence-3" } }),
+        listCustomerSubscriptions: async () => [],
+        listOpenCheckoutSessions: async () => [],
+        expireCheckoutSession: async (id: string) => { expiredOrphans.push(id); },
+        createCheckoutSession: async () => ({ id: "cs_abandoned_orphan", url: "https://checkout.stripe.test/orphan" } as never),
+        checkoutStore: {
+          beginAttempt: async () => ({ action: "acquired", ...baseLease }),
+          extendLease: async () => ({ ok: true }),
+          recordSession: async () => ({ ok: false, reason: "stale_lock_owner", safeToExpire: true }),
+          transitionAttempt: async () => ({ ok: true }),
+        },
+      },
+    ),
+    ConcurrentCheckoutError,
+  );
+  assert.deepEqual(expiredOrphans, ["cs_abandoned_orphan"], "truly abandoned orphan session should be expired");
+
+  // 5. Deterministic StripeInvalidRequestError -> transitions to 'failed'; indeterminate StripeConnectionError -> transitions to 'uncertain'
+  const { default: Stripe } = await import("stripe");
+  const transitions: string[] = [];
+  const makeErrStore = () => ({
+    beginAttempt: async () => ({ action: "acquired" as const, ...baseLease }),
+    extendLease: async () => ({ ok: true }),
+    recordSession: async () => ({ ok: true }),
+    transitionAttempt: async ({ nextStatus }: { nextStatus: string }) => {
+      transitions.push(nextStatus);
+      return { ok: true };
+    },
+  });
+
+  await assert.rejects(() =>
+    buildCheckoutUrl(
+      { id: "u-err-400", email: "e400@example.test" },
+      {
+        planId: "starter",
+        priceId: FAKE_PRICE_ID,
+        siteUrl: FAKE_SITE_URL,
+        getExistingCustomerId: async () => "cus_err",
+        retrieveCustomer: async () => ({ id: "cus_err", deleted: false, metadata: { supabase_user_id: "u-err-400" } }),
+        listCustomerSubscriptions: async () => [],
+        listOpenCheckoutSessions: async () => [],
+        createCheckoutSession: async () => {
+          throw new Stripe.errors.StripeInvalidRequestError({ message: "invalid price", type: "invalid_request_error" });
+        },
+        checkoutStore: makeErrStore(),
+      },
+    ),
+  );
+
+  await assert.rejects(() =>
+    buildCheckoutUrl(
+      { id: "u-err-504", email: "e504@example.test" },
+      {
+        planId: "starter",
+        priceId: FAKE_PRICE_ID,
+        siteUrl: FAKE_SITE_URL,
+        getExistingCustomerId: async () => "cus_err",
+        retrieveCustomer: async () => ({ id: "cus_err", deleted: false, metadata: { supabase_user_id: "u-err-504" } }),
+        listCustomerSubscriptions: async () => [],
+        listOpenCheckoutSessions: async () => [],
+        createCheckoutSession: async () => {
+          throw new Stripe.errors.StripeConnectionError({ message: "gateway timeout", type: "api_error" });
+        },
+        checkoutStore: makeErrStore(),
+      },
+    ),
+  );
+  assert.deepEqual(transitions, ["failed", "uncertain"]);
+});
+
 
 
 
