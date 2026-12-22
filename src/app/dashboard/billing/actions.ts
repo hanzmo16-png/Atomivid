@@ -6,10 +6,18 @@ import type Stripe from "stripe";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getStripe } from "@/lib/stripe/client";
-import { buildCheckoutUrl } from "@/lib/billing/checkout";
 import {
-  CheckoutUrlMissingError,
+  buildCheckoutUrl,
+  buildCustomerIdempotencyKey,
+  buildPortalUrl,
+  buildUserMetadataSearchQuery,
+  type OpenCheckoutSessionSummary,
+  type StripeCustomerSummary,
+  type StripeSubscriptionSummary,
+} from "@/lib/billing/checkout";
+import {
   ExistingSubscriptionError,
+  NoSubscriptionError,
   SupabaseQueryError,
   classifyBillingError,
   logBillingError,
@@ -27,18 +35,12 @@ import { syncStripeSubscription } from "@/lib/billing/webhook";
 import { isInternalProductionOwner } from "@/lib/billing/internal-production";
 import { ATTRIBUTION_COOKIE, VISITOR_COOKIE, decodeAttribution, recordMarketingEvent, utcDay } from "@/lib/marketing/events";
 
-/**
- * No es un error real — es una señal interna para salir del try/catch de
- * createPortalSession sin arriesgar que redirect() (que funciona lanzando
- * una excepción especial de Next.js) se ejecute DENTRO del try y termine
- * capturada por nuestro propio catch de abajo.
- */
-class NoSubscriptionError extends Error {}
-
 type StoredSubscriptionRecord = {
   status: string | null;
   stripe_customer_id: string | null;
 };
+
+const MAX_STRIPE_PAGES = 20;
 
 async function getSiteUrl(): Promise<string> {
   // The Stripe test environment runs on a preview branch: send the customer back there, not to production.
@@ -78,6 +80,94 @@ async function getSubscriptionRecord(
   };
 }
 
+async function retrieveStripeCustomer(stripe: Stripe, customerId: string): Promise<StripeCustomerSummary | null> {
+  try {
+    const customer = await stripe.customers.retrieve(customerId);
+    if ("deleted" in customer && customer.deleted) {
+      return { id: customer.id, deleted: true, metadata: null };
+    }
+    return { id: customer.id, deleted: false, metadata: customer.metadata };
+  } catch (err) {
+    if (err instanceof Error && "code" in err && (err as { code?: string }).code === "resource_missing") {
+      return null;
+    }
+    throw err;
+  }
+}
+
+async function searchAllCustomersByUserId(stripe: Stripe, userId: string): Promise<StripeCustomerSummary[]> {
+  const results: StripeCustomerSummary[] = [];
+  const query = buildUserMetadataSearchQuery(userId);
+  let page: string | undefined;
+  for (let i = 0; i < MAX_STRIPE_PAGES; i++) {
+    const res = await stripe.customers.search({ query, limit: 100, ...(page ? { page } : {}) });
+    for (const c of res.data) {
+      results.push({ id: c.id, deleted: Boolean(c.deleted), metadata: c.metadata });
+    }
+    if (!res.has_more || !res.next_page) break;
+    page = res.next_page;
+  }
+  return results;
+}
+
+async function searchAllSubscriptionsByUserId(stripe: Stripe, userId: string): Promise<StripeSubscriptionSummary[]> {
+  const results: StripeSubscriptionSummary[] = [];
+  const query = buildUserMetadataSearchQuery(userId);
+  let page: string | undefined;
+  for (let i = 0; i < MAX_STRIPE_PAGES; i++) {
+    const res = await stripe.subscriptions.search({ query, limit: 100, ...(page ? { page } : {}) });
+    results.push(...res.data);
+    if (!res.has_more || !res.next_page) break;
+    page = res.next_page;
+  }
+  return results;
+}
+
+async function listAllCustomerSubscriptions(stripe: Stripe, customerId: string): Promise<StripeSubscriptionSummary[]> {
+  const results: StripeSubscriptionSummary[] = [];
+  let startingAfter: string | undefined;
+  for (let i = 0; i < MAX_STRIPE_PAGES; i++) {
+    const res = await stripe.subscriptions.list({
+      customer: customerId,
+      status: "all",
+      limit: 100,
+      ...(startingAfter ? { starting_after: startingAfter } : {}),
+    });
+    results.push(...res.data);
+    if (!res.has_more || res.data.length === 0) break;
+    startingAfter = res.data[res.data.length - 1].id;
+  }
+  return results;
+}
+
+async function listAllOpenCheckoutSessions(stripe: Stripe, customerId: string): Promise<OpenCheckoutSessionSummary[]> {
+  const results: OpenCheckoutSessionSummary[] = [];
+  let startingAfter: string | undefined;
+  for (let i = 0; i < MAX_STRIPE_PAGES; i++) {
+    const res = await stripe.checkout.sessions.list({
+      customer: customerId,
+      status: "open",
+      limit: 100,
+      expand: ["data.line_items"],
+      ...(startingAfter ? { starting_after: startingAfter } : {}),
+    });
+    for (const s of res.data) {
+      results.push({
+        id: s.id,
+        status: s.status,
+        mode: s.mode,
+        url: s.url,
+        client_reference_id: s.client_reference_id,
+        priceId: s.line_items?.data?.[0]?.price?.id ?? null,
+        created: s.created,
+      });
+    }
+    if (!res.has_more || res.data.length === 0) break;
+    startingAfter = res.data[res.data.length - 1].id;
+  }
+  return results;
+}
+
 export async function createCheckoutSession(planId: PlanId) {
   const supabase = await createClient();
   const {
@@ -87,7 +177,7 @@ export async function createCheckoutSession(planId: PlanId) {
 
   if (authError) {
     logBillingError("createCheckoutSession", authError);
-    redirect(`/dashboard/billing?error=${encodeURIComponent("No se pudo verificar tu sesión. No se te cobró nada; intenta de nuevo en un momento.")}`);
+    redirect(`/dashboard/billing?error=${encodeURIComponent("No se pudo verificar tu sesión. No iniciamos ningún cobro; intenta de nuevo en un momento.")}`);
   }
 
   if (!user) {
@@ -96,10 +186,10 @@ export async function createCheckoutSession(planId: PlanId) {
   // An internal owner must not accidentally purchase the retail subscription.
   if (isInternalProductionOwner(user)) redirect("/dashboard/billing");
   if (!PLAN_ORDER.includes(planId)) {
-    redirect(`/dashboard/billing?error=${encodeURIComponent("El plan seleccionado no es válido. No se te cobró nada.")}`);
+    redirect(`/dashboard/billing?error=${encodeURIComponent("El plan seleccionado no es válido. No iniciamos ningún cobro.")}`);
   }
   // Same gate as the page, enforced on the server: no checkout while this deployment cannot sell the plan.
-  if (!isPlanPurchasable(planId)) redirect(`/dashboard/billing?error=${encodeURIComponent("Todavía no aceptamos pagos para este plan. No se te cobró nada.")}`);
+  if (!isPlanPurchasable(planId)) redirect(`/dashboard/billing?error=${encodeURIComponent("Todavía no aceptamos pagos para este plan. No iniciamos ningún cobro.")}`);
 
   // Una sola lectura a Supabase (evita ventana TOCTOU entre estado y customer_id) + verificación fail-closed.
   const service = createServiceClient();
@@ -134,30 +224,24 @@ export async function createCheckoutSession(planId: PlanId) {
     checkoutUrl = await buildCheckoutUrl(user, {
       createCheckoutSession: (params, options) => stripe.checkout.sessions.create(params, options),
       getExistingCustomerId: async () => storedRecord.stripe_customer_id,
-      listCustomerSubscriptions: async (customerId) => {
-        const list = await stripe.subscriptions.list({ customer: customerId, status: "all", limit: 10 });
-        return list.data;
+      retrieveCustomer: (customerId) => retrieveStripeCustomer(stripe, customerId),
+      searchCustomersByUserId: (userId) => searchAllCustomersByUserId(stripe, userId),
+      searchSubscriptionsByUserId: (userId) => searchAllSubscriptionsByUserId(stripe, userId),
+      createCustomer: async (userId, email) => {
+        const customer = await stripe.customers.create(
+          { email: email ?? undefined, metadata: { supabase_user_id: userId } },
+          { idempotencyKey: buildCustomerIdempotencyKey(userId) },
+        );
+        return { id: customer.id, deleted: false, metadata: customer.metadata };
       },
-      findCustomersByEmail: async (email) => {
-        const list = await stripe.customers.list({ email, limit: 10 });
-        return list.data.map((c) => ({ id: c.id, metadata: c.metadata }));
+      bindCustomerId: async (userId, customerId) => {
+        await service.from("subscriptions").upsert(
+          { user_id: userId, stripe_customer_id: customerId, status: "none", updated_at: new Date().toISOString() },
+          { onConflict: "user_id", ignoreDuplicates: true },
+        );
       },
-      listOpenCheckoutSessions: async (customerId) => {
-        const list = await stripe.checkout.sessions.list({
-          customer: customerId,
-          status: "open",
-          limit: 10,
-          expand: ["data.line_items"],
-        });
-        return list.data.map((s) => ({
-          id: s.id,
-          status: s.status,
-          mode: s.mode,
-          url: s.url,
-          client_reference_id: s.client_reference_id,
-          priceId: s.line_items?.data?.[0]?.price?.id ?? null,
-        }));
-      },
+      listCustomerSubscriptions: (customerId) => listAllCustomerSubscriptions(stripe, customerId),
+      listOpenCheckoutSessions: (customerId) => listAllOpenCheckoutSessions(stripe, customerId),
       expireCheckoutSession: async (sessionId) => {
         await stripe.checkout.sessions.expire(sessionId);
       },
@@ -205,20 +289,21 @@ export async function createPortalSession() {
   try {
     const siteUrl = await getSiteUrl();
     const service = createServiceClient();
-    const { stripe_customer_id: customerId } = await getSubscriptionRecord(service, user.id);
+    const stripe = getStripe();
 
-    if (!customerId) {
-      throw new NoSubscriptionError();
-    }
-
-    const portalSession = await getStripe().billingPortal.sessions.create({
-      customer: customerId,
-      return_url: `${siteUrl}/dashboard/billing`,
+    portalUrl = await buildPortalUrl(user, {
+      getExistingCustomerId: async (userId) => (await getSubscriptionRecord(service, userId)).stripe_customer_id,
+      retrieveCustomer: (customerId) => retrieveStripeCustomer(stripe, customerId),
+      searchCustomersByUserId: (userId) => searchAllCustomersByUserId(stripe, userId),
+      searchSubscriptionsByUserId: (userId) => searchAllSubscriptionsByUserId(stripe, userId),
+      listCustomerSubscriptions: (customerId) => listAllCustomerSubscriptions(stripe, customerId),
+      syncSubscription: async (userId, subscription, customerId) => {
+        await syncStripeSubscription(service, userId, subscription as Stripe.Subscription, customerId);
+      },
+      createPortalSession: (customerId, returnUrl) =>
+        stripe.billingPortal.sessions.create({ customer: customerId, return_url: returnUrl }),
+      siteUrl,
     });
-    if (!portalSession.url) {
-      throw new CheckoutUrlMissingError();
-    }
-    portalUrl = portalSession.url;
   } catch (err) {
     if (err instanceof NoSubscriptionError) {
       redirect("/dashboard/billing?error=Todavía+no+tienes+una+suscripción");

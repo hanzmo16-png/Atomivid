@@ -32,7 +32,7 @@ function VerificationUnavailableView() {
       <h1 className="text-2xl font-bold text-ink">Facturación</h1>
       <div className="mt-4">
         <Alert tone="danger">
-          No pudimos verificar tu suscripción en este momento. No vuelvas a pagar; tu plan no se ha modificado. Intenta consultar el estado de nuevo.
+          No pudimos verificar tu suscripción en este momento. No vuelvas a pagar hasta confirmar tu estado; si ya realizaste un pago, podría estar en proceso o ya aplicado. Intenta consultar el estado de nuevo.
         </Alert>
       </div>
       <Link href="/dashboard/billing" className="mt-4 inline-flex min-h-11 items-center font-semibold text-accent underline">

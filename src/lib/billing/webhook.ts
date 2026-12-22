@@ -1,17 +1,28 @@
 import { NextResponse } from "next/server";
 import type Stripe from "stripe";
 import type { createServiceClient } from "@/lib/supabase/service";
-import { logBillingError, SupabaseQueryError } from "./checkout-error";
+import { AccountOwnershipMismatchError, logBillingError, SupabaseQueryError } from "./checkout-error";
 import { isSubscriptionActive } from "./subscription";
 import { recordMarketingEvent } from "@/lib/marketing/events";
 
 type ServiceClient = ReturnType<typeof createServiceClient>;
 
+export type WebhookEventStore = {
+  /** Returns false if this event.id was already durably processed. */
+  claimEvent: (eventId: string, eventType: string) => Promise<boolean>;
+  markEventProcessed?: (eventId: string) => Promise<void>;
+  releaseEvent?: (eventId: string) => Promise<void>;
+};
+
 export type WebhookDependencies = {
   stripe: () => Pick<Stripe, "webhooks" | "subscriptions">;
   service: () => ServiceClient;
   webhookSecret: () => string | undefined;
+  /** Opcional: almacén persistente de event.id cuando la migración SQL stripe_webhook_events esté activa. */
+  eventStore?: WebhookEventStore;
 };
+
+const inFlightWebhookEvents = new Map<string, Promise<NextResponse>>();
 
 function extractInvoiceSubscriptionId(invoice: Stripe.Invoice): string | null {
   const parentSub = invoice.parent?.subscription_details?.subscription;
@@ -35,6 +46,139 @@ function extractCurrentPeriodEnd(subscription: Stripe.Subscription): string | nu
   return null;
 }
 
+function extractCustomerId(customer: string | { id: string } | null | undefined): string | null {
+  if (typeof customer === "string" && customer) return customer;
+  if (customer && typeof customer === "object" && typeof customer.id === "string" && customer.id) return customer.id;
+  return null;
+}
+
+/**
+ * Resuelve el user_id canónico y rechaza cualquier conflicto entre fuentes de identidad
+ * para garantizar aislamiento absoluto entre cuentas.
+ */
+function resolveConsistentUserId(candidates: Array<string | null | undefined>): string | null {
+  const unique = new Set<string>();
+  for (const raw of candidates) {
+    const trimmed = raw?.trim();
+    if (trimmed) unique.add(trimmed);
+  }
+  if (unique.size === 0) return null;
+  if (unique.size > 1) throw new AccountOwnershipMismatchError();
+  return [...unique][0];
+}
+
+async function processStripeEvent(event: Stripe.Event, deps: WebhookDependencies): Promise<NextResponse> {
+  if (deps.eventStore) {
+    const claimed = await deps.eventStore.claimEvent(event.id, event.type);
+    if (!claimed) {
+      return NextResponse.json({ received: true, duplicate: true });
+    }
+  }
+
+  try {
+    const service = deps.service();
+
+    switch (event.type) {
+      case "checkout.session.completed": {
+        const session = event.data.object;
+        if (session.mode && session.mode !== "subscription") break;
+        const subscriptionId =
+          typeof session.subscription === "string"
+            ? session.subscription
+            : session.subscription?.id;
+        const sessionCustomerId = extractCustomerId(session.customer);
+
+        if (subscriptionId) {
+          const subscription = await deps.stripe().subscriptions.retrieve(subscriptionId);
+          const customerId = extractCustomerId(subscription.customer) ?? sessionCustomerId;
+          const dbUserId = customerId ? await findUserIdByCustomerId(service, customerId) : null;
+          const userId = resolveConsistentUserId([
+            session.client_reference_id,
+            session.metadata?.supabase_user_id,
+            subscription.metadata?.supabase_user_id,
+            dbUserId,
+          ]);
+          if (userId) {
+            await syncStripeSubscription(service, userId, subscription, customerId ?? undefined);
+          }
+        }
+        break;
+      }
+
+      case "customer.subscription.created":
+      case "customer.subscription.updated":
+      case "customer.subscription.deleted": {
+        const subscription = event.data.object;
+        const eventCustomerId = extractCustomerId(subscription.customer);
+        const eventMetaUserId = subscription.metadata?.supabase_user_id?.trim() || null;
+        const dbUserId = eventCustomerId ? await findUserIdByCustomerId(service, eventCustomerId) : null;
+        const preResolvedUserId = resolveConsistentUserId([eventMetaUserId, dbUserId]);
+
+        if (preResolvedUserId) {
+          // Delivery order is not guaranteed. Replaying an old "active" snapshot must
+          // not restore access after cancellation. Read current state before saving.
+          const current = await deps.stripe().subscriptions.retrieve(subscription.id);
+          const canonicalCustomerId = extractCustomerId(current.customer) ?? eventCustomerId;
+          const userId = resolveConsistentUserId([
+            preResolvedUserId,
+            current.metadata?.supabase_user_id,
+          ]);
+          if (userId) {
+            await syncStripeSubscription(service, userId, current, canonicalCustomerId ?? undefined);
+          }
+        }
+        break;
+      }
+
+      case "invoice.payment_failed":
+      case "invoice.paid": {
+        const invoice = event.data.object;
+        const subscriptionId = extractInvoiceSubscriptionId(invoice);
+        const invoiceCustomerId = extractCustomerId(invoice.customer);
+
+        if (subscriptionId) {
+          const current = await deps.stripe().subscriptions.retrieve(subscriptionId);
+          const customerId = extractCustomerId(current.customer) ?? invoiceCustomerId;
+          const dbUserId = customerId ? await findUserIdByCustomerId(service, customerId) : null;
+          const userId = resolveConsistentUserId([
+            current.metadata?.supabase_user_id,
+            dbUserId,
+          ]);
+          if (userId) {
+            await syncStripeSubscription(service, userId, current, customerId ?? undefined);
+          }
+        }
+        break;
+      }
+
+      default:
+        break;
+    }
+
+    if (deps.eventStore?.markEventProcessed) {
+      await deps.eventStore.markEventProcessed(event.id);
+    }
+    return NextResponse.json({ received: true });
+  } catch (error) {
+    if (error instanceof AccountOwnershipMismatchError) {
+      logBillingError("stripe webhook", error);
+      // Conflicto de propiedad: no escribir datos cruzados ni entrar en bucle infinito de 500.
+      return NextResponse.json({ received: true, ignored: "ownership_mismatch" });
+    }
+    if (deps.eventStore?.releaseEvent) {
+      try {
+        await deps.eventStore.releaseEvent(event.id);
+      } catch {
+        // Best-effort release so Stripe's retry can re-claim the event.
+      }
+    }
+    logBillingError("stripe webhook", error);
+    // Supabase returns errors as values. Never acknowledge an unpersisted event:
+    // Stripe can redeliver a non-2xx response without asking the customer to pay again.
+    return NextResponse.json({ error: "No se pudo actualizar la suscripción" }, { status: 500 });
+  }
+}
+
 export async function handleStripeWebhook(request: Request, deps: WebhookDependencies) {
   const signature = request.headers.get("stripe-signature");
   const webhookSecret = deps.webhookSecret()?.trim();
@@ -52,85 +196,18 @@ export async function handleStripeWebhook(request: Request, deps: WebhookDepende
     return NextResponse.json({ error: "Firma inválida" }, { status: 400 });
   }
 
-  try {
-    const service = deps.service();
-
-    switch (event.type) {
-      case "checkout.session.completed": {
-        const session = event.data.object;
-        const subscriptionId =
-          typeof session.subscription === "string"
-            ? session.subscription
-            : session.subscription?.id;
-        const customerId =
-          typeof session.customer === "string" ? session.customer : session.customer?.id;
-
-        if (subscriptionId) {
-          const subscription = await deps.stripe().subscriptions.retrieve(subscriptionId);
-          const userId =
-            session.client_reference_id ||
-            session.metadata?.supabase_user_id ||
-            subscription.metadata?.supabase_user_id ||
-            (customerId ? await findUserIdByCustomerId(service, customerId) : null);
-          if (userId) {
-            await syncStripeSubscription(service, userId, subscription, customerId);
-          }
-        }
-        break;
-      }
-
-      case "customer.subscription.created":
-      case "customer.subscription.updated":
-      case "customer.subscription.deleted": {
-        const subscription = event.data.object;
-        const customerId =
-          typeof subscription.customer === "string"
-            ? subscription.customer
-            : subscription.customer.id;
-
-        const userId =
-          subscription.metadata?.supabase_user_id ||
-          (await findUserIdByCustomerId(service, customerId));
-
-        if (userId) {
-          // Delivery order is not guaranteed. Replaying an old "active" snapshot must
-          // not restore access after cancellation. Read current state before saving.
-          const current = await deps.stripe().subscriptions.retrieve(subscription.id);
-          await syncStripeSubscription(service, userId, current, customerId);
-        }
-        break;
-      }
-
-      case "invoice.payment_failed":
-      case "invoice.paid": {
-        const invoice = event.data.object;
-        const subscriptionId = extractInvoiceSubscriptionId(invoice);
-        const customerId =
-          typeof invoice.customer === "string" ? invoice.customer : invoice.customer?.id;
-
-        if (subscriptionId) {
-          const current = await deps.stripe().subscriptions.retrieve(subscriptionId);
-          const userId =
-            current.metadata?.supabase_user_id ||
-            (customerId ? await findUserIdByCustomerId(service, customerId) : null);
-          if (userId) {
-            await syncStripeSubscription(service, userId, current, customerId);
-          }
-        }
-        break;
-      }
-
-      default:
-        break;
-    }
-
-    return NextResponse.json({ received: true });
-  } catch (error) {
-    logBillingError("stripe webhook", error);
-    // Supabase returns errors as values. Never acknowledge an unpersisted event:
-    // Stripe can redeliver a non-2xx response without asking the customer to pay again.
-    return NextResponse.json({ error: "No se pudo actualizar la suscripción" }, { status: 500 });
+  const existing = inFlightWebhookEvents.get(event.id);
+  if (existing) {
+    return existing;
   }
+
+  const work = processStripeEvent(event, deps).finally(() => {
+    if (inFlightWebhookEvents.get(event.id) === work) {
+      inFlightWebhookEvents.delete(event.id);
+    }
+  });
+  inFlightWebhookEvents.set(event.id, work);
+  return work;
 }
 
 async function findUserIdByCustomerId(
@@ -144,7 +221,7 @@ async function findUserIdByCustomerId(
     .maybeSingle();
 
   if (error) throw new SupabaseQueryError(error.code);
-  return (data as { user_id: string } | null)?.user_id ?? null;
+  return (data as { user_id?: string } | null)?.user_id ?? null;
 }
 
 export async function syncStripeSubscription(
@@ -153,9 +230,11 @@ export async function syncStripeSubscription(
   subscription: Stripe.Subscription,
   customerId?: string,
 ) {
-  if (subscription.status === "incomplete") {
-    // A delayed "incomplete" event from an abandoned attempt must never overwrite
-    // an active replacement subscription already persisted for the user.
+  const terminal = subscription.status === "canceled" || subscription.status === "incomplete_expired";
+
+  if (!terminal && !isSubscriptionActive(subscription.status)) {
+    // A delayed/stale non-active event (incomplete, past_due, unpaid, paused) from an older
+    // subscription must never degrade an active replacement subscription already persisted for the user.
     const { data: existing, error: readError } = await service
       .from("subscriptions")
       .select("status, stripe_subscription_id")
@@ -193,7 +272,6 @@ export async function syncStripeSubscription(
   };
   // A delayed cancellation for a previous subscription must not cancel its
   // replacement. Match both identities atomically for terminal states.
-  const terminal = subscription.status === "canceled" || subscription.status === "incomplete_expired";
   const { error } = terminal
     ? await service.from("subscriptions").update(row).eq("user_id", userId).eq("stripe_subscription_id", subscription.id)
     : await service.from("subscriptions").upsert(row, { onConflict: "user_id" });

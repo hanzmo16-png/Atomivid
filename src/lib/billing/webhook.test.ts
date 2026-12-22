@@ -254,3 +254,171 @@ test("a delayed incomplete event for an old attempt never overwrites a live repl
   assert.equal(writes.length, 0);
 });
 
+test("adversarial: delayed past_due, unpaid, or paused from an old subscription never overwrites an active replacement", async () => {
+  const sdk = new Stripe("sk_test_local_only");
+  for (const staleStatus of ["past_due", "unpaid", "paused"] as const) {
+    const writes: unknown[] = [];
+    const service = {
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => ({
+              data: { status: "active", stripe_subscription_id: "sub_current_active" },
+              error: null,
+            }),
+          }),
+        }),
+        upsert: async (value: unknown) => {
+          writes.push(value);
+          return { error: null };
+        },
+      }),
+    } as unknown as ReturnType<WebhookDependencies["service"]>;
+    const oldSub = {
+      ...subscription,
+      id: "sub_old_previous",
+      status: staleStatus,
+    } as unknown as Stripe.Subscription;
+    const deps: WebhookDependencies = {
+      stripe: () => ({
+        webhooks: sdk.webhooks,
+        subscriptions: { retrieve: async () => oldSub } as unknown as Stripe["subscriptions"],
+      }),
+      service: () => service,
+      webhookSecret: () => "whsec_local_only",
+    };
+    const payload = JSON.stringify({
+      id: `evt_old_${staleStatus}`,
+      type: "customer.subscription.updated",
+      data: { object: oldSub },
+    });
+    const req = new Request("https://example.test/api/stripe/webhook", {
+      method: "POST",
+      body: payload,
+      headers: { "stripe-signature": sdk.webhooks.generateTestHeaderString({ payload, secret: "whsec_local_only" }) },
+    });
+    const response = await handleStripeWebhook(req, deps);
+    assert.equal(response.status, 200, staleStatus);
+    assert.equal(writes.length, 0, `old ${staleStatus} must never overwrite active replacement`);
+  }
+});
+
+test("adversarial: cross-account userId conflict between checkout session and subscription metadata is rejected without writing", async () => {
+  const sdk = new Stripe("sk_test_local_only");
+  const writes: unknown[] = [];
+  const service = {
+    from: () => ({
+      select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }),
+      upsert: async (value: unknown) => { writes.push(value); return { error: null }; },
+    }),
+  } as unknown as ReturnType<WebhookDependencies["service"]>;
+  const deps: WebhookDependencies = {
+    stripe: () => ({
+      webhooks: sdk.webhooks,
+      subscriptions: {
+        retrieve: async () => ({ ...subscription, metadata: { supabase_user_id: "user-B" } }),
+      } as unknown as Stripe["subscriptions"],
+    }),
+    service: () => service,
+    webhookSecret: () => "whsec_local_only",
+  };
+  const payload = JSON.stringify({
+    id: "evt_cross_account",
+    type: "checkout.session.completed",
+    data: {
+      object: {
+        id: "cs_conflict",
+        mode: "subscription",
+        client_reference_id: "user-A",
+        customer: "cus_test",
+        subscription: "sub_test",
+      },
+    },
+  });
+  const req = new Request("https://example.test/api/stripe/webhook", {
+    method: "POST",
+    body: payload,
+    headers: { "stripe-signature": sdk.webhooks.generateTestHeaderString({ payload, secret: "whsec_local_only" }) },
+  });
+  const response = await handleStripeWebhook(req, deps);
+  assert.equal(response.status, 200);
+  assert.equal(writes.length, 0, "conflicting user IDs must never write cross-account subscription data");
+});
+
+test("adversarial: concurrent duplicate deliveries of the same event.id serialize, and partial failure releases claim for retry recovery", async () => {
+  const sdk = new Stripe("sk_test_local_only");
+  let retrieveCalls = 0;
+  let writeAttempts = 0;
+  let releaseRetrieve!: () => void;
+  const gate = new Promise<void>((resolve) => { releaseRetrieve = resolve; });
+  const claimed = new Set<string>();
+  const processed = new Set<string>();
+
+  const makeDeps = (failFirstWrite: boolean): WebhookDependencies => ({
+    stripe: () => ({
+      webhooks: sdk.webhooks,
+      subscriptions: {
+        retrieve: async () => {
+          retrieveCalls++;
+          await gate;
+          return subscription;
+        },
+      } as unknown as Stripe["subscriptions"],
+    }),
+    service: () => ({
+      from: (table: string) => table === "marketing_events"
+        ? ({ upsert: async () => ({ error: null }) })
+        : ({
+            select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { user_id: "user-test" }, error: null }) }) }),
+            upsert: async () => {
+              writeAttempts++;
+              if (failFirstWrite && writeAttempts === 1) return { error: { code: "08006" } };
+              return { error: null };
+            },
+          }),
+    }) as unknown as ReturnType<WebhookDependencies["service"]>,
+    webhookSecret: () => "whsec_local_only",
+    eventStore: {
+      claimEvent: async (id) => {
+        if (claimed.has(id)) return false;
+        claimed.add(id);
+        return true;
+      },
+      markEventProcessed: async (id) => { processed.add(id); },
+      releaseEvent: async (id) => { claimed.delete(id); },
+    },
+  });
+
+  const makeReq = (id: string) => {
+    const payload = JSON.stringify({ id, type: "customer.subscription.updated", data: { object: subscription } });
+    return new Request("https://example.test/api/stripe/webhook", {
+      method: "POST",
+      body: payload,
+      headers: { "stripe-signature": sdk.webhooks.generateTestHeaderString({ payload, secret: "whsec_local_only" }) },
+    });
+  };
+
+  // 1. Two concurrent identical deliveries of evt_concurrent_1 -> serialized into 1 Stripe retrieve
+  const depsFailOnce = makeDeps(true);
+  const p1 = handleStripeWebhook(makeReq("evt_concurrent_1"), depsFailOnce);
+  const p2 = handleStripeWebhook(makeReq("evt_concurrent_1"), depsFailOnce);
+  releaseRetrieve();
+  const [r1, r2] = await Promise.all([p1, p2]);
+  assert.equal(r1.status, 500, "first attempt fails on partial Supabase error -> 500 so Stripe retries");
+  assert.equal(r2.status, 500);
+  assert.equal(retrieveCalls, 1, "concurrent identical deliveries must serialize in-flight");
+  assert.equal(claimed.has("evt_concurrent_1"), false, "failed attempt must release claim for Stripe retry");
+
+  // 2. Stripe retries evt_concurrent_1 -> succeeds with 200 and marks durably processed
+  const retryRes = await handleStripeWebhook(makeReq("evt_concurrent_1"), depsFailOnce);
+  assert.equal(retryRes.status, 200);
+  assert.equal(processed.has("evt_concurrent_1"), true);
+
+  // 3. Subsequent duplicate delivery of evt_concurrent_1 -> acknowledged as duplicate without calling Stripe again
+  const dupRes = await handleStripeWebhook(makeReq("evt_concurrent_1"), depsFailOnce);
+  assert.equal(dupRes.status, 200);
+  assert.equal(retrieveCalls, 2, "durable duplicate event must not re-call Stripe");
+});
+
+
+
