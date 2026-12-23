@@ -7,13 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "preflight | start-script | inspect-and-confirm | audit-output"
+        description: "preflight | start-script | inspect-and-confirm | prepare-curation | audit-output"
         required: true
         type: choice
         options:
           - preflight
           - start-script
           - inspect-and-confirm
+          - prepare-curation
           - audit-output
       job_id:
         description: "documentary_script_jobs.id (for inspect-and-confirm)"
@@ -119,10 +120,10 @@ jobs:
           ASSET_CURATOR_EMAILS: ${{ secrets.ASSET_CURATOR_EMAILS }}
           INTERNAL_PRODUCTION_OWNER_USER_ID: ${{ secrets.INTERNAL_PRODUCTION_OWNER_USER_ID }}
           LONG_FORM_REQUEST_MAX_TOTAL_USD: ${{ vars.LONG_FORM_REQUEST_MAX_TOTAL_USD }}
-      - name: Upload audit artifacts (audit-output only)
-        if: inputs.mode == 'audit-output'
+      - name: Upload audit artifacts (audit-output / prepare-curation)
+        if: inputs.mode == 'audit-output' || inputs.mode == 'prepare-curation'
         uses: actions/upload-artifact@v4
         with:
-          name: cinematic-v6-cert-audit-${{ inputs.request_id }}
+          name: cinematic-v6-${{ inputs.mode }}-${{ inputs.request_id }}
           path: cert-audit-artifacts/**
           retention-days: 3

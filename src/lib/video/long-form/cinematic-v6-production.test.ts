@@ -131,7 +131,7 @@ test("V6: densified cinematic beat with >16 sub-shots resolves cleanly without M
   const words = Array.from({ length: 420 }, (_, i) => `word${i}`).join(" ");
   const beats = [{
     id: "beat-long",
-    type: "development" as const,
+    type: "setup" as const,
     purpose: "deep cosmic scale",
     narration: words,
     visuals: [

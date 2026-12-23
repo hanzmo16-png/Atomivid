@@ -19,7 +19,10 @@ import path from "node:path";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { providerConfigSignature, PROVIDER_CONFIG_PATH } from "../src/lib/ops/provider-config";
 import { cinematicV6Enabled } from "../src/lib/video/long-form/cinematic-v6-access";
-import { canCurateAssets } from "../src/lib/video/long-form/asset-curation";
+import { canCurateAssets, CURATION_FILE_PATH, parseCurationFile, proposeAsset, requestedContracts, activeApprovals } from "../src/lib/video/long-form/asset-curation";
+import { assetFromProposal, contractKey } from "../src/lib/video/long-form/verified-assets";
+import { curationPlanShots } from "../src/lib/video/long-form/curation-plan";
+import { searchCommonsProposals } from "../src/lib/providers/footage/commons";
 import { enqueueScriptJob, retryScriptJob, documentaryLedgerScopeFor } from "../src/lib/video/long-form/script-jobs";
 import { confirmLongFormProduction } from "../src/lib/video/long-form/confirm-production";
 import { getLongFormBudget } from "../src/lib/video/long-form/cost";
@@ -784,12 +787,178 @@ async function modeAuditOutput(supabase: SupabaseClient) {
   console.log("CERT_AUDIT_REPORT", JSON.stringify(report, null, 2));
 }
 
+function evidenceQueriesFor(proposition: string, shotVisuals: Record<string, unknown>[]): string[] {
+  const queries: string[] = [];
+  for (const v of shotVisuals) {
+    const subj = typeof v.subject === "string" ? v.subject.trim() : "";
+    const era = typeof v.era === "string" ? v.era.trim() : "";
+    const q1 = [subj, era].filter(Boolean).join(" ").trim();
+    if (q1) queries.push(q1);
+    if (subj) queries.push(subj);
+  }
+  const kw = proposition
+    .replace(/[^\p{L}\p{N}\s-]+/gu, " ")
+    .split(/\s+/)
+    .filter((w) => w.length >= 4 && !/^(this|that|with|from|into|over|under|camera|shows|depicts|archive|photo|image|document|real|record|space|cosmic)$/i.test(w))
+    .slice(0, 4)
+    .join(" ");
+  if (kw) queries.push(kw);
+  return [...new Set(queries)].slice(0, 3);
+}
+
+async function modePrepareCuration(supabase: SupabaseClient) {
+  const requestId = reqEnv("CERT_REQUEST_ID");
+  const outDir = path.resolve(process.env.CERT_OUT_DIR || "cert-audit-artifacts");
+  await fs.mkdir(outDir, { recursive: true });
+  const writeProposals = process.env.CERT_EXECUTE === "true";
+
+  const { data: row, error } = await supabase
+    .from("video_requests")
+    .select("id,user_id,status,duration_seconds,topic,script_json,long_form_production_plan")
+    .eq("id", requestId)
+    .single();
+  if (error || !row) throw new Error(`Could not read video_requests ${requestId}: ${error?.message}`);
+  if (!isLongFormScriptJson(row.script_json)) throw new Error("Row script_json is not valid long_form script JSON.");
+
+  const { data: ownerData } = await supabase.auth.admin.getUserById(row.user_id);
+  const owner = ownerData?.user;
+  if (!owner || !cinematicV6Enabled(owner)) throw new Error("Owner is not enabled for Cinematic V6.");
+
+  const beats = row.script_json.beats as (ProductionPlanBeatInput & { purpose?: string })[];
+  const topic = row.script_json.topic || row.topic || DEFAULT_TOPIC;
+  const computed = productPlan({
+    beats,
+    topic,
+    strategy: "cinematic",
+    providers: { ...getRealLongFormProviderNames(), image: "recraft" as const },
+    requestedDurationSeconds: row.duration_seconds ?? 1800,
+    cinematicV6: true,
+  });
+  if (computed.engine !== "cinematic-v6") {
+    throw new Error(`CINEMATIC_V6_REQUIRED: planEngine=${computed.engine} (${computed.reason})`);
+  }
+
+  const shots = curationPlanShots(beats, topic, computed.plan);
+  const requested = requestedContracts(shots);
+  const shotById = new Map(shots.map((s) => [s.id, s]));
+
+  // Preserve any existing curation file (proposals + human decisions untouched).
+  let rawExisting: unknown = null;
+  const existingBlob = await supabase.storage.from("videos").download(CURATION_FILE_PATH(requestId));
+  if (!existingBlob.error && existingBlob.data) {
+    try { rawExisting = JSON.parse(await existingBlob.data.text()); } catch { rawExisting = null; }
+  }
+  let file = parseCurationFile(rawExisting, requestId);
+  const approvedKeys = new Set(activeApprovals(file).map((d) => d.contractKey));
+
+  const reportItems: Array<{
+    idx: number;
+    kind: string;
+    label: string;
+    shotCount: number;
+    approved: boolean;
+    existingProposals: number;
+    addedProposals: number;
+    queriesTried: string[];
+    rejectedSample: string[];
+    error: string | null;
+  }> = [];
+
+  let idx = 0;
+  let totalAdded = 0;
+  for (const [key, req] of requested.entries()) {
+    idx++;
+    const label = req.contract.kind === "IDENTITY" ? req.contract.name : req.contract.proposition.slice(0, 70);
+    const existingProposals = file.proposals.filter((p) => contractKey(p.contract) === key).length;
+    if (approvedKeys.has(key)) {
+      reportItems.push({ idx, kind: req.contract.kind, label, shotCount: req.shotIds.length, approved: true, existingProposals, addedProposals: 0, queriesTried: [], rejectedSample: [], error: null });
+      continue;
+    }
+
+    const visuals = req.shotIds.map((sid) => ((shotById.get(sid)?.anchoredVisual ?? {}) as Record<string, unknown>));
+    const queries = req.contract.kind === "IDENTITY" ? [req.contract.name] : evidenceQueriesFor(req.contract.proposition, visuals);
+    let added = 0;
+    const rejectedSample: string[] = [];
+    let queryError: string | null = null;
+    const maxPerContract = 3;
+
+    if (existingProposals < maxPerContract) {
+      for (const q of queries) {
+        if (existingProposals + added >= maxPerContract) break;
+        try {
+          const { proposals, rejected } = await searchCommonsProposals(q, { limit: 12 });
+          for (const r of rejected.slice(0, 2)) rejectedSample.push(`${r.title.slice(0, 35)}: ${r.reason}`);
+          for (const prop of proposals) {
+            if (existingProposals + added >= maxPerContract) break;
+            const converted = assetFromProposal(prop);
+            if (!("asset" in converted)) continue;
+            const out = proposeAsset(file, { asset: converted.asset, contractKey: key, origin: "commons", now: new Date().toISOString() }, requested);
+            if ("file" in out && out.file.proposals.length > file.proposals.length) {
+              file = out.file;
+              added++;
+              totalAdded++;
+            }
+          }
+        } catch (e) {
+          queryError = e instanceof Error ? e.message.slice(0, 120) : "search failed";
+        }
+        // Gentle pause between public Commons API calls.
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    }
+
+    reportItems.push({ idx, kind: req.contract.kind, label, shotCount: req.shotIds.length, approved: false, existingProposals, addedProposals: added, queriesTried: queries, rejectedSample: rejectedSample.slice(0, 3), error: queryError });
+  }
+
+  if (writeProposals && totalAdded > 0) {
+    const { error: upErr } = await supabase.storage
+      .from("videos")
+      .upload(CURATION_FILE_PATH(requestId), Buffer.from(JSON.stringify(file, null, 1)), { contentType: "application/json", upsert: true });
+    if (upErr) throw new Error(`Failed saving curation proposals: ${upErr.message}`);
+  }
+
+  const missing = reportItems.filter((i) => !i.approved && i.existingProposals + i.addedProposals === 0);
+  const summary = {
+    requestId,
+    writeProposals,
+    savedToStorage: writeProposals && totalAdded > 0,
+    totalContracts: reportItems.length,
+    alreadyApproved: reportItems.filter((i) => i.approved).length,
+    withCandidates: reportItems.filter((i) => !i.approved && i.existingProposals + i.addedProposals > 0).length,
+    missingCandidates: missing.length,
+    totalAdded,
+    totalProposalsInFile: file.proposals.length,
+    totalDecisionsInFile: file.decisions.length,
+  };
+  await fs.writeFile(path.join(outDir, "curation-prep.json"), JSON.stringify({ summary, items: reportItems }, null, 2));
+  console.log("CERT_CURATION_PREP", JSON.stringify({ summary, items: reportItems }, null, 2));
+
+  const annot = (title: string, data: unknown) => {
+    const clean = JSON.stringify(data).replace(/[\r\n]+/g, " ").replace(/https?:\/\/\S+/g, "[url]").slice(0, 900);
+    console.log(`::notice title=${title}::${clean}`);
+  };
+  annot("v6-curation-summary", summary);
+  // Compact per-contract annotations so we can inspect every single contract without needing raw logs.
+  for (let i = 0; i < reportItems.length; i += 4) {
+    const chunk = reportItems.slice(i, i + 4).map((x) => ({
+      i: x.idx,
+      k: x.kind === "IDENTITY" ? "ID" : "EV",
+      l: x.label.slice(0, 48),
+      ok: x.approved ? "APR" : x.existingProposals + x.addedProposals,
+      q: x.queriesTried[0]?.slice(0, 32) ?? "",
+      e: x.error ?? null,
+    }));
+    annot(`v6-contracts-${i + 1}-${i + chunk.length}`, chunk);
+  }
+}
+
 async function main() {
   const mode = reqEnv("CERT_MODE");
   const supabase = makeSupabase();
   if (mode === "preflight") return modePreflight(supabase);
   if (mode === "start-script") return modeStartScript(supabase);
   if (mode === "inspect-and-confirm") return modeInspectAndConfirm(supabase);
+  if (mode === "prepare-curation") return modePrepareCuration(supabase);
   if (mode === "audit-output") return modeAuditOutput(supabase);
   throw new Error(`Unknown CERT_MODE: ${mode}`);
 }
