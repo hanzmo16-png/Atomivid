@@ -796,6 +796,15 @@ async function modeAuditOutput(supabase: SupabaseClient) {
 
   await fs.writeFile(path.join(outDir, "cert-audit-report.json"), JSON.stringify(report, null, 2));
   console.log("CERT_AUDIT_REPORT", JSON.stringify(report, null, 2));
+  console.log(`::notice title=v6-audit-summary::${JSON.stringify({
+    requestId,
+    status: row.status,
+    renderAttempts: row.render_attempts,
+    err: (row.error_message ?? "").replace(/[\r\n]+/g, " ").replace(/https?:\/\/\S+/g, "[url]").slice(0, 500),
+    spend: spendSummary,
+    byProvider,
+    hasVideo: Boolean(row.video_path),
+  }).replace(/[\r\n]+/g, " ").slice(0, 900)}`);
 }
 
 function identityQueriesFor(name: string): string[] {
