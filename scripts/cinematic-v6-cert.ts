@@ -1148,214 +1148,202 @@ async function modePrepareCuration(supabase: SupabaseClient) {
 
   const shots = curationPlanShots(beats, topic, computed.plan);
   const requested = requestedContracts(shots);
-  const shotById = new Map(shots.map((s) => [s.id, s]));
 
-  // Preserve any existing curation file (proposals + human decisions untouched).
   let rawExisting: unknown = null;
   const existingBlob = await supabase.storage.from("videos").download(CURATION_FILE_PATH(requestId));
   if (!existingBlob.error && existingBlob.data) {
     try { rawExisting = JSON.parse(await existingBlob.data.text()); } catch { rawExisting = null; }
   }
   let file = parseCurationFile(rawExisting, requestId);
-  const approvedKeys = new Set(activeApprovals(file).map((d) => d.contractKey));
 
-  const reportItems: Array<{
-    idx: number;
-    kind: string;
-    label: string;
-    shotCount: number;
-    approved: boolean;
-    existingProposals: number;
-    addedProposals: number;
-    queriesTried: string[];
-    rejectedSample: string[];
-    error: string | null;
-  }> = [];
-
-  // Prune ONLY un-decided false-positive/off-topic proposals added in earlier searches (never touch any human decision).
-  const decidedProposalIds = new Set(file.decisions.map((d) => d.proposalId));
-  const badUndecidedRe = /Apollo_11_Crew|PORTRAIT_-_ALDRIN|Mashpee_Accounts|velocity-distance_relation_1929/i;
-  const beforePrune = file.proposals.length;
-  file = {
-    ...file,
-    proposals: file.proposals.filter((p) => decidedProposalIds.has(p.id) || !badUndecidedRe.test(p.assetId)),
-  };
-  const prunedCount = beforePrune - file.proposals.length;
-
+  const sharp = (await import("sharp")).default;
   const { COMMONS_API, proposalFromCommonsPage } = await import("../src/lib/providers/footage/commons");
-  const UA = { "User-Agent": "Atomivid/1.0 (documentary research; https://atomivid.com)" };
+  const { licenseEligibility } = await import("../src/lib/video/long-form/verified-assets");
+  const UA = { "User-Agent": "Atomivid/1.0 (documentary curation; https://atomivid.com)" };
+  const stripHtml = (s?: string) => (s ?? "").replace(/<[^>]*>/g, " ").replace(/&[a-z]+;/gi, " ").replace(/\s+/g, " ").trim();
+  let dirty = false;
 
-  // Fetch verbatim Commons credit metadata for Hawking & Antennae Galaxies (for complete legal attribution).
-  const creditCheckTitles = [
-    "File:Physicist Stephen Hawking in Zero Gravity NASA.jpg",
-    "File:Antennae galaxies xl.jpg",
-    "File:Cosmic Microwave Background (CMB).jpeg",
-    "File:Michael Turner2011.jpg",
-  ];
-  const metaNotes: Array<Record<string, unknown>> = [];
+  // 1. Convert authentic Vera Rubin TIFF -> lossless PNG (preserving exact resolution & license).
+  let veraInfo: Record<string, unknown> = {};
   try {
-    const mp = new URLSearchParams({ action: "query", format: "json", redirects: "1", titles: creditCheckTitles.join("|"), prop: "imageinfo", iiprop: "url|size|extmetadata" });
-    const mr = await fetch(`${COMMONS_API}?${mp}`, { headers: UA });
-    if (mr.ok) {
-      const mb = (await mr.json()) as { query?: { pages?: Record<string, { title: string; imageinfo?: { width?: number; height?: number; extmetadata?: Record<string, { value?: string } | undefined> }[] }> } };
-      const st = (s?: string) => (s ?? "").replace(/<[^>]*>/g, " ").replace(/&[a-z]+;/gi, " ").replace(/\s+/g, " ").trim();
-      for (const pg of Object.values(mb.query?.pages ?? {})) {
-        const em = pg.imageinfo?.[0]?.extmetadata ?? {};
-        metaNotes.push({
-          t: pg.title.replace(/^File:/, "").slice(0, 34),
-          lic: st(em.LicenseShortName?.value).slice(0, 18),
-          art: st(em.Artist?.value).slice(0, 48),
-          attr: st(em.Attribution?.value).slice(0, 48),
-          cr: st(em.Credit?.value).slice(0, 48),
-        });
+    const vp = new URLSearchParams({
+      action: "query", format: "json", redirects: "1",
+      titles: "File:Vera Rubin measuring spectra.tif",
+      prop: "imageinfo", iiprop: "url|size|mime|extmetadata",
+    });
+    const vr = await fetch(`${COMMONS_API}?${vp}`, { headers: UA });
+    const vb = (await vr.json()) as { query?: { pages?: Record<string, { title: string; imageinfo?: { url?: string; descriptionurl?: string; width?: number; height?: number; mime?: string; extmetadata?: Record<string, { value?: string } | undefined> }[] }> } };
+    const vPage = Object.values(vb.query?.pages ?? {})[0];
+    const vInfo = vPage?.imageinfo?.[0];
+    const vMeta = vInfo?.extmetadata ?? {};
+    const vLicIn = {
+      code: stripHtml(vMeta.License?.value),
+      shortName: stripHtml(vMeta.LicenseShortName?.value),
+      restrictions: stripHtml(vMeta.Restrictions?.value),
+      usageTerms: stripHtml(vMeta.UsageTerms?.value),
+      copyrighted: stripHtml(vMeta.Copyrighted?.value),
+    };
+    const vLegal = licenseEligibility(vLicIn);
+    if (vInfo?.url && vLegal.eligible) {
+      const dl = await fetch(vInfo.url, { headers: UA, signal: AbortSignal.timeout(45_000) });
+      if (!dl.ok) throw new Error(`TIFF download HTTP ${dl.status}`);
+      const tifBuf = Buffer.from(await dl.arrayBuffer());
+      const pngBuf = await sharp(tifBuf).png({ compressionLevel: 6 }).toBuffer();
+      const pngMeta = await sharp(pngBuf).metadata();
+      const sha256 = createHash("sha256").update(pngBuf).digest("hex");
+      const storagePath = `${requestId}/curation-uploads/vera-rubin-measuring-spectra.png`;
+      if (writeProposals) {
+        const up = await supabase.storage.from("videos").upload(storagePath, pngBuf, { contentType: "image/png", upsert: true });
+        if (up.error) throw new Error(`PNG upload failed: ${up.error.message}`);
+      }
+      const signed = await supabase.storage.from("videos").createSignedUrl(storagePath, 60 * 60 * 24 * 30);
+      const artist = stripHtml(vMeta.Artist?.value) || stripHtml(vMeta.Credit?.value) || "NOIRLab / KPNO / Wikimedia Commons";
+      const assetId = "manual:vera-rubin-measuring-spectra-png";
+      const desc = stripHtml(vMeta.ImageDescription?.value).slice(0, 200);
+      const veraAsset = {
+        id: assetId,
+        source: "manual" as const,
+        sourceUrl: vInfo.descriptionurl ?? "https://commons.wikimedia.org/wiki/File:Vera_Rubin_measuring_spectra.tif",
+        mediaUrl: signed.data?.signedUrl ?? "",
+        mediaType: "image" as const,
+        mime: "image/png",
+        width: pngMeta.width ?? vInfo.width ?? 0,
+        height: pngMeta.height ?? vInfo.height ?? 0,
+        rights: { kind: vLegal.license, licenseUrl: stripHtml(vMeta.LicenseUrl?.value) || undefined },
+        creator: artist.slice(0, 120),
+        creditText: artist.slice(0, 140),
+        description: desc,
+        contentSha256: sha256,
+      };
+      if (writeProposals && veraAsset.mediaUrl && !file.proposals.some((p) => p.assetId === assetId)) {
+        const out = proposeAsset(file, { asset: veraAsset, contractKey: "IDENTITY:vera rubin", origin: "manual", now: new Date().toISOString() }, requested);
+        if ("file" in out) { file = out.file; dirty = true; }
+      }
+      veraInfo = {
+        ok: true, lic: vLegal.license, licShort: vLicIn.shortName,
+        wh: `${veraAsset.width}x${veraAsset.height}`, bytes: pngBuf.byteLength,
+        sha256, artist: artist.slice(0, 60),
+        proposalId: file.proposals.find((p) => p.assetId === assetId)?.id ?? null,
+      };
+    } else {
+      veraInfo = { ok: false, legal: vLegal, rawLic: vLicIn.shortName };
+    }
+  } catch (e) {
+    veraInfo = { ok: false, err: e instanceof Error ? e.message.slice(0, 120) : "err" };
+  }
+
+  // 2. Inspect authentic Edwin Hubble 846x1068 portrait (exact license, SHA-256, visual stats — no exception yet).
+  let hubbleInfo: Record<string, unknown> = {};
+  try {
+    const hp = new URLSearchParams({
+      action: "query", format: "json", redirects: "1",
+      titles: "File:Studio portrait photograph of Edwin Powell Hubble (cropped).JPG",
+      prop: "imageinfo", iiprop: "url|size|mime|extmetadata",
+    });
+    const hr = await fetch(`${COMMONS_API}?${hp}`, { headers: UA });
+    const hb = (await hr.json()) as { query?: { pages?: Record<string, { title: string; imageinfo?: { url?: string; descriptionurl?: string; width?: number; height?: number; mime?: string; extmetadata?: Record<string, { value?: string } | undefined> }[] }> } };
+    const hPage = Object.values(hb.query?.pages ?? {})[0];
+    const hInfo = hPage?.imageinfo?.[0];
+    const hMeta = hInfo?.extmetadata ?? {};
+    const hLicIn = {
+      code: stripHtml(hMeta.License?.value),
+      shortName: stripHtml(hMeta.LicenseShortName?.value),
+      restrictions: stripHtml(hMeta.Restrictions?.value),
+      usageTerms: stripHtml(hMeta.UsageTerms?.value),
+      copyrighted: stripHtml(hMeta.Copyrighted?.value),
+    };
+    const hLegal = licenseEligibility(hLicIn);
+    if (hInfo?.url) {
+      const dl = await fetch(hInfo.url, { headers: UA, signal: AbortSignal.timeout(30_000) });
+      const buf = Buffer.from(await dl.arrayBuffer());
+      const sha256 = createHash("sha256").update(buf).digest("hex");
+      const meta = await sharp(buf).metadata();
+      const stats = await sharp(buf).stats();
+      hubbleInfo = {
+        ok: true, title: hPage.title, lic: hLegal, licShort: hLicIn.shortName,
+        licUrl: stripHtml(hMeta.LicenseUrl?.value),
+        artist: stripHtml(hMeta.Artist?.value).slice(0, 60),
+        credit: stripHtml(hMeta.Credit?.value).slice(0, 60),
+        wh: `${meta.width}x${meta.height}`, mime: hInfo.mime, bytes: buf.byteLength,
+        stdev: +(stats.channels[0]?.stdev ?? 0).toFixed(1),
+        sha256,
+        desc: stripHtml(hMeta.ImageDescription?.value).slice(0, 120),
+      };
+    }
+  } catch (e) {
+    hubbleInfo = { ok: false, err: e instanceof Error ? e.message.slice(0, 120) : "err" };
+  }
+
+  // 3. Locate authentic galaxy rotation curve diagrams (PD/CC0/CC BY, never AI!) + verify beat-19-seq-beat-19-7 contract.
+  const shot19 = shots.find((s) => s.id === "beat-19-seq-beat-19-7");
+  const rotCurveHits: Array<Record<string, unknown>> = [];
+  try {
+    const rotTitles = [
+      "File:Rotation curve of spiral galaxy Messier 33 (Triangulum).png",
+      "File:GalacticRotation2.svg",
+      "File:M33 rotation curve HI.gif",
+      "File:Rotation curve.png",
+    ];
+    const rp = new URLSearchParams({
+      action: "query", format: "json", redirects: "1",
+      titles: rotTitles.join("|"),
+      prop: "imageinfo", iiprop: "url|size|mime|extmetadata",
+    });
+    const rr = await fetch(`${COMMONS_API}?${rp}`, { headers: UA });
+    const rb = (await rr.json()) as { query?: { pages?: Record<string, { title: string; missing?: string; imageinfo?: { url?: string; descriptionurl?: string; width?: number; height?: number; mime?: string; extmetadata?: Record<string, { value?: string } | undefined> }[] }> } };
+    for (const pg of Object.values(rb.query?.pages ?? {})) {
+      if ("missing" in pg) continue;
+      const out = proposalFromCommonsPage(pg);
+      const info = pg.imageinfo?.[0];
+      rotCurveHits.push({
+        t: pg.title.replace(/^File:/, "").slice(0, 48),
+        wh: `${info?.width ?? 0}x${info?.height ?? 0}`,
+        mime: info?.mime,
+        ok: "proposal" in out,
+        reason: "proposal" in out ? out.proposal.license.shortName : out.rejected.slice(0, 40),
+      });
+    }
+    if (rotCurveHits.filter((x) => x.ok).length === 0) {
+      const sp = new URLSearchParams({
+        action: "query", format: "json", generator: "search",
+        gsrsearch: '"rotation curve" galaxy filetype:bitmap', gsrnamespace: "6", gsrlimit: "10",
+        prop: "imageinfo", iiprop: "url|size|mime|extmetadata",
+      });
+      const sr = await fetch(`${COMMONS_API}?${sp}`, { headers: UA });
+      const sb = (await sr.json()) as { query?: { pages?: Record<string, { title: string; imageinfo?: { url?: string; descriptionurl?: string; width?: number; height?: number; mime?: string; extmetadata?: Record<string, { value?: string } | undefined> }[] }> } };
+      for (const pg of Object.values(sb.query?.pages ?? {})) {
+        const out = proposalFromCommonsPage(pg);
+        if ("proposal" in out) {
+          rotCurveHits.push({ t: pg.title.replace(/^File:/, "").slice(0, 48), wh: `${out.proposal.width}x${out.proposal.height}`, mime: out.proposal.mime, ok: true, reason: out.proposal.license.shortName });
+        }
       }
     }
   } catch { /* ignore */ }
 
-  type RawPage = { title: string; missing?: string; imageinfo?: { url?: string; descriptionurl?: string; width?: number; height?: number; mime?: string; extmetadata?: Record<string, { value?: string } | undefined> }[] };
-  async function fetchCategoryFiles(cat: string): Promise<RawPage[]> {
-    const p = new URLSearchParams({
-      action: "query", format: "json", generator: "categorymembers",
-      gcmtitle: cat, gcmtype: "file", gcmlimit: "50",
-      prop: "imageinfo", iiprop: "url|size|mime|extmetadata",
-    });
-    const r = await fetch(`${COMMONS_API}?${p}`, { headers: UA });
-    if (!r.ok) return [];
-    const b = (await r.json()) as { query?: { pages?: Record<string, RawPage> } };
-    return Object.values(b.query?.pages ?? {});
-  }
-  async function fetchSearchFiles(q: string): Promise<RawPage[]> {
-    const p = new URLSearchParams({
-      action: "query", format: "json", generator: "search",
-      gsrsearch: `${q} filetype:bitmap`, gsrnamespace: "6", gsrlimit: "40",
-      prop: "imageinfo", iiprop: "url|size|mime|extmetadata",
-    });
-    const r = await fetch(`${COMMONS_API}?${p}`, { headers: UA });
-    if (!r.ok) return [];
-    const b = (await r.json()) as { query?: { pages?: Record<string, RawPage> } };
-    return Object.values(b.query?.pages ?? {});
-  }
-
-  const PORTRAIT_SPECS: Record<string, { cats: string[]; searches: string[]; reqRe: RegExp; rejectRe: RegExp }> = {
-    "IDENTITY:edwin hubble": {
-      cats: ["Category:Edwin Hubble", "Category:Edwin Powell Hubble"],
-      searches: ["Edwin Hubble", "Edwin Powell Hubble", "Edwin P. Hubble"],
-      reqRe: /\bhubble\b/i,
-      rejectRe: /\b(house|home|telescope|nebula|memorial|bridge|street|plaque|grave|replica|space\s+telescope|heritage|aldrin|apollo|galaxy|deep\s+field|diagram|graph|velocity|relation|constant|stamp|coin|bust|statue|painting|drawing|caricature|chart|plot|map|book|signature|letter|manuscript|note|observatory|building|dome|lawn|garden)\b/i,
-    },
-    "IDENTITY:vera rubin": {
-      cats: ["Category:Vera Rubin", "Category:Vera C. Rubin"],
-      searches: ["Vera Rubin", "Vera C. Rubin", "Vera Cooper Rubin", "Vera Rubin Medal"],
-      reqRe: /\brubin\b/i,
-      rejectRe: /\b(observatory|telescope|snow|building|site|dome|construction|aerial|ridge|summit|mashpee|accounts|dpla|diagram|graph|curve|rotation|galaxy|plaque|stamp|coin|poster|logo|award\s+list|chart|plot|cerro|pachon|chile|lsst|mirror|camera|construction)\b/i,
-    },
-  };
-
-  let idx = 0;
-  let totalAdded = 0;
-  const addedList: Array<Record<string, unknown>> = [];
-  const exactDiag: Array<Record<string, unknown>> = [];
-  for (const [key, req] of requested.entries()) {
-    idx++;
-    const label = req.contract.kind === "IDENTITY" ? req.contract.name : req.contract.proposition.slice(0, 70);
-    const existingProposals = file.proposals.filter((p) => contractKey(p.contract) === key).length;
-    const spec = PORTRAIT_SPECS[key];
-    if (!spec) {
-      reportItems.push({ idx, kind: req.contract.kind, label, shotCount: req.shotIds.length, approved: approvedKeys.has(key), existingProposals, addedProposals: 0, queriesTried: [], rejectedSample: [], error: null });
-      continue;
-    }
-
-    let added = 0;
-    const rejectedSample: string[] = [];
-    const seenTitles = new Set<string>();
-    const pages: RawPage[] = [];
-    for (const c of spec.cats) {
-      const got = await fetchCategoryFiles(c).catch(() => []);
-      for (const pg of got) if (!seenTitles.has(pg.title)) { seenTitles.add(pg.title); pages.push(pg); }
-      await new Promise((r) => setTimeout(r, 200));
-    }
-    for (const s of spec.searches) {
-      const got = await fetchSearchFiles(s).catch(() => []);
-      for (const pg of got) if (!seenTitles.has(pg.title)) { seenTitles.add(pg.title); pages.push(pg); }
-      await new Promise((r) => setTimeout(r, 200));
-    }
-
-    // Track best candidates including any rejected by size/license so we report exact Commons availability.
-    const nearMisses: string[] = [];
-    for (const page of pages) {
-      const info = page.imageinfo?.[0];
-      const em = info?.extmetadata ?? {};
-      const desc = (em.ImageDescription?.value ?? "").replace(/<[^>]*>/g, " ").slice(0, 120);
-      const hay = `${page.title} ${desc}`;
-      if (!spec.reqRe.test(hay) || spec.rejectRe.test(hay)) continue;
-      // Extra guard for Vera Rubin: require "vera" somewhere in title or description.
-      if (key === "IDENTITY:vera rubin" && !/\bvera\b/i.test(hay)) continue;
-      // Extra guard for Edwin Hubble: require "edwin" or "e. p." or "e.p." in title or description.
-      if (key === "IDENTITY:edwin hubble" && !/\b(edwin|e\.\s*p\.?)\b/i.test(hay)) continue;
-
-      const pOut = proposalFromCommonsPage(page);
-      if (!("proposal" in pOut)) {
-        if (nearMisses.length < 4) nearMisses.push(`${page.title.replace(/^File:/, "").slice(0, 32)} (${info?.width ?? 0}x${info?.height ?? 0}: ${pOut.rejected.slice(0, 28)})`);
-        rejectedSample.push(`${page.title}: ${pOut.rejected}`);
-        continue;
-      }
-      if (added >= 3) continue;
-      const prop = pOut.proposal;
-      const converted = assetFromProposal(prop);
-      if (!("asset" in converted)) continue;
-      if (file.proposals.some((p) => p.assetId === converted.asset.id && contractKey(p.contract) === key)) continue;
-      const out = proposeAsset(file, { asset: converted.asset, contractKey: key, origin: "commons", now: new Date().toISOString() }, requested);
-      if ("file" in out && out.file.proposals.length > file.proposals.length) {
-        file = out.file;
-        added++;
-        totalAdded++;
-        const cred = (converted.asset.creditText || converted.asset.creator || "").replace(/[\r\n]+/g, " ").replace(/https?:\/\/\S+/g, "").slice(0, 44);
-        addedList.push({
-          k: key.slice(0, 24),
-          file: prop.title.replace(/^File:/, "").slice(0, 44),
-          lic: converted.asset.rights.kind,
-          wh: `${converted.asset.width}x${converted.asset.height}`,
-          cred,
-        });
-      }
-    }
-    exactDiag.push({ k: key, scanned: pages.length, added, nearMisses });
-    reportItems.push({ idx, kind: req.contract.kind, label, shotCount: req.shotIds.length, approved: approvedKeys.has(key), existingProposals, addedProposals: added, queriesTried: [...spec.cats, ...spec.searches], rejectedSample: rejectedSample.slice(0, 3), error: null });
-  }
-
-  if (writeProposals && (totalAdded > 0 || prunedCount > 0)) {
+  // Save clean curation file if Vera Rubin PNG proposal was added.
+  if (writeProposals && dirty) {
     const { error: upErr } = await supabase.storage
       .from("videos")
       .upload(CURATION_FILE_PATH(requestId), Buffer.from(JSON.stringify(file, null, 1)), { contentType: "application/json", cacheControl: "0", upsert: true });
-    if (upErr) throw new Error(`Failed saving curation proposals: ${upErr.message}`);
+    if (upErr) throw new Error(`Failed saving curation.json: ${upErr.message}`);
   }
 
-  const missing = reportItems.filter((i) => !i.approved && i.existingProposals + i.addedProposals === 0);
-  const summary = {
-    requestId,
-    writeProposals,
-    savedToStorage: writeProposals && (totalAdded > 0 || prunedCount > 0),
-    totalContracts: reportItems.length,
-    alreadyApproved: reportItems.filter((i) => i.approved).length,
-    withCandidates: reportItems.filter((i) => !i.approved && i.existingProposals + i.addedProposals > 0).length,
-    missingCandidates: missing.length,
-    totalAdded,
-    totalProposalsInFile: file.proposals.length,
-    totalDecisionsInFile: file.decisions.length,
+  // Gather exact proposal IDs for Hans's direct clickable curation links.
+  const pickPid = (re: RegExp, key?: string) =>
+    file.proposals.find((p) => (!key || contractKey(p.contract) === key) && re.test(p.assetId))?.id ?? null;
+  const directLinks = {
+    hubbleTensionInfoPD: pickPid(/Infographic_on_Hubble_Constant/i, "EVIDENCE:web-1+web-6"),
+    hubbleTensionThreeSteps: pickPid(/Three_steps_to_the_Hubble_constant/i, "EVIDENCE:web-1+web-6"),
+    antennaeALMA: pickPid(/Antennae_Galaxies_composite/i, "EVIDENCE:web-6"),
+    antennaeReloaded: pickPid(/Antennae_Galaxies_reloaded/i, "EVIDENCE:web-6"),
+    veraRubinPNG: pickPid(/vera-rubin-measuring-spectra-png/i, "IDENTITY:vera rubin"),
+    hawkingZeroG: pickPid(/Stephen_Hawking_in_Zero_Gravity/i, "IDENTITY:stephen hawking"),
   };
-  await fs.writeFile(path.join(outDir, "curation-prep.json"), JSON.stringify({ summary, metaNotes, addedList, exactDiag, items: reportItems }, null, 2));
-  console.log("CERT_CURATION_PREP", JSON.stringify({ summary, metaNotes, addedList, exactDiag }, null, 2));
 
-  const annot = (title: string, data: unknown) => {
-    const clean = JSON.stringify(data).replace(/[\r\n]+/g, " ").replace(/https?:\/\/\S+/g, "[url]").slice(0, 950);
-    console.log(`::notice title=${title}::${clean}`);
-  };
-  annot("v6-curation-summary", { ...summary, prunedCount });
-  for (let i = 0; i < addedList.length; i += 3) {
-    annot(`v6-new-portraits-${i + 1}`, addedList.slice(i, i + 3));
-  }
-  if (exactDiag.length > 0) annot("v6-portrait-scan", exactDiag);
-  if (metaNotes.length > 0) annot("v6-credit-meta", metaNotes);
+  console.log(`::notice title=v6-vera-png::${JSON.stringify(veraInfo).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
+  console.log(`::notice title=v6-hubble-846::${JSON.stringify(hubbleInfo).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
+  console.log(`::notice title=v6-rotcurve::${JSON.stringify({ shot19Ev: (shot19?.anchoredVisual as { evidence?: unknown } | undefined)?.evidence ?? null, hits: rotCurveHits.slice(0, 5) }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
+  console.log(`::notice title=v6-direct-pids::${JSON.stringify(directLinks).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
 }
 
 async function modeBootstrapRecraftStyle(supabase: SupabaseClient) {

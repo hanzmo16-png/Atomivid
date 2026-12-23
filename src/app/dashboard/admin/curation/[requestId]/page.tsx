@@ -14,8 +14,15 @@ export const dynamic = "force-dynamic";
  * contrato exacto aparece junto a la imagen; solo se puede APROBAR o RECHAZAR
  * ESTE vínculo. Sin aprobación en bloque, sin editor de regiones.
  */
-export default async function AssetCurationPage({ params }: { params: Promise<{ requestId: string }> }) {
+export default async function AssetCurationPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ requestId: string }>;
+  searchParams: Promise<{ proposal?: string }>;
+}) {
   const { requestId } = await params;
+  const { proposal: requestedProposalId } = await searchParams;
   const supabase = await createClient();
   const {
     data: { user },
@@ -25,8 +32,9 @@ export default async function AssetCurationPage({ params }: { params: Promise<{ 
   const ctx = await loadCurationContext(requestId);
   if (!ctx) notFound();
 
-  const review = nextReview(ctx.file, ctx.requested);
-  const remaining = pendingReviews(ctx.file, ctx.requested).length;
+  const pending = pendingReviews(ctx.file, ctx.requested);
+  const review = (requestedProposalId ? pending.find((r) => r.proposal.id === requestedProposalId) : undefined) ?? nextReview(ctx.file, ctx.requested);
+  const remaining = pending.length;
   const approvals = activeApprovals(ctx.file);
   const approvedKeys = new Set(approvals.map((d) => d.contractKey));
   const totalContracts = ctx.requested.size;
