@@ -476,7 +476,7 @@ test("Risk 2: resolveStockAnchored rejects cached curated stock when revoked, cr
   const identify = async (buf: Buffer) => ({ sha256: createHash("sha256").update(buf).digest("hex") });
   const curatedFootage: FootageProvider = {
     name: "pexels-video-first",
-    async fetchFootage() { return null; },
+    async fetchFootage() { throw new Error("no video footage"); },
     async searchImageCandidates() { return []; },
     async downloadFootage() { return imgBuf; },
   };
