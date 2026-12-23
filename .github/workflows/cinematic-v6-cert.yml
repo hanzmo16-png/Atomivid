@@ -82,7 +82,7 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           RUNWAY_API_KEY: ${{ secrets.RUNWAY_API_KEY }}
           PRICING_ELEVENLABS_USD_PER_1K_CHARS: '0.2'
-          VIDEO_PROVIDER: veo
+          VIDEO_PROVIDER: runway
           PREMIUM_CLIPS_ENABLED: 'true'
           LONG_FORM_AI_VIDEO_ENABLED: 'true'
           CINEMATIC_V6_ENABLED_EMAILS: ${{ secrets.CINEMATIC_V6_ENABLED_EMAILS }}
