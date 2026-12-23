@@ -451,3 +451,22 @@ test("K: Gucci offline — A sin registro (fallo verdadero), B registro mínimo 
   assert.equal(c.deliverable, false, "un retrato no es cobertura de prueba: HERO_EVIDENCE_COVERAGE_MISSING");
   assert.equal(networkCalls, 0);
 });
+
+test("Excepción histórica puntual Edwin Hubble (846×1068, PD, SHA-256 fijo) no debilita la regla global de 1280 px", () => {
+  const base = {
+    id: "manual:edwin-hubble-hagemeyer-1931-pd",
+    source: "manual" as const,
+    sourceUrl: "https://commons.wikimedia.org/wiki/File:Studio_portrait_photograph_of_Edwin_Powell_Hubble_(cropped).JPG",
+    mediaUrl: "https://example.com/hubble.jpg",
+    mediaType: "image" as const,
+    mime: "image/jpeg",
+    width: 846,
+    height: 1068,
+    rights: { kind: "PD" as const },
+    contentSha256: "1ce864756d64e1d602e79b1c0bf7ad11eb083ab84e620a239e460f9ec55829ab",
+  };
+  assert.deepEqual(validateAsset(base), []);
+  assert.ok(validateAsset({ ...base, contentSha256: "0".repeat(64) }).some((r) => r.includes("1280")), "SHA alterado se rechaza");
+  assert.ok(validateAsset({ ...base, sourceUrl: "https://commons.wikimedia.org/wiki/File:Otro.jpg" }).some((r) => r.includes("1280")), "otro archivo 846x1068 se rechaza");
+  assert.ok(validateAsset({ ...base, rights: { kind: "CC_BY" as const } }).some((r) => r.includes("1280")), "otra licencia se rechaza");
+});

@@ -219,6 +219,38 @@ export function assetFingerprint(asset: CuratableAsset): string {
 }
 
 /**
+ * Single-asset, owner-authorized (2026-12-23) historical portrait exception:
+ * Johan Hagemeyer's studio portrait of Edwin Powell Hubble (Public domain,
+ * Huntington Library, 846×1068 px). Global HERO_MIN_LONG_SIDE_PX = 1280 stays
+ * strictly unchanged for every other asset in Atomivid.
+ */
+const PINNED_HISTORICAL_PORTRAIT_EXCEPTIONS: ReadonlyArray<{
+  sourceUrlMatch: RegExp;
+  sha256: string;
+  width: number;
+  height: number;
+}> = [
+  {
+    sourceUrlMatch: /Studio_portrait_photograph_of_Edwin_Powell_Hubble_\(cropped\)\.JPG$/i,
+    sha256: "1ce864756d64e1d602e79b1c0bf7ad11eb083ab84e620a239e460f9ec55829ab",
+    width: 846,
+    height: 1068,
+  },
+];
+
+function matchesPinnedHistoricalException(asset: CuratableAsset): boolean {
+  if (!asset.contentSha256 || !asset.sourceUrl) return false;
+  return PINNED_HISTORICAL_PORTRAIT_EXCEPTIONS.some(
+    (ex) =>
+      ex.sourceUrlMatch.test(asset.sourceUrl) &&
+      ex.sha256 === asset.contentSha256!.toLowerCase() &&
+      ex.width === asset.width &&
+      ex.height === asset.height &&
+      asset.rights?.kind === "PD",
+  );
+}
+
+/**
  * ¿Puede este recurso llegar a aprobación? LEGAL + QUALITY + derechos. Con
  * `forApproval`, además el crédito CC BY (del recurso o aprobado por el curador).
  */
@@ -242,7 +274,7 @@ export function validateAsset(asset: CuratableAsset, opts: { forApproval?: boole
     else if (rights && legal.license !== rights.kind) reasons.push(`licencia declarada (${rights.kind}) ≠ licencia de la fuente (${legal.license})`);
   }
   const quality = qualityEligibility({ width: asset.width, height: asset.height, mime: asset.mime });
-  if (quality.status === "QUALITY_INELIGIBLE") reasons.push(`calidad: ${quality.reason}`);
+  if (quality.status === "QUALITY_INELIGIBLE" && !matchesPinnedHistoricalException(asset)) reasons.push(`calidad: ${quality.reason}`);
   if (asset.mediaType !== (asset.mime?.startsWith("video/") ? "video" : "image")) reasons.push("tipo de medio incoherente con el MIME");
   for (const r of asset.regions ?? []) {
     if (![r.x, r.y, r.w, r.h].every((v) => Number.isFinite(v) && v >= 0 && v <= 1) || r.x + r.w > 1 + 1e-9 || r.y + r.h > 1 + 1e-9) reasons.push(`región fuera de 0–1 (${r.label})`);

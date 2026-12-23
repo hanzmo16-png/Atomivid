@@ -1232,7 +1232,7 @@ async function modePrepareCuration(supabase: SupabaseClient) {
     veraInfo = { ok: false, err: e instanceof Error ? e.message.slice(0, 120) : "err" };
   }
 
-  // 2. Inspect authentic Edwin Hubble 846x1068 portrait (exact license, SHA-256, visual stats — no exception yet).
+  // 2. Upload & propose authentic Edwin Hubble 846x1068 PD portrait (exact SHA-256 pinned single-asset exception).
   let hubbleInfo: Record<string, unknown> = {};
   try {
     const hp = new URLSearchParams({
@@ -1253,74 +1253,137 @@ async function modePrepareCuration(supabase: SupabaseClient) {
       copyrighted: stripHtml(hMeta.Copyrighted?.value),
     };
     const hLegal = licenseEligibility(hLicIn);
-    if (hInfo?.url) {
+    if (hInfo?.url && hLegal.eligible && hLegal.license === "PD") {
       const dl = await fetch(hInfo.url, { headers: UA, signal: AbortSignal.timeout(30_000) });
       const buf = Buffer.from(await dl.arrayBuffer());
       const sha256 = createHash("sha256").update(buf).digest("hex");
       const meta = await sharp(buf).metadata();
       const stats = await sharp(buf).stats();
-      hubbleInfo = {
-        ok: true, title: hPage.title, lic: hLegal, licShort: hLicIn.shortName,
-        licUrl: stripHtml(hMeta.LicenseUrl?.value),
-        artist: stripHtml(hMeta.Artist?.value).slice(0, 60),
-        credit: stripHtml(hMeta.Credit?.value).slice(0, 60),
-        wh: `${meta.width}x${meta.height}`, mime: hInfo.mime, bytes: buf.byteLength,
-        stdev: +(stats.channels[0]?.stdev ?? 0).toFixed(1),
-        sha256,
-        desc: stripHtml(hMeta.ImageDescription?.value).slice(0, 120),
+      const hPath = `${requestId}/curation-uploads/edwin-hubble-hagemeyer-1931.jpg`;
+      if (writeProposals) {
+        const up = await supabase.storage.from("videos").upload(hPath, buf, { contentType: "image/jpeg", upsert: true });
+        if (up.error) throw new Error(`Hubble upload failed: ${up.error.message}`);
+      }
+      const signed = await supabase.storage.from("videos").createSignedUrl(hPath, 60 * 60 * 24 * 30);
+      const assetId = "manual:edwin-hubble-hagemeyer-1931-pd";
+      const hubbleAsset = {
+        id: assetId,
+        source: "manual" as const,
+        sourceUrl: hInfo.descriptionurl ?? "https://commons.wikimedia.org/wiki/File:Studio_portrait_photograph_of_Edwin_Powell_Hubble_(cropped).JPG",
+        mediaUrl: signed.data?.signedUrl ?? "",
+        mediaType: "image" as const,
+        mime: "image/jpeg",
+        width: meta.width ?? 846,
+        height: meta.height ?? 1068,
+        rights: { kind: "PD" as const },
+        creator: "Johan Hagemeyer (Camera Portraits Carmel)",
+        creditText: "Johan Hagemeyer / Huntington Library (Public Domain)",
+        description: "Studio Portrait of Edwin Powell Hubble (cropped), 846×1068 px, Public Domain — excepción puntual autorizada por Hans.",
+        contentSha256: sha256,
       };
+      if (writeProposals && hubbleAsset.mediaUrl && !file.proposals.some((p) => p.assetId === assetId)) {
+        const out = proposeAsset(file, { asset: hubbleAsset, contractKey: "IDENTITY:edwin hubble", origin: "manual", now: new Date().toISOString() }, requested);
+        if ("file" in out) { file = out.file; dirty = true; }
+        else throw new Error(`Hubble proposeAsset rejected: ${out.error}`);
+      }
+      hubbleInfo = {
+        ok: true, lic: hLegal.license, wh: `${hubbleAsset.width}x${hubbleAsset.height}`,
+        stdev: +(stats.channels[0]?.stdev ?? 0).toFixed(1), sha256,
+        proposalId: file.proposals.find((p) => p.assetId === assetId)?.id ?? null,
+      };
+    } else {
+      hubbleInfo = { ok: false, legal: hLegal };
     }
   } catch (e) {
-    hubbleInfo = { ok: false, err: e instanceof Error ? e.message.slice(0, 120) : "err" };
+    hubbleInfo = { ok: false, err: e instanceof Error ? e.message.slice(0, 140) : "err" };
   }
 
-  // 3. Locate authentic galaxy rotation curve diagrams (PD/CC0/CC BY, never AI!) + verify beat-19-seq-beat-19-7 contract.
-  const shot19 = shots.find((s) => s.id === "beat-19-seq-beat-19-7");
-  const rotCurveHits: Array<Record<string, unknown>> = [];
+  // 3. Authentic galaxy rotation curve diagram (PD/CC0/CC BY, never AI!) -> rasterize SVG vector to crisp 2000x1200 PNG.
+  let rotInfo: Record<string, unknown> = {};
   try {
-    const rotTitles = [
-      "File:Rotation curve of spiral galaxy Messier 33 (Triangulum).png",
-      "File:GalacticRotation2.svg",
-      "File:M33 rotation curve HI.gif",
-      "File:Rotation curve.png",
-    ];
     const rp = new URLSearchParams({
       action: "query", format: "json", redirects: "1",
-      titles: rotTitles.join("|"),
+      titles: "File:GalacticRotation2.svg",
       prop: "imageinfo", iiprop: "url|size|mime|extmetadata",
     });
     const rr = await fetch(`${COMMONS_API}?${rp}`, { headers: UA });
-    const rb = (await rr.json()) as { query?: { pages?: Record<string, { title: string; missing?: string; imageinfo?: { url?: string; descriptionurl?: string; width?: number; height?: number; mime?: string; extmetadata?: Record<string, { value?: string } | undefined> }[] }> } };
-    for (const pg of Object.values(rb.query?.pages ?? {})) {
-      if ("missing" in pg) continue;
-      const out = proposalFromCommonsPage(pg);
-      const info = pg.imageinfo?.[0];
-      rotCurveHits.push({
-        t: pg.title.replace(/^File:/, "").slice(0, 48),
-        wh: `${info?.width ?? 0}x${info?.height ?? 0}`,
-        mime: info?.mime,
-        ok: "proposal" in out,
-        reason: "proposal" in out ? out.proposal.license.shortName : out.rejected.slice(0, 40),
-      });
-    }
-    if (rotCurveHits.filter((x) => x.ok).length === 0) {
-      const sp = new URLSearchParams({
-        action: "query", format: "json", generator: "search",
-        gsrsearch: '"rotation curve" galaxy filetype:bitmap', gsrnamespace: "6", gsrlimit: "10",
-        prop: "imageinfo", iiprop: "url|size|mime|extmetadata",
-      });
-      const sr = await fetch(`${COMMONS_API}?${sp}`, { headers: UA });
-      const sb = (await sr.json()) as { query?: { pages?: Record<string, { title: string; imageinfo?: { url?: string; descriptionurl?: string; width?: number; height?: number; mime?: string; extmetadata?: Record<string, { value?: string } | undefined> }[] }> } };
-      for (const pg of Object.values(sb.query?.pages ?? {})) {
-        const out = proposalFromCommonsPage(pg);
-        if ("proposal" in out) {
-          rotCurveHits.push({ t: pg.title.replace(/^File:/, "").slice(0, 48), wh: `${out.proposal.width}x${out.proposal.height}`, mime: out.proposal.mime, ok: true, reason: out.proposal.license.shortName });
-        }
+    const rb = (await rr.json()) as { query?: { pages?: Record<string, { title: string; imageinfo?: { url?: string; descriptionurl?: string; width?: number; height?: number; mime?: string; extmetadata?: Record<string, { value?: string } | undefined> }[] }> } };
+    const rPage = Object.values(rb.query?.pages ?? {})[0];
+    const rInfo = rPage?.imageinfo?.[0];
+    const rMeta = rInfo?.extmetadata ?? {};
+    const rLicIn = {
+      code: stripHtml(rMeta.License?.value),
+      shortName: stripHtml(rMeta.LicenseShortName?.value),
+      restrictions: stripHtml(rMeta.Restrictions?.value),
+      usageTerms: stripHtml(rMeta.UsageTerms?.value),
+      copyrighted: stripHtml(rMeta.Copyrighted?.value),
+    };
+    const rLegal = licenseEligibility(rLicIn);
+    if (rInfo?.url && rLegal.eligible) {
+      const dl = await fetch(rInfo.url, { headers: UA, signal: AbortSignal.timeout(30_000) });
+      const svgBuf = Buffer.from(await dl.arrayBuffer());
+      const pngBuf = await sharp(svgBuf, { density: 576 }).resize({ width: 2000, withoutEnlargement: false }).flatten({ background: { r: 255, g: 255, b: 255 } }).png().toBuffer();
+      const pngMeta = await sharp(pngBuf).metadata();
+      const sha256 = createHash("sha256").update(pngBuf).digest("hex");
+      const rPath = `${requestId}/curation-uploads/galaxy-rotation-curve.png`;
+      if (writeProposals) {
+        const up = await supabase.storage.from("videos").upload(rPath, pngBuf, { contentType: "image/png", upsert: true });
+        if (up.error) throw new Error(`Rotation curve upload failed: ${up.error.message}`);
       }
+      const signed = await supabase.storage.from("videos").createSignedUrl(rPath, 60 * 60 * 24 * 30);
+      const artist = stripHtml(rMeta.Artist?.value) || "Wikimedia Commons";
+      const assetId = "manual:galaxy-rotation-curve-galactic-rotation2-png";
+      const rotAsset = {
+        id: assetId,
+        source: "manual" as const,
+        sourceUrl: rInfo.descriptionurl ?? "https://commons.wikimedia.org/wiki/File:GalacticRotation2.svg",
+        mediaUrl: signed.data?.signedUrl ?? "",
+        mediaType: "image" as const,
+        mime: "image/png",
+        width: pngMeta.width ?? 2000,
+        height: pngMeta.height ?? 1200,
+        rights: { kind: rLegal.license, licenseUrl: stripHtml(rMeta.LicenseUrl?.value) || undefined },
+        creator: artist.slice(0, 120),
+        creditText: artist.slice(0, 140),
+        description: "Galaxy rotation curve (observed flat curve vs expected Keplerian curve) — vectorized scientific diagram rasterized cleanly from Wikimedia Commons GalacticRotation2.svg.",
+        contentSha256: sha256,
+      };
+      if (writeProposals && rotAsset.mediaUrl && !file.proposals.some((p) => p.assetId === assetId)) {
+        const out = proposeAsset(file, { asset: rotAsset, contractKey: "EVIDENCE:web-6", origin: "manual", now: new Date().toISOString() }, requested);
+        if ("file" in out) { file = out.file; dirty = true; }
+      }
+      rotInfo = {
+        ok: true, lic: rLegal.license, licShort: rLicIn.shortName,
+        wh: `${rotAsset.width}x${rotAsset.height}`, artist: artist.slice(0, 60),
+        sha256, proposalId: file.proposals.find((p) => p.assetId === assetId)?.id ?? null,
+      };
+    } else {
+      rotInfo = { ok: false, legal: rLegal, licShort: rLicIn.shortName, rawMime: rInfo?.mime };
     }
-  } catch { /* ignore */ }
+  } catch (e) {
+    rotInfo = { ok: false, err: e instanceof Error ? e.message.slice(0, 140) : "err" };
+  }
 
-  // Save clean curation file if Vera Rubin PNG proposal was added.
+  // 4. Create clean-credit Hawking proposal referencing the SAME verified NASA Zero-G photo (no auto-approval!).
+  let hawkingPid: string | null = null;
+  const origHawking = file.assets.find((a) => /Stephen.*Hawking.*Zero.*Gravity/i.test(`${a.id} ${a.sourceUrl}`));
+  if (origHawking) {
+    const hCreditId = "manual:stephen-hawking-nasa-zerog-credit-clean";
+    const cleanHawking = {
+      ...structuredClone(origHawking),
+      id: hCreditId,
+      source: "manual" as const,
+      creator: "Jim Campbell/Aero-News Network",
+      creditText: "NASA / Jim Campbell / Aero-News Network (CC BY 3.0)",
+      rights: { kind: "CC_BY" as const, licenseUrl: origHawking.rights.licenseUrl ?? "https://creativecommons.org/licenses/by/3.0/" },
+    };
+    if (writeProposals && !file.proposals.some((p) => p.assetId === hCreditId)) {
+      const out = proposeAsset(file, { asset: cleanHawking, contractKey: "IDENTITY:stephen hawking", origin: "manual", now: new Date().toISOString() }, requested);
+      if ("file" in out) { file = out.file; dirty = true; }
+    }
+    hawkingPid = file.proposals.find((p) => p.assetId === hCreditId)?.id ?? null;
+  }
+
   if (writeProposals && dirty) {
     const { error: upErr } = await supabase.storage
       .from("videos")
@@ -1328,21 +1391,24 @@ async function modePrepareCuration(supabase: SupabaseClient) {
     if (upErr) throw new Error(`Failed saving curation.json: ${upErr.message}`);
   }
 
-  // Gather exact proposal IDs for Hans's direct clickable curation links.
-  const pickPid = (re: RegExp, key?: string) =>
-    file.proposals.find((p) => (!key || contractKey(p.contract) === key) && re.test(p.assetId))?.id ?? null;
+  // Dump exact matching proposal IDs for Hans's direct clickable URLs.
+  const findPid = (re: RegExp, key: string) => {
+    const matches = file.proposals.filter((p) => contractKey(p.contract) === key && re.test(`${p.assetId} ${file.assets.find((a) => a.id === p.assetId)?.sourceUrl ?? ""}`));
+    return matches[matches.length - 1]?.id ?? null;
+  };
   const directLinks = {
-    hubbleTensionInfoPD: pickPid(/Infographic_on_Hubble_Constant/i, "EVIDENCE:web-1+web-6"),
-    hubbleTensionThreeSteps: pickPid(/Three_steps_to_the_Hubble_constant/i, "EVIDENCE:web-1+web-6"),
-    antennaeALMA: pickPid(/Antennae_Galaxies_composite/i, "EVIDENCE:web-6"),
-    antennaeReloaded: pickPid(/Antennae_Galaxies_reloaded/i, "EVIDENCE:web-6"),
-    veraRubinPNG: pickPid(/vera-rubin-measuring-spectra-png/i, "IDENTITY:vera rubin"),
-    hawkingZeroG: pickPid(/Stephen_Hawking_in_Zero_Gravity/i, "IDENTITY:stephen hawking"),
+    hubbleTensionInfoPD: findPid(/Infographic.*Hubble.*Constant|2020-04-4600/i, "EVIDENCE:web-1+web-6"),
+    hubbleTensionThreeSteps: findPid(/Three.*steps.*Hubble/i, "EVIDENCE:web-1+web-6"),
+    antennaeALMA: findPid(/Antennae.*composite|ALMA/i, "EVIDENCE:web-6"),
+    antennaeReloaded: findPid(/Antennae.*reloaded/i, "EVIDENCE:web-6"),
+    rotCurvePNG: findPid(/galaxy-rotation-curve/i, "EVIDENCE:web-6"),
+    veraRubinPNG: findPid(/vera-rubin-measuring-spectra-png/i, "IDENTITY:vera rubin"),
+    edwinHubble846: findPid(/edwin-hubble-hagemeyer-1931-pd/i, "IDENTITY:edwin hubble"),
+    hawkingCleanCredit: hawkingPid,
   };
 
-  console.log(`::notice title=v6-vera-png::${JSON.stringify(veraInfo).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
   console.log(`::notice title=v6-hubble-846::${JSON.stringify(hubbleInfo).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
-  console.log(`::notice title=v6-rotcurve::${JSON.stringify({ shot19Ev: (shot19?.anchoredVisual as { evidence?: unknown } | undefined)?.evidence ?? null, hits: rotCurveHits.slice(0, 5) }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
+  console.log(`::notice title=v6-rotcurve::${JSON.stringify(rotInfo).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
   console.log(`::notice title=v6-direct-pids::${JSON.stringify(directLinks).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
 }
 
