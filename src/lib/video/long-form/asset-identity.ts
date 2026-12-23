@@ -44,11 +44,15 @@ export type AssetIdentity = {
   sha256?: string;
   /** dHash 64 bits en hex (16 caracteres). */
   dhash?: string;
+  /** dHash 256 bits (17×16, 64 caracteres hex): evita falsos positivos entre escenas distintas que comparten encuadre/viñeta. */
+  dhash256?: string;
   /** Por qué no hay dHash, si falta (p. ej. "sharp_unavailable"). */
   dhashUnavailable?: string;
 };
 
 export const PERCEPTUAL_DUPLICATE_MAX_DISTANCE = 6;
+/** 256 bits (17×16): ≤20 bits (~7.8%) atrapa redimensionado/recompresión sin confundir escenas distintas del mismo estilo. */
+export const PERCEPTUAL_256_DUPLICATE_MAX_DISTANCE = 20;
 
 export function canonicalizeUrl(url: string | undefined): string | undefined {
   if (!url) return undefined;
@@ -76,17 +80,37 @@ export function hammingHex(a: string, b: string): number {
   return d + Math.abs(a.length - b.length) * 4;
 }
 
-/** dHash de una imagen (9×8 en escala de grises, gradiente horizontal). */
-export async function dhashImage(buffer: Buffer): Promise<string> {
+/** Decide si dos identidades son duplicado perceptual: prefiere dHash-256 si ambas lo tienen; si no, usa dHash-64 heredado. */
+export function perceptualDuplicate(a: Pick<AssetIdentity, "dhash" | "dhash256">, b: Pick<AssetIdentity, "dhash" | "dhash256">): boolean {
+  if (a.dhash256 && b.dhash256) {
+    return hammingHex(a.dhash256, b.dhash256) <= PERCEPTUAL_256_DUPLICATE_MAX_DISTANCE;
+  }
+  if (a.dhash && b.dhash) {
+    return hammingHex(a.dhash, b.dhash) <= PERCEPTUAL_DUPLICATE_MAX_DISTANCE;
+  }
+  return false;
+}
+
+async function computeDhash(buffer: Buffer, width: number, height: number): Promise<string> {
   const sharp = (await import("sharp")).default;
-  const raw = await sharp(buffer).grayscale().resize(9, 8, { fit: "fill" }).raw().toBuffer();
+  const raw = await sharp(buffer).grayscale().resize(width, height, { fit: "fill" }).raw().toBuffer();
   let bits = "";
-  for (let y = 0; y < 8; y++) {
-    for (let x = 0; x < 8; x++) bits += raw[y * 9 + x] > raw[y * 9 + x + 1] ? "1" : "0";
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width - 1; x++) bits += raw[y * width + x] > raw[y * width + x + 1] ? "1" : "0";
   }
   let hex = "";
-  for (let i = 0; i < 64; i += 4) hex += parseInt(bits.slice(i, i + 4), 2).toString(16);
+  for (let i = 0; i < bits.length; i += 4) hex += parseInt(bits.slice(i, i + 4), 2).toString(16);
   return hex;
+}
+
+/** dHash de una imagen (9×8 en escala de grises, gradiente horizontal). */
+export async function dhashImage(buffer: Buffer): Promise<string> {
+  return computeDhash(buffer, 9, 8);
+}
+
+/** dHash de mayor detalle (17×16 = 256 bits) para distinguir escenas diferentes con el mismo estilo/viñeta. */
+export async function dhash256Image(buffer: Buffer): Promise<string> {
+  return computeDhash(buffer, 17, 16);
 }
 
 /**
@@ -141,11 +165,12 @@ async function videoFrame(buffer: Buffer): Promise<Buffer> {
 }
 
 /** Identidad de contenido de un buffer descargado (el dHash es best-effort y se reporta si falta). */
-export async function contentIdentity(buffer: Buffer, mediaType: "image" | "video"): Promise<Pick<AssetIdentity, "sha256" | "dhash" | "dhashUnavailable">> {
+export async function contentIdentity(buffer: Buffer, mediaType: "image" | "video"): Promise<Pick<AssetIdentity, "sha256" | "dhash" | "dhash256" | "dhashUnavailable">> {
   const sha256 = sha256Hex(buffer);
   try {
     const frame = mediaType === "video" ? await videoFrame(buffer) : buffer;
-    return { sha256, dhash: await dhashImage(frame) };
+    const [dhash, dhash256] = await Promise.all([dhashImage(frame), dhash256Image(frame)]);
+    return { sha256, dhash, dhash256 };
   } catch (err) {
     return { sha256, dhashUnavailable: err instanceof Error ? err.message.slice(0, 80) : "unknown" };
   }
@@ -162,7 +187,7 @@ export class DocumentAssetRegistry {
   private readonly bySourceId = new Map<string, string>();
   private readonly byUrl = new Map<string, string>();
   private readonly bySha = new Map<string, string>();
-  private readonly hashes: { dhash: string; shotId: string }[] = [];
+  private readonly hashes: { dhash?: string; dhash256?: string; shotId: string }[] = [];
   private readonly byShot = new Map<string, AssetIdentity>();
 
   register(shotId: string, identity: AssetIdentity): void {
@@ -170,7 +195,7 @@ export class DocumentAssetRegistry {
     if (identity.sourceId) this.bySourceId.set(`${identity.provider ?? ""}:${identity.sourceId}`, shotId);
     if (identity.canonicalUrl) this.byUrl.set(identity.canonicalUrl, shotId);
     if (identity.sha256) this.bySha.set(identity.sha256, shotId);
-    if (identity.dhash) this.hashes.push({ dhash: identity.dhash, shotId });
+    if (identity.dhash || identity.dhash256) this.hashes.push({ dhash: identity.dhash, dhash256: identity.dhash256, shotId });
   }
 
   /** Antes de descargar: id del proveedor o URL canónica ya usados por OTRA escena. */
@@ -183,14 +208,20 @@ export class DocumentAssetRegistry {
   }
 
   /** Después de descargar: mismo contenido exacto o perceptualmente casi idéntico. */
-  findByContent(identity: Pick<AssetIdentity, "sha256" | "dhash">, exceptShotId?: string): DuplicateMatch | null {
+  findByContent(identity: Pick<AssetIdentity, "sha256" | "dhash" | "dhash256">, exceptShotId?: string): DuplicateMatch | null {
     const bySha = identity.sha256 ? this.bySha.get(identity.sha256) : undefined;
     if (bySha && bySha !== exceptShotId) return { key: "sha256", shotId: bySha };
-    if (identity.dhash) {
+    if (identity.dhash || identity.dhash256) {
       for (const h of this.hashes) {
         if (h.shotId === exceptShotId) continue;
-        const distance = hammingHex(identity.dhash, h.dhash);
-        if (distance <= PERCEPTUAL_DUPLICATE_MAX_DISTANCE) return { key: "dhash", shotId: h.shotId, distance };
+        if (perceptualDuplicate(identity, h)) {
+          const distance = identity.dhash256 && h.dhash256
+            ? hammingHex(identity.dhash256, h.dhash256)
+            : identity.dhash && h.dhash
+              ? hammingHex(identity.dhash, h.dhash)
+              : undefined;
+          return { key: "dhash", shotId: h.shotId, distance };
+        }
       }
     }
     return null;

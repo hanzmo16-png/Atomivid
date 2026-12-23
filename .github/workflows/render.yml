@@ -189,6 +189,8 @@ jobs:
           LONG_FORM_STORAGE_MAX_OBJECT_BYTES: ${{ vars.LONG_FORM_STORAGE_MAX_OBJECT_BYTES }}
           # Techo acotado a UNA solicitud concreta (<uuid>:26), sin subir el tope global de USD 20.
           LONG_FORM_REQUEST_MAX_TOTAL_USD: ${{ (github.event.client_payload.mode == 'long_form' || inputs.mode == 'long_form') && vars.LONG_FORM_REQUEST_MAX_TOTAL_USD || '' }}
+          # Respaldo Recraft V4 acotado a UNA solicitud concreta (<uuid>:<maxExtra>:<maxTotalUsd>:<externalFixedUsd>).
+          LONG_FORM_RECRAFT_GAP_FILL: ${{ (github.event.client_payload.mode == 'long_form' || inputs.mode == 'long_form') && vars.LONG_FORM_RECRAFT_GAP_FILL || '' }}
           # Cinematic V6 (plan v6): el worker vuelve a comprobar la cuenta dueña del trabajo.
           # Vacío = ningún plan v6 se ejecuta (falla cerrado). Mismos valores que en Vercel.
           CINEMATIC_V6_ENABLED_EMAILS: ${{ secrets.CINEMATIC_V6_ENABLED_EMAILS }}

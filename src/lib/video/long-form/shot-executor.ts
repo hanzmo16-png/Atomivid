@@ -31,6 +31,7 @@ import { clip, salientFact } from "./scene-anchoring";
 import type { ProductionBudget } from "./production-budget";
 import type { AllocatedShot, GenerativeUnitCosts } from "./production-plan";
 import { documentaryImagePrompt, requiresEvidence, requiresIdentity, textCardForShot } from "./visual-intents";
+import { recreationEligible } from "./image-priority";
 import { RecraftStyleMissingError } from "@/lib/video/recraft-reel";
 import { checkGeneratedImage, type GeneratedImageQc } from "./generated-image-qc";
 import { buildNichePhotographyPrompt } from "./niche-profiles";
@@ -197,6 +198,8 @@ export type ShotExecutionDeps = {
   visualBible?: import("./niche-profiles").DocumentaryVisualBible;
   /** V6: tono emocional por beatId para modular dirección de fotografía. */
   beatEmotionalTone?: Record<string, string>;
+  /** Explicit single-request owner-authorized Recraft V4 gap fill for unverified recreation-eligible scenes. */
+  gapFill?: { reserve(shotId: string): Promise<boolean>; release(shotId: string): Promise<void> };
 };
 
 /** Qué recurso ocupa la escena y por qué (insumo del informe previo al render). */
@@ -443,7 +446,7 @@ function ledgerFor(deps: ShotExecutionDeps): LedgerStore {
 }
 
 /** Imagen IA con reuso durable + reserva de presupuesto; nunca regenera un STARTED incierto. */
-async function resolveAiImage(shot: AllocatedShot, deps: ShotExecutionDeps): Promise<AiImageOutcome> {
+async function resolveAiImage(shot: AllocatedShot, deps: ShotExecutionDeps, opts?: { gapFill?: boolean }): Promise<AiImageOutcome> {
   // Una recreación IA nunca representa a una persona real exigida (v4): ni se
   // reserva ni se llama al proveedor; la escena sigue a archivo verificado o carencia.
   if (shot.anchoredVisual && requiresIdentity(shot.anchoredVisual)) {
@@ -482,11 +485,18 @@ async function resolveAiImage(shot: AllocatedShot, deps: ShotExecutionDeps): Pro
   // Read BEFORE reserving: a poisoned style context stops here without holding a budget slot.
   const style = strict?.current();
   const realUsd = Math.max(deps.units.imageUsd, deps.conservativeImageUsd ?? deps.units.imageUsd);
-  if (!resuming && !(await deps.budget.reserveAiImage(deps.units.imageUsd, realUsd))) {
-    // The durable budget never widens: retrying cannot clear this, so it is a support stop, not a retry.
-    if (strict) throw new ChosenImageProviderError(shot.id, qcRejections > 0 ? "no queda reserva para regenerar la imagen rechazada por el control automático"
-      : "se alcanzó el presupuesto confirmado de imágenes IA", false, false, false);
-    return { unavailable: "presupuesto confirmado de imágenes IA agotado" };
+  const usingGapFill = Boolean(opts?.gapFill && deps.gapFill);
+  if (!resuming) {
+    const reserved = usingGapFill
+      ? await deps.gapFill!.reserve(shot.id)
+      : await deps.budget.reserveAiImage(deps.units.imageUsd, realUsd);
+    if (!reserved) {
+      // The durable budget never widens: retrying cannot clear this, so it is a support stop, not a retry.
+      if (usingGapFill) return { unavailable: "cupo de respaldo Recraft V4 agotado" };
+      if (strict) throw new ChosenImageProviderError(shot.id, qcRejections > 0 ? "no queda reserva para regenerar la imagen rechazada por el control automático"
+        : "se alcanzó el presupuesto confirmado de imágenes IA", false, false, false);
+      return { unavailable: "presupuesto confirmado de imágenes IA agotado" };
+    }
   }
 
   const basePrompt = deps.visualPipeline === "anchored_v1" ? aiImagePromptFor(shot, deps) : documentaryImagePrompt(shot.visualIntent);
@@ -628,17 +638,18 @@ async function resolveAiImage(shot: AllocatedShot, deps: ShotExecutionDeps): Pro
       );
       asset = guarded.result;
       // The billed cost replaces the reservation; a higher bill is counted in full.
-      if (!guarded.reused) await deps.budget.settle(realUsd, guarded.costUsd);
+      if (!guarded.reused && !usingGapFill) await deps.budget.settle(realUsd, guarded.costUsd);
     }
   } catch (err) {
+    const releaseSlot = () => usingGapFill ? deps.gapFill!.release(shot.id) : deps.budget.releaseAiImage(deps.units.imageUsd, realUsd);
     if (err instanceof SupplyUnavailableError) {
-      if (!providerStarted && !resuming) await deps.budget.releaseAiImage(deps.units.imageUsd, realUsd);
+      if (!providerStarted && !resuming) await releaseSlot();
       throw err;
     }
     if (err instanceof ChosenImageProviderError || err instanceof RecraftStyleMissingError) throw err;
     if (err instanceof PaidResultUnavailableError) {
       // Nada se envió ni se cobró en este intento: la reserva vuelve al presupuesto.
-      if (!resuming) await deps.budget.releaseAiImage(deps.units.imageUsd, realUsd);
+      if (!resuming) await releaseSlot();
       if (strict) stop("ya se pagó en un intento anterior y su resultado no está disponible", true);
       return { unavailable: "esta imagen ya se pagó en un intento anterior y su resultado no está disponible — no se regenera" };
     }
@@ -649,7 +660,7 @@ async function resolveAiImage(shot: AllocatedShot, deps: ShotExecutionDeps): Pro
     if (err instanceof GenerativeProviderError && zeroCharge) {
       await deps.store.write({ shotId: shot.id, kind: "ai_image", status: "FAILED_NO_CHARGE", provider: deps.imageProvider.name, updatedAtIso: new Date().toISOString(),
         ...(strict ? { noChargeFailures: noChargeRetry + 1 } : {}) });
-      if (!resuming) await deps.budget.releaseAiImage(deps.units.imageUsd, realUsd);
+      if (!resuming) await releaseSlot();
       if (strict) stop(`rechazada sin costo: ${err.reason}`);
       return { unavailable: `imagen IA rechazada sin costo (${err.reason})` };
     }
@@ -666,7 +677,7 @@ async function resolveAiImage(shot: AllocatedShot, deps: ShotExecutionDeps): Pro
     await deps.store.write({ shotId: shot.id, kind: "ai_image", status: "QC_REJECTED", provider: deps.imageProvider.name, updatedAtIso: new Date().toISOString(),
       ...(noChargeRetry > 0 ? { noChargeFailures: noChargeRetry } : {}), qcRejections: qcRejections + 1 });
     console.warn(`[atomivid:long-form:qc] imagen rechazada ${shot.id}: ${qcFailed.checks.filter((c) => !c.ok).map((c) => c.detail).join("; ")}`);
-    return resolveAiImage(shot, deps);
+    return resolveAiImage(shot, deps, opts);
   }
   if (persisted) return persisted;
   if (deps.requireReal && deps.imageProvider.name === "fixture") {
@@ -727,6 +738,13 @@ async function stockOrText(shot: AllocatedShot, deps: ShotExecutionDeps, ledger:
     // Una sola selección (video primero y luego fotos, dentro de stock-selection.ts).
     const outcome = await resolveStock(shot, deps, preferVideo);
     if (outcome && "gap" in outcome) {
+      if (deps.gapFill && !deps.replayOnly && recreationEligible({ type: "ken_burns_image", anchoredVisual: shot.anchoredVisual })) {
+        const filled = await resolveAiImage(shot, deps, { gapFill: true });
+        if (!("unavailable" in filled)) {
+          return mediaResult(shot, filled, "generated_placeholder", ledger, `${reason ? `${reason}; ` : ""}respaldo Recraft V4 autorizado por brecha de archivo`);
+        }
+        return textResult(shot, deps, ledger, `${reason ? `${reason}; ` : ""}carencia de material pertinente: ${outcome.gap.reason} (${filled.unavailable})`, outcome.gap);
+      }
       return textResult(shot, deps, ledger, `${reason ? `${reason}; ` : ""}carencia de material pertinente: ${outcome.gap.reason}`, outcome.gap);
     }
     if (outcome) {

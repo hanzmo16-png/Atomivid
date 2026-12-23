@@ -77,7 +77,8 @@ import {
   type ProductionPlan,
   type ProductionPlanBeatInput,
 } from "./production-plan";
-import { DocumentAssetRegistry, type AssetIdentity } from "./asset-identity";
+import { dhash256Image, DocumentAssetRegistry, hammingHex, PERCEPTUAL_DUPLICATE_MAX_DISTANCE, type AssetIdentity } from "./asset-identity";
+import { GapFillBudget, parseScopedGapFill, supabaseGapFillStore } from "./gap-fill";
 import { assertVisualQuality, buildVisualReport, LongFormVisualQualityError, type VisualReport } from "./visual-report";
 import { VerifiedAssetRegistry } from "./verified-assets";
 import { MAX_TEXT_FALLBACK_RATIO, visualReleasePreflight } from "./visual-release-preflight";
@@ -431,6 +432,7 @@ export async function generateLongFormVideoFromScript({
   // la primera llamada pagada. Cuenta gasto previo del pedido (incl. investigación+guion), reservas pendientes y
   // ambiguas, y la operación nueva. Un reintento relee la autorización guardada y nunca la amplía.
   let ttsBudgetGuard: TtsCostGuard | undefined;
+  let gapFillBudget: GapFillBudget | undefined;
   if (!replayOnly && runtime.requestBudget !== false) {
     const rb = runtime.requestBudget || {};
     const scriptScopes = rb.scriptScopes ?? (await defaultScriptScopes(supabase, requestId));
@@ -464,8 +466,17 @@ export async function generateLongFormVideoFromScript({
       store: rb.store ?? storageAuthorizationStore(supabase as never, STORAGE_BUCKET),
     });
     rb.onAuthorized?.(auth, requestSpend(await inner.listByProjects(auth.ledgerScopes)));
+    const gapFillCfg = chosenRecraft ? parseScopedGapFill(process.env.LONG_FORM_RECRAFT_GAP_FILL, requestId) : null;
+    if (gapFillCfg) {
+      gapFillBudget = await GapFillBudget.open(supabaseGapFillStore(supabase, requestId, STORAGE_BUCKET), gapFillCfg);
+    }
+    const renderCeiling = auth.stageCeilings.render ?? 0;
+    const baseLedgerCap = Math.max(0, auth.ceilingUsd - renderCeiling);
+    const effectiveLedgerCap = gapFillCfg
+      ? Math.max(baseLedgerCap, Math.max(0, gapFillCfg.maxTotalUsd - renderCeiling - gapFillCfg.externalFixedUsd))
+      : baseLedgerCap;
     // El render no pasa por el ledger: su techo se descuenta del disponible para proveedores de pago.
-    const budgeted = withRequestBudget(inner, { ceilingUsd: Math.max(0, auth.ceilingUsd - (auth.stageCeilings.render ?? 0)), ledgerScopes: auth.ledgerScopes });
+    const budgeted = withRequestBudget(inner, { ceilingUsd: effectiveLedgerCap, ledgerScopes: auth.ledgerScopes });
     paidCalls.ledger = budgeted;
     // La caché TTS marca STARTED antes del gate: el techo se comprueba ANTES (costGuard), sin escribir nada.
     ttsBudgetGuard = {
@@ -666,6 +677,7 @@ export async function generateLongFormVideoFromScript({
         identify: runtime.identify,
         verifiedAssets,
         ...(visualBible ? { visualBible, beatEmotionalTone } : {}),
+        ...(gapFillBudget ? { gapFill: gapFillBudget } : {}),
       },
       aiVideoLedger,
     );
@@ -696,6 +708,41 @@ export async function generateLongFormVideoFromScript({
     }
     shotsDone = index + 1;
     await onProgress?.("assets", { completed: index + 1, total: allocated.shots.length, label: "escenas" });
+  }
+  // Hydrate dhash256 on legacy cached images (no dhash256 stored yet) ONLY when two distinct-sha256
+  // shots collide under the coarse 9×8 dHash (e.g., Recraft style framing). Zero API cost; keeps
+  // real resized/recompressed duplicate detection strict while eliminating false positives.
+  if (anchored) {
+    const need256 = new Set<number>();
+    const mediaIdx = executions.map((ex, idx) => ({ ex, idx })).filter(({ ex }) => ex.asset.kind === "media" && ex.asset.mediaType === "image" && ex.assetMeta?.identity?.dhash);
+    for (let a = 0; a < mediaIdx.length; a++) {
+      for (let b = a + 1; b < mediaIdx.length; b++) {
+        const idA = mediaIdx[a].ex.assetMeta!.identity!;
+        const idB = mediaIdx[b].ex.assetMeta!.identity!;
+        if (idA.sha256 && idB.sha256 && idA.sha256 === idB.sha256) continue;
+        if (idA.dhash256 && idB.dhash256) continue;
+        if (hammingHex(idA.dhash!, idB.dhash!) <= PERCEPTUAL_DUPLICATE_MAX_DISTANCE) {
+          if (!idA.dhash256) need256.add(mediaIdx[a].idx);
+          if (!idB.dhash256) need256.add(mediaIdx[b].idx);
+        }
+      }
+    }
+    const indices = [...need256];
+    for (let k = 0; k < indices.length; k += 8) {
+      await Promise.all(indices.slice(k, k + 8).map(async (idx) => {
+        const ex = executions[idx];
+        const objPath = ex.assetMeta?.objectPath;
+        if (!objPath || !ex.assetMeta?.identity) return;
+        try {
+          const { data, error } = await supabase.storage.from(STORAGE_BUCKET).download(objPath);
+          if (error || !data) return;
+          const buf = Buffer.from(await data.arrayBuffer());
+          ex.assetMeta.identity.dhash256 = await dhash256Image(buf);
+        } catch {
+          // Fail closed: keep legacy dhash comparison when the image cannot be re-hashed.
+        }
+      }));
+    }
   }
   // Informe visual PREVIO al render (se guarda siempre, antes de cualquier
   // control que pueda detener la producción: las carencias quedan visibles).

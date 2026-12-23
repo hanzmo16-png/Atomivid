@@ -36,6 +36,14 @@ export type CommonsPage = {
 };
 
 const strip = (html: string | undefined) => (html ?? "").replace(/<[^>]*>/g, " ").replace(/&[a-z]+;/gi, " ").replace(/\s+/g, " ").trim();
+const cleanCredit = (raw: string | undefined): string | undefined => {
+  const s = strip(raw);
+  if (!s) return undefined;
+  if (/^[\/\-–—.,:;()[\]\s]+$/.test(s)) return undefined;
+  if (/^\(\s*direct\s+link\s*\)$/i.test(s)) return undefined;
+  if (/\[\s*edit\s*\]|endoscopic|colorectal|polyp|epidemiological/i.test(s)) return undefined;
+  return s.length >= 2 ? s : undefined;
+};
 
 /** Una página de Commons → propuesta, o el motivo exacto del rechazo (licencia, calidad, metadatos). */
 export function proposalFromCommonsPage(page: CommonsPage): { proposal: AssetProposal } | { rejected: string } {
@@ -59,8 +67,8 @@ export function proposalFromCommonsPage(page: CommonsPage): { proposal: AssetPro
       height: info.height!,
       license,
       licenseUrl: get("LicenseUrl") || undefined,
-      creator: get("Artist") || undefined,
-      attribution: get("Attribution") || get("Credit") || undefined,
+      creator: cleanCredit((meta["Artist"] as ExtValue)?.value),
+      attribution: cleanCredit((meta["Attribution"] as ExtValue)?.value) || cleanCredit((meta["Credit"] as ExtValue)?.value),
       description: get("ImageDescription") || get("ObjectName") || undefined,
       categories: get("Categories") ? get("Categories").split("|").map((c) => c.trim()).filter(Boolean) : undefined,
     },

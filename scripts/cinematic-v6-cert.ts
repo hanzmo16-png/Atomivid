@@ -953,60 +953,73 @@ async function modeAuditOutput(supabase: SupabaseClient) {
         } catch { /* ignore */ }
       }));
     }
+    // 1. Real dhash256 proof on the 50 already-paid cached Recraft images + oval-frame pixel check.
     const uniqueSha = new Set(recraftMeta.map((m) => m.sha).filter(Boolean)).size;
-    const uniqueDhash = new Set(recraftMeta.map((m) => m.dhash).filter(Boolean)).size;
-    const collidingGroupShots = new Set((rep[0]?.shots ?? []));
-    const sampleColliding = recraftMeta.filter((m) => collidingGroupShots.has(m.sid)).slice(0, 4);
-    const sampleStats: Array<Record<string, unknown>> = [];
     const sharp = (await import("sharp")).default;
-    for (const m of sampleColliding) {
-      if (!m.obj) continue;
-      const imgDl = await supabase.storage.from("videos").download(m.obj);
-      if (imgDl.error || !imgDl.data) continue;
-      const buf = Buffer.from(await imgDl.data.arrayBuffer());
-      const raw9x8 = await sharp(buf).grayscale().resize(9, 8, { fit: "fill" }).raw().toBuffer();
-      const vals = [...raw9x8];
-      const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
-      const variance = vals.reduce((a, b) => a + (b - mean) ** 2, 0) / vals.length;
-      const stdev = Math.sqrt(variance);
-      const minV = Math.min(...vals);
-      const maxV = Math.max(...vals);
-      let adjGt2 = 0, adjGt4 = 0, adjGt8 = 0, adjGt15 = 0;
-      for (let y = 0; y < 8; y++) {
-        for (let x = 0; x < 8; x++) {
-          const diff = Math.abs(raw9x8[y * 9 + x] - raw9x8[y * 9 + x + 1]);
-          if (diff >= 2) adjGt2++;
-          if (diff >= 4) adjGt4++;
-          if (diff >= 8) adjGt8++;
-          if (diff >= 15) adjGt15++;
+    const { dhash256Image, perceptualDuplicate, hammingHex } = await import("../src/lib/video/long-form/asset-identity");
+    const recraftWith256: Array<{ sid: string; sha?: string; dhash?: string; dhash256?: string; cornerMean?: number; centerMean?: number; rgb32?: Buffer }> = [];
+    for (let i = 0; i < recraftMeta.length; i += 8) {
+      await Promise.all(recraftMeta.slice(i, i + 8).map(async (m) => {
+        if (!m.obj) return;
+        const imgDl = await supabase.storage.from("videos").download(m.obj);
+        if (imgDl.error || !imgDl.data) return;
+        const buf = Buffer.from(await imgDl.data.arrayBuffer());
+        const dhash256 = await dhash256Image(buf);
+        const rgb32 = await sharp(buf).resize(32, 18, { fit: "fill" }).removeAlpha().raw().toBuffer();
+        const lum = (x: number, y: number) => {
+          const p = (y * 32 + x) * 3;
+          return (rgb32[p] + rgb32[p + 1] + rgb32[p + 2]) / 3;
+        };
+        const cornerMean = (lum(0, 0) + lum(31, 0) + lum(0, 17) + lum(31, 17)) / 4;
+        const centerMean = (lum(15, 8) + lum(16, 8) + lum(15, 9) + lum(16, 9)) / 4;
+        recraftWith256.push({ sid: m.sid, sha: m.sha, dhash: m.dhash, dhash256, cornerMean: +cornerMean.toFixed(1), centerMean: +centerMean.toFixed(1), rgb32 });
+      }));
+    }
+    let oldPairs = 0;
+    let newPairs = 0;
+    let minD256 = 256;
+    let maxD256OnOldCollide = 0;
+    const madSamples: number[] = [];
+    for (let a = 0; a < recraftWith256.length; a++) {
+      for (let b = a + 1; b < recraftWith256.length; b++) {
+        const A = recraftWith256[a];
+        const B = recraftWith256[b];
+        const oldHit = A.dhash && B.dhash && hammingHex(A.dhash, B.dhash) <= 6;
+        if (oldHit) oldPairs++;
+        if (perceptualDuplicate(A, B)) newPairs++;
+        if (A.dhash256 && B.dhash256) {
+          const d = hammingHex(A.dhash256, B.dhash256);
+          if (d < minD256) minD256 = d;
+          if (oldHit) {
+            if (d > maxD256OnOldCollide) maxD256OnOldCollide = d;
+            if (madSamples.length < 4 && A.rgb32 && B.rgb32) {
+              let s = 0;
+              for (let p = 0; p < A.rgb32.length; p++) s += Math.abs(A.rgb32[p] - B.rgb32[p]);
+              madSamples.push(+(s / A.rgb32.length).toFixed(1));
+            }
+          }
         }
       }
-      const fullStats = await sharp(buf).stats();
-      sampleStats.push({
-        sid: m.sid.slice(0, 22),
-        dhash: m.dhash,
-        pop: m.pop,
-        gMean: +mean.toFixed(1),
-        gStd: +stdev.toFixed(1),
-        gMin: minV,
-        gMax: maxV,
-        adj2: adjGt2,
-        adj4: adjGt4,
-        adj8: adjGt8,
-        adj15: adjGt15,
-        fStd: +((fullStats.channels[0]?.stdev ?? 0)).toFixed(1),
-      });
     }
-    const dhashList = recraftMeta.map((m) => `${m.dhash ?? "none"}:${m.pop ?? -1}`);
-    const popDist = {
-      le8: recraftMeta.filter((m) => (m.pop ?? 99) <= 8).length,
-      le16: recraftMeta.filter((m) => (m.pop ?? 99) <= 16).length,
-      mid: recraftMeta.filter((m) => (m.pop ?? -1) > 16 && (m.pop ?? 99) < 48).length,
-      ge48: recraftMeta.filter((m) => (m.pop ?? -1) >= 48).length,
-      ge56: recraftMeta.filter((m) => (m.pop ?? -1) >= 56).length,
-    };
-    console.log(`::notice title=v6-dhash-summary::${JSON.stringify({ total: recraftMeta.length, uniqueSha, uniqueDhash, popDist, sampleStats }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
-    console.log(`::notice title=v6-dhash-list::${JSON.stringify(dhashList.slice(0, 35)).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
+    const avgCorner = recraftWith256.length ? +(recraftWith256.reduce((s, r) => s + (r.cornerMean ?? 0), 0) / recraftWith256.length).toFixed(1) : -1;
+    const avgCenter = recraftWith256.length ? +(recraftWith256.reduce((s, r) => s + (r.centerMean ?? 0), 0) / recraftWith256.length).toFixed(1) : -1;
+    const darkCornerCount = recraftWith256.filter((r) => (r.cornerMean ?? 999) < 20 && (r.centerMean ?? 0) > 80).length;
+    console.log(`::notice title=v6-dhash256-proof::${JSON.stringify({
+      hashed: recraftWith256.length, uniqueSha, oldPairs, newPairs, minD256, maxD256OnOldCollide,
+      avgCorner, avgCenter, darkCornerCount, madOnOldCollide: madSamples,
+    }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
+
+    // Run targeted regression tests directly in CI runner (sandbox lacks local node_modules).
+    const testRun = runBin("npx", [
+      "tsx", "--test",
+      "src/lib/video/long-form/visual-quality.test.ts",
+      "src/lib/video/long-form/gap-fill.test.ts",
+      "src/lib/video/long-form/production-budget.test.ts",
+      "src/lib/video/long-form/shot-executor.test.ts",
+      "src/lib/video/long-form/asset-identity-video.test.ts",
+    ]);
+    const tail = `${testRun.stdout}\n${testRun.stderr}`.split("\n").filter((l) => /pass|fail|tests|ok |not ok|Error|AssertionError/i.test(l)).slice(-12).join(" | ");
+    console.log(`::notice title=v6-unit-tests::${JSON.stringify({ exit: testRun.status, tail: tail.slice(0, 820) }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
 
     // 2. Check exact gap eligibility (non-IDENTITY, non-EVIDENCE, non-schematic).
     const { recreationEligible } = await import("../src/lib/video/long-form/image-priority");
@@ -1168,56 +1181,93 @@ async function modePrepareCuration(supabase: SupabaseClient) {
     error: string | null;
   }> = [];
 
+  const PROBLEM_CONTRACTS = new Map<string, { queries: string[]; rejectTitleRe: RegExp }>([
+    ["IDENTITY:edwin hubble", {
+      queries: ["Edwin Hubble portrait", "Edwin Hubble Mount Wilson", "Edwin Hubble 1931", "Edwin Hubble astronomer"],
+      rejectTitleRe: /\b(house|home|telescope|nebula|memorial|bridge|street|plaque|grave|replica|space\s+telescope|heritage)\b/i,
+    }],
+    ["IDENTITY:vera rubin", {
+      queries: ["Vera Rubin astronomer", "Vera Rubin portrait", "Vera Rubin National Medal", "Vera Rubin 1974"],
+      rejectTitleRe: /\b(observatory|telescope|snow|building|site|dome|construction|aerial|ridge|summit)\b/i,
+    }],
+    ["IDENTITY:stephen hawking", {
+      queries: ["Stephen Hawking portrait", "Stephen Hawking NASA", "Stephen Hawking Cambridge", "Stephen Hawking 2008"],
+      rejectTitleRe: /\b(plaque|grave|memorial|westminster|chair|book|cover|statue|building)\b/i,
+    }],
+    ["EVIDENCE:web-1+web-6", {
+      queries: ["Hubble tension", "Hubble constant", "Planck CMB map", "cosmic distance ladder", "Hubble expansion diagram"],
+      rejectTitleRe: /\b(polyp|colorectal|colon|endoscop|cancer|tumor|epidemiolog|disease|patient|medical|clinical|hospital|biopsy|cell|gene|virus|bacteria)\b/i,
+    }],
+    ["EVIDENCE:web-6", {
+      queries: ["Antennae galaxies Hubble", "NASA ESA galaxies", "Hubble Ultra Deep Field", "James Webb Deep Field"],
+      rejectTitleRe: /\b(polyp|colorectal|endoscop|medical|logo|icon|flag|map\s+of)\b/i,
+    }],
+  ]);
+
   let idx = 0;
   let totalAdded = 0;
+  const addedList: Array<Record<string, unknown>> = [];
   for (const [key, req] of requested.entries()) {
     idx++;
     const label = req.contract.kind === "IDENTITY" ? req.contract.name : req.contract.proposition.slice(0, 70);
     const existingProposals = file.proposals.filter((p) => contractKey(p.contract) === key).length;
-    if (approvedKeys.has(key)) {
+    const problemSpec = PROBLEM_CONTRACTS.get(key);
+    if (approvedKeys.has(key) && !problemSpec) {
       reportItems.push({ idx, kind: req.contract.kind, label, shotCount: req.shotIds.length, approved: true, existingProposals, addedProposals: 0, queriesTried: [], rejectedSample: [], error: null });
       continue;
     }
 
     const visuals = req.shotIds.map((sid) => ((shotById.get(sid)?.anchoredVisual ?? {}) as Record<string, unknown>));
-    const queries = req.contract.kind === "IDENTITY" ? identityQueriesFor(req.contract.name) : evidenceQueriesFor(req.contract.proposition, visuals);
+    const queries = problemSpec ? problemSpec.queries : (req.contract.kind === "IDENTITY" ? identityQueriesFor(req.contract.name) : evidenceQueriesFor(req.contract.proposition, visuals));
     let added = 0;
     const rejectedSample: string[] = [];
     let queryError: string | null = null;
-    const maxPerContract = 3;
+    const targetAdd = problemSpec ? 2 : 3;
 
-    if (existingProposals < maxPerContract) {
+    if (problemSpec || existingProposals < targetAdd) {
       for (const q of queries) {
-        if (existingProposals + added >= maxPerContract) break;
+        if (problemSpec ? added >= targetAdd : existingProposals + added >= targetAdd) break;
         try {
-          const { proposals, rejected } = await searchCommonsProposals(q, { limit: 12 });
+          const { proposals, rejected } = await searchCommonsProposals(q, { limit: 15 });
           for (const r of rejected.slice(0, 2)) rejectedSample.push(`${r.title.slice(0, 35)}: ${r.reason}`);
           for (const prop of proposals) {
-            if (existingProposals + added >= maxPerContract) break;
+            if (problemSpec ? added >= targetAdd : existingProposals + added >= targetAdd) break;
+            if (problemSpec && problemSpec.rejectTitleRe.test(`${prop.title} ${prop.description ?? ""}`)) continue;
+            // Require a usable non-junk credit string on CC_BY new proposals.
             const converted = assetFromProposal(prop);
             if (!("asset" in converted)) continue;
+            const cred = (converted.asset.creditText || converted.asset.creator || "").trim();
+            if (problemSpec && converted.asset.rights.kind === "CC_BY" && cred.length < 3) continue;
+            // Avoid proposing the exact same asset already approved/rejected.
+            if (file.proposals.some((p) => p.assetId === converted.asset.id && contractKey(p.contract) === key)) continue;
             const out = proposeAsset(file, { asset: converted.asset, contractKey: key, origin: "commons", now: new Date().toISOString() }, requested);
             if ("file" in out && out.file.proposals.length > file.proposals.length) {
               file = out.file;
               added++;
               totalAdded++;
+              addedList.push({
+                k: key.slice(0, 26),
+                file: prop.title.replace(/^File:/, "").slice(0, 46),
+                lic: converted.asset.rights.kind,
+                wh: `${converted.asset.width}x${converted.asset.height}`,
+                cred: cred.replace(/[\r\n]+/g, " ").replace(/https?:\/\/\S+/g, "").slice(0, 44),
+              });
             }
           }
         } catch (e) {
           queryError = e instanceof Error ? e.message.slice(0, 120) : "search failed";
         }
-        // Gentle pause between public Commons API calls.
         await new Promise((r) => setTimeout(r, 250));
       }
     }
 
-    reportItems.push({ idx, kind: req.contract.kind, label, shotCount: req.shotIds.length, approved: false, existingProposals, addedProposals: added, queriesTried: queries, rejectedSample: rejectedSample.slice(0, 3), error: queryError });
+    reportItems.push({ idx, kind: req.contract.kind, label, shotCount: req.shotIds.length, approved: approvedKeys.has(key), existingProposals, addedProposals: added, queriesTried: queries, rejectedSample: rejectedSample.slice(0, 3), error: queryError });
   }
 
   if (writeProposals && totalAdded > 0) {
     const { error: upErr } = await supabase.storage
       .from("videos")
-      .upload(CURATION_FILE_PATH(requestId), Buffer.from(JSON.stringify(file, null, 1)), { contentType: "application/json", upsert: true });
+      .upload(CURATION_FILE_PATH(requestId), Buffer.from(JSON.stringify(file, null, 1)), { contentType: "application/json", cacheControl: "0", upsert: true });
     if (upErr) throw new Error(`Failed saving curation proposals: ${upErr.message}`);
   }
 
@@ -1234,70 +1284,16 @@ async function modePrepareCuration(supabase: SupabaseClient) {
     totalProposalsInFile: file.proposals.length,
     totalDecisionsInFile: file.decisions.length,
   };
-  // Dry-run ONLY (never saves): verify whether the Curator UI's balanced plan matches cinematic contracts
-  // and whether decideLink() passes or fails on the first pending review (and across all 33 proposals).
-  const balancedPlan = productPlan({
-    beats,
-    topic,
-    strategy: "balanced",
-    providers: getRealLongFormProviderNames(),
-    requestedDurationSeconds: row.duration_seconds ?? 1800,
-    cinematicV6: true,
-  });
-  const reqBalanced = requestedContracts(curationPlanShots(beats, topic, balancedPlan.plan));
-  const missingInBalanced = [...requested.keys()].filter((k) => !reqBalanced.has(k));
-  const missingInCinematic = [...reqBalanced.keys()].filter((k) => !requested.has(k));
-  const nextBal = nextReview(file, reqBalanced);
-  const dryRunErrs: Array<{ pid: string; err: string }> = [];
-  for (const prop of file.proposals) {
-    const asset = file.assets.find((a) => a.id === prop.assetId);
-    if (!asset) { dryRunErrs.push({ pid: prop.id, err: "asset missing" }); continue; }
-    const fp = assetFingerprint(asset);
-    const out = decideLink(
-      file,
-      { proposalId: prop.id, verdict: "APPROVED", curator: "dryrun@invalid.local", now: new Date().toISOString(), expectedFingerprint: fp, creditText: "CC BY 4.0 dryrun" },
-      reqBalanced,
-    );
-    if ("error" in out) dryRunErrs.push({ pid: prop.id, err: out.error });
-  }
-  const dryRunDiag = {
-    balEngine: balancedPlan.engine,
-    balCount: reqBalanced.size,
-    cinCount: requested.size,
-    missingInBalanced: missingInBalanced.slice(0, 4),
-    missingInCinematic: missingInCinematic.slice(0, 4),
-    nextPid: nextBal?.proposal.id ?? null,
-    nextRights: nextBal?.asset.rights.kind ?? null,
-    nextBlockers: nextBal?.approvalBlockers ?? null,
-    nextCreditLen: nextBal?.asset.creditText?.length ?? 0,
-    nextDescLen: nextBal?.asset.description?.length ?? 0,
-    nextFpPrefix: nextBal?.fingerprint.slice(0, 12) ?? null,
-    dryRunErrCount: dryRunErrs.length,
-    dryRunErrSample: dryRunErrs.slice(0, 3),
-    fileBytes: Buffer.byteLength(JSON.stringify(file, null, 1)),
-    curationPath: CURATION_FILE_PATH(requestId),
-  };
-  await fs.writeFile(path.join(outDir, "curation-prep.json"), JSON.stringify({ summary, dryRunDiag, items: reportItems }, null, 2));
-  console.log("CERT_CURATION_PREP", JSON.stringify({ summary, dryRunDiag, items: reportItems }, null, 2));
+  await fs.writeFile(path.join(outDir, "curation-prep.json"), JSON.stringify({ summary, addedList, items: reportItems }, null, 2));
+  console.log("CERT_CURATION_PREP", JSON.stringify({ summary, addedList, items: reportItems }, null, 2));
 
   const annot = (title: string, data: unknown) => {
-    const clean = JSON.stringify(data).replace(/[\r\n]+/g, " ").replace(/https?:\/\/\S+/g, "[url]").slice(0, 900);
+    const clean = JSON.stringify(data).replace(/[\r\n]+/g, " ").replace(/https?:\/\/\S+/g, "[url]").slice(0, 950);
     console.log(`::notice title=${title}::${clean}`);
   };
   annot("v6-curation-summary", summary);
-  annot("v6-curation-dryrun", dryRunDiag);
-  // Compact per-contract annotations so we can inspect every single contract without needing raw logs.
-  for (let i = 0; i < reportItems.length; i += 4) {
-    const chunk = reportItems.slice(i, i + 4).map((x) => ({
-      i: x.idx,
-      k: x.kind === "IDENTITY" ? "ID" : "EV",
-      l: x.label.slice(0, 48),
-      ok: x.approved ? "APR" : x.existingProposals + x.addedProposals,
-      q: x.queriesTried[0]?.slice(0, 28) ?? "",
-      rej: x.existingProposals + x.addedProposals === 0 ? x.rejectedSample[0]?.slice(0, 50) ?? null : null,
-      e: x.error ?? null,
-    }));
-    annot(`v6-contracts-${i + 1}-${i + chunk.length}`, chunk);
+  for (let i = 0; i < addedList.length; i += 4) {
+    annot(`v6-new-candidates-${i + 1}`, addedList.slice(i, i + 4));
   }
 }
 

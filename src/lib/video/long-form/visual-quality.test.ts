@@ -123,6 +123,39 @@ test("hash perceptual: la misma imagen redimensionada/recomprimida es duplicado;
   assert.equal(registry.findByContent({ dhash: h2 }, "s2")?.key, "dhash");
 });
 
+test("hash perceptual dhash256: atrapa duplicados redimensionados pero NO confunde escenas distintas con el mismo encuadre ovalado", async () => {
+  const { dhash256Image, perceptualDuplicate } = await import("./asset-identity");
+  const sharp = (await import("sharp")).default;
+  const framedScene = (seed: number) => {
+    const w = 160, h = 90;
+    const raw = Buffer.alloc(w * h * 3);
+    let x = seed;
+    const grid: number[] = [];
+    for (let i = 0; i < 32 * 18; i++) {
+      x = (x * 1103515245 + 12345) & 0x7fffffff;
+      grid.push((x >> 16) & 0xff);
+    }
+    for (let py = 0; py < h; py++) {
+      for (let px = 0; px < w; px++) {
+        const nx = (px - w / 2) / (w / 2);
+        const ny = (py - h / 2) / (h / 2);
+        const inside = nx * nx + ny * ny <= 0.85;
+        const inner = grid[Math.floor(py / 5) * 32 + Math.floor(px / 5)];
+        const v = inside ? 90 + Math.floor(inner * 0.65) : 0;
+        const i = (py * w + px) * 3;
+        raw[i] = raw[i + 1] = raw[i + 2] = v;
+      }
+    }
+    return sharp(raw, { raw: { width: w, height: h, channels: 3 } }).png().toBuffer();
+  };
+  const a = await framedScene(11);
+  const aResized = await sharp(a).resize(120, 68).jpeg({ quality: 65 }).toBuffer();
+  const b = await framedScene(777);
+  const [a256, ar256, b256] = await Promise.all([dhash256Image(a), dhash256Image(aResized), dhash256Image(b)]);
+  assert.equal(perceptualDuplicate({ dhash256: a256 }, { dhash256: ar256 }), true, "duplicado real redimensionado sigue detectándose");
+  assert.equal(perceptualDuplicate({ dhash: "0f2b4d4d4d4d2b0e", dhash256: a256 }, { dhash: "0f2b4d4d4d4d230f", dhash256: b256 }), false, "escenas distintas con el mismo borde ovalado NO colisionan");
+});
+
 test("agotamiento de candidatos pertinentes: el tema general NO se usa como búsqueda y el material ajeno se rechaza", async () => {
   const registry = new DocumentAssetRegistry();
   const offTopic = provider({

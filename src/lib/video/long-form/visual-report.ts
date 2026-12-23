@@ -11,7 +11,7 @@
  *   informe NO puede detectar sus duplicados y lo declara en `limitations`.
  */
 import type { AssetIdentity } from "./asset-identity";
-import { hammingHex, PERCEPTUAL_DUPLICATE_MAX_DISTANCE } from "./asset-identity";
+import { perceptualDuplicate } from "./asset-identity";
 import type { ShotExecution } from "./shot-executor";
 import type { Shot, ShotType } from "./types";
 import { cinematicQa, directCinematic, type CinematicDecision, type CinematicQa } from "./cinematic-director";
@@ -113,9 +113,9 @@ function groupRepeats(entries: { shotId: string; identity?: AssetIdentity; asset
   });
   for (let i = 0; i < entries.length; i++) {
     for (let j = i + 1; j < entries.length; j++) {
-      const a = entries[i].identity?.dhash;
-      const b = entries[j].identity?.dhash;
-      if (a && b && hammingHex(a, b) <= PERCEPTUAL_DUPLICATE_MAX_DISTANCE) union(i, j, "hash perceptual");
+      const a = entries[i].identity;
+      const b = entries[j].identity;
+      if (a && b && perceptualDuplicate(a, b)) union(i, j, "hash perceptual");
     }
   }
   const groups = new Map<number, string[]>();
