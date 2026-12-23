@@ -1,8 +1,12 @@
 {
   "version": "quality-loop/1",
   "enabled": true,
-  "updatedAt": "2026-12-23T21:07:31.853Z",
-  "lease": null,
+  "updatedAt": "2026-12-23T21:10:03.980Z",
+  "lease": {
+    "cycleId": "deployment-8803612075-8ec91188dea74584b7aba855abdf1b7104ead09b",
+    "token": "b892295f-8e33-4f4d-8270-ad5377a2b479",
+    "expiresAt": "2026-12-23T21:30:03.980Z"
+  },
   "cycles": [
     {
       "id": "deployment-8288104674-0bd67cdb86a64abc8ff39245ec8a8d0c4be3a7c9",
@@ -83326,10 +83330,6 @@
   ],
   "activity": [
     {
-      "at": "2026-12-03T18:56:27.391Z",
-      "text": "Cycle deployment-8265858920-f70835cabb493341840f84b9ae546390035c0498 claimed"
-    },
-    {
       "at": "2026-12-03T18:57:44.599Z",
       "text": "Completed deployment-8265858920-f70835cabb493341840f84b9ae546390035c0498"
     },
@@ -84124,6 +84124,10 @@
     {
       "at": "2026-12-23T21:07:31.853Z",
       "text": "Completed deployment-8803541477-7fa0220ac11519752f868acb9450e000fbfd4346"
+    },
+    {
+      "at": "2026-12-23T21:10:03.980Z",
+      "text": "Cycle deployment-8803612075-8ec91188dea74584b7aba855abdf1b7104ead09b claimed"
     }
   ],
   "lastAlert": "a94ef338d75969ba84a369b33948747b0e4d0862529b59c6fe26139ab7ed1411",
