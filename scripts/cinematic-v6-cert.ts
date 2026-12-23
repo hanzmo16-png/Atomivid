@@ -25,6 +25,8 @@ import { confirmLongFormProduction } from "../src/lib/video/long-form/confirm-pr
 import { getLongFormBudget } from "../src/lib/video/long-form/cost";
 import { productPlan } from "../src/lib/video/long-form/product-plan";
 import { getRealLongFormProviderNames, resolveExecutablePlan, type ProductionPlan, type ProductionPlanBeatInput } from "../src/lib/video/long-form/production-plan";
+import { sequencesFromScript, SHOT_DENSITY_MAX_SEC } from "../src/lib/video/long-form/script-sequences";
+import { validateSequenceIntents } from "../src/lib/video/long-form/sequence-intent";
 import { visualCheck } from "../src/lib/video/long-form/production-preflight";
 import { loadScriptSpentUsd, workerBudgetForPlan } from "../src/lib/video/long-form/worker-budget-preview";
 import { jobSupplyDemands, reserveJobSupply } from "../src/lib/supply/job";
@@ -463,7 +465,76 @@ async function modeInspectAndConfirm(supabase: SupabaseClient) {
     ),
   );
 
+  const annot = (kind: "notice" | "error", title: string, data: unknown) => {
+    const clean = (typeof data === "string" ? data : JSON.stringify(data))
+      .replace(/[\r\n]+/g, " ")
+      .replace(/https?:\/\/\S+/g, "[url-redacted]")
+      .slice(0, 900);
+    console.log(`::${kind} title=${title}::${clean}`);
+  };
+  annot("notice", "v6-cert-inspection", {
+    status: row.status,
+    engine: computed.engine,
+    version: computed.plan.version,
+    aiVideo: computed.plan.providers.aiVideo,
+    image: computed.plan.providers.image,
+    shots: computed.plan.shotCount,
+    aiImg: computed.plan.aiImageCount,
+    aiVid: computed.plan.aiVideoClipCount,
+    spent: scriptSpentUsd,
+    max: budget.maxTotalUsd,
+    admits: authPreview.admits,
+    estUsd: (authPreview as { estimatedTotalUsd?: number; totalUsd?: number }).estimatedTotalUsd ?? (authPreview as { totalUsd?: number }).totalUsd ?? null,
+    supplyOk: readiness.ready,
+    supplyFailure: readiness.failure ?? null,
+    providersReadiness: readiness.providers.map((p) => ({ p: p.provider, ok: p.ok, lvl: p.level, f: p.failure ?? null, free: p.free, usd: p.usd })),
+    voice: chosenVoiceId ?? "(default)",
+    visualOk: visual.ready,
+    visualCodes: (visual as { codes?: unknown }).codes ?? null,
+  });
+
+  if (v6Active && computed.engine !== "cinematic-v6") {
+    const seqs = sequencesFromScript(beats, { maxShotSec: SHOT_DENSITY_MAX_SEC.cinematic, aiVideoCandidates: true });
+    const seqErrs = seqs ? validateSequenceIntents(seqs, beats).errors : ["sequencesFromScript returned null"];
+    const badTransitions = (seqs ?? []).flatMap((seq) =>
+      seq.slots.flatMap((slot, idx) => {
+        const v = slot.visual as Record<string, unknown>;
+        const act = typeof v.action === "string" ? v.action.trim() : "";
+        if (slot.role === "TRANSITION" && (v.identity || v.beatClass === "IDENTITY" || act.length > 0)) {
+          return [{
+            at: `${seq.id}#${idx}`,
+            motion: v.motion === true,
+            action: act.slice(0, 40),
+            subject: typeof v.subject === "string" ? v.subject.slice(0, 40) : "",
+            hasId: Boolean(v.identity),
+            hasEv: Boolean(v.evidence),
+            subShot: v.subShot ?? null,
+            desc: typeof v.description === "string" ? v.description.slice(0, 90) : "",
+          }];
+        }
+        return [];
+      }),
+    );
+    const classCounts: Record<string, number> = {};
+    let hasIdCount = 0;
+    let hasEvCount = 0;
+    for (const b of beats) {
+      for (const vis of Array.isArray((b as { visuals?: unknown }).visuals) ? ((b as { visuals: Record<string, unknown>[] }).visuals) : []) {
+        const c = String(vis.beatClass ?? "none");
+        classCounts[c] = (classCounts[c] ?? 0) + 1;
+        if (vis.identity) hasIdCount++;
+        if (vis.evidence) hasEvCount++;
+      }
+    }
+    console.log("CERT_TRANSITION_DIAG", JSON.stringify({ seqErrs, badTransitions, classCounts, hasIdCount, hasEvCount }, null, 2));
+    annot("notice", "v6-transition-diag", { errCount: seqErrs.length, badTransitions, classCounts, hasIdCount, hasEvCount });
+  }
+
   if (process.env.CERT_EXECUTE !== "true") return;
+
+  if (v6Active && computed.engine !== "cinematic-v6") {
+    throw new Error(`CINEMATIC_V6_REQUIRED: planEngine=${computed.engine} (${computed.reason})`);
+  }
 
   if (!row.long_form_confirmed_at) {
     const confirmResult = await confirmLongFormProduction(supabase, {
@@ -710,6 +781,8 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error("CERT_ERROR:", err instanceof Error ? `${err.name}: ${err.message}` : String(err));
+  const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+  console.log(`::error title=v6-cert-error::${msg.replace(/[\r\n]+/g, " ").replace(/https?:\/\/\S+/g, "[url-redacted]").slice(0, 900)}`);
+  console.error("CERT_ERROR:", msg);
   process.exitCode = 1;
 });

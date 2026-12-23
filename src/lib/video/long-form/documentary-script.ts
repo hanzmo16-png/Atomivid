@@ -88,7 +88,7 @@ export const VisualSchema = z.object({
     .string()
     .describe("Cita LITERAL (5-12 palabras, copiadas tal cual de la narración de este beat) del pasaje que esta escena ilustra."),
   subject: z.string().describe("EN INGLÉS, 1-3 palabras: el sujeto principal visible (p. ej. 'steam shovel', 'mosquito', 'cargo ship')."),
-  action: z.string().optional().describe("EN INGLÉS, 1-2 palabras: la acción visible, si la hay (p. ej. 'digging')."),
+  action: z.string().optional().describe("EN INGLÉS, 1-2 palabras: la acción visible, si la hay (p. ej. 'digging'). Omitir/vacío en escenas TRANSITION."),
   place: z.string().optional().describe("EN INGLÉS: lugar geográfico concreto si importa (p. ej. 'Panama'); vacío si es genérico."),
   era: z.string().optional().describe("Época que la imagen NO debe contradecir (p. ej. '1910s', '1880s'); vacío si es actual o atemporal."),
   alternates: z
@@ -594,6 +594,7 @@ No añadas notas de producción, listas de tomas ni indicaciones visuales a la n
               (cinematic
                 ? "Declara beatClass en cada escena; una persona real concreta solo en una escena IDENTITY con identity (sourceIds de las fuentes dadas). " +
                   "En un beat con una persona, su movimiento físico (entra, sube, camina) es IDENTITY, nunca TRANSITION. " +
+                  "En TRANSITION (solo paso de tiempo o lugar, sin acción ni persona), deja action vacío; si hay movimiento visible sin persona concreta (proceso físico, paisaje, cosmos), usa PROCESS o METAPHOR. " +
                   "EVIDENCE solo para la prueba de ESTE hecho, con evidence.sourceIds; la ilustración genérica es PLACE, PROCESS o METAPHOR. " +
                   "Hasta dos búsquedas alternativas del mismo contenido. Descripciones de máximo 15 palabras. " +
                   "Declara impact (1–3) e impactReason según el peso narrativo de cada momento, no según su clase; sin cuotas ni rotación."
