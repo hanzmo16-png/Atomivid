@@ -919,44 +919,37 @@ async function modeAuditOutput(supabase: SupabaseClient) {
     const byPlanned: Record<string, number> = {};
     const byExec: Record<string, number> = {};
     const byProv: Record<string, number> = {};
-    const gapCounts: Record<string, number> = {};
+    let sumConsidered = 0;
+    let sumDup = 0;
+    let sumIrrel = 0;
+    const sampleGaps: string[] = [];
     for (const sc of vr.scenes ?? []) {
       byPlanned[sc.plannedType ?? "?"] = (byPlanned[sc.plannedType ?? "?"] ?? 0) + 1;
       byExec[sc.executedType ?? "?"] = (byExec[sc.executedType ?? "?"] ?? 0) + 1;
       const pv = (sc as { provider?: string }).provider ?? "none";
       byProv[pv] = (byProv[pv] ?? 0) + 1;
       if (sc.gap) {
-        const gKey = sc.gap.replace(/[\r\n]+/g, " ").replace(/https?:\/\/\S+/g, "").replace(/\d+/g, "N").trim().slice(0, 65);
-        gapCounts[gKey] = (gapCounts[gKey] ?? 0) + 1;
+        const m = sc.gap.match(/(\d+)\s+evaluados:\s+(\d+)\s+ya usados.*?,\s+(\d+)\s+no pertinentes/);
+        if (m) { sumConsidered += Number(m[1]); sumDup += Number(m[2]); sumIrrel += Number(m[3]); }
+        if (sampleGaps.length < 3) sampleGaps.push(`${sc.shotId}: ${sc.gap.slice(0, 120)}`);
       }
     }
-    const topGaps = Object.entries(gapCounts).sort((a, b) => b[1] - a[1]).slice(0, 8);
+    const repCompact = rep.map((g) => ({
+      n: g.shots?.length ?? 0,
+      j: g.justification ?? null,
+      by: (g as { matchedBy?: string[] }).matchedBy ?? [],
+      p: (g.shots ?? []).slice(0, 1).map((sid) => {
+        const sc = (vr.scenes ?? []).find((x) => x.shotId === sid);
+        return `${sc?.executedType}:${(sc as { provider?: string } | undefined)?.provider}`;
+      })[0],
+    }));
     console.log(`::notice title=v6-audit-vr-summary::${JSON.stringify({
-      scenes: sum.scenes,
-      uniqueAssets: sum.uniqueAssets,
-      mediaScenes: sum.mediaScenes,
-      coverageSeconds: sum.coverageSeconds,
-      gapsCount: sum.gaps?.length ?? 0,
-      repeatedGroups: rep.length,
-      byPlanned,
-      byExec,
-      byProv,
+      scenes: sum.scenes, uniqueAssets: sum.uniqueAssets, mediaScenes: sum.mediaScenes,
+      coverageSeconds: sum.coverageSeconds, gapsCount: sum.gaps?.length ?? 0,
+      sumConsidered, sumDup, sumIrrel, byPlanned, byExec, byProv,
     }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
-    console.log(`::notice title=v6-audit-vr-gaps::${JSON.stringify(topGaps).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
-    const sceneById = new Map((vr.scenes ?? []).map((sc) => [sc.shotId, sc]));
-    rep.slice(0, 10).forEach((g, idx) => {
-      const matchedBy = (g as { matchedBy?: string[] }).matchedBy ?? [];
-      const sample = (g.shots ?? []).slice(0, 3).map((sid) => {
-        const sc = sceneById.get(sid);
-        return { sid, type: sc?.executedType, prov: (sc as { provider?: string } | undefined)?.provider, desc: (sc?.candidateDescription ?? "").replace(/[\r\n]+/g, " ").replace(/https?:\/\/\S+/g, "").slice(0, 40) };
-      });
-      console.log(`::notice title=v6-audit-vr-rep-${idx + 1}::${JSON.stringify({
-        matchedBy,
-        justification: g.justification ?? null,
-        shotCount: g.shots?.length ?? 0,
-        sample,
-      }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
-    });
+    console.log(`::notice title=v6-audit-vr-reps::${JSON.stringify(repCompact).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
+    console.log(`::notice title=v6-audit-vr-gaps::${JSON.stringify(sampleGaps).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
   }
 }
 
