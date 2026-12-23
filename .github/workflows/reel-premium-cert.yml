@@ -60,8 +60,10 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: chmod +x node_modules/@ffprobe-installer/linux-x64/ffprobe
-      - name: TypeScript typecheck
-        run: npm run typecheck
+      - name: Next.js typegen & TypeScript typecheck
+        run: |
+          npx next typegen
+          npm run typecheck
       - name: ESLint (touched Reels & billing files)
         run: npx eslint src/lib/video/deliverable-check.ts src/lib/video/deliverable-check.test.ts src/lib/video/generate-video.ts src/lib/video/script-quality.ts src/lib/video/script-quality.test.ts src/lib/billing/reel-economics.ts src/lib/billing/reel-economics.test.ts src/app/dashboard/new/draft-key.ts src/app/dashboard/new/draft-key.test.ts src/app/dashboard/new/page.tsx src/app/dashboard/new/ContentTypeStep.tsx src/app/dashboard/new/NewVideoForm.tsx src/app/dashboard/new/actions.ts scripts/reel-premium-cert.ts
       - name: Consolidated Reels unit tests
