@@ -475,6 +475,7 @@ async function modeInspectAndConfirm(supabase: SupabaseClient) {
   annot("notice", "v6-cert-inspection", {
     status: row.status,
     engine: computed.engine,
+    reason: computed.reason.slice(0, 260),
     version: computed.plan.version,
     aiVideo: computed.plan.providers.aiVideo,
     image: computed.plan.providers.image,
