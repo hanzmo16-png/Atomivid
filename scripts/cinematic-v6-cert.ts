@@ -35,6 +35,8 @@ import { editorialApprovalError } from "../src/lib/video/long-form/editorial";
 import { isLongFormScriptJson } from "../src/lib/video/long-form/script-json";
 import { requestSpend } from "../src/lib/video/long-form/request-budget";
 import { supabaseLedgerStore } from "../src/lib/paid-calls/supabase-ledger-store";
+import { parseVisualPlan } from "../src/lib/video/long-form/documentary-script";
+import { readDocumentaryJson } from "../src/lib/video/long-form/json-response";
 import { canonicalSubtitlePath } from "../src/lib/video/long-form/packaging";
 
 const EL_DURO_VOICE_ID = "CeFSZuaHs4SxcBxb9nCr";
@@ -229,17 +231,91 @@ async function modeInspectAndConfirm(supabase: SupabaseClient) {
   const jobId = process.env.CERT_JOB_ID?.trim();
   const explicitRequestId = process.env.CERT_REQUEST_ID?.trim();
   let requestId = explicitRequestId || "";
-  if (!requestId && jobId) {
+  if (jobId) {
     const { data: job } = await supabase
       .from("documentary_script_jobs")
-      .select("id,status,stage,request_id,error_message,updated_at")
+      .select("id,user_id,input,status,stage,request_id,error_code,failure_kind,retry_count,error_message,updated_at")
       .eq("id", jobId)
       .single();
-    console.log("CERT_JOB_STATE", JSON.stringify(job, null, 2));
-    if (!job?.request_id) {
-      throw new Error(`Script job ${jobId} is in status=${job?.status} stage=${job?.stage} without request_id yet.`);
+    console.log("CERT_JOB_STATE", JSON.stringify({
+      id: job?.id,
+      status: job?.status,
+      stage: job?.stage,
+      request_id: job?.request_id,
+      error_code: job?.error_code,
+      failure_kind: job?.failure_kind,
+      retry_count: job?.retry_count,
+      error_message: job?.error_message,
+      updated_at: job?.updated_at,
+    }, null, 2));
+    if (job && job.status === "failed") {
+      const scope = documentaryLedgerScopeFor(job);
+      if (scope) {
+        const { data: ops } = await supabase
+          .from("pi_paid_operations")
+          .select("status,provider,method,committed_usd,reserved_usd,result_ref,created_at")
+          .eq("project_id", scope)
+          .order("created_at", { ascending: true });
+        const totalCommitted = +(ops ?? []).reduce((s, o) => s + (o.status === "COMMITTED" ? Number(o.committed_usd ?? 0) : 0), 0).toFixed(4);
+        const lastCommitted = [...(ops ?? [])].reverse().find((o) => o.status === "COMMITTED" && o.result_ref && !o.result_ref.startsWith("rejected:"));
+        let lastDiag: Record<string, unknown> | null = null;
+        if (lastCommitted?.result_ref) {
+          const { data: blob } = await supabase.storage.from("videos").download(lastCommitted.result_ref);
+          if (blob) {
+            const rawResp = JSON.parse(await blob.text());
+            const textLen = (rawResp.content ?? []).map((b: { text?: string }) => b.text?.length ?? 0).reduce((a: number, b: number) => a + b, 0);
+            let jsonOk = false;
+            let jsonErr: string | null = null;
+            let visualErr: Record<string, unknown> | null = null;
+            let parsedShape: unknown = null;
+            try {
+              const j = readDocumentaryJson(rawResp);
+              jsonOk = true;
+              const arr = (j as { visuals?: unknown[] })?.visuals;
+              parsedShape = Array.isArray(arr)
+                ? arr.map((s, idx) => ({
+                    idx,
+                    keys: s && typeof s === "object" ? Object.keys(s as object) : typeof s,
+                    beatClass: (s as { beatClass?: unknown })?.beatClass,
+                    impact: (s as { impact?: unknown })?.impact,
+                    excerptId: (s as { excerptId?: unknown })?.excerptId,
+                    descWords: typeof (s as { description?: unknown })?.description === "string"
+                      ? (s as { description: string }).description.trim().split(/\s+/).length
+                      : null,
+                  }))
+                : { topKeys: j && typeof j === "object" ? Object.keys(j as object) : typeof j };
+              try {
+                parseVisualPlan(rawResp, { cinematic: true, referenceContract: true });
+              } catch (ve) {
+                const e = ve as Error & { issues?: unknown; shapes?: unknown };
+                visualErr = { name: e.name, message: e.message, issues: e.issues ?? null, shapes: e.shapes ?? null };
+              }
+            } catch (je) {
+              jsonErr = je instanceof Error ? `${je.name}: ${je.message}` : String(je);
+            }
+            lastDiag = {
+              resultRef: lastCommitted.result_ref,
+              stopReason: rawResp.stop_reason ?? null,
+              outputTokens: rawResp.usage?.output_tokens ?? null,
+              textLen,
+              jsonOk,
+              jsonErr,
+              visualErr,
+              parsedShape,
+            };
+          }
+        }
+        console.log("CERT_SCRIPT_FAILURE_DIAG", JSON.stringify({
+          scope,
+          opsCount: ops?.length ?? 0,
+          totalCommittedUsd: totalCommitted,
+          lastOps: (ops ?? []).slice(-6).map((o) => ({ status: o.status, committedUsd: o.committed_usd, createdAt: o.created_at })),
+          lastDiag,
+        }, null, 2));
+      }
+      return;
     }
-    requestId = job.request_id;
+    if (!requestId && job?.request_id) requestId = job.request_id;
   }
   if (!requestId) throw new Error("Provide CERT_REQUEST_ID or CERT_JOB_ID.");
 
