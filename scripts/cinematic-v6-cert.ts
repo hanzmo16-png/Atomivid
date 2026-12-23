@@ -37,6 +37,7 @@ import { requestSpend } from "../src/lib/video/long-form/request-budget";
 import { supabaseLedgerStore } from "../src/lib/paid-calls/supabase-ledger-store";
 import { parseVisualPlan } from "../src/lib/video/long-form/documentary-script";
 import { readDocumentaryJson } from "../src/lib/video/long-form/json-response";
+import { duplicateJsonKey, repairJsonSyntax } from "../src/lib/video/long-form/response-normalizer";
 import { canonicalSubtitlePath } from "../src/lib/video/long-form/packaging";
 
 const EL_DURO_VOICE_ID = "CeFSZuaHs4SxcBxb9nCr";
@@ -305,11 +306,30 @@ async function modeInspectAndConfirm(supabase: SupabaseClient) {
                   errContext = rawText.slice(Math.max(0, pos - 40), Math.min(rawText.length, pos + 40));
                 }
               }
+              const syntax = repairJsonSyntax(rawText);
+              let repairedParseErr = "";
+              let repairedContext = "";
+              let dupKey: string | null = null;
+              try {
+                JSON.parse(syntax.text);
+                dupKey = duplicateJsonKey(syntax.text);
+              } catch (pe) {
+                repairedParseErr = pe instanceof Error ? pe.message : String(pe);
+                const posMatch = repairedParseErr.match(/position (\d+)/);
+                if (posMatch) {
+                  const pos = Number(posMatch[1]);
+                  repairedContext = syntax.text.slice(Math.max(0, pos - 60), Math.min(syntax.text.length, pos + 60));
+                }
+              }
               parsedShape = {
                 first40: rawText.slice(0, 40),
                 last40: rawText.slice(-40),
                 rawParseErr,
                 errContext,
+                repairedRules: syntax.rules,
+                repairedParseErr,
+                repairedContext,
+                dupKey,
               };
             }
             lastDiag = {
