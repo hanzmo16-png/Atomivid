@@ -148,8 +148,30 @@ jobs:
           node --import tsx scripts/qa/reconcile-not-charged-postgres.ts
       - name: Full SaaS & Spend suites
         run: |
-          npm run test:saas
-          npm run test:spend
+          if ! command -v ffmpeg >/dev/null 2>&1 && [ -f node_modules/@ffmpeg-installer/linux-x64/ffmpeg ]; then
+            chmod +x node_modules/@ffmpeg-installer/linux-x64/ffmpeg
+            echo "$PWD/node_modules/@ffmpeg-installer/linux-x64" >> "$GITHUB_PATH"
+            export PATH="$PWD/node_modules/@ffmpeg-installer/linux-x64:$PATH"
+          fi
+          run_suite() {
+            local label="$1" cmd="$2"
+            set +e
+            eval "$cmd" > "/tmp/${label}.log" 2>&1
+            local rc=$?
+            set -e
+            tail -n 20 "/tmp/${label}.log"
+            if [ "$rc" -ne 0 ]; then
+              local msg
+              msg=$(grep -E "not ok |Error|AssertionError|fail " "/tmp/${label}.log" | head -n 8 | tr '\n' ' ' | sed 's/  */ /g' | cut -c1-700)
+              echo "::error title=${label}::${msg}"
+              exit "$rc"
+            fi
+            local summary
+            summary=$(grep -E "^# (tests|pass|fail) " "/tmp/${label}.log" | tr '\n' ' ')
+            echo "::notice title=${label}::${summary}"
+          }
+          run_suite test-saas "npm run test:saas"
+          run_suite test-spend "npm run test:spend"
 
   produce-reel:
     if: inputs.mode == 'produce-reel' || inputs.mode == 'audit-reel'
