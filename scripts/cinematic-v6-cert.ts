@@ -891,6 +891,58 @@ async function modeAuditOutput(supabase: SupabaseClient) {
       console.log(`::notice title=v6-audit-chapters-${idx + 1}::${JSON.stringify(chunk).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
     });
   }
+  if (visualReport && typeof visualReport === "object") {
+    const vr = visualReport as {
+      summary?: {
+        scenes?: number;
+        uniqueAssets?: number;
+        mediaScenes?: number;
+        repeatedAssets?: Array<{ key?: string; justification?: string; shots?: string[] }>;
+        coverageSeconds?: Record<string, number>;
+        gaps?: Array<{ shotId: string; reason: string }>;
+        titleCards?: string[];
+        uncertainScenes?: string[];
+      };
+      scenes?: Array<{
+        shotId: string;
+        executedType?: string;
+        display?: string;
+        relevance?: string;
+        assetRef?: string;
+        candidateDescription?: string;
+        gap?: string;
+      }>;
+      cinematic?: { qa?: { findings?: Array<{ severity: string; code: string; detail: string; shots: string[] }> } };
+    };
+    const sum = vr.summary ?? {};
+    const rep = sum.repeatedAssets ?? [];
+    console.log(`::notice title=v6-audit-vr-summary::${JSON.stringify({
+      scenes: sum.scenes,
+      uniqueAssets: sum.uniqueAssets,
+      mediaScenes: sum.mediaScenes,
+      coverageSeconds: sum.coverageSeconds,
+      gapsCount: sum.gaps?.length ?? 0,
+      titleCardsCount: sum.titleCards?.length ?? 0,
+      uncertainCount: sum.uncertainScenes?.length ?? 0,
+      repeatedGroups: rep.length,
+      qaBlocks: (vr.cinematic?.qa?.findings ?? []).filter((f) => f.severity === "BLOCK").map((f) => ({ code: f.code, detail: f.detail.slice(0, 120), shots: f.shots.slice(0, 6) })),
+      qaWarnsCount: (vr.cinematic?.qa?.findings ?? []).filter((f) => f.severity !== "BLOCK").length,
+    }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
+    const sceneById = new Map((vr.scenes ?? []).map((sc) => [sc.shotId, sc]));
+    rep.slice(0, 6).forEach((g, idx) => {
+      const sample = (g.shots ?? []).slice(0, 6).map((sid) => {
+        const sc = sceneById.get(sid);
+        return { sid, type: sc?.executedType, ref: (sc?.assetRef ?? "").slice(0, 60), desc: (sc?.candidateDescription ?? "").replace(/[\r\n]+/g, " ").replace(/https?:\/\/\S+/g, "").slice(0, 50) };
+      });
+      console.log(`::notice title=v6-audit-vr-rep-${idx + 1}::${JSON.stringify({
+        key: (g.key ?? "").slice(0, 80),
+        justification: g.justification ?? null,
+        shotCount: g.shots?.length ?? 0,
+        shotsHead: (g.shots ?? []).slice(0, 10),
+        sample,
+      }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
+    });
+  }
 }
 
 function identityQueriesFor(name: string): string[] {
