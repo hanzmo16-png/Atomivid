@@ -22,6 +22,8 @@ export type SceneDirection = {
    * Ausente = v1–v4 exactamente como antes.
    */
   shot?: ShotDirection;
+  /** V6: activa curva sinusoidal de aceleración/frenado en cámara aunque no haya `shot` (v3 mejorado). */
+  eased?: boolean;
 };
 export type ShotScaleName = "WIDE" | "MEDIUM" | "DETAIL";
 export type ShotDirection = {

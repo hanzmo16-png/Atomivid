@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { CreativeHistoryEntry } from "./creative-direction";
+import { DOCUMENTARY_NICHES } from "./niche-profiles";
 /** Duración admitida para Long Form, en minutos (formulario, trabajo durable y base de datos). */
 export const LONG_FORM_MIN_MINUTES = 3, LONG_FORM_MAX_MINUTES = 30;
 export const ScriptJobFieldsSchema = z.object({
@@ -8,6 +9,7 @@ export const ScriptJobFieldsSchema = z.object({
  // Hasta 2026-11-07 decía 15: todo pedido de 16–30 min fallaba al guardarse con un error genérico (incidente Anunnaki).
  durationMinutes: z.string().refine(v => Number.isFinite(Number(v)) && Number(v)>=LONG_FORM_MIN_MINUTES && Number(v)<=LONG_FORM_MAX_MINUTES),
  sources: z.string().max(12000), openQuestions: z.string().max(4000), language: z.enum(["en","es"]),
+ niche: z.enum(DOCUMENTARY_NICHES).optional(),
 });
 export type ScriptJobFields = z.infer<typeof ScriptJobFieldsSchema>;
 export type ScriptJobInput = { fields: ScriptJobFields; creativeHistory: CreativeHistoryEntry[]; recoverLegacyOperator: boolean; referenceContract?: "catalog-v1"; writerContract?: "fragments-v1";

@@ -22,6 +22,7 @@ export function ProjectCard({ request, videoUrl, archived, deletable, deleteConf
   const href = `/dashboard/videos/${request.id}`;
   const title = request.topic || "Proyecto sin título";
   const vertical = request.aspect_ratio !== "16:9";
+  const longFormConfirmed = request.mode === "long_form" && Boolean(request.long_form_confirmed_at);
   return (
     <Card className="p-3 sm:p-4" data-testid="project-card" data-status={request.status} data-archived={archived ? "1" : "0"}>
       <div className="flex min-w-0 gap-3">
@@ -44,12 +45,19 @@ export function ProjectCard({ request, videoUrl, archived, deletable, deleteConf
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
             {!archived && request.status === "pending" && <GenerateButton {...pendingRequestCta(request.id, request.script_json)} />}
-            {!archived && request.status === "script_ready" && <Link href={request.mode === "long_form" ? `/dashboard/long-form/configure/${request.id}` : `/dashboard/review/${request.id}`} className="min-h-11 rounded-md border border-border-strong px-3 py-2">{request.mode === "long_form" ? "Configurar producción" : "Revisar guion"}</Link>}
+            {!archived && request.status === "script_ready" && (
+              <Link
+                href={request.mode === "long_form" ? (longFormConfirmed ? href : `/dashboard/long-form/configure/${request.id}`) : `/dashboard/review/${request.id}`}
+                className="min-h-11 rounded-md border border-border-strong px-3 py-2"
+              >
+                {request.mode === "long_form" ? (longFormConfirmed ? "Iniciar producción" : "Configurar producción") : "Revisar guion"}
+              </Link>
+            )}
             {videoUrl && <Link href={href} className="min-h-11 rounded-md bg-accent px-3 py-2 text-accent-ink" data-testid="project-play">Reproducir</Link>}
             {videoUrl && <a href={asDownloadUrl(videoUrl, "atomicvid-video.mp4")} className="min-h-11 rounded-md border border-border-strong px-3 py-2 text-ink" data-testid="project-download">Descargar</a>}
             <details className="relative" data-testid="project-actions">
               <summary className="min-h-11 cursor-pointer list-none rounded-md border border-border px-3 py-2 text-ink-muted" aria-label="Más acciones">⋯ Acciones</summary>
-              <div className="absolute z-10 mt-1 grid min-w-48 gap-1 rounded-lg border border-border bg-canvas p-2 shadow-lg">
+              <div className="absolute right-0 z-10 mt-1 grid min-w-48 gap-1 rounded-lg border border-border bg-canvas p-2 shadow-lg">
                 <Link href={href} className="rounded px-2 py-2 hover:bg-surface">{request.status === "completed" ? "Ver detalle" : "Abrir y continuar"}</Link>
                 {canArchive(request.status) && (
                   <form action={archived ? unarchiveLibraryItems : archiveLibraryItems}>

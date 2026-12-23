@@ -60,7 +60,11 @@ export function continueHref(format: CreateFormat, idea: string, mode: CreateMod
 
 /** Lo que pasa con la idea en cada formato, dicho antes de pulsar «Continuar» (sin sorpresas al llegar). */
 export function ideaNote(format: CreateFormat | null, idea: string): string | null {
-  if (format === "podcast" && cleanIdea(idea)) return "En Personalizado tu idea se abre con el asistente. En Automático escribirás el tema en el paso de contenido.";
+  const cleaned = cleanIdea(idea);
+  if (format === "podcast" && cleaned) return "En Personalizado tu idea se abre con el asistente. En Automático escribirás el tema en el paso de contenido.";
+  if (format === "youtube" && cleaned.length > 200) {
+    return "El tema de YouTube admite hasta 200 caracteres: se tomarán los primeros 200 y podrás añadir detalles en Referencias.";
+  }
   return null;
 }
 

@@ -145,9 +145,11 @@ export function LongFormResult({
     );
   }
 
+  const containerWidth = isLandscape ? "max-w-4xl" : "max-w-md";
+
   return (
     <div className="flex w-full flex-col items-center gap-4">
-      <div className="flex w-full max-w-md flex-col gap-2 sm:flex-row" data-testid="result-actions">
+      <div className={`flex w-full ${containerWidth} flex-col gap-2 sm:flex-row`} data-testid="result-actions">
         <button
           type="button"
           data-testid="play-video"
@@ -157,7 +159,7 @@ export function LongFormResult({
             el.scrollIntoView({ block: "nearest" });
             void el.play();
           }}
-          className="inline-flex flex-1 items-center justify-center rounded-md bg-accent px-4 py-2.5 text-sm font-medium text-accent-ink hover:bg-accent-hover"
+          className="inline-flex min-h-11 flex-1 items-center justify-center rounded-md bg-accent px-4 py-2.5 text-sm font-medium text-accent-ink hover:bg-accent-hover"
         >
           Reproducir
         </button>
@@ -166,7 +168,7 @@ export function LongFormResult({
           download
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md border border-border-strong px-4 py-2.5 text-sm font-medium text-ink hover:bg-surface-raised"
+          className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-md border border-border-strong px-4 py-2.5 text-sm font-medium text-ink hover:bg-surface-raised"
         >
           Descargar video
         </a>
@@ -179,7 +181,7 @@ export function LongFormResult({
         data-testid="result-video"
         className={
           isLandscape
-            ? "aspect-16/9 w-full max-w-md rounded-lg border border-border-strong bg-black shadow-lg"
+            ? "aspect-16/9 w-full max-w-4xl rounded-lg border border-border-strong bg-black shadow-lg"
             : "aspect-9/16 w-full max-w-72 rounded-lg border border-border-strong bg-black shadow-lg"
         }
       >
@@ -192,13 +194,13 @@ export function LongFormResult({
           target="_blank"
           rel="noopener noreferrer"
           data-testid="download-subtitles"
-          className="inline-flex items-center gap-1.5 rounded-md border border-border px-4 py-2 text-sm font-medium text-ink hover:bg-surface-raised"
+          className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border px-4 py-2 text-sm font-medium text-ink hover:bg-surface-raised"
         >
           Descargar subtítulos
         </a>
       )}
       {shown.thumbnail && (
-        <div className="flex w-full max-w-md flex-col items-center gap-2">
+        <div className={`flex w-full ${isLandscape ? "max-w-2xl" : "max-w-md"} flex-col items-center gap-2`}>
           {/* eslint-disable-next-line @next/next/no-img-element -- URL firmada y temporal de Storage */}
           <img src={shown.thumbnail} alt="Miniatura de YouTube" className="aspect-16/9 w-full rounded-lg border border-border-strong object-cover" />
           <a
@@ -206,7 +208,7 @@ export function LongFormResult({
             download
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-md border border-border px-4 py-2 text-sm font-medium text-ink hover:bg-surface-raised"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border px-4 py-2 text-sm font-medium text-ink hover:bg-surface-raised"
           >
             Descargar miniatura
           </a>
@@ -217,7 +219,7 @@ export function LongFormResult({
           Tu video está listo, pero la miniatura solicitada no está disponible. Recarga la página para comprobarlo; si sigue faltando, contacta al soporte. No necesitas volver a generar el video.
         </Alert>
       )}
-      <div className="flex w-full max-w-md flex-col items-center gap-2 text-center">
+      <div className={`flex w-full ${containerWidth} flex-col items-center gap-2 text-center`}>
         {button}
         <p className="text-xs text-ink-muted">Tu video está guardado. Si el enlace dejó de funcionar, actualízalo: no se vuelve a producir el video.</p>
         <StatusLine status={status} />

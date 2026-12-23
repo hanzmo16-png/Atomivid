@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import { canAccessLongFormBeta } from "@/lib/video/long-form/private-access";
 import { enqueueScriptJob, retryScriptJob } from "@/lib/video/long-form/script-jobs";
 import { dispatchScriptJob } from "@/lib/video/long-form/script-job-dispatch";
+import { isDocumentaryNiche, type DocumentaryNiche } from "@/lib/video/long-form/niche-profiles";
 
 const MIN_DURATION_MINUTES = 3;
 const MAX_DURATION_MINUTES = 30;
@@ -31,6 +32,8 @@ function longFormFormRedirect(
     open_questions: fields.openQuestions,
     language: fields.language,
   });
+  const niche = (fields as { niche?: string }).niche;
+  if (niche && niche !== "general") params.set("niche", niche);
   redirect(`/dashboard/long-form/new?${params.toString()}`);
 }
 
@@ -54,7 +57,10 @@ export async function createLongFormVideoRequest(formData: FormData) {
   const sourcesRaw = String(formData.get("sources") ?? "");
   const openQuestionsRaw = String(formData.get("open_questions") ?? "");
   const language = String(formData.get("language") ?? "es");
-  const submittedFields = { topic, durationMinutes: durationMinutesRaw, sources: sourcesRaw, openQuestions: openQuestionsRaw, language };
+  const nicheRaw = String(formData.get("niche") ?? "").trim();
+  const niche: DocumentaryNiche | undefined =
+    nicheRaw && nicheRaw !== "general" && isDocumentaryNiche(nicheRaw) ? nicheRaw : undefined;
+  const submittedFields = { topic, durationMinutes: durationMinutesRaw, sources: sourcesRaw, openQuestions: openQuestionsRaw, language, ...(niche ? { niche } : {}) };
 
   if (language !== "es" && language !== "en") {
     longFormFormRedirect("Selecciona español o inglés para la narración.", submittedFields);

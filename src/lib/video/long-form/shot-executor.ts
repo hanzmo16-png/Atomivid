@@ -33,6 +33,7 @@ import type { AllocatedShot, GenerativeUnitCosts } from "./production-plan";
 import { documentaryImagePrompt, requiresEvidence, requiresIdentity, textCardForShot } from "./visual-intents";
 import { RecraftStyleMissingError } from "@/lib/video/recraft-reel";
 import { checkGeneratedImage, type GeneratedImageQc } from "./generated-image-qc";
+import { buildNichePhotographyPrompt } from "./niche-profiles";
 
 /** Regenerations of one scene after an automatic-check rejection (each from the plan's regeneration reserve). */
 export const MAX_QC_REGENERATIONS = 1;
@@ -192,6 +193,10 @@ export type ShotExecutionDeps = {
    * es la fuente de los vínculos. Nunca lo crea un proveedor ni un modelo.
    */
   verifiedAssets?: VerifiedAssetRegistry;
+  /** V6: Biblia Visual del documental (paleta, luz, óptica, restricciones anti-cliché). */
+  visualBible?: import("./niche-profiles").DocumentaryVisualBible;
+  /** V6: tono emocional por beatId para modular dirección de fotografía. */
+  beatEmotionalTone?: Record<string, string>;
 };
 
 /** Qué recurso ocupa la escena y por qué (insumo del informe previo al render). */
@@ -374,9 +379,21 @@ async function resolveStockAnchored(shot: AllocatedShot, deps: ShotExecutionDeps
   };
 }
 
-/** Prompt de imagen IA con el contexto de lugar/época de la intención anclada (recreación, nunca "foto histórica"). */
-function aiImagePromptFor(shot: AllocatedShot): string {
+/** Prompt de imagen IA con dirección de fotografía de la Biblia Visual V6 + lugar/época anclados (recreación, nunca "foto histórica"). */
+function aiImagePromptFor(shot: AllocatedShot, deps?: Pick<ShotExecutionDeps, "visualBible" | "beatEmotionalTone">): string {
   const v = shot.anchoredVisual;
+  if (deps?.visualBible) {
+    return buildNichePhotographyPrompt({
+      visualIntent: shot.visualIntent,
+      bible: deps.visualBible,
+      role: shot.sequenceSlot?.role,
+      scale: shot.sequenceSlot?.scale,
+      emotionalTone: deps.beatEmotionalTone?.[shot.beatId],
+      place: v?.place,
+      era: v?.era,
+      isContinuation: Boolean((v as { subShot?: unknown } | undefined)?.subShot),
+    });
+  }
   const context = v ? [v.place && `in ${v.place}`, v.era && `during ${v.era}`].filter(Boolean).join(", ") : "";
   return documentaryImagePrompt(context ? `${shot.visualIntent} (${context}; historically plausible recreation)` : shot.visualIntent);
 }
@@ -472,7 +489,7 @@ async function resolveAiImage(shot: AllocatedShot, deps: ShotExecutionDeps): Pro
     return { unavailable: "presupuesto confirmado de imágenes IA agotado" };
   }
 
-  const basePrompt = deps.visualPipeline === "anchored_v1" ? aiImagePromptFor(shot) : documentaryImagePrompt(shot.visualIntent);
+  const basePrompt = deps.visualPipeline === "anchored_v1" ? aiImagePromptFor(shot, deps) : documentaryImagePrompt(shot.visualIntent);
   const request: ImageGenerationRequest = {
     prompt: strict?.styleNote ? `${basePrompt} ${strict.styleNote}` : basePrompt,
     aspectRatio: "16:9" as const,
@@ -755,8 +772,13 @@ export async function executeShot(shot: AllocatedShot, deps: ShotExecutionDeps, 
       if ("unavailable" in reference) return stockOrText(shot, deps, ledger, false, `sin imagen de referencia para video IA: ${reference.unavailable}`);
       if (!deps.videoProvider || deps.replayOnly) return mediaResult(shot, reference, "generated_placeholder", ledger, "proveedor de video IA no configurado");
 
+      const bible = deps.visualBible;
       const outcome = await resolveAiVideoForShot({
-        shot: { ...shot, referenceAsset: reference.url },
+        shot: {
+          ...shot,
+          referenceAsset: reference.url,
+          ...(bible && !shot.motionDescription ? { motionDescription: `Subtle natural documentary camera motion (${bible.cadence} cadence), smooth realistic physics` } : {}),
+        },
         totalDocumentaryDurationSec: deps.totalDurationSec,
         ledger,
         videoProvider: deps.videoProvider,
@@ -764,6 +786,16 @@ export async function executeShot(shot: AllocatedShot, deps: ShotExecutionDeps, 
         costConfig: deps.aiVideoCostConfig,
         billedDurationSec: deps.units.veoBilledSeconds,
         requireReal: deps.requireReal,
+        ...(bible
+          ? {
+              contextNotes: [
+                `Lighting: ${bible.lighting}`,
+                `Palette: ${bible.palette}`,
+                `Optics: ${bible.lensAndDepth}`,
+              ],
+              negativeSignals: ["text", "watermarks", "logos", ...bible.negativeConstraints.slice(0, 4)],
+            }
+          : {}),
         metadata: deps.metadata,
       });
       if (outcome.status === "skipped") {

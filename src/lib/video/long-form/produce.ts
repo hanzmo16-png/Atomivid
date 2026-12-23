@@ -39,7 +39,7 @@ import { masterLongFormAudio } from "./mastering";
 export { LONG_FORM_TRUE_PEAK_MARGIN_DB } from "./mastering";
 import { VIDEO_TAIL_SECONDS } from "../script-pacing";
 import { compositionDurationSeconds } from "./composition-duration";
-import { computeNarrationGaps } from "../../../../remotion/audio-mix";
+import { computeNarrationGaps, withClosingSilence } from "../../../../remotion/audio-mix";
 import { getVideoProvider } from "@/lib/providers/video-gen";
 import { getVoiceIdentity } from "@/lib/ai/voice";
 import type { MusicResult, ScriptLanguage, VideoProvider } from "@/lib/providers/types";
@@ -91,8 +91,10 @@ import { LongFormMaterialPreflightTemporaryError, LongFormMaterialUnavailableErr
 import { curatedSvgGraphic } from "./premium-composition";
 import type { LongFormCuratedSvgGraphic } from "../../../../remotion/LongFormDoc";
 import type { ExecutableSequence } from "./sequence-intent";
-import { directSequenceScenes, sequenceShotsForSpan } from "./sequence-direction";
+import { directSequenceScenes, sequenceDirectionFindings, sequenceShotsForSpan } from "./sequence-direction";
 import { directImpactScenes, hookStatus } from "./impact-direction";
+import { buildDocumentaryVisualBible } from "./niche-profiles";
+import { buildDocumentarySoundCues, selectNicheMusicStyle } from "./sound-design";
 import { ProductionBudget, supabaseBudgetStore, type BudgetStore } from "./production-budget";
 import { getPricingConfig } from "@/lib/billing/pricing";
 import { getLongFormBudget, LONG_FORM_RENDER_JOB_TIMEOUT_MIN, longFormRenderCeilingUsd } from "./cost";
@@ -630,6 +632,14 @@ export async function generateLongFormVideoFromScript({
   let aiVideoClipsUsed = 0;
   let deviations = 0;
   let degradedToText = 0;
+  const visualBible = anchored
+    ? buildDocumentaryVisualBible({ topic, language, durationMinutes: Math.max(1, Math.round(timeline.durationSeconds / 60)) })
+    : undefined;
+  const beatEmotionalTone: Record<string, string> = {};
+  for (const b of beats) {
+    const tone = (b as { emotionalTone?: unknown }).emotionalTone;
+    if (typeof tone === "string" && tone.trim()) beatEmotionalTone[b.id] = tone.trim();
+  }
   const executions: ShotExecution[] = [];
   for (const [index, shot] of allocated.shots.entries()) {
     const execution = await executeShot(
@@ -654,6 +664,7 @@ export async function generateLongFormVideoFromScript({
         registry,
         identify: runtime.identify,
         verifiedAssets,
+        ...(visualBible ? { visualBible, beatEmotionalTone } : {}),
       },
       aiVideoLedger,
     );
@@ -731,10 +742,36 @@ export async function generateLongFormVideoFromScript({
   }
   const sequenceScenes = sequences ? directSequenceScenes(anchoredScenes, allocated.shots, executions, { geography: (i) => geography.get(i) ?? null }) : anchoredScenes;
   // v6 (offline): peso del momento DESPUÉS de la verdad — solo presentación de lo ya ejecutado.
-  const shotScenes = sequences && usesImpactDirection(plan) ? directImpactScenes(sequenceScenes, allocated.shots, executions) : sequenceScenes;
+  const impactScenes = sequences && usesImpactDirection(plan) ? directImpactScenes(sequenceScenes, allocated.shots, executions) : sequenceScenes;
+  const impactScenesTyped: LongFormShotScene[] = impactScenes as LongFormShotScene[];
+  // Armonía cromática sutil y cámara con curva sinusoidal (eased) para planos de medios no-archivo:
+  // nunca toca `preset` de época ni altera procedencia/créditos/carencias.
+  const shotScenes: LongFormShotScene[] = visualBible
+    ? impactScenesTyped.map((scene) => {
+        if (scene.asset.kind !== "media" || !scene.direction) return scene;
+        const hasArchivalPreset = Boolean(scene.direction.look?.preset);
+        const harmonyLook = hasArchivalPreset
+          ? scene.direction.look
+          : {
+              ...visualBible.harmonyLook,
+              ...(scene.direction.look ?? {}),
+            };
+        return {
+          ...scene,
+          direction: {
+            ...scene.direction,
+            eased: true,
+            ...(harmonyLook ? { look: harmonyLook } : {}),
+          },
+        };
+      })
+    : impactScenesTyped;
   if (sequences && usesImpactDirection(plan)) {
     const hook = hookStatus(shotScenes);
-    console.info(`[atomivid:long-form:produce] ${requestId} — gancho v6: ${hook.status} (${hook.reason})`);
+    const dirFindings = sequenceDirectionFindings(shotScenes, allocated.shots);
+    console.info(
+      `[atomivid:long-form:produce] ${requestId} — gancho v6: ${hook.status} (${hook.reason}), dirección: ${dirFindings.length} hallazgo(s)`,
+    );
   }
 
   const emphasisSet = buildEmphasisSet([]);
@@ -742,7 +779,11 @@ export async function generateLongFormVideoFromScript({
   const captions = anchored
     ? captionsWithinScenes(timeline.words, shotScenes, (w) => buildCaptions(w, emphasisSet))
     : buildCaptions(timeline.words, emphasisSet);
-  const narrationGaps = computeNarrationGaps(timeline.words);
+  const narrationGaps = withClosingSilence(
+    computeNarrationGaps(timeline.words),
+    timeline.words,
+    finalDurationSeconds,
+  );
   // Puerta FINAL de entrega (v3+): ninguna escena con «Material pendiente» llega al render, a la música ni a la
   // subida. El informe visual ya quedó guardado; nada se borra. Sin reintento automático ni gasto adicional.
   const pendingScenes = (shotScenes as LongFormShotScene[]).filter((s) => s.pending).map((s) => ({ sceneId: s.id, reason: s.pending as string }));
@@ -755,7 +796,7 @@ export async function generateLongFormVideoFromScript({
   try {
     music = await gatedMusicTrack({ ...paidCalls, musicProvider: resolvedProviders.musicProvider, estimatedCostUsd: Number(process.env.BEATOVEN_ESTIMATED_COST_USD || "0") }, {
       durationSeconds: finalDurationSeconds,
-      style: "documental",
+      style: selectNicheMusicStyle(topic),
       topic,
       scriptText: fullNarrationText,
       language,
@@ -771,6 +812,22 @@ export async function generateLongFormVideoFromScript({
     storageBytes += music.audioBuffer.byteLength;
     musicUrl = (await uploadArtifact(`${artifactPrefix}/music.${music.extension}`, music.audioBuffer, music.mimeType)).url;
   }
+  const resolvedSoundCues =
+    runtime.soundCues ??
+    (anchored && musicUrl
+      ? buildDocumentarySoundCues({
+          musicUrl,
+          durationSeconds: finalDurationSeconds,
+          topic,
+          beats: timeline.beats.map((tb) => ({
+            id: tb.id,
+            startSeconds: tb.startTargetSec,
+            endSeconds: tb.endTargetSec,
+            type: tb.type,
+            emotionalTone: tb.emotionalTone,
+          })),
+        })
+      : undefined);
 
   storageBytes += timeline.audioBuffer.byteLength;
   const audioUpload = await uploadArtifact(`${artifactPrefix}/voice.${timeline.extension}`, timeline.audioBuffer, timeline.mimeType);
@@ -800,8 +857,8 @@ export async function generateLongFormVideoFromScript({
   const rawOutputPath = await (runtime.render ?? renderLongFormDoc)({
     ...(opening ? { opening } : {}),
     audioUrl: audioUpload.url,
-    musicUrl: runtime.soundCues ? undefined : musicUrl,
-    soundCues: runtime.soundCues,
+    musicUrl: resolvedSoundCues && resolvedSoundCues.length > 0 ? undefined : musicUrl,
+    soundCues: resolvedSoundCues && resolvedSoundCues.length > 0 ? resolvedSoundCues : undefined,
     scenes: coverVideoTail(shotScenes, finalDurationSeconds, holdOutro),
     captions,
     narrationGaps,
@@ -825,10 +882,14 @@ export async function generateLongFormVideoFromScript({
   const renderMs = Date.now() - renderStartedAt;
 
   let outputPath = rawOutputPath;
-  // Mastering, the size fit and the resumable upload of a 30-min file can each run for many minutes without any
-  // frame progress. Keep the heartbeat alive so the app never mistakes a working job for a stalled one.
+  // Mastering, subtitle muxing, and resumable upload of a 30-min file can each run for many minutes.
+  // Keep stage strictly on `rendering` (required by video_requests_long_form_stage_check) while pulsing
+  // descriptive post-render heartbeat labels so the app never mistakes active work for a stall.
+  let postRenderLabel = "masterización de audio";
+  const postRenderUnits = () => ({ completed: Math.max(lastReportedFrames, 1), total: Math.max(lastReportedFrames, 1), label: postRenderLabel });
+  await onProgress?.("rendering", postRenderUnits());
   const keepAlive = () =>
-    withHeartbeat(() => onProgress?.("rendering", { completed: lastReportedFrames, total: Math.max(lastReportedFrames, 1), label: "fotogramas" }));
+    withHeartbeat(() => onProgress?.("rendering", postRenderUnits()));
   try {
     const masteredPath = rawOutputPath.replace(/\.mp4$/, ".mastered.mp4");
     const mastering = await keepAlive()(() => masterLongFormAudio(rawOutputPath, masteredPath));
@@ -840,6 +901,8 @@ export async function generateLongFormVideoFromScript({
       err instanceof Error ? err.message : err,
     );
   }
+  postRenderLabel = "subtítulos";
+  await onProgress?.("rendering", postRenderUnits());
 
   // El render quema los subtítulos en la imagen y no deja pista ni archivo.
   // Se muxan aquí (copia de video y audio) y el SRT se sube junto al MP4.
@@ -874,6 +937,8 @@ export async function generateLongFormVideoFromScript({
   } else {
     console.warn(`[atomivid:long-form:produce] ${requestId} — MP4 sin lectura de medios; no se muxó la pista de subtítulos`);
   }
+  postRenderLabel = "subida final";
+  await onProgress?.("rendering", postRenderUnits());
 
   // Entrega idempotente (output-finalize.ts): preflight de tamaño con el
   // archivo YA renderizado, subida reanudable con reintentos del MISMO

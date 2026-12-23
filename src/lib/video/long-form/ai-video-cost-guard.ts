@@ -126,9 +126,10 @@ export function assertAiVideoBudget(
   candidateCostUsd: number,
   totalDocumentaryDurationSec: number,
   config: AiVideoCostConfig,
+  opts?: { aiVideoEnabled?: boolean },
 ): AiVideoBudgetDecision {
-  const flags = getFeatureFlags();
-  if (!flags.longFormAiVideoEnabled) {
+  const aiVideoEnabled = opts?.aiVideoEnabled ?? getFeatureFlags().longFormAiVideoEnabled;
+  if (!aiVideoEnabled) {
     return { allowed: false, reason: "LONG_FORM_AI_VIDEO_ENABLED=false — el AI Video Pipeline está apagado globalmente" };
   }
 

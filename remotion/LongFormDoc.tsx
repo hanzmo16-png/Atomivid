@@ -294,7 +294,7 @@ function SceneRenderer({
   if (shot) {
     return (
       <AbsoluteFill style={{ overflow: "hidden", opacity, backgroundColor: "#050505" }}>
-        <DirectedShot scene={scene} shot={shot} progress={progress} filter={look.filter} />
+        <DirectedShot scene={scene} shot={shot} progress={progress} filter={look.filter} vignette={look.vignette} />
         <DirectedLabels scene={scene} shot={shot} />
       </AbsoluteFill>
     );
@@ -362,7 +362,7 @@ function DocumentSequence({ url, document, progress, filter }: { url: string; do
 
 // --- Plan v5: dirección por rol (escala/encuadre), una sola familia tipográfica ---
 
-function DirectedShot({ scene, shot, progress, filter }: { scene: LongFormShotScene; shot: ShotDirection; progress: number; filter?: string }) {
+function DirectedShot({ scene, shot, progress, filter, vignette = 0 }: { scene: LongFormShotScene; shot: ShotDirection; progress: number; filter?: string; vignette?: number }) {
   const { width, height, fps } = useVideoConfig();
   if (scene.asset.kind === "graphic") {
     if (scene.asset.graphic.kind === "curated_svg") {
@@ -385,6 +385,15 @@ function DirectedShot({ scene, shot, progress, filter }: { scene: LongFormShotSc
     ) : (
       <Img src={asset.url} style={{ ...style, ...(filter ? { filter } : {}) }} />
     );
+  const vignetteLayer =
+    vignette > 0 ? (
+      <AbsoluteFill
+        style={{
+          pointerEvents: "none",
+          background: `radial-gradient(ellipse at center, rgba(0,0,0,0) 54%, rgba(0,0,0,${Math.min(0.8, vignette).toFixed(2)}) 100%)`,
+        }}
+      />
+    ) : null;
   if (shot.scale === "DETAIL" && shot.reveal && shot.region && shot.sourceWidth && shot.sourceHeight) {
     // v6: la página completa se mueve hacia el titular curado, que termina dominando el cuadro; la página sigue ahí.
     const R = revealLayout(shot.region, shot.sourceWidth, shot.sourceHeight, width, height, progress);
@@ -424,9 +433,29 @@ function DirectedShot({ scene, shot, progress, filter }: { scene: LongFormShotSc
   }
   if (shot.scale === "MEDIUM") {
     const m = mediumTransform(progress, shot.focus ?? { x: 0.5, y: 0.5 });
-    return <AbsoluteFill>{media({ width: "100%", height: "100%", objectFit: "cover", transform: m.transform, transformOrigin: m.transformOrigin })}</AbsoluteFill>;
+    return (
+      <AbsoluteFill>
+        {media({ width: "100%", height: "100%", objectFit: "cover", transform: m.transform, transformOrigin: m.transformOrigin })}
+        {vignetteLayer}
+      </AbsoluteFill>
+    );
   }
-  if (shot.wide === "bleed") return <AbsoluteFill>{media({ width: "100%", height: "100%", objectFit: "cover" })}</AbsoluteFill>;
+  if (shot.wide === "bleed") {
+    const isArchival = scene.provenance === "archival_documentary";
+    const activeCam =
+      asset.mediaType === "image" && !isArchival
+        ? scene.direction?.camera && scene.direction.camera !== "still"
+          ? scene.direction.camera
+          : "pull"
+        : undefined;
+    const bleedCamera = activeCam ? cameraTransform(activeCam, progress, true) : undefined;
+    return (
+      <AbsoluteFill>
+        {media({ width: "100%", height: "100%", objectFit: "cover", ...(bleedCamera && bleedCamera !== "none" ? { transform: bleedCamera } : {}) })}
+        {vignetteLayer}
+      </AbsoluteFill>
+    );
+  }
   // WIDE "field": la imagen completa, quieta, en un campo negro diseñado.
   const box = wideFieldBox(width, height);
   return (

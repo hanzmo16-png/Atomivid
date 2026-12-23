@@ -123,7 +123,7 @@ export default async function VideoResultPage({
   // T-34 B3: a completed Reel that requested the Director but has no valid record for THIS attempt says so plainly.
   const directorRequested = request.status === "completed" && request.mode === "visual" && await loadDirectorRequested(supabase, request.id);
   return (
-    <div className="mx-auto max-w-md">
+    <div className={request.mode === "long_form" ? "mx-auto max-w-4xl" : "mx-auto max-w-md"}>
       <AutoRefresh active={request.status === "processing"} />
       {/* One typed outcome for the notice and every start/retry action on this page. */}
       <StartOutcomeProvider requestId={request.id} status={request.status} attempts={request.render_attempts}>

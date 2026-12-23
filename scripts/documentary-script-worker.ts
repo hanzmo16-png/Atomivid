@@ -7,7 +7,12 @@ const id=probe?randomUUID():process.env.SCRIPT_JOB_ID;
 const key=process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
 if(!id || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) || !key || key.length<32) throw new Error("Worker configuration unavailable");
 // Fixed first-party origin: never send a signed request to an event-supplied URL.
-const url=`https://atomivid.vercel.app${SCRIPT_JOB_PATH}`;
+const rawOrigin = process.env.ATOMIVID_SCRIPT_WORKER_ORIGIN?.trim();
+const firstPartyOrigin =
+  rawOrigin && /^https:\/\/([a-z0-9-]+\.)?(atomivid\.vercel\.app|atomivid\.com|vercel\.app)$/i.test(rawOrigin)
+    ? rawOrigin.replace(/\/+$/, "")
+    : "https://atomivid.vercel.app";
+const url = `${firstPartyOrigin}${SCRIPT_JOB_PATH}`;
 // Bounded by wall clock (workflow timeout 60 min). A stopped invocation (5xx) or a job still «running» is waited
 // out, never stolen: after 10 min without progress the step itself requeues it with the owner's retry budget.
 const deadline=Date.now()+50*60_000;

@@ -197,17 +197,10 @@ export async function synthesizeBeatNarrationProductionCached(
   }
   if (ctx.costGuard) await ctx.costGuard.assertCanSpend(estimatedCostUsd);
 
-  await writeProductionTtsCacheRecord(supabase, bucket, ctx.videoId, {
-    key,
-    identity,
-    status: "STARTED",
-    createdAtIso: now,
-    updatedAtIso: now,
-  });
-
-  // Puerta de llamadas pagadas: la fila de pi_paid_operations se escribe ANTES del HTTP.
-  // Un STARTED perdido (p. ej. lectura de Storage fallida tratada como "ausente") ya no
-  // puede volver a facturar: la fila SUBMITTED/COMMITTED del ledger lo impide.
+  // Puerta de llamadas pagadas: la fila de pi_paid_operations y la admisión de suministro
+  // ocurren ANTES de escribir STARTED en Storage o llamar a ElevenLabs. Una admisión
+  // rechazada (SupplyUnavailableError / RequestBudgetExceededError) queda reanudable sin
+  // dejar un STARTED huérfano que bloquee el beat permanentemente.
   const ledger = ctx.ledger ?? supabaseLedgerStore(supabase);
   const guarded = await guardPaidCall<BeatNarrationResult>(
     ledger,
@@ -223,6 +216,13 @@ export async function synthesizeBeatNarrationProductionCached(
     },
     {
       call: async () => {
+        await writeProductionTtsCacheRecord(supabase, bucket, ctx.videoId, {
+          key,
+          identity,
+          status: "STARTED",
+          createdAtIso: now,
+          updatedAtIso: now,
+        });
         const result = await synthesizeBeatNarration(voiceProvider, spokenBeat, language);
 
         const path = audioPathFor(ctx.videoId, key, result.extension);

@@ -436,8 +436,9 @@ export function computeProductionPlan(input: {
   if (input.providers.image === "recraft" && input.strategy !== "economical") {
     const perImageUsd = imageUnitUsd("recraft");
     const { planned: maxImages, reserve } = recraftImageBudget(getLongFormBudget().maxImageUsd, perImageUsd);
+    const recraftLimits = { ...limits, maxAiImageGenerations: Math.min(limits.maxAiImageGenerations, maxImages) };
     const prioritized = allocateWithImagePriority(shots, new Map(input.beats.map((b) => [b.id, b.type])), maxImages,
-      (s) => allocateShotTypes(s, narrationSeconds, limits));
+      (s) => allocateShotTypes(s, narrationSeconds, recraftLimits));
     allocation = prioritized.allocation;
     imagePriority = { version: RECRAFT_PRIORITY_VERSION, provider: "recraft", plannedImages: allocation.aiImageGenerations, regenerationReserve: reserve,
       openingImages: prioritized.opening, keyMomentImages: prioritized.keyMoments, protectedScenes: prioritized.protectedScenes,

@@ -133,8 +133,12 @@ export function planSequenceShots(beats: ProductionPlanBeatInput[], sequences: E
 }
 
 const SEQUENCE_DISSOLVE_SEC = 0.3;
-/** Encuadre de un MEDIUM sin región "subject" curada: un tercio fijo (composición), nunca un detalle inventado. */
-const MEDIUM_DEFAULT_FOCUS = { x: 0.42, y: 0.4 };
+/** Encuadres de tercios equilibrados para MEDIUM sin región "subject" curada: evitan empujes repetitivos idénticos. */
+const MEDIUM_DEFAULT_FOCUSES: readonly { x: number; y: number }[] = [
+  { x: 0.42, y: 0.4 },
+  { x: 0.58, y: 0.42 },
+  { x: 0.48, y: 0.36 },
+];
 
 /**
  * Dirección v5 por ROL, sobre escenas que ya pasaron por la verdad (directAnchoredScenes):
@@ -150,13 +154,22 @@ export function directSequenceScenes(
     geography?: (sceneIndex: number) => LongFormCuratedSvgGraphic | null;
   } = {},
 ): LongFormShotScene[] {
+  let mediumFocusIndex = 0;
   return scenes.map((scene, i) => {
     const slot = shots[i]?.sequenceSlot;
     if (!slot) return scene;
     const provenance = executions[i]?.assetMeta?.provenance;
     const regions = provenance?.kind === "archival_documentary" ? (provenance.regions ?? []) : [];
     const transition = slot.opensSequence && slot.sequenceIndex > 0 ? { type: "dissolve" as const, seconds: SEQUENCE_DISSOLVE_SEC } : { type: "cut" as const };
-    const look = scene.direction?.look ? { ...(scene.direction.look.preset ? { preset: scene.direction.look.preset } : {}), ...(scene.direction.look.contrast !== undefined ? { contrast: scene.direction.look.contrast } : {}) } : undefined;
+    const prevLook = scene.direction?.look;
+    const look = prevLook
+      ? {
+          ...(prevLook.preset ? { preset: prevLook.preset } : {}),
+          ...(prevLook.contrast !== undefined ? { contrast: prevLook.contrast } : {}),
+          ...(prevLook.saturation !== undefined ? { saturation: prevLook.saturation } : {}),
+          ...(prevLook.vignette !== undefined ? { vignette: prevLook.vignette } : {}),
+        }
+      : undefined;
     const keepLook = look && Object.keys(look).length > 0 ? { look } : {};
     const year = slot.slug?.year ?? /\b(1[5-9]\d\d|20\d\d)\b/.exec(shots[i]?.narrationFragment ?? "")?.[1];
     let shot: ShotDirection;
@@ -176,7 +189,10 @@ export function directSequenceScenes(
             { role: slot.role, scale: "WIDE", wide: "field" };
     } else if (slot.scale === "MEDIUM") {
       const subject = regions.find((r) => r.label === "subject");
-      shot = { role: slot.role, scale: "MEDIUM", focus: subject ? { x: subject.x + subject.w / 2, y: subject.y + subject.h / 2 } : MEDIUM_DEFAULT_FOCUS };
+      const focus = subject
+        ? { x: subject.x + subject.w / 2, y: subject.y + subject.h / 2 }
+        : MEDIUM_DEFAULT_FOCUSES[mediumFocusIndex++ % MEDIUM_DEFAULT_FOCUSES.length];
+      shot = { role: slot.role, scale: "MEDIUM", focus };
     } else {
       shot = { role: slot.role, scale: "WIDE", wide: "field" };
     }

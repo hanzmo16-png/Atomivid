@@ -148,7 +148,32 @@ export function sequencesFromScript(beats: ScriptBeat[], opts: { maxShotSec?: nu
     }
     const finalSlots = opts.maxShotSec ? densifySlots(beat.narration, slots, opts.maxShotSec) : slots;
     slots.splice(0, slots.length, ...finalSlots);
-    sequences.push({ id: `seq-${beat.id}`, purpose: (beat.purpose || beat.type || "sequence").slice(0, 200), viewerTakeaway: sentence(beat.narration), beatIds: [beat.id], slots });
+    const slug = deriveSequenceSlug(visuals);
+    sequences.push({
+      id: `seq-${beat.id}`,
+      purpose: (beat.purpose || beat.type || "sequence").slice(0, 200),
+      viewerTakeaway: sentence(beat.narration),
+      beatIds: [beat.id],
+      ...(slug ? { slug } : {}),
+      slots,
+    });
   }
   return opts.aiVideoCandidates ? markAiVideoCandidates(sequences) : sequences;
+}
+
+function deriveSequenceSlug(visuals: ScriptVisual[]): { year?: string; place?: string } | undefined {
+  for (const v of visuals) {
+    const rawEra = typeof v.era === "string" ? v.era.trim() : "";
+    const rawPlace = typeof v.place === "string" ? v.place.trim() : "";
+    const yearMatch = /\b(\d{3,4}(?:\s?(?:BCE|BC|CE|AD|a\.?\s?C\.?))?)\b/i.exec(rawEra);
+    const year = yearMatch ? yearMatch[1].trim().slice(0, 40) : undefined;
+    const place =
+      rawPlace && rawPlace.length >= 3 && rawPlace.length <= 40 && !/^(unspecified|unknown|various|n\/a|none)$/i.test(rawPlace)
+        ? rawPlace
+        : undefined;
+    if (year || place) {
+      return { ...(year ? { year } : {}), ...(place ? { place } : {}) };
+    }
+  }
+  return undefined;
 }

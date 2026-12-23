@@ -8,6 +8,7 @@ import { createLongFormVideoRequest } from "./actions";
 import { SubmitButton } from "./SubmitButton";
 import { ScriptCostNote } from "./ScriptCostNote";
 import { configuredScriptCostCeilings } from "@/lib/video/long-form/script-cost-config";
+import { DOCUMENTARY_NICHES, isDocumentaryNiche, NICHE_PROFILES } from "@/lib/video/long-form/niche-profiles";
 
 // QA real (2026-09-25, "GENERAR GUION NO HACE NADA EN PRODUCTION"): sin
 // esto, el Server Action de este formulario quedaba al límite por defecto
@@ -38,6 +39,7 @@ export default async function NewLongFormVideoPage({
     sources?: string;
     open_questions?: string;
     language?: string;
+    niche?: string;
   }>;
 }) {
   // QA real (2026-09-25, "FORM STATE LOST ON ERROR"): tras un error
@@ -46,7 +48,8 @@ export default async function NewLongFormVideoPage({
   // aquí como defaultValue para que nunca tenga que volver a escribir
   // tema/fuentes/preguntas. Sin submit previo, estos params no existen y
   // los campos quedan vacíos/con su default de siempre (7 minutos).
-  const { error, topic, duration_minutes: durationMinutes, sources, open_questions: openQuestions, language } = await searchParams;
+  const { error, topic, duration_minutes: durationMinutes, sources, open_questions: openQuestions, language, niche } = await searchParams;
+  const initialNiche = isDocumentaryNiche(niche) ? niche : "general";
   const supabase = await createClient();
   const {
     data: { user },
@@ -82,8 +85,23 @@ export default async function NewLongFormVideoPage({
               maxLength={200}
               defaultValue={topic ?? ""}
               className={INPUT_CLASS}
-              placeholder="Ej. Göbekli Tepe: el misterio de 11,000 años que cambió nuestra historia"
+              placeholder="Ej. Los grandes misterios del universo que la ciencia todavía no puede explicar"
             />
+          </Field>
+
+          <Field
+            id="niche"
+            label="Enfoque documental (opcional)"
+            hint="Adapta la estructura narrativa, fotografía, ritmo y música al género del documental."
+          >
+            <select id="niche" name="niche" defaultValue={initialNiche} className={INPUT_CLASS}>
+              <option value="general">{NICHE_PROFILES.general.labelEs}</option>
+              {DOCUMENTARY_NICHES.filter((n) => n !== "general").map((id) => (
+                <option key={id} value={id}>
+                  {NICHE_PROFILES[id].labelEs}
+                </option>
+              ))}
+            </select>
           </Field>
 
           <Field id="language" label="Idioma de la narración">
@@ -95,7 +113,7 @@ export default async function NewLongFormVideoPage({
 
           {/* Sin valor por defecto (incidente Anunnaki, 2026-11-07): un «7» ya escrito se enviaba sin que el cliente lo
               eligiera y el documental de 30 min salía de 7. La duración se escribe siempre a propósito. */}
-          <Field id="duration_minutes" label="Duración (minutos)" hint="Escribe entre 3 y 30. Por ejemplo, 10 para un video o 30 para un documental. Más minutos tardan más y cuestan más.">
+          <Field id="duration_minutes" label="Duración (minutos)" hint="Escribe entre 3 y 30 (formatos habituales: 5, 10, 20 o 30 min). Más minutos tardan más y cuestan más.">
             <input
               id="duration_minutes"
               name="duration_minutes"

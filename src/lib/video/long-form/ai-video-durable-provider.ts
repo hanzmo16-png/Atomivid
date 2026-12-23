@@ -281,14 +281,6 @@ export function wrapDurableVideoProvider(inner: VideoProvider, opts: DurableVide
       }
 
       let acceptedJobId: string | undefined;
-      if (inner.name === "runway") {
-        // Write ahead: an interrupted/ambiguous POST must not become another paid POST.
-        const nowIso = new Date().toISOString();
-        await writeAiVideoClipRecord(opts.supabase, AI_VIDEO_STORAGE_BUCKET, {
-          idempotencyKey: shotId, scopeId: opts.scopeId, shotId, status: "STARTED",
-          provider: inner.name, executionMode, createdAtIso: nowIso, updatedAtIso: nowIso,
-        });
-      }
       const submitted: VideoGenerationRequest = {
         ...request,
         onProviderJobAccepted: async (providerJobId) => {
@@ -304,6 +296,15 @@ export function wrapDurableVideoProvider(inner: VideoProvider, opts: DurableVide
         // sin registro COMPLETED/STARTED en Storage es rechazado por el ledger, no re-enviado.
         const guarded = await guardPaidCall<GenerativeAsset>(ledger, specFor(shotId, request), {
           call: async () => {
+            if (inner.name === "runway") {
+              // Write ahead INSIDE call (after supply & budget admission): an interrupted/ambiguous POST
+              // must not become another paid POST, while a refused supply gate never strands the shot.
+              const nowIso = new Date().toISOString();
+              await writeAiVideoClipRecord(opts.supabase, AI_VIDEO_STORAGE_BUCKET, {
+                idempotencyKey: shotId, scopeId: opts.scopeId, shotId, status: "STARTED",
+                provider: inner.name, executionMode, createdAtIso: nowIso, updatedAtIso: nowIso,
+              });
+            }
             const asset = await inner.generateVideo(submitted);
             return { result: asset, costUsd: asset.costUsd, resultRef: resultRefFor(shotId), providerJobId: asset.providerJobId };
           },

@@ -98,6 +98,80 @@ export function assertWithinBudget(
   }
 }
 
+export type DocumentaryCostProfile = "economical" | "balanced" | "cinematic";
+
+export type DocumentaryProfileCostBreakdown = {
+  durationMinutes: number;
+  profile: DocumentaryCostProfile;
+  estimatedWords: number;
+  estimatedChars: number;
+  estimatedVoiceUsd: number;
+  estimatedImagesUsd: number;
+  estimatedAiVideoUsd: number;
+  estimatedScriptTypicalUsd: number;
+  estimatedRenderCeilingUsd: number;
+  estimatedProviderCashUsd: number;
+  estimatedWorstCaseTotalUsd: number;
+  providerUsdPerMinute: number;
+};
+
+/**
+ * Matriz transparente de costo estimado por duración (5, 10, 20, 30 min) y perfil de calidad,
+ * calculada desde las tarifas vigentes de `getPricingConfig()` y los techos de `getLongFormBudget()`.
+ * Pura y sin red — no altera precios comerciales ni facturación.
+ */
+export function estimateDocumentaryProfileCost(input: {
+  durationMinutes: number;
+  profile: DocumentaryCostProfile;
+  imageProvider?: "openai" | "recraft" | "flux";
+  aiVideoProvider?: "veo" | "runway";
+  aiVideoEnabled?: boolean;
+}): DocumentaryProfileCostBreakdown {
+  const pricing = getPricingConfig();
+  const budget = getLongFormBudget();
+  const minutes = Math.max(1, Math.round(input.durationMinutes));
+  const durationSeconds = minutes * 60;
+  const estimatedWords = Math.round(durationSeconds * 2.5);
+  const estimatedChars = Math.round(estimatedWords * 6);
+  const estimatedVoiceUsd = round4((estimatedChars / 1000) * pricing.elevenLabsUsdPer1kChars);
+
+  const imageProvider = input.imageProvider ?? "recraft";
+  const unitImageUsd = imageProvider === "flux" ? 0.025 : imageProvider === "recraft" ? 0.04 : 0.05;
+  const approxShots = Math.max(12, Math.round(durationSeconds / 4));
+  const plannedImages =
+    input.profile === "economical"
+      ? 0
+      : Math.min(Math.floor(budget.maxImageUsd / unitImageUsd), Math.ceil(approxShots * (input.profile === "cinematic" ? 0.33 : 0.25)));
+  const estimatedImagesUsd = round4(plannedImages * unitImageUsd);
+
+  const aiVideoClipUsd = input.aiVideoProvider === "runway" ? 0.5 : 0.96;
+  const aiVideoClips =
+    input.profile === "cinematic" && input.aiVideoEnabled
+      ? Math.min(input.aiVideoProvider === "runway" ? 15 : 10, Math.max(2, Math.round(minutes / 3)))
+      : 0;
+  const estimatedAiVideoUsd = round4(aiVideoClips * aiVideoClipUsd);
+
+  const estimatedScriptTypicalUsd = round4(0.25 + minutes * 0.05);
+  const estimatedRenderCeilingUsd = round4(longFormRenderCeilingUsd(durationSeconds));
+  const estimatedProviderCashUsd = round4(estimatedScriptTypicalUsd + estimatedVoiceUsd + estimatedImagesUsd + estimatedAiVideoUsd);
+  const estimatedWorstCaseTotalUsd = round4(estimatedProviderCashUsd + estimatedRenderCeilingUsd);
+
+  return {
+    durationMinutes: minutes,
+    profile: input.profile,
+    estimatedWords,
+    estimatedChars,
+    estimatedVoiceUsd,
+    estimatedImagesUsd,
+    estimatedAiVideoUsd,
+    estimatedScriptTypicalUsd,
+    estimatedRenderCeilingUsd,
+    estimatedProviderCashUsd,
+    estimatedWorstCaseTotalUsd,
+    providerUsdPerMinute: round4(estimatedProviderCashUsd / minutes),
+  };
+}
+
 function round4(n: number): number {
   return Math.round(n * 10000) / 10000;
 }
