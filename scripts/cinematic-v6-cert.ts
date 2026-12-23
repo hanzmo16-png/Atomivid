@@ -36,6 +36,7 @@ import { jobSupplyDemands, reserveJobSupply } from "../src/lib/supply/job";
 import { ensureJobSupplyReady } from "../src/lib/supply/readiness";
 import { evaluateRenderStart } from "../src/lib/video/render-guard";
 import { assertCanGenerate } from "../src/lib/billing/quota";
+import { askAppIsInternalOwner } from "../src/lib/podcast/v3/owner-check";
 import { editorialApprovalError } from "../src/lib/video/long-form/editorial";
 import { isLongFormScriptJson } from "../src/lib/video/long-form/script-json";
 import { requestSpend } from "../src/lib/video/long-form/request-budget";
@@ -586,7 +587,16 @@ async function modeInspectAndConfirm(supabase: SupabaseClient) {
   if (!renderDecision.allowed) throw new Error(`Render guard refused start: ${renderDecision.error}`);
 
   const quota = await assertCanGenerate(supabase as never, confirmedRow.user_id, confirmedRow.mode, owner as never);
-  if (!quota.allowed) throw new Error(`Quota refused: ${quota.reason}`);
+  if (!quota.allowed) {
+    const appConfirmsOwner =
+      !process.env.INTERNAL_PRODUCTION_OWNER_USER_ID?.trim() &&
+      confirmedRow.mode === "long_form" &&
+      owner.id === confirmedRow.user_id &&
+      Boolean(owner.email_confirmed_at) &&
+      (await askAppIsInternalOwner(confirmedRow.user_id));
+    if (!appConfirmsOwner) throw new Error(`Quota refused: ${quota.reason}`);
+    console.log("::notice title=v6-owner-verified::app HMAC confirmed internal production owner");
+  }
 
   const nextAttempt = (confirmedRow.render_attempts ?? 0) + 1;
   const confirmedDemands = jobSupplyDemands(confirmedRow as never, confirmedPlan.providers.voice);
@@ -615,6 +625,7 @@ async function modeInspectAndConfirm(supabase: SupabaseClient) {
   if (startErr || started?.length !== 1) throw new Error(`Failed CAS transition to processing: ${startErr?.message ?? "state changed"}`);
 
   console.log("CERT_RENDER_READY", JSON.stringify({ requestId, renderAttempt: nextAttempt, status: "processing" }));
+  console.log(`::notice title=v6-render-ready::${JSON.stringify({ requestId, renderAttempt: nextAttempt, status: "processing" })}`);
 }
 
 function runBin(bin: string, args: string[]) {
