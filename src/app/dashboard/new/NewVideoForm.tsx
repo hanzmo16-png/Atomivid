@@ -199,15 +199,12 @@ export function NewVideoForm({
   return (
     <form
       action={action}
-      onSubmit={event => {
-        if (!draftReady || reconciliationBlocked) {
-          event.preventDefault();
-          return;
-        }
-        if (mode === "visual" && ownerId && reelRecoveryRef) {
+      onSubmitCapture={event => {
+        if (draftReady && !reconciliationBlocked && mode === "visual" && ownerId && reelRecoveryRef) {
           saveReelRecovery(browserSessionStorage(), ownerId, reelRecoveryRef, new FormData(event.currentTarget));
         }
       }}
+      onSubmit={event => { if (!draftReady || reconciliationBlocked) event.preventDefault(); }}
       className="space-y-5"
     >
       <input type="hidden" name="submission_id" value={draftReady ? submissionId : ""} disabled={!draftReady} />
