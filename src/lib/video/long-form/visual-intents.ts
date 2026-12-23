@@ -194,9 +194,14 @@ export function normalizeDeclaredVisuals(
     identity?: boolean;
     /** v4: acciones de cada persona en TODO el documento (personActionIndex) — lo que hace una persona es suyo en cualquier beat. */
     personActions?: Map<string, string[]>;
+    /** v5/v6: tras densifySlots un beat largo (p. ej. documental de 30 min) puede tener >16 sub-planos. */
+    maxVisuals?: number;
   } = {},
 ): BeatVisual[] {
   if (!Array.isArray(value)) return [];
+  const cap = opts.maxVisuals !== undefined
+    ? Math.min(Math.max(1, opts.maxVisuals), 64)
+    : MAX_VISUALS_PER_BEAT;
   const out: BeatVisual[] = [];
   for (const item of value) {
     if (!item || typeof item !== "object") continue;
@@ -228,7 +233,7 @@ export function normalizeDeclaredVisuals(
       if (evidence) visual.evidence = evidence;
     }
     out.push(visual);
-    if (out.length >= MAX_VISUALS_PER_BEAT) break;
+    if (out.length >= cap) break;
   }
   if (opts.identity && out.some((v) => v.beatClass !== undefined)) {
     // Integridad de clasificación (solo con evidencia estructurada; nunca por nombres):

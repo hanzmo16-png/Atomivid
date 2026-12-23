@@ -127,6 +127,24 @@ test("V6: camera-only non-human TRANSITION maps to ATMOSPHERE, while person/huma
   assert.match(badSilhouette.reason, /TRANSITION nunca es un plano de acción/);
 });
 
+test("V6: densified cinematic beat with >16 sub-shots resolves cleanly without MAX_VISUALS_PER_BEAT truncation", () => {
+  const words = Array.from({ length: 420 }, (_, i) => `word${i}`).join(" ");
+  const beats = [{
+    id: "beat-long",
+    type: "development" as const,
+    purpose: "deep cosmic scale",
+    narration: words,
+    visuals: [
+      { description: "distant spiral galaxy in deep space", subject: "spiral galaxy", beatClass: "PLACE", motion: false, quote: "word0 word1 word2 word3 word4 word5", impact: 2, impactReason: "sets cosmic scale" },
+      { description: "glowing nebula clouds drifting across darkness", subject: "nebula", beatClass: "METAPHOR", motion: false, quote: "word210 word211 word212 word213 word214 word215", impact: 2, impactReason: "deepens atmosphere" },
+    ],
+  }];
+  const result = productPlan({ beats, topic: SHOWCASE_TOPIC, strategy: "cinematic", providers, cinematicV6: true });
+  assert.equal(result.engine, "cinematic-v6", result.reason);
+  assert.equal(result.plan.version, 6);
+  assert.ok((result.plan.sequences?.[0]?.slots.length ?? 0) > 16);
+});
+
 test("sequencesFromScript: una secuencia por beat; la prueba de impacto 3 se sostiene y revela su titular", () => {
   const seqs = sequencesFromScript(withImpact(showcaseBeats));
   assert.ok(seqs);

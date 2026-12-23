@@ -228,7 +228,7 @@ function normalizeSlotVisuals(sequences: SequenceIntent[]): BeatVisual[][] {
   const personActions = personActionIndex([...byBeat.values()].map((list) => ({ visuals: list.map((x) => x.declared) })));
   const out: BeatVisual[][] = sequences.map((seq) => new Array<BeatVisual>(seq.slots.length));
   for (const list of byBeat.values()) {
-    const normalized = normalizeDeclaredVisuals(list.map((x) => x.declared), { identity: true, personActions });
+    const normalized = normalizeDeclaredVisuals(list.map((x) => x.declared), { identity: true, personActions, maxVisuals: list.length });
     if (normalized.length !== list.length) throw new Error(`requisito de recurso inválido en el beat ${sequences[list[0].s].slots[list[0].k].beatId}`);
     list.forEach((x, i) => (out[x.s][x.k] = normalized[i]));
   }
