@@ -14,7 +14,7 @@
  */
 import { intentWordSpans, narrationWords, quoteStart } from "./scene-anchoring";
 import { LONG_FORM_NARRATION_WORDS_PER_SECOND } from "./duration-budget";
-import { IMPACT_LEVELS, type ImpactLevel, type RoleSlot, type SequenceIntent, type SequenceRole } from "./sequence-intent";
+import { HUMAN_STAND_IN_TERMS, IMPACT_LEVELS, type ImpactLevel, type RoleSlot, type SequenceIntent, type SequenceRole } from "./sequence-intent";
 
 type ScriptVisual = Record<string, unknown> & { beatClass?: string; quote?: string; impact?: unknown; impactReason?: unknown };
 type ScriptBeat = { id: string; type?: string; purpose?: string; narration: string; visuals?: unknown };
@@ -122,6 +122,18 @@ export function markAiVideoCandidates(sequences: SequenceIntent[]): SequenceInte
   }) }));
 }
 
+const CAMERA_ONLY_TRANSITION_ACTION =
+  /^(?:camera\s+)?(?:pull(?:ing)?\s+back|push(?:ing)?\s+in|zoom(?:ing)?\s+(?:in|out)|pan(?:ning)?(?:\s+(?:left|right|up|down|across))?|tilt(?:ing)?(?:\s+(?:up|down))?|descend(?:ing)?(?:\s+view)?|ascend(?:ing)?(?:\s+view)?|sweep(?:ing)?(?:\s+(?:across|over|through))?|track(?:ing)?|dolly(?:ing)?|orbit(?:ing)?|drift(?:ing)?|fad(?:ing)?|dissolv(?:ing)?)$/i;
+const HUMAN_TERM_SET = new Set(HUMAN_STAND_IN_TERMS.map((t) => t.toLowerCase()));
+
+function isCameraOnlyTransitionVisual(v: ScriptVisual): boolean {
+  if (v.beatClass !== "TRANSITION" || v.identity || v.evidence) return false;
+  const action = typeof v.action === "string" ? v.action.replace(/\s+/g, " ").trim() : "";
+  if (!action || !CAMERA_ONLY_TRANSITION_ACTION.test(action)) return false;
+  const tokens = `${String(v.subject ?? "")} ${String(v.description ?? "")}`.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  return !tokens.some((t) => HUMAN_TERM_SET.has(t));
+}
+
 export function sequencesFromScript(beats: ScriptBeat[], opts: { maxShotSec?: number; aiVideoCandidates?: boolean } = {}): SequenceIntent[] | null {
   const sequences: SequenceIntent[] = [];
   for (const beat of beats) {
@@ -129,12 +141,21 @@ export function sequencesFromScript(beats: ScriptBeat[], opts: { maxShotSec?: nu
     if (visuals.length === 0) return null;
     const slots: RoleSlot[] = [];
     for (const v of visuals) {
-      const role = ROLE_BY_CLASS[String(v.beatClass)];
+      const rawRole = ROLE_BY_CLASS[String(v.beatClass)];
       const impact = v.impact as ImpactLevel;
-      if (!role || !(IMPACT_LEVELS as readonly number[]).includes(impact) || typeof v.impactReason !== "string" || !v.impactReason.trim()) return null;
-      const { impact: _i, impactReason: _r, ...declared } = v;
+      if (!rawRole || !(IMPACT_LEVELS as readonly number[]).includes(impact) || typeof v.impactReason !== "string" || !v.impactReason.trim()) return null;
+      const cameraTransition = isCameraOnlyTransitionVisual(v);
+      const role: SequenceRole = cameraTransition ? "ATMOSPHERE" : rawRole;
+      const { impact: _i, impactReason: _r, ...rest } = v;
       void _i;
       void _r;
+      const declared: Record<string, unknown> = cameraTransition
+        ? (() => {
+            const { action: _a, ...withoutAction } = rest;
+            void _a;
+            return { ...withoutAction, beatClass: "METAPHOR", motion: false };
+          })()
+        : rest;
       const quoteWords = narrationWords(String(v.quote ?? ""));
       if (role === "EVIDENCE" && impact === 3 && quoteWords.length >= 8) {
         // Prueba de impacto 3: la página se sostiene (respiro) y, a mitad del pasaje citado, se revela su titular curado.

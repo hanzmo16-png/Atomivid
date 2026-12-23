@@ -484,7 +484,13 @@ async function modeInspectAndConfirm(supabase: SupabaseClient) {
     spent: scriptSpentUsd,
     max: budget.maxTotalUsd,
     admits: authPreview.admits,
-    estUsd: (authPreview as { estimatedTotalUsd?: number; totalUsd?: number }).estimatedTotalUsd ?? (authPreview as { totalUsd?: number }).totalUsd ?? null,
+    authUsd: authPreview.authorizedCeilingUsd,
+    propUsd: authPreview.proposedCeilingUsd,
+    subUsd: authPreview.subtotalUsd,
+    vUsd: authPreview.voiceUsd,
+    iUsd: authPreview.imageUsd,
+    vidUsd: authPreview.videoUsd,
+    rUsd: authPreview.renderUsd,
     supplyOk: readiness.ready,
     supplyFailure: readiness.failure ?? null,
     providersReadiness: readiness.providers.map((p) => ({ p: p.provider, ok: p.ok, lvl: p.level, f: p.failure ?? null, free: p.free, usd: p.usd })),
@@ -492,6 +498,13 @@ async function modeInspectAndConfirm(supabase: SupabaseClient) {
     visualOk: visual.ready,
     visualCodes: (visual as { codes?: unknown }).codes ?? null,
   });
+  if (!visual.ready) {
+    annot("notice", "v6-visual-blockers", {
+      codes: (visual as { codes?: unknown }).codes ?? [],
+      blockers: (visual as { blockers?: unknown }).blockers ?? [],
+      coverage: (visual as { coverage?: unknown }).coverage ?? null,
+    });
+  }
 
   if (v6Active && computed.engine !== "cinematic-v6") {
     const seqs = sequencesFromScript(beats, { maxShotSec: SHOT_DENSITY_MAX_SEC.cinematic, aiVideoCandidates: true });

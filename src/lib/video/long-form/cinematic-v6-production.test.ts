@@ -104,6 +104,26 @@ test("V6: an empty optional action is absence, while physical transition actions
   assert.match(rejected.reason,/TRANSITION nunca es un plano de acción/);
 });
 
+test("V6: camera-only non-human TRANSITION maps to ATMOSPHERE, while person/human camera phrases still reject", () => {
+  const mk = (description: string, subject: string, action: string) => {
+    const beats = withImpact(showcaseBeats);
+    const visual = (beats[0].visuals as Record<string, unknown>[])[0];
+    delete visual.identity;
+    delete visual.evidence;
+    Object.assign(visual, { beatClass: "TRANSITION", motion: true, description, subject, action });
+    return productPlan({ beats, topic: SHOWCASE_TOPIC, strategy: "cinematic", providers, cinematicV6: true });
+  };
+  const ok1 = mk("Camera pulls back from galaxy map into vast starfield, transitioning to new cosmic scale.", "starfield", "pulling back");
+  assert.equal(ok1.plan.version, 6, ok1.reason);
+  assert.equal(ok1.plan.sequences?.[0]?.slots[0]?.role, "ATMOSPHERE");
+  assert.equal((ok1.plan.sequences?.[0]?.slots[0]?.visual as Record<string, unknown>).action, undefined);
+  assert.equal(mk("Camera pulls back rapidly from cosmic web to single spiral galaxy", "spiral galaxy", "zooming out").plan.version, 6);
+  assert.equal(mk("Camera descends from galaxy cluster toward single glowing black hole silhouette.", "black hole", "descending view").plan.version, 6);
+  const badHuman = mk("Camera pulls back from a man standing on stairs", "man", "pulling back");
+  assert.equal(badHuman.plan.version, 3);
+  assert.match(badHuman.reason, /TRANSITION nunca es un plano de acción/);
+});
+
 test("sequencesFromScript: una secuencia por beat; la prueba de impacto 3 se sostiene y revela su titular", () => {
   const seqs = sequencesFromScript(withImpact(showcaseBeats));
   assert.ok(seqs);
