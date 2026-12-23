@@ -133,3 +133,21 @@ test("logBillingError nunca imprime la clave secreta ni el mensaje crudo de Stri
   assert.ok(!serialized.includes(FAKE_SECRET));
   assert.ok(calls.length === 4);
 });
+
+test("classifyBillingError cubre ExistingSubscriptionError, ConcurrentCheckoutError y nunca promete falsamente 'no se cobró' en resultados indeterminados", async () => {
+  const { ExistingSubscriptionError, ConcurrentCheckoutError } = await import("./checkout-error");
+  assert.match(classifyBillingError(new SupabaseQueryError("08006")), /No iniciamos ningún cobro/);
+  assert.match(classifyBillingError(new ExistingSubscriptionError("active")), /Administrar suscripción/);
+  assert.match(classifyBillingError(new ExistingSubscriptionError("paused")), /pausada/i);
+  assert.match(classifyBillingError(new ExistingSubscriptionError("past_due")), /pago pendiente/i);
+  const incompleteMsg = classifyBillingError(new ExistingSubscriptionError("incomplete"));
+  assert.match(incompleteMsg, /confirmación/i);
+  assert.doesNotMatch(incompleteMsg, /No se te cobró nada/i);
+  const concurrentMsg = classifyBillingError(new ConcurrentCheckoutError());
+  assert.doesNotMatch(concurrentMsg, /No se te cobró nada/i);
+  const stripeNetMsg = classifyBillingError(new Stripe.errors.StripeConnectionError({ message: "timeout", type: "api_error" }));
+  assert.match(stripeNetMsg, /Stripe/);
+  assert.doesNotMatch(stripeNetMsg, /No se te cobró nada/i);
+});
+
+

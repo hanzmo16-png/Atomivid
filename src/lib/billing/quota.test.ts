@@ -363,3 +363,20 @@ test("normalQuotaPreview: mismo conteo que el bloqueo real; inactivo, agotado y 
   t.after(() => { if (prevOwner === undefined) delete process.env.INTERNAL_PRODUCTION_OWNER_USER_ID; else process.env.INTERNAL_PRODUCTION_OWNER_USER_ID = prevOwner; });
   assert.deepEqual(await normalQuotaPreview(none, ownerId, { id: ownerId, email_confirmed_at: "2026-10-05" }), { kind: "internal" });
 });
+
+test("assertCanGenerate bloquea cualquier estado no activo (paused, incomplete, incomplete_expired, canceled, past_due, unpaid, desconocido)", async () => {
+  for (const status of ["paused", "incomplete", "incomplete_expired", "canceled", "past_due", "unpaid", "none", "unknown_future"]) {
+    const svc = fakeService({
+      subscriptions: { data: { status, price_id: null }, error: null },
+      video_requests: { data: null, count: 0, error: null },
+    });
+    const res = await assertCanGenerate(svc, "u1", "visual");
+    assert.equal(res.allowed, false, `estado ${status} debe bloquear generación`);
+  }
+  const trialing = fakeService({
+    subscriptions: { data: { status: "trialing", price_id: null }, error: null },
+    video_requests: { data: null, count: 0, error: null },
+  });
+  assert.equal((await assertCanGenerate(trialing, "u1", "visual")).allowed, true);
+});
+

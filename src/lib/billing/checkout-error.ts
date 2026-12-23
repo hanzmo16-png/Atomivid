@@ -23,6 +23,38 @@ export class CheckoutUrlMissingError extends Error {
   }
 }
 
+/** El usuario ya tiene una suscripción viva, pendiente o en estado no-terminal (en BD o en Stripe). */
+export class ExistingSubscriptionError extends Error {
+  constructor(public readonly status: string) {
+    super("El usuario ya tiene una suscripción o pago en curso");
+    this.name = "ExistingSubscriptionError";
+  }
+}
+
+/** Otra solicitud concurrente del mismo usuario ya está creando una sesión de pago. */
+export class ConcurrentCheckoutError extends Error {
+  constructor() {
+    super("Ya existe un inicio de pago concurrente para esta cuenta");
+    this.name = "ConcurrentCheckoutError";
+  }
+}
+
+/** Inconsistencia de propiedad entre el UUID canónico de la cuenta y un recurso de Stripe. */
+export class AccountOwnershipMismatchError extends Error {
+  constructor() {
+    super("Conflicto de propiedad de cuenta en Stripe");
+    this.name = "AccountOwnershipMismatchError";
+  }
+}
+
+/** El usuario no tiene cliente ni suscripción registrada en facturación para abrir el portal. */
+export class NoSubscriptionError extends Error {
+  constructor() {
+    super("El usuario no tiene una suscripción registrada");
+    this.name = "NoSubscriptionError";
+  }
+}
+
 /**
  * Mensaje seguro para mostrar en /dashboard/billing?error=... — nunca
  * incluye claves, tokens ni el contenido crudo de error.message de Stripe
@@ -31,8 +63,36 @@ export class CheckoutUrlMissingError extends Error {
  * variable (no es secreto, es justo lo que hay que corregir) y para errores
  * de Stripe incluye su "type"/"code" — el código seguro del proveedor, que
  * tampoco es secreto — para que el problema sea accionable sin adivinar.
+ *
+ * Regla financiera: nunca asegurar al cliente que "no se le cobró" cuando
+ * el resultado financiero de una operación previa o en vuelo sea indeterminado.
  */
 export function classifyBillingError(error: unknown): string {
+  if (error instanceof ExistingSubscriptionError) {
+    if (error.status === "incomplete") {
+      return "Tienes un pago pendiente de confirmación en Stripe. No iniciamos un nuevo cobro; espera unos minutos y actualiza el estado para verificar si el pago anterior se completó.";
+    }
+    if (error.status === "paused") {
+      return "Tu suscripción está pausada. No iniciamos un nuevo cobro; para reactivarla o cambiar de plan usa «Administrar suscripción».";
+    }
+    if (error.status === "past_due" || error.status === "unpaid") {
+      return "Tu suscripción tiene un pago pendiente. No iniciamos un nuevo cobro; actualiza tu método de pago en «Administrar suscripción».";
+    }
+    return "Ya tienes una suscripción en curso. No iniciamos un nuevo cobro; para cambiar de plan usa «Administrar suscripción».";
+  }
+
+  if (error instanceof ConcurrentCheckoutError) {
+    return "Ya hay una solicitud de pago en curso para tu cuenta. No iniciamos un segundo intento; espera unos segundos y revisa tu estado antes de intentar de nuevo.";
+  }
+
+  if (error instanceof AccountOwnershipMismatchError) {
+    return "No pudimos validar la propiedad de tu cuenta de facturación. No iniciamos ningún cobro; contacta al soporte.";
+  }
+
+  if (error instanceof NoSubscriptionError) {
+    return "Todavía no tienes una suscripción";
+  }
+
   if (error instanceof MissingEnvVarError) {
     return `Falta configurar ${error.varName} en el servidor. Contacta al soporte.`;
   }
@@ -53,18 +113,18 @@ export function classifyBillingError(error: unknown): string {
   }
 
   if (error instanceof Stripe.errors.StripeError) {
-    return `No se pudo conectar con Stripe (${error.type}). Intenta de nuevo en un momento.`;
+    return `No se pudo confirmar la respuesta de Stripe (${error.type}). Si ya intentaste pagar, actualiza tu estado antes de volver a intentarlo.`;
   }
 
   if (error instanceof SupabaseQueryError) {
-    return "No se pudo verificar tu cuenta de facturación. Intenta de nuevo en un momento.";
+    return "No se pudo verificar tu cuenta de facturación. No iniciamos ningún cobro; intenta de nuevo en un momento.";
   }
 
   if (error instanceof CheckoutUrlMissingError) {
-    return "Stripe no devolvió un enlace de pago. Intenta de nuevo en un momento.";
+    return "Stripe no devolvió un enlace de pago. Actualiza tu estado e intenta de nuevo en un momento.";
   }
 
-  return "No se pudo iniciar el proceso de pago. Intenta de nuevo en un momento.";
+  return "No se pudo confirmar el inicio del proceso de pago. Actualiza tu estado antes de volver a intentarlo.";
 }
 
 /**
@@ -74,6 +134,23 @@ export function classifyBillingError(error: unknown): string {
  * correos completos ni valores secretos".
  */
 export function logBillingError(context: string, error: unknown): void {
+  if (error instanceof ExistingSubscriptionError) {
+    console.error(`[billing] ${context}: suscripción existente bloqueó nuevo checkout`, {
+      status: error.status,
+    });
+    return;
+  }
+
+  if (error instanceof ConcurrentCheckoutError) {
+    console.error(`[billing] ${context}: solicitud de checkout concurrente rechazada`);
+    return;
+  }
+
+  if (error instanceof AccountOwnershipMismatchError) {
+    console.error(`[billing] ${context}: conflicto de propiedad de cuenta en Stripe`);
+    return;
+  }
+
   if (error instanceof MissingEnvVarError) {
     console.error(`[billing] ${context}: variable de entorno ausente`, {
       varName: error.varName,
