@@ -84,8 +84,21 @@ jobs:
       - name: Billing persistence PG16 (6b3dcfa migration + concurrency + ACID webhooks + rollback)
         if: hashFiles('scripts/qa/billing-persistence-db.sh') != ''
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-16 postgresql-client-16
-          bash scripts/qa/billing-persistence-db.sh
+          psql -v ON_ERROR_STOP=1 -c "CREATE DATABASE billing_qa;"
+          PGDATABASE=billing_qa psql -v ON_ERROR_STOP=1 -q -f scripts/harness/e2e/infra/stubs.sql
+          PGDATABASE=billing_qa psql -v ON_ERROR_STOP=1 -q -f supabase/migrations/0003_billing.sql
+          PGDATABASE=billing_qa psql -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261222230000_billing_financial_persistence.sql
+          PGDATABASE=billing_qa node --import tsx scripts/qa/billing-persistence-postgres.ts
+          SUB_BEFORE=$(PGDATABASE=billing_qa psql -v ON_ERROR_STOP=1 -tA -c "select count(*) from public.subscriptions;")
+          PGDATABASE=billing_qa psql -v ON_ERROR_STOP=1 -q -f supabase/proposals/20261222230000_billing_financial_persistence.rollback.sql
+          REM=$(PGDATABASE=billing_qa psql -v ON_ERROR_STOP=1 -tA -c "select (select count(*) from information_schema.tables where table_schema='public' and table_name in ('billing_checkout_attempts','stripe_webhook_events')) + (select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname like 'billing_%');")
+          SUB_AFTER=$(PGDATABASE=billing_qa psql -v ON_ERROR_STOP=1 -tA -c "select count(*) from public.subscriptions;")
+          test "$REM" = "0"
+          test "$SUB_BEFORE" = "$SUB_AFTER"
+          PGDATABASE=billing_qa psql -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261222230000_billing_financial_persistence.sql
+          REAPPLIED=$(PGDATABASE=billing_qa psql -v ON_ERROR_STOP=1 -tA -c "select (select count(*) from information_schema.tables where table_schema='public' and table_name in ('billing_checkout_attempts','stripe_webhook_events')) + (select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname like 'billing_%');")
+          test "$REAPPLIED" = "9"
+          echo "::notice title=billing-pg16::PASS subscriptions=$SUB_AFTER rollback_remaining=$REM reapplied=$REAPPLIED"
       - name: Reel budget & ledger PostgreSQL checks
         run: |
           node --import tsx scripts/qa/reel-budget-postgres.ts
