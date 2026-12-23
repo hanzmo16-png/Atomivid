@@ -1,6 +1,9 @@
 name: Cinematic V6 Certification (owner-authorized, manual)
 
 on:
+  schedule:
+    # One-shot persistent resume after America/Cancun midnight reset (05:00 UTC Dec 23)
+    - cron: '1 5 23 12 *'
   workflow_dispatch:
     inputs:
       mode:
@@ -34,14 +37,40 @@ on:
         default: true
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
-  group: cinematic-v6-cert-${{ inputs.mode }}
+  group: cinematic-v6-cert-${{ inputs.mode || github.event_name }}
   cancel-in-progress: false
 
 jobs:
+  resume-at-reset:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Idempotently dispatch prepare-documentary-script if still queued
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          JOB_ID: '22270bfa-c6c6-4af7-9df9-869c45457bac'
+        run: |
+          STATUS=$(curl -sS "${SUPABASE_URL}/rest/v1/documentary_script_jobs?id=eq.${JOB_ID}&select=status" \
+            -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
+            -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" | jq -r '.[0].status // "unknown"')
+          echo "Current status for ${JOB_ID}: ${STATUS}"
+          if [ "$STATUS" = "queued" ]; then
+            gh api "repos/${{ github.repository }}/dispatches" \
+              -f event_type=prepare-documentary-script \
+              -F "client_payload[jobId]=${JOB_ID}"
+            echo "Dispatched prepare-documentary-script for ${JOB_ID}"
+          else
+            echo "No-op: job is not queued (${STATUS})"
+          fi
+
   cert:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
