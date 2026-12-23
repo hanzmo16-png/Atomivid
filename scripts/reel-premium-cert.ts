@@ -157,6 +157,11 @@ async function auditFinishedReel(
   };
 }
 
+function safeAnnot(kind: "notice" | "error", title: string, message: string) {
+  const clean = message.replace(/[\r\n]+/g, " ").replace(/https?:\/\/\S+/g, "[url-redacted]").slice(0, 800);
+  console.log(`::${kind} title=${title}::${clean}`);
+}
+
 async function main() {
   const outDir = process.env.CERT_OUT_DIR || "reel-cert-artifacts";
   await fs.mkdir(outDir, { recursive: true });
@@ -171,7 +176,13 @@ async function main() {
   if (existingRequestId) {
     const audit = await auditFinishedReel(service, existingRequestId, outDir);
     await fs.writeFile(path.join(outDir, "audit.json"), JSON.stringify(audit, null, 2));
-    console.log(JSON.stringify({ mode: "audit-existing", ...audit }, null, 2));
+    safeAnnot("notice", "reel-cert-audit", JSON.stringify({
+      id: audit.requestId.slice(0, 8), bytes: audit.bytes, att: audit.attestationMatches,
+      fastStart: audit.mp4Structure.fastStart, lufs: audit.loudness.integratedLufs, tp: audit.loudness.truePeakDbtp,
+      usd: audit.totalCommittedUsd, withinCap: audit.withinCap, withinTarget: audit.withinTarget,
+      hasUrl: Boolean(audit.signedDownloadUrl),
+    }));
+    console.log(JSON.stringify({ mode: "audit-existing", ...audit, signedDownloadUrl: "[written-to-artifact-only]" }, null, 2));
     return;
   }
 
@@ -192,11 +203,44 @@ async function main() {
     execute,
   };
   console.log("[reel-cert:preflight]", JSON.stringify(preflight, null, 2));
-  if (!preflight.directorAllowed) throw new Error("La cuenta dueña no tiene CINEMATIC_DIRECTOR_PILOT_EMAILS / RENDER_ENABLED.");
-  if (!preflight.fluxAllowed) throw new Error("La cuenta dueña no tiene FLUX_IMAGES_ENABLED / RECRAFT_PILOT_OWNER_USER_ID.");
+  if (!preflight.directorAllowed) throw new Error("DIRECTOR_NOT_ALLOWED");
+  if (!preflight.fluxAllowed) throw new Error("FLUX_NOT_ALLOWED");
+
+  // Idempotency / anti-duplicate guard: inspect recent matching cert row BEFORE calling any paid provider.
+  const sinceIso = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+  const { data: recentRows, error: recentErr } = await service
+    .from("video_requests")
+    .select("id,status,progress_stage,error_message,video_path,created_at")
+    .eq("user_id", owner.id)
+    .eq("topic", TOPIC)
+    .eq("reel_voice_id", EL_DURO_VOICE_ID)
+    .eq("reel_image_source", "flux")
+    .gte("created_at", sinceIso)
+    .order("created_at", { ascending: false })
+    .limit(1);
+  if (recentErr) throw new Error(`RECENT_LOOKUP_FAILED:${recentErr.code ?? recentErr.message}`);
+  const existing = recentRows?.[0];
+  if (existing) {
+    if (existing.status === "completed" && existing.video_path) {
+      const audit = await auditFinishedReel(service, existing.id, outDir);
+      await fs.writeFile(path.join(outDir, "audit.json"), JSON.stringify(audit, null, 2));
+      safeAnnot("notice", "reel-cert-reused", JSON.stringify({
+        id: audit.requestId.slice(0, 8), bytes: audit.bytes, att: audit.attestationMatches,
+        fastStart: audit.mp4Structure.fastStart, lufs: audit.loudness.integratedLufs, tp: audit.loudness.truePeakDbtp,
+        usd: audit.totalCommittedUsd, withinCap: audit.withinCap, withinTarget: audit.withinTarget,
+        hasUrl: Boolean(audit.signedDownloadUrl),
+      }));
+      return;
+    }
+    if (execute && process.env.CERT_FORCE_NEW !== "true") {
+      await fs.writeFile(path.join(outDir, "audit.json"), JSON.stringify({ existing }, null, 2));
+      throw new Error(`EXISTING_ROW:${existing.id.slice(0, 8)} status=${existing.status} stage=${existing.progress_stage ?? "none"} err=${(existing.error_message ?? "none").slice(0, 240)}`);
+    }
+  }
 
   if (!execute) {
-    await fs.writeFile(path.join(outDir, "audit.json"), JSON.stringify({ preflight }, null, 2));
+    await fs.writeFile(path.join(outDir, "audit.json"), JSON.stringify({ preflight, existingId: existing?.id?.slice(0, 8) ?? null }, null, 2));
+    safeAnnot("notice", "reel-cert-preflight", "PASS execute=false USD=0");
     console.log("[reel-cert] Preflight PASS (execute=false, USD 0 gastados).");
     return;
   }
@@ -210,11 +254,11 @@ async function main() {
     language: LANGUAGE,
   });
   const quality = checkScriptQuality(script, { topic: TOPIC, targetWords, providerName });
-  if (!quality.ok) throw new Error(`Guion rechazado por checkScriptQuality: ${quality.issue} — ${quality.detail}`);
+  if (!quality.ok) throw new Error(`SCRIPT_QUALITY:${quality.issue}:${quality.detail}`);
   const retention = auditReelScriptRetention(script);
   const dirPreflight = directorReelPreflight(script);
   if (dirPreflight.blockers.length > 0) {
-    throw new Error(`Guion bloqueado por directorReelPreflight: ${JSON.stringify(dirPreflight.blockers)}`);
+    throw new Error(`DIRECTOR_PREFLIGHT:${dirPreflight.blockers.map((b) => b.code).join(",")}`);
   }
 
   const requestId = randomUUID();
@@ -239,7 +283,7 @@ async function main() {
     director_requested: true,
     script_json: script,
   });
-  if (insertErr) throw new Error(`Error insertando video_requests: ${insertErr.message}`);
+  if (insertErr) throw new Error(`INSERT_FAILED:${insertErr.code ?? "err"}:${insertErr.message}`);
 
   // 3. Ejecutar el worker real de producción (voz El Duro + FLUX IA + Director + Remotion + mastering + QC HD).
   await runRenderJob(requestId, 1);
@@ -252,10 +296,39 @@ async function main() {
     segmentCount: script.segments.length,
   };
   await fs.writeFile(path.join(outDir, "audit.json"), JSON.stringify(audit, null, 2));
-  console.log("[reel-cert:complete]", JSON.stringify(audit, null, 2));
+  const vStream = audit.probe.streams?.find((s) => s.codec_type === "video");
+  const aStream = audit.probe.streams?.find((s) => s.codec_type === "audio");
+  safeAnnot("notice", "reel-cert-complete", JSON.stringify({
+    id: requestId.slice(0, 8),
+    bytes: audit.bytes,
+    att: audit.attestationMatches,
+    res: `${vStream?.width}x${vStream?.height}`,
+    fps: vStream?.avg_frame_rate,
+    vCodec: vStream?.codec_name,
+    aCodec: aStream?.codec_name,
+    sr: aStream?.sample_rate,
+    dur: audit.probe.format?.duration,
+    fastStart: audit.mp4Structure.fastStart,
+    lufs: audit.loudness.integratedLufs,
+    tp: audit.loudness.truePeakDbtp,
+    usd: audit.totalCommittedUsd,
+    withinCap: audit.withinCap,
+    withinTarget: audit.withinTarget,
+    dir: audit.directorSummary,
+    retention: { hook: retention.hookConcise, emph: retention.emphasisMatchRate, energy: retention.energyDynamic, vis: retention.visualConceptCoverage },
+    hasUrl: Boolean(audit.signedDownloadUrl),
+  }));
+  console.log("[reel-cert:complete]", JSON.stringify({ ...audit, signedDownloadUrl: "[written-to-artifact-only]" }, null, 2));
 }
 
-main().catch((err) => {
-  console.error("[reel-cert:FAILED]", err);
+main().catch(async (err) => {
+  const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+  safeAnnot("error", "reel-cert-failed", msg);
+  console.error("[reel-cert:FAILED]", msg);
+  try {
+    const outDir = process.env.CERT_OUT_DIR || "reel-cert-artifacts";
+    await fs.mkdir(outDir, { recursive: true });
+    await fs.writeFile(path.join(outDir, "error.json"), JSON.stringify({ error: msg }, null, 2));
+  } catch { /* ignore */ }
   process.exit(1);
 });
