@@ -2,9 +2,12 @@ import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { activeApprovals, canCurateAssets, curationOperational, contractSentence, nextReview, pendingReviews } from "@/lib/video/long-form/asset-curation";
 import { contractKey } from "@/lib/video/long-form/verified-assets";
-import { decideAction, proposeManualAction, revokeAction, searchCommonsAction } from "./actions";
+import { proposeManualAction, revokeAction, searchCommonsAction } from "./actions";
 import { loadCurationContext } from "./store";
+import { DecisionForm } from "./DecisionForm";
 import { UploadAsset } from "./UploadAsset";
+
+export const dynamic = "force-dynamic";
 
 /**
  * Curador mínimo (ADMIN/INTERNO): UN par recurso ↔ contrato cada vez. El
@@ -26,14 +29,18 @@ export default async function AssetCurationPage({ params }: { params: Promise<{ 
   const remaining = pendingReviews(ctx.file, ctx.requested).length;
   const approvals = activeApprovals(ctx.file);
   const approvedKeys = new Set(approvals.map((d) => d.contractKey));
-  const decide = decideAction.bind(null, requestId);
+  const totalContracts = ctx.requested.size;
+  const approvedContracts = [...ctx.requested.keys()].filter((k) => approvedKeys.has(k)).length;
   const label = "block text-xs font-semibold uppercase text-ink-muted";
   const input = "w-full rounded border border-border-strong bg-surface-raised px-2 py-1 text-sm";
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <h1 className="text-2xl font-bold text-ink">Curaduría de recursos — {ctx.topic}</h1>
-      <p className="text-sm text-ink-muted">Pares pendientes: {remaining}. Un recurso de Commons, una licencia o una descripción no son confianza: solo tu decisión sobre ESTE par lo es.</p>
+      <p className="rounded border border-border-strong bg-surface-raised px-3 py-2 text-sm font-semibold text-ink">
+        Contratos aprobados: {approvedContracts} / {totalContracts} · Pares pendientes: {remaining}
+      </p>
+      <p className="text-sm text-ink-muted">Un recurso de Commons, una licencia o una descripción no son confianza: solo tu decisión sobre ESTE par lo es.</p>
 
       {review ? (
         <section className="space-y-3 rounded-lg border border-border-strong p-4">
@@ -80,24 +87,16 @@ export default async function AssetCurationPage({ params }: { params: Promise<{ 
               No se puede aprobar todavía: {review.approvalBlockers.join("; ")}
             </p>
           )}
-          <form action={decide} className="space-y-2">
-            <input type="hidden" name="proposalId" value={review.proposal.id} />
-            <input type="hidden" name="fingerprint" value={review.fingerprint} />
-            {review.asset.rights.kind === "CC_BY" && (
-              <label className="block">
-                <span className={label}>Atribución visible (obligatoria con CC BY)</span>
-                <input name="creditText" defaultValue={review.asset.creditText ?? ""} className={input} />
-              </label>
-            )}
-            <div className="flex gap-3">
-              <button type="submit" name="verdict" value="APPROVED" className="rounded bg-emerald-700 px-4 py-2 text-sm font-semibold text-white">
-                Aprobar ESTE vínculo
-              </button>
-              <button type="submit" name="verdict" value="REJECTED" className="rounded bg-red-700 px-4 py-2 text-sm font-semibold text-white">
-                Rechazar ESTE vínculo
-              </button>
-            </div>
-          </form>
+          <DecisionForm
+            key={review.proposal.id}
+            requestId={requestId}
+            proposalId={review.proposal.id}
+            fingerprint={review.fingerprint}
+            requiresCredit={review.asset.rights.kind === "CC_BY"}
+            initialCreditText={review.asset.creditText ?? ""}
+            inputClass={input}
+            labelClass={label}
+          />
         </section>
       ) : (
         <p className="text-sm text-ink-muted">No hay pares pendientes.</p>

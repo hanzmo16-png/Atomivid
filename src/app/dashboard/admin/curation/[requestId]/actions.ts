@@ -1,13 +1,15 @@
 "use server";
 
-import { refresh } from "next/cache";
+import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { searchCommonsProposals } from "@/lib/providers/footage/commons";
-import { canCurateAssets, curationOperational, decideLink, proposeAsset, revokeDecision } from "@/lib/video/long-form/asset-curation";
+import { activeApprovals, canCurateAssets, curationOperational, decideLink, proposeAsset, revokeDecision } from "@/lib/video/long-form/asset-curation";
 import { assetFromProposal, ASSET_SOURCES, type AssetSource, type CuratableAsset } from "@/lib/video/long-form/verified-assets";
 import { loadCurationContext, saveCurationFile } from "./store";
 import { createServiceClient } from "@/lib/supabase/service";
 import { isUploadPathFor, newUploadPath, UPLOAD_MAX_BYTES, UPLOAD_MEDIA_URL_TTL_SECONDS, UPLOAD_MIME, validateUpload, type UploadMime } from "@/lib/video/long-form/curation-upload";
+
+const refresh = (requestId: string) => revalidatePath(`/dashboard/admin/curation/${requestId}`);
 
 /**
  * Acciones del curador. Cada una vuelve a comprobar la sesión (nunca confía
@@ -36,19 +38,68 @@ async function context(requestId: string) {
   return ctx;
 }
 
+export type DecideLinkResult =
+  | { ok: true; verdict: "APPROVED" | "REJECTED"; decisionId: string; approvedContracts: number; totalContracts: number; alreadySaved: boolean }
+  | { ok: false; error: string };
+
+/** Acción estructurada para la UI móvil: devuelve el resultado o el error exacto sin fallar en silencio. */
+export async function decideLinkAction(
+  requestId: string,
+  input: { proposalId: string; verdict: "APPROVED" | "REJECTED"; expectedFingerprint: string; creditText?: string },
+): Promise<DecideLinkResult> {
+  try {
+    const by = await curator();
+    if (input.verdict !== "APPROVED" && input.verdict !== "REJECTED") {
+      return { ok: false, error: "Decisión inválida." };
+    }
+    const proposalId = input.proposalId?.trim();
+    const expectedFingerprint = input.expectedFingerprint?.trim();
+    if (!proposalId || !expectedFingerprint) {
+      return { ok: false, error: "Faltan datos de la propuesta; recarga la página." };
+    }
+    const ctx = await context(requestId);
+    const creditText = input.creditText?.trim() || undefined;
+
+    // Idempotency guard: avoid piling up duplicate rows if a mobile tap retries after save.
+    const latestSame = ctx.file.decisions
+      .filter((d) => d.proposalId === proposalId && d.status === "ACTIVE")
+      .sort((a, b) => b.version - a.version)[0];
+    if (
+      latestSame &&
+      latestSame.verdict === input.verdict &&
+      latestSame.assetFingerprint === expectedFingerprint &&
+      (latestSame.approved?.creditText ?? undefined) === (input.verdict === "APPROVED" ? creditText : undefined)
+    ) {
+      const approvedContracts = new Set(activeApprovals(ctx.file).map((d) => d.contractKey)).size;
+      refresh(requestId);
+      return { ok: true, verdict: input.verdict, decisionId: latestSame.id, approvedContracts, totalContracts: ctx.requested.size, alreadySaved: true };
+    }
+
+    const out = decideLink(
+      ctx.file,
+      { proposalId, verdict: input.verdict, curator: by, now: new Date().toISOString(), expectedFingerprint, creditText },
+      ctx.requested,
+    );
+    if ("error" in out) return { ok: false, error: out.error };
+    await saveCurationFile(out.file);
+    const approvedContracts = new Set(activeApprovals(out.file).map((d) => d.contractKey)).size;
+    refresh(requestId);
+    return { ok: true, verdict: input.verdict, decisionId: out.decision.id, approvedContracts, totalContracts: ctx.requested.size, alreadySaved: false };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "No se pudo guardar la decisión." };
+  }
+}
+
 export async function decideAction(requestId: string, formData: FormData): Promise<void> {
-  const by = await curator();
   const verdict = str(formData, "verdict");
   if (verdict !== "APPROVED" && verdict !== "REJECTED") throw new Error("Decisión inválida.");
-  const ctx = await context(requestId);
-  const out = decideLink(
-    ctx.file,
-    { proposalId: str(formData, "proposalId"), verdict, curator: by, now: new Date().toISOString(), expectedFingerprint: str(formData, "fingerprint"), creditText: str(formData, "creditText") || undefined },
-    ctx.requested,
-  );
-  if ("error" in out) throw new Error(out.error);
-  await saveCurationFile(out.file);
-  refresh();
+  const out = await decideLinkAction(requestId, {
+    proposalId: str(formData, "proposalId"),
+    verdict,
+    expectedFingerprint: str(formData, "fingerprint"),
+    creditText: str(formData, "creditText") || undefined,
+  });
+  if (!out.ok) throw new Error(out.error);
 }
 
 export async function revokeAction(requestId: string, decisionId: string): Promise<void> {
@@ -57,7 +108,7 @@ export async function revokeAction(requestId: string, decisionId: string): Promi
   const out = revokeDecision(ctx.file, { decisionId, curator: by, now: new Date().toISOString() });
   if ("error" in out) throw new Error(out.error);
   await saveCurationFile(out.file);
-  refresh();
+  refresh(requestId);
 }
 
 /** Ingesta manual (archivo licenciado, agencia, material propio): el MISMO filtro y el MISMO curador que Commons. */
@@ -85,7 +136,7 @@ export async function proposeManualAction(requestId: string, contractKey: string
   const out = proposeAsset(ctx.file, { asset, contractKey, origin: "manual", now: new Date().toISOString() }, ctx.requested);
   if ("error" in out) throw new Error(out.error);
   await saveCurationFile(out.file);
-  refresh();
+  refresh(requestId);
 }
 
 /** Commons → propuestas filtradas (licencia, calidad, restricciones) para ESTE contrato. Nunca aprueba nada. */
@@ -103,7 +154,7 @@ export async function searchCommonsAction(requestId: string, contractKey: string
     if ("file" in out) file = out.file;
   }
   await saveCurationFile(file);
-  refresh();
+  refresh(requestId);
 }
 
 const UPLOAD_RIGHTS = ["PD", "CC0", "CC_BY", "LICENSED", "OWNED"] as const;
@@ -173,6 +224,6 @@ export async function finalizeUploadAction(requestId: string, contractKey: strin
   if ("error" in out) return discard(`Archivo rechazado: ${out.error}.`);
   if (existing) await storage.remove([path]).catch(() => undefined);
   await saveCurationFile(out.file);
-  refresh();
+  refresh(requestId);
   return { ok: true };
 }

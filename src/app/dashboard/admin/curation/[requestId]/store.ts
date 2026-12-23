@@ -37,12 +37,25 @@ export async function loadCurationContext(requestId: string): Promise<CurationCo
   if (!usesVisualIdentity(plan)) return null;
   const requested = requestedContracts(curationPlanShots(script.beats, script.topic, plan));
   let raw: unknown = null;
-  const { data } = await service.storage.from(BUCKET).download(CURATION_FILE_PATH(requestId));
-  if (data) {
+  const storagePath = CURATION_FILE_PATH(requestId);
+  const { data: signed } = await service.storage.from(BUCKET).createSignedUrl(storagePath, 60);
+  if (signed?.signedUrl) {
     try {
-      raw = JSON.parse(await data.text());
+      const sep = signed.signedUrl.includes("?") ? "&" : "?";
+      const res = await fetch(`${signed.signedUrl}${sep}_cb=${Date.now()}`, { cache: "no-store" });
+      if (res.ok) raw = await res.json();
     } catch {
       raw = null;
+    }
+  }
+  if (raw === null) {
+    const { data } = await service.storage.from(BUCKET).download(storagePath);
+    if (data) {
+      try {
+        raw = JSON.parse(await data.text());
+      } catch {
+        raw = null;
+      }
     }
   }
   return { requestId, topic: script.topic, requested, file: parseCurationFile(raw, requestId) };
@@ -51,6 +64,10 @@ export async function loadCurationContext(requestId: string): Promise<CurationCo
 export async function saveCurationFile(file: CurationFile): Promise<void> {
   const { error } = await createServiceClient()
     .storage.from(BUCKET)
-    .upload(CURATION_FILE_PATH(file.requestId), Buffer.from(JSON.stringify(file, null, 1)), { contentType: "application/json", upsert: true });
-  if (error) throw new Error("No se pudo guardar la decisión de curaduría.");
+    .upload(CURATION_FILE_PATH(file.requestId), Buffer.from(JSON.stringify(file, null, 1)), {
+      contentType: "application/json",
+      cacheControl: "0",
+      upsert: true,
+    });
+  if (error) throw new Error(`No se pudo guardar la decisión de curaduría (${error.message}).`);
 }
