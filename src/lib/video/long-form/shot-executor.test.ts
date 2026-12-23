@@ -475,7 +475,9 @@ test("Risk 2: resolveStockAnchored rejects cached curated stock when revoked, cr
   // when verifiedAssets has no active approval, it falls back to explicit gap/text card.
   const identify = async (buf: Buffer) => ({ sha256: createHash("sha256").update(buf).digest("hex") });
   const curatedFootage: FootageProvider = {
-    ...fakeFootage({ fail: () => true }).provider,
+    name: "pexels-video-first",
+    async fetchFootage() { return null; },
+    async searchImageCandidates() { return []; },
     async downloadFootage() { return imgBuf; },
   };
   const { deps: d } = await deps({

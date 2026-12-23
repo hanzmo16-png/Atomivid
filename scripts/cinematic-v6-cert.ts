@@ -1069,12 +1069,14 @@ async function modeAuditOutput(supabase: SupabaseClient) {
     // 3. Live curation approval status (read-only) — verify which contracts are approved & flag any bad active asset.
     let activeCount = 0;
     const activeBad: string[] = [];
-    const approvedCompact: Array<{ p: string; k: string; c: string }> = [];
-    const BAD_PAT = /colorectal_polyp|Hubble,_Edwin,_House|Observatory_in_the_Snow|\(\s*direct link\s*\)|^\/$/i;
+    const targetProps: Record<string, string> = {};
+    const TARGET_IDS = new Set(["p-36", "p-37", "p-40", "p-41", "p-44", "p-45", "p-46", "p-47"]);
+    const BAD_PAT = /colorectal_polyp|Hubble,_Edwin,_House|Hubble, Edwin, House|Observatory_in_the_Snow|Vera C Rubin Observator|\(\s*direct link\s*\)|^\/$|^Own work$|\[ edit \]|edit Own work/i;
     let curTotalProps = 0;
     let curTotalDecs = 0;
     let curRehydrated = 0;
     let curRejected = 0;
+    const activeAllIds: string[] = [];
     if (!curDownload.error && curDownload.data) {
       try {
         const rawCur = JSON.parse(await curDownload.data.text());
@@ -1083,14 +1085,19 @@ async function modeAuditOutput(supabase: SupabaseClient) {
         curTotalDecs = cFile.decisions.length;
         const active = activeApprovals(cFile);
         activeCount = active.length;
+        const activeByProp = new Map(active.map((d) => [d.proposalId, d]));
+        for (const pid of TARGET_IDS) {
+          const dec = activeByProp.get(pid);
+          targetProps[pid] = dec ? "APPROVED" : "pending";
+        }
         for (const dec of active) {
+          activeAllIds.push(dec.proposalId);
           const asset = cFile.assets.find((a) => a.id === dec.assetId);
           const credit = (dec.approved?.creditText || asset?.creditText || "").replace(/[\r\n]+/g, " ").trim();
           const url = asset?.sourceUrl || "";
           if (BAD_PAT.test(url) || BAD_PAT.test(credit) || BAD_PAT.test(asset?.id ?? "")) {
-            activeBad.push(`${dec.proposalId}:${(asset?.id ?? "").slice(0, 36)}:${credit.slice(0, 20)}`);
+            activeBad.push(`${dec.proposalId}:${credit.slice(0, 18)}`);
           }
-          approvedCompact.push({ p: dec.proposalId, k: dec.contractKey.slice(0, 26), c: credit.slice(0, 28) });
         }
         const { VerifiedAssetRegistry } = await import("../src/lib/video/long-form/verified-assets");
         const rehyd = VerifiedAssetRegistry.rehydrate(rawCur, {
@@ -1116,8 +1123,9 @@ async function modeAuditOutput(supabase: SupabaseClient) {
       rejected: curRejected,
       props: curTotalProps,
       decs: curTotalDecs,
+      targets: targetProps,
       activeBad,
-      approved: approvedCompact.slice(0, 12),
+      activeIds: activeAllIds,
     }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
 
     // 4. Budget math check against USD 26.00 hard ceiling (including $0.185 external Recraft style V1+V2 spend).
