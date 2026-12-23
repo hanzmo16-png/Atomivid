@@ -25,9 +25,10 @@ const INCLUDES = [
 export default async function NewVideoPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; blocked?: string; formato?: string; idea?: string; modo?: string }>;
+  searchParams: Promise<{ error?: string; blocked?: string; formato?: string; idea?: string; modo?: string; reel_recovery_ref?: string }>;
 }) {
-  const { error, blocked, formato, idea, modo } = await searchParams;
+  const { error, blocked, formato, idea, modo, reel_recovery_ref: rawRecoveryRef } = await searchParams;
+  const recoveryRef = typeof rawRecoveryRef === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(rawRecoveryRef) ? rawRecoveryRef : "";
   const flags = getFeatureFlags();
   const auth = await createClient();
   const { data: { user } } = await auth.auth.getUser();
@@ -104,9 +105,11 @@ export default async function NewVideoPage({
             avatarAccess={privateAvatarAccess}
             longFormAccess={longFormBetaAccess}
             blockAvatarReconciliation={blocked === "avatar-reconciliation"}
-            initialType={formato === "reel" ? "reel" : null}
+            initialType={formato === "reel" || recoveryRef ? "reel" : null}
             initialTopic={typeof idea === "string" ? idea.slice(0, 500) : ""}
             initialAutoStyle={formato === "reel" && modo !== "personalizado"}
+            ownerId={user?.id ?? ""}
+            recoveryRef={recoveryRef}
           />
         </Card>
 

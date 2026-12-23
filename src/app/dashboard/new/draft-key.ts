@@ -79,3 +79,95 @@ export function browserStorage(): KeyStorage | null {
     return null;
   }
 }
+
+export function browserSessionStorage(): KeyStorage | null {
+  try {
+    return typeof window !== "undefined" ? window.sessionStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Private error recovery for Reels: scoped by verified owner UUID + opaque tab ref UUID, never in URL query strings. */
+const REEL_RECOVERY_FIELDS = [
+  "topic",
+  "style",
+  "duration_seconds",
+  "language",
+  "script_choice",
+  "own_script_text",
+  "adapt_accepted",
+  "reel_image_source",
+  "recraft_style_id",
+  "recraft_style_match",
+  "recraft_style_missing",
+  "recraft_style_note",
+  "repeat_intent",
+  "repeat_request_token",
+] as const;
+
+const MAX_REEL_RECOVERY_FIELD_CHARS = 30_000;
+
+function reelRecoveryKey(ownerId: string, ref: string): string | null {
+  if (!UUID.test(ownerId) || !UUID.test(ref)) return null;
+  return `atomivid:reel-recovery:v1:${ownerId.toLowerCase()}:${ref.toLowerCase()}`;
+}
+
+export function saveReelRecovery(
+  storage: KeyStorage | null,
+  ownerId: string,
+  ref: string,
+  form: Pick<FormData, "get">,
+): boolean {
+  const key = reelRecoveryKey(ownerId, ref);
+  if (!storage || !key) return false;
+  const fields: Record<string, string> = {};
+  for (const name of REEL_RECOVERY_FIELDS) {
+    const val = form.get(name);
+    if (typeof val === "string") {
+      if (val.length > MAX_REEL_RECOVERY_FIELD_CHARS) return false;
+      fields[name] = val;
+    }
+  }
+  try {
+    const raw = JSON.stringify(fields);
+    storage.setItem(key, raw);
+    return storage.getItem(key) === raw;
+  } catch {
+    return false;
+  }
+}
+
+export function readReelRecovery(
+  storage: KeyStorage | null,
+  ownerId: string,
+  ref: string,
+): Record<string, string> | null {
+  const key = reelRecoveryKey(ownerId, ref);
+  if (!storage || !key) return null;
+  try {
+    const parsed: unknown = JSON.parse(storage.getItem(key) ?? "null");
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const out: Record<string, string> = {};
+    for (const name of REEL_RECOVERY_FIELDS) {
+      const val = (parsed as Record<string, unknown>)[name];
+      if (typeof val === "string" && val.length <= MAX_REEL_RECOVERY_FIELD_CHARS) {
+        out[name] = val;
+      }
+    }
+    return Object.keys(out).length > 0 ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearReelRecovery(storage: KeyStorage | null, ownerId: string, ref: string): boolean {
+  const key = reelRecoveryKey(ownerId, ref);
+  if (!storage || !key) return false;
+  try {
+    storage.removeItem(key);
+    return true;
+  } catch {
+    return false;
+  }
+}

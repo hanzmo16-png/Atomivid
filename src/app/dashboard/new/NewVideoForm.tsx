@@ -12,7 +12,16 @@ import { availableVideoDurations } from "@/lib/video/avatar/duration";
 import { fitForDuration, fitForMaximum, MAX_NARRATION_CHARS, narrationStats } from "@/lib/video/narration-fit";
 import { NarrationFitMeter } from "@/components/video/NarrationFitMeter";
 import { ChecklistView, useProductionCheck } from "@/components/video/ProductionChecklist";
-import { acquireDraftKey, browserStorage, DRAFT_KEY_STORAGE, newKey } from "./draft-key";
+import {
+  acquireDraftKey,
+  browserSessionStorage,
+  browserStorage,
+  clearReelRecovery,
+  DRAFT_KEY_STORAGE,
+  newKey,
+  readReelRecovery,
+  saveReelRecovery,
+} from "./draft-key";
 
 const STYLES = [
   "Motivacional",
@@ -53,6 +62,8 @@ export function NewVideoForm({
   reelVoiceSelectionEnabled = false,
   recraftReelEnabled = false,
   fluxReelEnabled = false,
+  ownerId = "",
+  recoveryRef = "",
 }: {
   action: (formData: FormData) => void;
   avatarModeEnabled: boolean;
@@ -69,6 +80,8 @@ export function NewVideoForm({
   recraftReelEnabled?: boolean;
   /** «Imágenes IA con FLUX» (second selectable provider), decided on the server (fluxAllowedFor). */
   fluxReelEnabled?: boolean;
+  ownerId?: string;
+  recoveryRef?: string;
 }) {
   const [mode, setMode] = useState<VideoMode>(avatarModeEnabled ? initialMode : "visual");
   const [language, setLanguage] = useState<"es" | "en">("es");
@@ -92,6 +105,7 @@ export function NewVideoForm({
   // rotate it: a reload or resend must remain pinned to the same server-side claim.
   const [submissionId, setSubmissionId] = useState(newKey);
   const [draftReady, setDraftReady] = useState(false);
+  const [reelRecoveryRef] = useState(() => recoveryRef || newKey());
   // D5: one stable token per deliberate repeat action. Never rotate it on a failed/lost response.
   // The next visit to the form creates a NEW token; a resend of the same POST preserves the original.
   const [repeatIntent, setRepeatIntent] = useState(false);
@@ -131,6 +145,31 @@ export function NewVideoForm({
   const [ownText, setOwnText] = useState("");
   const [adaptAccepted, setAdaptAccepted] = useState(false);
   const [ttsText, setTtsText] = useState("");
+
+  useEffect(() => {
+    if (!ownerId || !recoveryRef || mode !== "visual") return;
+    const saved = readReelRecovery(browserSessionStorage(), ownerId, recoveryRef);
+    if (!saved) return;
+    if (typeof saved.topic === "string") setTopic(saved.topic.slice(0, 500));
+    if (typeof saved.style === "string" && STYLES.includes(saved.style)) {
+      setStyleState(saved.style);
+      setStyleTouched(true);
+    }
+    const savedDuration = Number(saved.duration_seconds);
+    if ([15, 30, 60, 90].includes(savedDuration)) setDuration(savedDuration);
+    if (saved.language === "es" || saved.language === "en") setLanguage(saved.language);
+    if (saved.script_choice === "generated" || saved.script_choice === "own" || saved.script_choice === "adapt") {
+      setScriptChoice(saved.script_choice);
+    }
+    if (typeof saved.own_script_text === "string") setOwnText(saved.own_script_text);
+    if (saved.adapt_accepted === "on") setAdaptAccepted(true);
+    if (saved.repeat_intent === "on" && saved.repeat_request_token) {
+      setRepeatIntent(true);
+      setRepeatToken(saved.repeat_request_token);
+    }
+    clearReelRecovery(browserSessionStorage(), ownerId, recoveryRef);
+  }, [ownerId, recoveryRef, mode]);
+
   const visualOwn = mode === "visual" && scriptChoice !== "generated";
   const textForCheck = mode === "visual" ? (visualOwn ? ownText : "") : avatarNarrationSource === "tts_text" ? ttsText : "";
   const payload = { mode, topic, style, durationSeconds: selectedDuration, language, scriptChoice: mode === "visual" ? scriptChoice : "generated",
@@ -153,8 +192,23 @@ export function NewVideoForm({
     : null;
 
   return (
-    <form action={action} onSubmit={event => { if (!draftReady || reconciliationBlocked) event.preventDefault(); }} className="space-y-5">
+    <form
+      action={action}
+      onSubmit={event => {
+        if (!draftReady || reconciliationBlocked) {
+          event.preventDefault();
+          return;
+        }
+        if (mode === "visual" && ownerId && reelRecoveryRef) {
+          saveReelRecovery(browserSessionStorage(), ownerId, reelRecoveryRef, new FormData(event.currentTarget));
+        }
+      }}
+      className="space-y-5"
+    >
       <input type="hidden" name="submission_id" value={draftReady ? submissionId : ""} disabled={!draftReady} />
+      {mode === "visual" && reelRecoveryRef && (
+        <input type="hidden" name="reel_recovery_ref" value={reelRecoveryRef} />
+      )}
       {mode === "visual" && (
         <fieldset className="space-y-2.5">
           <legend className="text-sm font-medium text-ink">Guion</legend>

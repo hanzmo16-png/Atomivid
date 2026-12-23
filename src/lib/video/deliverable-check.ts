@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import ffprobe from "@ffprobe-installer/ffprobe";
+import { assertNoLongBlackIntervals } from "./long-form/long-form-qc";
 
 /**
  * Control de costos (2026-10-18): a Reel/Avatar is «completed» only with a playable file. Before this, the
@@ -19,9 +20,26 @@ export class DeliverableUnverifiedError extends Error {
 
 export type DeliverableProbe = { durationSeconds: number; width: number; height: number; videoCodec: string; hasAudio: boolean };
 
-export async function verifyDeliverableMp4(path: string, opts: { minSeconds?: number; probe?: (path: string) => Promise<string> } = {}): Promise<DeliverableProbe> {
+export type DeliverableContract = {
+  width: number;
+  height: number;
+  fps: number;
+  durationSeconds: number;
+  requireAudio: boolean;
+  videoCodec?: string;
+};
+
+export async function verifyDeliverableMp4(
+  path: string,
+  opts: {
+    minSeconds?: number;
+    probe?: (path: string) => Promise<string>;
+    expected?: DeliverableContract;
+    decode?: (path: string) => Promise<void>;
+  } = {},
+): Promise<DeliverableProbe> {
   const run = opts.probe ?? (async (p: string) => (await promisify(execFile)(ffprobe.path, [
-    "-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,width,height,nb_frames,duration", "-of", "json", p,
+    "-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,width,height,nb_frames,duration,avg_frame_rate,r_frame_rate", "-of", "json", p,
   ], { timeout: 20000, maxBuffer: 65536 })).stdout);
   let raw: string;
   try {
@@ -29,7 +47,10 @@ export async function verifyDeliverableMp4(path: string, opts: { minSeconds?: nu
   } catch {
     throw new DeliverableUnverifiedError("probe failed");
   }
-  let meta: { format?: { duration?: string }; streams?: { codec_type?: string; codec_name?: string; width?: number; height?: number; nb_frames?: string; duration?: string }[] };
+  let meta: {
+    format?: { duration?: string };
+    streams?: { codec_type?: string; codec_name?: string; width?: number; height?: number; nb_frames?: string; duration?: string; avg_frame_rate?: string; r_frame_rate?: string }[];
+  };
   try {
     meta = JSON.parse(raw);
   } catch {
@@ -41,6 +62,32 @@ export async function verifyDeliverableMp4(path: string, opts: { minSeconds?: nu
   if (video.nb_frames !== undefined && video.nb_frames !== "N/A" && !(Number(video.nb_frames) > 0)) throw new DeliverableUnverifiedError("no frames");
   if (!Number.isFinite(duration) || !(duration > 0)) throw new DeliverableUnverifiedError("no duration");
   if (opts.minSeconds !== undefined && duration < opts.minSeconds) throw new DeliverableUnverifiedError("shorter than narration");
-  return { durationSeconds: duration, width: Number(video.width), height: Number(video.height), videoCodec: video.codec_name ?? "unknown",
-    hasAudio: Boolean(meta.streams?.some(s => s.codec_type === "audio")) };
+  const hasAudio = Boolean(meta.streams?.some(s => s.codec_type === "audio"));
+  if (opts.expected) {
+    const e = opts.expected;
+    if (![e.width, e.height, e.fps, e.durationSeconds].every(v => Number.isFinite(v) && v > 0)) {
+      throw new DeliverableUnverifiedError("invalid delivery contract");
+    }
+    if (e.requireAudio && !hasAudio) throw new DeliverableUnverifiedError("no audio stream");
+    if (Number(video.width) !== e.width || Number(video.height) !== e.height) throw new DeliverableUnverifiedError("resolution mismatch");
+    const [num, den] = String(video.avg_frame_rate ?? video.r_frame_rate ?? "").split("/").map(Number);
+    const fps = den ? num / den : num;
+    if (!Number.isFinite(fps) || Math.abs(fps - e.fps) > 0.01) throw new DeliverableUnverifiedError("frame rate mismatch");
+    if (e.videoCodec && video.codec_name !== e.videoCodec) throw new DeliverableUnverifiedError("codec mismatch");
+    if (Math.abs(duration - e.durationSeconds) > Math.max(0.25, 1 / e.fps)) throw new DeliverableUnverifiedError("duration mismatch");
+    try {
+      await (opts.decode ?? (async (p: string) => {
+        await assertNoLongBlackIntervals(p, 2, { timeoutMs: 600_000, strictDecode: true });
+      }))(path);
+    } catch {
+      throw new DeliverableUnverifiedError("full decode or black interval check failed");
+    }
+  }
+  return {
+    durationSeconds: duration,
+    width: Number(video.width),
+    height: Number(video.height),
+    videoCodec: video.codec_name ?? "unknown",
+    hasAudio,
+  };
 }

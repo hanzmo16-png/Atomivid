@@ -26,7 +26,18 @@ export type ScriptQualityIssue =
   | "excessive_repetition"
   | "duplicate_visual_queries"
   | "generic_visual_query"
-  | "word_count_out_of_range";
+  | "word_count_out_of_range"
+  | "template_intro";
+
+const FORBIDDEN_TEMPLATE_INTROS = [
+  /^(?:hola(?: a todos)?[,!.\s]+)?hoy hablamos de\b/,
+  /^(?:hola(?: a todos)?[,!.\s]+)?en este video (?:vamos a|te|veremos|hablaremos)\b/,
+  /^(?:hola(?: a todos)?[,!.\s]+)?en el video de hoy\b/,
+  /^esto es sobre\b/,
+  /^(?:hey guys[,!.\s]+)?today we(?:'re| are) (?:talking about|going to)\b/,
+  /^this video is about\b/,
+  /^welcome back\b/,
+];
 
 export type ScriptQualityResult =
   | { ok: true }
@@ -135,7 +146,73 @@ export function checkScriptQuality(
     }
   }
 
+  if (!narrationIsOwn && script.segments.length > 0) {
+    const opening = normalize(script.segments[0].text);
+    if (FORBIDDEN_TEMPLATE_INTROS.some((pattern) => pattern.test(opening))) {
+      return {
+        ok: false,
+        issue: "template_intro",
+        detail: "La apertura usa una frase de plantilla en lugar de un gancho directo.",
+      };
+    }
+  }
+
   return { ok: true };
+}
+
+export type ReelRetentionAudit = {
+  hookWordShare: number;
+  hookConcise: boolean;
+  emphasisMatchRate: number;
+  energyLevels: number;
+  energyDynamic: boolean;
+  visualConceptCoverage: number;
+  findings: string[];
+};
+
+/**
+ * Pure retention & hook audit for Reels (non-breaking telemetry/certification helper).
+ * Measures opening pacing, verbatim subtitle emphasis matching, energy curve variation,
+ * and alternative visual-concept coverage without rejecting legacy scripts.
+ */
+export function auditReelScriptRetention(
+  script: Pick<GeneratedScript, "segments">,
+): ReelRetentionAudit {
+  const segs = script.segments;
+  const wordCounts = segs.map((s) => s.text.split(/\s+/).filter(Boolean).length);
+  const totalWords = wordCounts.reduce((a, b) => a + b, 0);
+  const hookWordShare = totalWords > 0 ? Math.round((wordCounts[0] / totalWords) * 1000) / 1000 : 0;
+  const hookConcise = segs.length < 3 || hookWordShare <= 0.4;
+
+  let emphasisTotal = 0;
+  let emphasisMatched = 0;
+  const energies = new Set<string>();
+  let conceptsCovered = 0;
+
+  for (const s of segs) {
+    const normText = ` ${normalize(s.text)} `;
+    for (const w of s.emphasisWords ?? []) {
+      const nw = normalize(w);
+      if (!nw) continue;
+      emphasisTotal += 1;
+      if (normText.includes(` ${nw} `)) emphasisMatched += 1;
+    }
+    if (s.energy) energies.add(s.energy);
+    if ((s.visualConcepts?.length ?? 0) >= 2) conceptsCovered += 1;
+  }
+
+  const emphasisMatchRate = emphasisTotal > 0 ? Math.round((emphasisMatched / emphasisTotal) * 1000) / 1000 : 1;
+  const energyLevels = energies.size;
+  const energyDynamic = segs.length < 4 || energyLevels >= 2;
+  const visualConceptCoverage = segs.length > 0 ? Math.round((conceptsCovered / segs.length) * 1000) / 1000 : 0;
+
+  const findings: string[] = [];
+  if (!hookConcise) findings.push(`Gancho largo: la escena 1 concentra ${(hookWordShare * 100).toFixed(0)}% del guion.`);
+  if (emphasisTotal > 0 && emphasisMatchRate < 0.8) findings.push(`Énfasis de subtítulos bajo: solo ${(emphasisMatchRate * 100).toFixed(0)}% coincide literalmente.`);
+  if (!energyDynamic) findings.push("Curva de energía plana en un Reel de 4+ escenas.");
+  if (segs.length > 0 && visualConceptCoverage < 0.8) findings.push("Escenas con menos de 2 conceptos visuales distintos.");
+
+  return { hookWordShare, hookConcise, emphasisMatchRate, energyLevels, energyDynamic, visualConceptCoverage, findings };
 }
 
 /** Error tipado para que classifyScriptError/logScriptError lo distingan de un fallo de red o de proveedor. */

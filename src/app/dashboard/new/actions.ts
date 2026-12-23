@@ -60,9 +60,20 @@ export async function createVideoRequest(formData: FormData) {
   const language = String(formData.get("language") ?? "es").trim();
   const rawMode = String(formData.get("mode") ?? "visual").trim();
 
+  const rawRecoveryRef = String(formData.get("reel_recovery_ref") ?? "");
+  const recoveryRef = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(rawRecoveryRef) ? rawRecoveryRef : "";
+  const errorUrl = (message: string, opts?: Parameters<typeof formErrorUrl>[1]): string => {
+    const base = formErrorUrl(message, opts);
+    if (String(formData.get("mode") ?? "visual").trim() !== "visual" || !recoveryRef) return base;
+    const params = new URLSearchParams(base.split("?")[1] ?? "");
+    params.set("formato", "reel");
+    params.set("reel_recovery_ref", recoveryRef);
+    return `/dashboard/new?${params.toString()}`;
+  };
+
   const commonError = validateCommonFields({ topic, style, durationSeconds, language });
   if (commonError) {
-    redirect(`/dashboard/new?error=${encodeURIComponent(commonError)}`);
+    redirect(errorUrl(commonError));
   }
 
   const supabase = await createClient();
@@ -88,7 +99,7 @@ export async function createVideoRequest(formData: FormData) {
   const avatarModeUiEnabled = flags.avatarModeEnabled || canPrepareAvatar(user);
   const modeResult = resolveMode(rawMode, avatarModeUiEnabled);
   if (!modeResult.ok) {
-    redirect(`/dashboard/new?error=${encodeURIComponent(modeResult.error)}`);
+    redirect(errorUrl(modeResult.error));
   }
   const mode = modeResult.mode;
 
@@ -104,8 +115,8 @@ export async function createVideoRequest(formData: FormData) {
     adaptAccepted: formData.get("adapt_accepted") === "on",
     avatarNarrationSource: String(formData.get("narration_source") ?? "tts"),
     maxAvatarSeconds: flags.maxAvatarDurationSeconds });
-  if (form.inputError) redirect(`/dashboard/new?error=${encodeURIComponent(form.inputError)}`);
-  if (form.fit && !form.fit.allowed) redirect(`/dashboard/new?error=${encodeURIComponent(form.fit.message)}`);
+  if (form.inputError) redirect(errorUrl(form.inputError));
+  if (form.fit && !form.fit.allowed) redirect(errorUrl(form.fit.message));
 
   // The request id comes from the draft key the browser shares between its tabs, the verified user and the
   // intent (submission-key.ts): a double click, a resend, a second tab or a re-submit after a lost response is
@@ -113,11 +124,11 @@ export async function createVideoRequest(formData: FormData) {
   const lookup = async (candidates: string[]) => {
     const { data, error } = await createServiceClient().from("video_requests").select("id").eq("user_id", user.id).in("id", candidates);
     // Fail closed: if existing ids cannot be read, an explicit repeat cannot pick a free ordinal safely.
-    if (error) redirect("/dashboard/new?error=No+se+pudo+comprobar+si+ya+existe+una+solicitud+igual.+No+se+ha+creado+nada.");
+    if (error) redirect(errorUrl("No se pudo comprobar si ya existe una solicitud igual. No se ha creado nada."));
     return new Set((data ?? []).map(r => r.id as string));
   };
   const resolved = await requestIdForSubmission(user.id, formData, lookup);
-  if (!resolved.requestId) redirect("/dashboard/new?error=No+se+pudo+verificar+la+identidad+de+esta+repetici%C3%B3n.+Actualiza+el+formulario+y+vuelve+a+revisarlo.");
+  if (!resolved.requestId) redirect(errorUrl("No se pudo verificar la identidad de esta repetición. Actualiza el formulario y vuelve a revisarlo."));
   const requestId: string = resolved.requestId;
   const draftKey = resolved.draftKey;
   const created = createdUrl(draftKey);
@@ -130,23 +141,23 @@ export async function createVideoRequest(formData: FormData) {
     let reelVoiceId: string | null;
     try { reelVoiceId = await resolveReelVoiceSelection(formData.get("reel_voice_id"), language === "en" ? "en" : "es", user); }
     catch {
-      redirect(formErrorUrl("No se pudo confirmar la voz seleccionada. Vuelve a elegirla o usa la voz predeterminada; no se ha creado ni cobrado nada."));
+      redirect(errorUrl("No se pudo confirmar la voz seleccionada. Vuelve a elegirla o usa la voz predeterminada; no se ha creado ni cobrado nada."));
     }
     // «Imágenes IA con Recraft»: explicit per-video choice, validated here (never trusted from the browser).
     // Reference images are stored in our bucket; nothing is sent to fal.ai and nothing is paid at creation.
     const refFiles = formData.getAll("recraft_style_refs").filter((f): f is File => typeof f !== "string" && f.size > 0);
     // «Imágenes IA con FLUX» (second selectable provider): no style, nothing stored, permitted from the session only.
     const fluxChosen = String(formData.get("reel_image_source") ?? "").trim() === "flux";
-    if (fluxChosen && !fluxAllowedFor(user)) redirect(formErrorUrl("Las imágenes IA con FLUX no están disponibles para esta cuenta todavía. No se ha creado ni cobrado nada."));
+    if (fluxChosen && !fluxAllowedFor(user)) redirect(errorUrl("Las imágenes IA con FLUX no están disponibles para esta cuenta todavía. No se ha creado ni cobrado nada."));
     const recraftChoice = fluxChosen ? { source: "default" as const } : parseRecraftSelection({ source: formData.get("reel_image_source"), styleId: formData.get("recraft_style_id"),
       match: formData.get("recraft_style_match"), styleNote: formData.get("recraft_style_note"), referenceCount: refFiles.length, onMissingStyleId: formData.get("recraft_style_missing") }, recraftAllowedFor(user));
-    if ("error" in recraftChoice) redirect(formErrorUrl(recraftChoice.error));
+    if ("error" in recraftChoice) redirect(errorUrl(recraftChoice.error));
     let recraftColumns: Record<string, unknown> = fluxChosen ? { reel_image_source: "flux" } : {};
     if (recraftChoice.source === "recraft") {
       let referencePaths: string[] = [];
       if (!recraftChoice.styleId) {
         const stored = await storeRecraftReferences(createServiceClient(), `${requestId}/recraft-style`, refFiles);
-        if ("error" in stored) redirect(formErrorUrl(stored.error));
+        if ("error" in stored) redirect(errorUrl(stored.error));
         referencePaths = stored.paths;
       }
       recraftColumns = { reel_image_source: "recraft", reel_recraft_style: { styleId: recraftChoice.styleId, referencePaths,
@@ -156,7 +167,7 @@ export async function createVideoRequest(formData: FormData) {
     // Invalid configuration or an absent schema must stop creation, never silently drop the cap.
     let providerSpendCap: number;
     try { providerSpendCap = reelProviderSpendCap(); } catch {
-      redirect("/dashboard/new?error=No+se+pudo+verificar+el+presupuesto+del+Reel.+No+se+ha+creado+ni+cobrado+nada.+Contacta+al+soporte.");
+      redirect(errorUrl("No se pudo verificar el presupuesto del Reel. No se ha creado ni cobrado nada. Contacta al soporte."));
     }
     // Only the server can insert requests. Never let a browser write output paths,
     // paid-production approvals or worker state through the Data API.
@@ -180,7 +191,7 @@ export async function createVideoRequest(formData: FormData) {
     if (error) {
       // A concurrent identical submit lost the insert race: the request exists, nothing was paid.
       if (error.code === "23505") redirect(created);
-      if (error.code === "42703" || error.code === "PGRST204") redirect("/dashboard/new?error=El+control+de+presupuesto+necesita+una+actualizaci%C3%B3n.+No+se+ha+creado+ni+cobrado+nada.+Contacta+al+soporte.");
+      if (error.code === "42703" || error.code === "PGRST204") redirect(errorUrl("El control de presupuesto necesita una actualización. No se ha creado ni cobrado nada. Contacta al soporte."));
       redirect(insertFailedRedirect("visual", error));
     }
 

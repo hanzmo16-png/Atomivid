@@ -1,0 +1,261 @@
+/**
+ * Certificación real de 1 Reel premium de 30 s (autorizada por Hans, tope USD 1.10, objetivo USD 0.75).
+ *
+ * Reutiliza el pipeline REAL de producción (sin motores paralelos ni mocks):
+ *   generateScriptForRequest (Anthropic claude-sonnet-5)
+ *   → checkScriptQuality + auditReelScriptRetention + directorReelPreflight
+ *   → video_requests (mode=visual, 30s, es, El Duro Hans, FLUX 9:16, director_requested=true, cap=1.10)
+ *   → runRenderJob (voz, FLUX IA, música, subtítulos dinámicos, Director, Remotion 1080×1920@30,
+ *                   loudnorm -16 LUFS / faststart / 48 kHz, verifyDeliverableMp4, attestOutput SHA-256)
+ *   → auditoría final del archivo real (ffprobe, MOOV/MDAT, loudness, SHA-256, ledger, URL firmada 7 días).
+ *
+ * Nunca altera REEL_MAX_PROVIDER_SPEND_USD global, Long Form ni Corrector 2.0.
+ */
+import { createHash, randomUUID } from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import ffprobeInstaller from "@ffprobe-installer/ffprobe";
+import { createServiceClient } from "../src/lib/supabase/service";
+import { generateScriptForRequest } from "../src/lib/video/generate-script";
+import { auditReelScriptRetention, checkScriptQuality } from "../src/lib/video/script-quality";
+import { targetWordsFor } from "../src/lib/video/script-pacing";
+import { directorReelPreflight } from "../src/lib/video/director/data-card";
+import { directorRenderAllowed } from "../src/lib/video/director/render-access";
+import { fluxAllowedFor } from "../src/lib/video/flux-images";
+import { runRenderJob } from "../src/lib/video/run-job";
+import { measureLoudness } from "../src/lib/video/audio-master";
+import { attestationPath } from "../src/lib/video/output-attestation";
+import { evaluateReelEconomics } from "../src/lib/billing/reel-economics";
+import { inspectCompleteMp4 } from "./mystery-shopper/quality-loop/full-media";
+
+const EL_DURO_VOICE_ID = "CeFSZuaHs4SxcBxb9nCr";
+const DEFAULT_CAP_USD = 1.1;
+const TARGET_COST_USD = 0.75;
+const DURATION_SECONDS = 30;
+const LANGUAGE = "es" as const;
+const STYLE = "Motivacional";
+const TOPIC =
+  process.env.CERT_TOPIC?.trim() ||
+  "Por qué la constancia silenciosa supera al talento que se detiene cuando nadie mira";
+
+async function resolveOwnerUser(service: ReturnType<typeof createServiceClient>) {
+  const ownerId = process.env.INTERNAL_PRODUCTION_OWNER_USER_ID?.trim();
+  if (ownerId) {
+    const { data, error } = await service.auth.admin.getUserById(ownerId);
+    if (error || !data.user) throw new Error(`INTERNAL_PRODUCTION_OWNER_USER_ID no encontrado: ${error?.message ?? "sin fila"}`);
+    return data.user;
+  }
+  const pilotEmails = (process.env.CINEMATIC_DIRECTOR_PILOT_EMAILS ?? "")
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  if (!pilotEmails.length) throw new Error("Falta INTERNAL_PRODUCTION_OWNER_USER_ID o CINEMATIC_DIRECTOR_PILOT_EMAILS.");
+  const { data, error } = await service.auth.admin.listUsers({ perPage: 200 });
+  if (error) throw new Error(`No se pudo listar usuarios: ${error.message}`);
+  const match = data.users.find((u) => u.email && u.email_confirmed_at && pilotEmails.includes(u.email.toLowerCase()));
+  if (!match) throw new Error("Ninguna cuenta confirmada coincide con CINEMATIC_DIRECTOR_PILOT_EMAILS.");
+  return match;
+}
+
+async function auditFinishedReel(
+  service: ReturnType<typeof createServiceClient>,
+  requestId: string,
+  outDir: string,
+) {
+  const { data: req, error } = await service
+    .from("video_requests")
+    .select("id,status,video_path,error_message,duration_seconds,reel_voice_id,reel_image_source,director_requested,provider_spend_cap_usd,render_attempts")
+    .eq("id", requestId)
+    .single();
+  if (error || !req) throw new Error(`No se pudo leer video_requests/${requestId}: ${error?.message ?? "ausente"}`);
+  if (req.status !== "completed" || !req.video_path) {
+    throw new Error(`El Reel no completó: status=${req.status} error=${req.error_message ?? "none"}`);
+  }
+
+  const downloaded = await service.storage.from("videos").download(req.video_path);
+  if (downloaded.error || !downloaded.data) throw new Error(`Error descargando MP4: ${downloaded.error?.message ?? "sin datos"}`);
+  const mp4Bytes = Buffer.from(await downloaded.data.arrayBuffer());
+  const localMp4 = path.join(outDir, "final.mp4");
+  await fs.writeFile(localMp4, mp4Bytes);
+
+  const sha256 = createHash("sha256").update(mp4Bytes).digest("hex");
+  let attestationMatches: boolean | null = null;
+  const att = await service.storage.from("videos").download(attestationPath(req.video_path));
+  if (!att.error && att.data) {
+    const attJson = JSON.parse(await att.data.text()) as { sha256?: string };
+    attestationMatches = attJson.sha256 === sha256;
+  }
+
+  const { stdout: probeRaw } = await promisify(execFile)(
+    ffprobeInstaller.path,
+    ["-v", "error", "-show_entries", "format=duration,size,bit_rate:stream=codec_type,codec_name,width,height,avg_frame_rate,sample_rate,channels", "-of", "json", localMp4],
+    { timeout: 30_000, maxBuffer: 65_536 },
+  );
+  const probe = JSON.parse(probeRaw) as {
+    format?: { duration?: string; size?: string; bit_rate?: string };
+    streams?: { codec_type?: string; codec_name?: string; width?: number; height?: number; avg_frame_rate?: string; sample_rate?: string; channels?: number }[];
+  };
+
+  const mp4Structure = inspectCompleteMp4(mp4Bytes);
+  const loudness = await measureLoudness(localMp4);
+
+  const { data: signed } = await service.storage.from("videos").createSignedUrl(req.video_path, 7 * 24 * 3600);
+  const { data: ops } = await service
+    .from("pi_paid_operations")
+    .select("provider,method,status,reserved_usd,committed_usd,supply_reconciled,created_at")
+    .eq("project_id", requestId)
+    .order("created_at", { ascending: true });
+
+  const realOps = (ops ?? []).map((o) => ({
+    provider: o.provider,
+    method: o.method,
+    status: o.status,
+    reservedUsd: Number(o.reserved_usd ?? 0),
+    committedUsd: o.committed_usd === null ? null : Number(o.committed_usd),
+    reconciled: Boolean(o.supply_reconciled),
+  }));
+  const totalCommittedUsd = Math.round(
+    realOps.reduce((sum, o) => sum + (o.reconciled ? 0 : (o.committedUsd ?? o.reservedUsd)), 0) * 10_000,
+  ) / 10_000;
+
+  const { data: directorFile } = await service.storage
+    .from("videos")
+    .download(`${requestId}/attempt-${req.render_attempts}/director.json`);
+  let directorSummary: unknown = null;
+  if (directorFile) {
+    const parsed = JSON.parse(await directorFile.text()) as { ok?: boolean; storyboardSource?: string; applied?: unknown[]; blockers?: unknown[] };
+    directorSummary = {
+      ok: parsed.ok,
+      storyboardSource: parsed.storyboardSource,
+      shotCount: parsed.applied?.length ?? 0,
+      blockers: parsed.blockers ?? [],
+    };
+  }
+
+  return {
+    requestId,
+    videoPath: req.video_path,
+    bytes: mp4Bytes.byteLength,
+    sha256,
+    attestationMatches,
+    signedDownloadUrl: signed?.signedUrl ?? null,
+    mp4Structure,
+    loudness,
+    probe,
+    directorSummary,
+    voiceId: req.reel_voice_id,
+    imageSource: req.reel_image_source,
+    spendCapUsd: Number(req.provider_spend_cap_usd),
+    targetCostUsd: TARGET_COST_USD,
+    withinCap: totalCommittedUsd <= Number(req.provider_spend_cap_usd),
+    withinTarget: totalCommittedUsd <= TARGET_COST_USD,
+    totalCommittedUsd,
+    operations: realOps,
+    economics: evaluateReelEconomics({ observedElevenLabsUsdPer1kChars: 0.2 }),
+  };
+}
+
+async function main() {
+  const outDir = process.env.CERT_OUT_DIR || "reel-cert-artifacts";
+  await fs.mkdir(outDir, { recursive: true });
+  const execute = process.env.CERT_EXECUTE === "true";
+  const existingRequestId = process.env.CERT_REQUEST_ID?.trim() || "";
+  const capUsd = Math.min(DEFAULT_CAP_USD, Number(process.env.CERT_MAX_USD || DEFAULT_CAP_USD));
+  if (!Number.isFinite(capUsd) || capUsd <= 0 || capUsd > DEFAULT_CAP_USD) {
+    throw new Error(`CERT_MAX_USD inválido: ${capUsd} (máximo autorizado USD ${DEFAULT_CAP_USD})`);
+  }
+
+  const service = createServiceClient();
+  if (existingRequestId) {
+    const audit = await auditFinishedReel(service, existingRequestId, outDir);
+    await fs.writeFile(path.join(outDir, "audit.json"), JSON.stringify(audit, null, 2));
+    console.log(JSON.stringify({ mode: "audit-existing", ...audit }, null, 2));
+    return;
+  }
+
+  const owner = await resolveOwnerUser(service);
+  const preflight = {
+    ownerFound: true,
+    ownerEmailConfirmed: Boolean(owner.email_confirmed_at),
+    fluxAllowed: fluxAllowedFor(owner),
+    directorAllowed: directorRenderAllowed(owner, { mode: "visual", recorded_audio_path: null }),
+    hasAnthropic: Boolean(process.env.ANTHROPIC_API_KEY),
+    hasElevenLabs: Boolean(process.env.ELEVENLABS_API_KEY),
+    hasFal: Boolean(process.env.FAL_KEY),
+    hasPexels: Boolean(process.env.PEXELS_API_KEY),
+    capUsd,
+    targetCostUsd: TARGET_COST_USD,
+    voiceId: EL_DURO_VOICE_ID,
+    topic: TOPIC,
+    execute,
+  };
+  console.log("[reel-cert:preflight]", JSON.stringify(preflight, null, 2));
+  if (!preflight.directorAllowed) throw new Error("La cuenta dueña no tiene CINEMATIC_DIRECTOR_PILOT_EMAILS / RENDER_ENABLED.");
+  if (!preflight.fluxAllowed) throw new Error("La cuenta dueña no tiene FLUX_IMAGES_ENABLED / RECRAFT_PILOT_OWNER_USER_ID.");
+
+  if (!execute) {
+    await fs.writeFile(path.join(outDir, "audit.json"), JSON.stringify({ preflight }, null, 2));
+    console.log("[reel-cert] Preflight PASS (execute=false, USD 0 gastados).");
+    return;
+  }
+
+  // 1. Generar guion real con Anthropic y validar gancho/retención/Director antes de insertar o gastar en voz/FLUX.
+  const targetWords = targetWordsFor(DURATION_SECONDS);
+  const { script, providerName } = await generateScriptForRequest({
+    topic: TOPIC,
+    style: STYLE,
+    durationSeconds: DURATION_SECONDS,
+    language: LANGUAGE,
+  });
+  const quality = checkScriptQuality(script, { topic: TOPIC, targetWords, providerName });
+  if (!quality.ok) throw new Error(`Guion rechazado por checkScriptQuality: ${quality.issue} — ${quality.detail}`);
+  const retention = auditReelScriptRetention(script);
+  const dirPreflight = directorReelPreflight(script);
+  if (dirPreflight.blockers.length > 0) {
+    throw new Error(`Guion bloqueado por directorReelPreflight: ${JSON.stringify(dirPreflight.blockers)}`);
+  }
+
+  const requestId = randomUUID();
+  console.log("[reel-cert:script]", JSON.stringify({ requestId, providerName, segments: script.segments.length, retention }, null, 2));
+
+  // 2. Insertar solicitud real con techo acotado USD 1.10 (sin bajar REEL_MAX_PROVIDER_SPEND_USD global).
+  const { error: insertErr } = await service.from("video_requests").insert({
+    id: requestId,
+    user_id: owner.id,
+    topic: TOPIC,
+    style: STYLE,
+    duration_seconds: DURATION_SECONDS,
+    language: LANGUAGE,
+    mode: "visual",
+    status: "processing",
+    progress_stage: "queued",
+    render_attempts: 1,
+    render_started_at: new Date().toISOString(),
+    provider_spend_cap_usd: capUsd,
+    reel_voice_id: EL_DURO_VOICE_ID,
+    reel_image_source: "flux",
+    director_requested: true,
+    script_json: script,
+  });
+  if (insertErr) throw new Error(`Error insertando video_requests: ${insertErr.message}`);
+
+  // 3. Ejecutar el worker real de producción (voz El Duro + FLUX IA + Director + Remotion + mastering + QC HD).
+  await runRenderJob(requestId, 1);
+
+  // 4. Auditar MP4 descargado + costos reales del ledger.
+  const audit = {
+    ...(await auditFinishedReel(service, requestId, outDir)),
+    scriptRetention: retention,
+    scriptTitle: script.title,
+    segmentCount: script.segments.length,
+  };
+  await fs.writeFile(path.join(outDir, "audit.json"), JSON.stringify(audit, null, 2));
+  console.log("[reel-cert:complete]", JSON.stringify(audit, null, 2));
+}
+
+main().catch((err) => {
+  console.error("[reel-cert:FAILED]", err);
+  process.exit(1);
+});

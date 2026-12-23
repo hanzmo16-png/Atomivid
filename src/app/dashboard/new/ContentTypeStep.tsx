@@ -83,6 +83,8 @@ export function ContentTypeStep({
   initialType = null,
   initialTopic = "",
   initialAutoStyle = false,
+  ownerId = "",
+  recoveryRef = "",
 }: {
   createVideoRequestAction: (formData: FormData) => void;
   avatarModeEnabled: boolean;
@@ -98,6 +100,8 @@ export function ContentTypeStep({
   initialType?: "reel" | null;
   initialTopic?: string;
   initialAutoStyle?: boolean;
+  ownerId?: string;
+  recoveryRef?: string;
 }) {
   const [selected, setSelected] = useState<ContentType | null>(initialType);
 
@@ -114,6 +118,8 @@ export function ContentTypeStep({
       initialTopic={initialTopic}
       initialAutoStyle={initialAutoStyle}
       blockAvatarReconciliation={blockAvatarReconciliation}
+      ownerId={ownerId}
+      recoveryRef={recoveryRef}
     />
   );
 

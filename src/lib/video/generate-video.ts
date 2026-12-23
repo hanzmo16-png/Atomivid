@@ -766,6 +766,11 @@ export async function generateVideoFromScript({
     );
   } catch (err) {
       if (err instanceof SupplyUnavailableError) throw err;
+    if (process.env.ATOMIVID_RUNTIME === "production") {
+      throw new Error(
+        `AUDIO_MASTERING_FAILED: no se puede entregar un Reel en producción sin masterización de loudness/faststart/48kHz (${err instanceof Error ? err.message : String(err)})`,
+      );
+    }
     console.warn(
       `[atomivid:audio] ${requestId} — no se pudo masterizar el loudness (¿falta ffmpeg?), ` +
         "se sube el video sin normalizar:",
@@ -776,8 +781,12 @@ export async function generateVideoFromScript({
   // 8. Subir el video renderizado (se referencia por su ruta; la URL para
   // verlo/descargarlo se firma bajo demanda, después de validar dueño).
   await onProgress?.("uploading");
-  // Control de costos (2026-10-18): only a playable file may become «completed».
-  await verifyDeliverableMp4(outputPath, { minSeconds: voice.durationSeconds * 0.5 });
+  // Control de costos (2026-10-18) + contrato Full HD comercial: solo un MP4 reproducible 1080×1920@30 H.264 con audio
+  // decodificable y sin tramos negros prolongados puede pasar a «completed».
+  await verifyDeliverableMp4(outputPath, {
+    minSeconds: voice.durationSeconds * 0.5,
+    expected: { width: 1080, height: 1920, fps: 30, durationSeconds: finalDurationSeconds, requireAudio: true, videoCodec: "h264" },
+  });
   const videoBuffer = await fs.readFile(outputPath);
   storageBytes += videoBuffer.byteLength;
   const { path: videoPath } = await uploadToStorage(

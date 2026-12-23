@@ -1,0 +1,137 @@
+name: Reel Premium Certification & Billing Verify
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "verify | produce-reel | audit-reel"
+        required: true
+        type: choice
+        options:
+          - verify
+          - produce-reel
+          - audit-reel
+      execute:
+        description: "Set true ONLY to run the real USD <= 1.10 Reel generation"
+        required: false
+        type: boolean
+        default: false
+      request_id:
+        description: "Existing video_requests.id (for audit-reel)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reel-premium-cert-${{ inputs.mode }}
+  cancel-in-progress: false
+
+jobs:
+  verify-all:
+    if: inputs.mode == 'verify'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16.15
+        env:
+          POSTGRES_PASSWORD: disposable-test-only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: '5432'
+      PGUSER: postgres
+      PGPASSWORD: disposable-test-only
+      SCRIPT_PROVIDER: fixture
+      VOICE_PROVIDER: fixture
+      FOOTAGE_PROVIDER: fixture
+      IMAGE_PROVIDER: fixture
+      MUSIC_PROVIDER: fixture
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: chmod +x node_modules/@ffprobe-installer/linux-x64/ffprobe
+      - name: TypeScript typecheck
+        run: npm run typecheck
+      - name: ESLint (touched Reels & billing files)
+        run: npx eslint src/lib/video/deliverable-check.ts src/lib/video/deliverable-check.test.ts src/lib/video/generate-video.ts src/lib/video/script-quality.ts src/lib/video/script-quality.test.ts src/lib/billing/reel-economics.ts src/lib/billing/reel-economics.test.ts src/app/dashboard/new/draft-key.ts src/app/dashboard/new/draft-key.test.ts src/app/dashboard/new/page.tsx src/app/dashboard/new/ContentTypeStep.tsx src/app/dashboard/new/NewVideoForm.tsx src/app/dashboard/new/actions.ts scripts/reel-premium-cert.ts
+      - name: Consolidated Reels unit tests
+        run: node --import tsx --test src/lib/video/deliverable-check.test.ts src/lib/video/script-quality.test.ts src/lib/billing/reel-economics.test.ts src/app/dashboard/new/draft-key.test.ts src/lib/video/short-faststart.test.ts src/lib/supply/reel-budget.test.ts src/lib/billing/plans.test.ts
+      - name: Billing persistence PG16 (6b3dcfa migration + concurrency + ACID webhooks + rollback)
+        if: hashFiles('scripts/qa/billing-persistence-db.sh') != ''
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-16 postgresql-client-16
+          bash scripts/qa/billing-persistence-db.sh
+      - name: Reel budget & ledger PostgreSQL checks
+        run: |
+          node --import tsx scripts/qa/reel-budget-postgres.ts
+          node --import tsx scripts/qa/reel-budget-ledger-integration.ts
+          node --import tsx scripts/qa/reconcile-not-charged-postgres.ts
+      - name: Full SaaS & Spend suites
+        run: |
+          npm run test:saas
+          npm run test:spend
+
+  produce-reel:
+    if: inputs.mode == 'produce-reel' || inputs.mode == 'audit-reel'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Expose bundled ffmpeg/ffprobe
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            test -x node_modules/@ffmpeg-installer/linux-x64/ffmpeg
+            echo "$PWD/node_modules/@ffmpeg-installer/linux-x64" >> "$GITHUB_PATH"
+          fi
+          if ! command -v ffprobe >/dev/null 2>&1; then
+            test -f node_modules/@ffprobe-installer/linux-x64/ffprobe
+            chmod +x node_modules/@ffprobe-installer/linux-x64/ffprobe
+            echo "$PWD/node_modules/@ffprobe-installer/linux-x64" >> "$GITHUB_PATH"
+          fi
+      - name: Run real 30s premium Reel certification
+        run: npx tsx scripts/reel-premium-cert.ts
+        env:
+          ATOMIVID_RUNTIME: production
+          CERT_EXECUTE: ${{ inputs.execute }}
+          CERT_REQUEST_ID: ${{ inputs.request_id }}
+          CERT_MAX_USD: '1.10'
+          CERT_OUT_DIR: reel-cert-artifacts
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          PRICING_ELEVENLABS_USD_PER_1K_CHARS: '0.2'
+          FAL_KEY: ${{ secrets.FAL_KEY }}
+          FAL_ADMIN_KEY: ${{ secrets.FAL_ADMIN_KEY }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          MUSIC_TRACK_URLS: ${{ secrets.MUSIC_TRACK_URLS }}
+          MUSIC_PROVIDER: ${{ secrets.MUSIC_PROVIDER }}
+          CINEMATIC_DIRECTOR_RENDER_ENABLED: '1'
+          CINEMATIC_DIRECTOR_PILOT_EMAILS: ${{ secrets.CINEMATIC_DIRECTOR_PILOT_EMAILS }}
+          DIRECTOR_MATERIAL_ENABLED: 'true'
+          FLUX_IMAGES_ENABLED: 'true'
+          RECRAFT_PILOT_OWNER_USER_ID: ${{ secrets.INTERNAL_PRODUCTION_OWNER_USER_ID }}
+          INTERNAL_PRODUCTION_OWNER_USER_ID: ${{ secrets.INTERNAL_PRODUCTION_OWNER_USER_ID }}
+      - name: Upload Reel MP4 and audit JSON
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reel-premium-cert-30s
+          path: reel-cert-artifacts/**
+          retention-days: 7
