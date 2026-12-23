@@ -162,7 +162,7 @@ jobs:
             tail -n 20 "/tmp/${label}.log"
             if [ "$rc" -ne 0 ]; then
               local msg
-              msg=$(grep -E "not ok |Error|AssertionError|fail " "/tmp/${label}.log" | head -n 8 | tr '\n' ' ' | sed 's/  */ /g' | cut -c1-700)
+              msg=$(grep -E "^not ok |AssertionError:|  error: " "/tmp/${label}.log" | head -n 12 | tr '\n' ' ' | sed 's/  */ /g' | cut -c1-750)
               echo "::error title=${label}::${msg}"
               exit "$rc"
             fi
