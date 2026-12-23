@@ -12,7 +12,7 @@
  * - audit-output       : Downloads finished MP4, SRT, visual-report.json, and pi_paid_operations ledger rows;
  *                        runs real ffprobe, loudnorm/ebur128, blackdetect, SRT validation, and frame extraction.
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -699,15 +699,20 @@ async function modeAuditOutput(supabase: SupabaseClient) {
   }
 
   let mediaProbe: unknown = null;
+  let mediaSummary: Record<string, unknown> | null = null;
   let loudnessSummary: unknown = null;
   let blackSegments: string[] = [];
   const extractedFrames: string[] = [];
+  let mp4Sha256: string | null = null;
+  let mp4Bytes: number | null = null;
 
   if (row.video_path) {
     const mp4Download = await supabase.storage.from("videos").download(row.video_path);
     if (!mp4Download.error && mp4Download.data) {
       const mp4File = path.join(outDir, `final-${requestId}.mp4`);
       const buf = Buffer.from(await mp4Download.data.arrayBuffer());
+      mp4Bytes = buf.byteLength;
+      mp4Sha256 = createHash("sha256").update(buf).digest("hex");
       await fs.writeFile(mp4File, buf);
 
       const probe = runBin(process.env.FFPROBE_BIN || "ffprobe", [
@@ -721,6 +726,23 @@ async function modeAuditOutput(supabase: SupabaseClient) {
       ]);
       if (probe.status === 0) {
         mediaProbe = JSON.parse(probe.stdout);
+        const mp = mediaProbe as { format?: { duration?: string; bit_rate?: string; format_name?: string }; streams?: Array<Record<string, unknown>> };
+        const vs = mp.streams?.find((s) => s.codec_type === "video");
+        const as = mp.streams?.find((s) => s.codec_type === "audio");
+        mediaSummary = {
+          bytes: mp4Bytes,
+          sha256: mp4Sha256,
+          durationSec: mp.format?.duration ? Number(Number(mp.format.duration).toFixed(2)) : null,
+          bitRate: mp.format?.bit_rate ? Number(mp.format.bit_rate) : null,
+          width: vs?.width ?? null,
+          height: vs?.height ?? null,
+          fps: vs?.r_frame_rate ?? null,
+          vCodec: vs?.codec_name ?? null,
+          pixFmt: vs?.pix_fmt ?? null,
+          aCodec: as?.codec_name ?? null,
+          sampleRate: as?.sample_rate ?? null,
+          channels: as?.channels ?? null,
+        };
       }
 
       const loud = runBin(process.env.FFMPEG_BIN || "ffmpeg", [
@@ -774,11 +796,42 @@ async function modeAuditOutput(supabase: SupabaseClient) {
     }
   }
 
+  let curationCredits: Array<{ key: string; license: string; credit: string }> = [];
+  const curDownload = await supabase.storage.from("videos").download(CURATION_FILE_PATH(requestId));
+  if (!curDownload.error && curDownload.data) {
+    try {
+      const cFile = parseCurationFile(JSON.parse(await curDownload.data.text()), requestId);
+      const seen = new Set<string>();
+      for (const dec of activeApprovals(cFile)) {
+        const asset = cFile.assets.find((a) => a.id === dec.assetId);
+        if (!asset || seen.has(dec.contractKey)) continue;
+        seen.add(dec.contractKey);
+        const credit = (dec.approved?.creditText || asset.creditText || asset.creator || "").replace(/[\r\n]+/g, " ").replace(/https?:\/\/\S+/g, "").trim().slice(0, 120);
+        curationCredits.push({ key: dec.contractKey.slice(0, 40), license: asset.rights.kind, credit });
+      }
+    } catch {
+      curationCredits = [];
+    }
+  }
+
+  let chapterHints: Array<{ id: string; words: number; purpose: string }> = [];
+  if (isLongFormScriptJson(row.script_json)) {
+    chapterHints = row.script_json.beats.map((b) => ({
+      id: b.id,
+      words: b.narration.trim().split(/\s+/).filter(Boolean).length,
+      purpose: (b.purpose ?? "").replace(/[\r\n]+/g, " ").replace(/https?:\/\/\S+/g, "").trim().slice(0, 48),
+    }));
+  }
+
   const report = {
     auditedAt: new Date().toISOString(),
     requestId,
     status: row.status,
+    stage: row.long_form_stage,
+    progress: row.long_form_progress,
     videoPath: row.video_path,
+    mp4Bytes,
+    mp4Sha256,
     errorMessage: row.error_message,
     renderAttempts: row.render_attempts,
     reelVoiceId: row.reel_voice_id,
@@ -788,11 +841,14 @@ async function modeAuditOutput(supabase: SupabaseClient) {
     realLedgerSpend: spendSummary,
     realLedgerByProvider: byProvider,
     srtInfo,
+    mediaSummary,
     mediaProbe,
     loudnessSummary,
     blackSegmentsCount: blackSegments.length,
     blackSegments: blackSegments.slice(0, 20),
     extractedFrames,
+    curationCredits,
+    chapterHints,
     visualReportPresent: Boolean(visualReport),
   };
 
@@ -801,12 +857,40 @@ async function modeAuditOutput(supabase: SupabaseClient) {
   console.log(`::notice title=v6-audit-summary::${JSON.stringify({
     requestId,
     status: row.status,
+    stage: row.long_form_stage,
+    progress: row.long_form_progress,
     renderAttempts: row.render_attempts,
-    err: (row.error_message ?? "").replace(/[\r\n]+/g, " ").replace(/https?:\/\/\S+/g, "[url]").slice(0, 500),
+    err: (row.error_message ?? "").replace(/[\r\n]+/g, " ").replace(/https?:\/\/\S+/g, "[url]").slice(0, 320),
     spend: spendSummary,
     byProvider,
     hasVideo: Boolean(row.video_path),
-  }).replace(/[\r\n]+/g, " ").slice(0, 900)}`);
+    videoPath: row.video_path ? row.video_path.slice(0, 120) : null,
+  }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
+  if (mediaSummary || loudnessSummary || srtInfo) {
+    const ls = loudnessSummary as { input_i?: string; input_tp?: string; input_lra?: string } | null;
+    console.log(`::notice title=v6-audit-media::${JSON.stringify({
+      media: mediaSummary,
+      loud: ls ? { input_i: ls.input_i, input_tp: ls.input_tp, input_lra: ls.input_lra } : null,
+      blackCount: blackSegments.length,
+      frames: extractedFrames,
+      srt: srtInfo,
+      visualReport: Boolean(visualReport),
+    }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
+  }
+  if (curationCredits.length > 0) {
+    const chunks: Array<typeof curationCredits> = [];
+    for (let i = 0; i < curationCredits.length; i += 4) chunks.push(curationCredits.slice(i, i + 4));
+    chunks.forEach((chunk, idx) => {
+      console.log(`::notice title=v6-audit-credits-${idx + 1}::${JSON.stringify(chunk).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
+    });
+  }
+  if (chapterHints.length > 0) {
+    const chunks: Array<typeof chapterHints> = [];
+    for (let i = 0; i < chapterHints.length; i += 7) chunks.push(chapterHints.slice(i, i + 7));
+    chunks.forEach((chunk, idx) => {
+      console.log(`::notice title=v6-audit-chapters-${idx + 1}::${JSON.stringify(chunk).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
+    });
+  }
 }
 
 function identityQueriesFor(name: string): string[] {
