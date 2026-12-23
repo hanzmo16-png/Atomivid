@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import ffprobe from "@ffprobe-installer/ffprobe";
+import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
 import { assertNoLongBlackIntervals } from "./long-form/long-form-qc";
 
 /**
@@ -77,7 +78,10 @@ export async function verifyDeliverableMp4(
     if (Math.abs(duration - e.durationSeconds) > Math.max(0.25, 1 / e.fps)) throw new DeliverableUnverifiedError("duration mismatch");
     try {
       await (opts.decode ?? (async (p: string) => {
-        await assertNoLongBlackIntervals(p, 2, { timeoutMs: 600_000, strictDecode: true });
+        await promisify(execFile)(ffmpegInstaller.path, [
+          "-v", "error", "-xerror", "-i", p, "-f", "null", "-",
+        ], { timeout: 600_000, maxBuffer: 1024 * 1024 });
+        await assertNoLongBlackIntervals(p, 2, { timeoutMs: 600_000 });
       }))(path);
     } catch {
       throw new DeliverableUnverifiedError("full decode or black interval check failed");
