@@ -122,6 +122,9 @@ test("V6: camera-only non-human TRANSITION maps to ATMOSPHERE, while person/huma
   const badHuman = mk("Camera pulls back from a man standing on stairs", "man", "pulling back");
   assert.equal(badHuman.plan.version, 3);
   assert.match(badHuman.reason, /TRANSITION nunca es un plano de acción/);
+  const badSilhouette = mk("Camera descends toward a glowing silhouette.", "figure", "descending view");
+  assert.equal(badSilhouette.plan.version, 3);
+  assert.match(badSilhouette.reason, /TRANSITION nunca es un plano de acción/);
 });
 
 test("sequencesFromScript: una secuencia por beat; la prueba de impacto 3 se sostiene y revela su titular", () => {

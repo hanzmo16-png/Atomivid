@@ -126,11 +126,17 @@ const CAMERA_ONLY_TRANSITION_ACTION =
   /^(?:camera\s+)?(?:pull(?:ing)?\s+back|push(?:ing)?\s+in|zoom(?:ing)?\s+(?:in|out)|pan(?:ning)?(?:\s+(?:left|right|up|down|across))?|tilt(?:ing)?(?:\s+(?:up|down))?|descend(?:ing)?(?:\s+view)?|ascend(?:ing)?(?:\s+view)?|sweep(?:ing)?(?:\s+(?:across|over|through))?|track(?:ing)?|dolly(?:ing)?|orbit(?:ing)?|drift(?:ing)?|fad(?:ing)?|dissolv(?:ing)?)$/i;
 const HUMAN_TERM_SET = new Set(HUMAN_STAND_IN_TERMS.map((t) => t.toLowerCase()));
 
+const NON_HUMAN_SILHOUETTE_RE =
+  /\b(?:black\s+hole|galaxy|galaxies|planet|star|stars|nebula|moon|sun|earth|comet|asteroid|telescope|spacecraft|station|horizon|cluster|ring|disk|mountain)\s+silhouette\b/gi;
+
 function isCameraOnlyTransitionVisual(v: ScriptVisual): boolean {
   if (v.beatClass !== "TRANSITION" || v.identity || v.evidence) return false;
   const action = typeof v.action === "string" ? v.action.replace(/\s+/g, " ").trim() : "";
   if (!action || !CAMERA_ONLY_TRANSITION_ACTION.test(action)) return false;
-  const tokens = `${String(v.subject ?? "")} ${String(v.description ?? "")}`.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const text = `${String(v.subject ?? "")} ${String(v.description ?? "")}`
+    .replace(NON_HUMAN_SILHOUETTE_RE, " ")
+    .toLowerCase();
+  const tokens = text.split(/[^a-z0-9]+/).filter(Boolean);
   return !tokens.some((t) => HUMAN_TERM_SET.has(t));
 }
 
