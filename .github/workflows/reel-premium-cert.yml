@@ -84,21 +84,42 @@ jobs:
       - name: Billing persistence PG16 (6b3dcfa migration + concurrency + ACID webhooks + rollback)
         if: hashFiles('scripts/qa/billing-persistence-db.sh') != ''
         run: |
-          psql -v ON_ERROR_STOP=1 -c "CREATE DATABASE billing_qa;"
-          PGDATABASE=billing_qa psql -v ON_ERROR_STOP=1 -q -f scripts/harness/e2e/infra/stubs.sql
-          PGDATABASE=billing_qa psql -v ON_ERROR_STOP=1 -q -f supabase/migrations/0003_billing.sql
-          PGDATABASE=billing_qa psql -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261222230000_billing_financial_persistence.sql
+          node --input-type=module -e '
+            import fs from "node:fs";
+            import pg from "pg";
+            const { Client } = pg;
+            const cfg = { host: process.env.PGHOST, port: Number(process.env.PGPORT), user: process.env.PGUSER, password: process.env.PGPASSWORD };
+            const admin = new Client({ ...cfg, database: "postgres" });
+            await admin.connect();
+            await admin.query("DROP DATABASE IF EXISTS billing_qa;");
+            await admin.query("CREATE DATABASE billing_qa;");
+            await admin.end();
+            const c = new Client({ ...cfg, database: "billing_qa" });
+            await c.connect();
+            for (const f of ["scripts/harness/e2e/infra/stubs.sql", "supabase/migrations/0003_billing.sql", "supabase/migrations/20261222230000_billing_financial_persistence.sql"]) {
+              await c.query(fs.readFileSync(f, "utf8"));
+            }
+            await c.end();
+          '
           PGDATABASE=billing_qa node --import tsx scripts/qa/billing-persistence-postgres.ts
-          SUB_BEFORE=$(PGDATABASE=billing_qa psql -v ON_ERROR_STOP=1 -tA -c "select count(*) from public.subscriptions;")
-          PGDATABASE=billing_qa psql -v ON_ERROR_STOP=1 -q -f supabase/proposals/20261222230000_billing_financial_persistence.rollback.sql
-          REM=$(PGDATABASE=billing_qa psql -v ON_ERROR_STOP=1 -tA -c "select (select count(*) from information_schema.tables where table_schema='public' and table_name in ('billing_checkout_attempts','stripe_webhook_events')) + (select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname like 'billing_%');")
-          SUB_AFTER=$(PGDATABASE=billing_qa psql -v ON_ERROR_STOP=1 -tA -c "select count(*) from public.subscriptions;")
-          test "$REM" = "0"
-          test "$SUB_BEFORE" = "$SUB_AFTER"
-          PGDATABASE=billing_qa psql -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261222230000_billing_financial_persistence.sql
-          REAPPLIED=$(PGDATABASE=billing_qa psql -v ON_ERROR_STOP=1 -tA -c "select (select count(*) from information_schema.tables where table_schema='public' and table_name in ('billing_checkout_attempts','stripe_webhook_events')) + (select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname like 'billing_%');")
-          test "$REAPPLIED" = "9"
-          echo "::notice title=billing-pg16::PASS subscriptions=$SUB_AFTER rollback_remaining=$REM reapplied=$REAPPLIED"
+          node --input-type=module -e '
+            import fs from "node:fs";
+            import pg from "pg";
+            const { Client } = pg;
+            const c = new Client({ host: process.env.PGHOST, port: Number(process.env.PGPORT), user: process.env.PGUSER, password: process.env.PGPASSWORD, database: "billing_qa" });
+            await c.connect();
+            const before = Number((await c.query("select count(*) as n from public.subscriptions")).rows[0].n);
+            await c.query(fs.readFileSync("supabase/proposals/20261222230000_billing_financial_persistence.rollback.sql", "utf8"));
+            const countObjs = async () => Number((await c.query("select ((select count(*) from information_schema.tables where table_schema=\x27public\x27 and table_name in (\x27billing_checkout_attempts\x27,\x27stripe_webhook_events\x27)) + (select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname=\x27public\x27 and p.proname like \x27billing_%\x27)) as n")).rows[0].n);
+            const rem = await countObjs();
+            const after = Number((await c.query("select count(*) as n from public.subscriptions")).rows[0].n);
+            if (rem !== 0 || before !== after) throw new Error(`rollback mismatch rem=${rem} before=${before} after=${after}`);
+            await c.query(fs.readFileSync("supabase/migrations/20261222230000_billing_financial_persistence.sql", "utf8"));
+            const reapplied = await countObjs();
+            if (reapplied !== 9) throw new Error(`expected 9 reapplied objects, got ${reapplied}`);
+            await c.end();
+            console.log(`::notice title=billing-pg16::PASS subscriptions=${after} rollback_remaining=${rem} reapplied=${reapplied}`);
+          '
       - name: Reel budget & ledger PostgreSQL checks
         run: |
           node --import tsx scripts/qa/reel-budget-postgres.ts
