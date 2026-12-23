@@ -292,6 +292,25 @@ async function modeInspectAndConfirm(supabase: SupabaseClient) {
               }
             } catch (je) {
               jsonErr = je instanceof Error ? `${je.name}: ${je.message}` : String(je);
+              const rawText = (rawResp.content ?? []).filter((b: { type?: string }) => b.type === "text").map((b: { text?: string }) => b.text ?? "").join("").trim();
+              let rawParseErr = "";
+              let errContext = "";
+              try {
+                JSON.parse(rawText);
+              } catch (pe) {
+                rawParseErr = pe instanceof Error ? pe.message : String(pe);
+                const posMatch = rawParseErr.match(/position (\d+)/);
+                if (posMatch) {
+                  const pos = Number(posMatch[1]);
+                  errContext = rawText.slice(Math.max(0, pos - 40), Math.min(rawText.length, pos + 40));
+                }
+              }
+              parsedShape = {
+                first40: rawText.slice(0, 40),
+                last40: rawText.slice(-40),
+                rawParseErr,
+                errContext,
+              };
             }
             lastDiag = {
               resultRef: lastCommitted.result_ref,
