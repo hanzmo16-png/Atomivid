@@ -877,20 +877,6 @@ async function modeAuditOutput(supabase: SupabaseClient) {
       visualReport: Boolean(visualReport),
     }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
   }
-  if (curationCredits.length > 0) {
-    const chunks: Array<typeof curationCredits> = [];
-    for (let i = 0; i < curationCredits.length; i += 4) chunks.push(curationCredits.slice(i, i + 4));
-    chunks.forEach((chunk, idx) => {
-      console.log(`::notice title=v6-audit-credits-${idx + 1}::${JSON.stringify(chunk).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
-    });
-  }
-  if (chapterHints.length > 0) {
-    const chunks: Array<typeof chapterHints> = [];
-    for (let i = 0; i < chapterHints.length; i += 7) chunks.push(chapterHints.slice(i, i + 7));
-    chunks.forEach((chunk, idx) => {
-      console.log(`::notice title=v6-audit-chapters-${idx + 1}::${JSON.stringify(chunk).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
-    });
-  }
   if (visualReport && typeof visualReport === "object") {
     const vr = visualReport as {
       summary?: {
@@ -943,13 +929,139 @@ async function modeAuditOutput(supabase: SupabaseClient) {
         return `${sc?.executedType}:${(sc as { provider?: string } | undefined)?.provider}`;
       })[0],
     }));
-    console.log(`::notice title=v6-audit-vr-summary::${JSON.stringify({
-      scenes: sum.scenes, uniqueAssets: sum.uniqueAssets, mediaScenes: sum.mediaScenes,
-      coverageSeconds: sum.coverageSeconds, gapsCount: sum.gaps?.length ?? 0,
-      sumConsidered, sumDup, sumIrrel, byPlanned, byExec, byProv,
-    }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
-    console.log(`::notice title=v6-audit-vr-reps::${JSON.stringify(repCompact).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
-    console.log(`::notice title=v6-audit-vr-gaps::${JSON.stringify(sampleGaps).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
+    // 1. Inspect the EXACT cached Recraft dhash & image stats for colliding shots (read-only).
+    const recraftShots = (vr.scenes ?? []).filter((sc) => (sc as { provider?: string }).provider === "recraft");
+    const recraftMeta: Array<{ sid: string; sha?: string; dhash?: string; pop?: number; obj?: string }> = [];
+    const popcountHex = (h: string) => {
+      let c = 0;
+      for (const ch of h) { let v = parseInt(ch, 16); while (v) { c += v & 1; v >>= 1; } }
+      return c;
+    };
+    for (let i = 0; i < recraftShots.length; i += 10) {
+      await Promise.all(recraftShots.slice(i, i + 10).map(async (sc) => {
+        const dl = await supabase.storage.from("videos").download(`${requestId}/state/shots/${sc.shotId}.ai_image.json`);
+        if (dl.error || !dl.data) return;
+        try {
+          const rec = JSON.parse(await dl.data.text()) as { objectPath?: string; identity?: { sha256?: string; dhash?: string } };
+          recraftMeta.push({
+            sid: sc.shotId,
+            sha: rec.identity?.sha256?.slice(0, 10),
+            dhash: rec.identity?.dhash,
+            pop: rec.identity?.dhash ? popcountHex(rec.identity.dhash) : undefined,
+            obj: rec.objectPath,
+          });
+        } catch { /* ignore */ }
+      }));
+    }
+    const uniqueSha = new Set(recraftMeta.map((m) => m.sha).filter(Boolean)).size;
+    const uniqueDhash = new Set(recraftMeta.map((m) => m.dhash).filter(Boolean)).size;
+    const collidingGroupShots = new Set((rep[0]?.shots ?? []));
+    const sampleColliding = recraftMeta.filter((m) => collidingGroupShots.has(m.sid)).slice(0, 4);
+    const sampleStats: Array<Record<string, unknown>> = [];
+    const sharp = (await import("sharp")).default;
+    for (const m of sampleColliding) {
+      if (!m.obj) continue;
+      const imgDl = await supabase.storage.from("videos").download(m.obj);
+      if (imgDl.error || !imgDl.data) continue;
+      const buf = Buffer.from(await imgDl.data.arrayBuffer());
+      const raw9x8 = await sharp(buf).grayscale().resize(9, 8, { fit: "fill" }).raw().toBuffer();
+      const vals = [...raw9x8];
+      const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
+      const variance = vals.reduce((a, b) => a + (b - mean) ** 2, 0) / vals.length;
+      const stdev = Math.sqrt(variance);
+      const minV = Math.min(...vals);
+      const maxV = Math.max(...vals);
+      let adjGt2 = 0, adjGt4 = 0, adjGt8 = 0, adjGt15 = 0;
+      for (let y = 0; y < 8; y++) {
+        for (let x = 0; x < 8; x++) {
+          const diff = Math.abs(raw9x8[y * 9 + x] - raw9x8[y * 9 + x + 1]);
+          if (diff >= 2) adjGt2++;
+          if (diff >= 4) adjGt4++;
+          if (diff >= 8) adjGt8++;
+          if (diff >= 15) adjGt15++;
+        }
+      }
+      const fullStats = await sharp(buf).stats();
+      sampleStats.push({
+        sid: m.sid.slice(0, 22),
+        dhash: m.dhash,
+        pop: m.pop,
+        gMean: +mean.toFixed(1),
+        gStd: +stdev.toFixed(1),
+        gMin: minV,
+        gMax: maxV,
+        adj2: adjGt2,
+        adj4: adjGt4,
+        adj8: adjGt8,
+        adj15: adjGt15,
+        fStd: +((fullStats.channels[0]?.stdev ?? 0)).toFixed(1),
+      });
+    }
+    const dhashList = recraftMeta.map((m) => `${m.dhash ?? "none"}:${m.pop ?? -1}`);
+    const popDist = {
+      le8: recraftMeta.filter((m) => (m.pop ?? 99) <= 8).length,
+      le16: recraftMeta.filter((m) => (m.pop ?? 99) <= 16).length,
+      mid: recraftMeta.filter((m) => (m.pop ?? -1) > 16 && (m.pop ?? 99) < 48).length,
+      ge48: recraftMeta.filter((m) => (m.pop ?? -1) >= 48).length,
+      ge56: recraftMeta.filter((m) => (m.pop ?? -1) >= 56).length,
+    };
+    console.log(`::notice title=v6-dhash-summary::${JSON.stringify({ total: recraftMeta.length, uniqueSha, uniqueDhash, popDist, sampleStats }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
+    console.log(`::notice title=v6-dhash-list::${JSON.stringify(dhashList.slice(0, 35)).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
+
+    // 2. Check exact gap eligibility (non-IDENTITY, non-EVIDENCE, non-schematic).
+    const { recreationEligible } = await import("../src/lib/video/long-form/image-priority");
+    const gapIds = new Set((vr.scenes ?? []).filter((sc) => sc.gap).map((sc) => sc.shotId));
+    let eligCount = 0;
+    let protCount = 0;
+    if (isLongFormScriptJson(row.script_json)) {
+      const beats = row.script_json.beats as (ProductionPlanBeatInput & { purpose?: string })[];
+      const topic = row.script_json.topic || row.topic || DEFAULT_TOPIC;
+      const computed = productPlan({
+        beats,
+        topic,
+        strategy: "cinematic",
+        providers: { ...getRealLongFormProviderNames(), image: "recraft" as const },
+        requestedDurationSeconds: row.duration_seconds ?? 1800,
+        cinematicV6: true,
+      });
+      if (computed.engine === "cinematic-v6") {
+        const shots = curationPlanShots(beats, topic, computed.plan);
+        for (const s of shots) {
+          if (!gapIds.has(s.id)) continue;
+          if (recreationEligible({ type: "ken_burns_image", anchoredVisual: s.anchoredVisual as never })) eligCount++;
+          else protCount++;
+        }
+      }
+    }
+    console.log(`::notice title=v6-gap-eligibility::${JSON.stringify({ gaps: gapIds.size, eligCount, protCount, matchedInPlan: eligCount + protCount })}`);
+  }
+
+  // 3. Full audit of ALL 11 curation contracts (current approved asset metadata & title/source).
+  const curDl2 = await supabase.storage.from("videos").download(CURATION_FILE_PATH(requestId));
+  if (!curDl2.error && curDl2.data) {
+    try {
+      const cFile = parseCurationFile(JSON.parse(await curDl2.data.text()), requestId);
+      const seen = new Set<string>();
+      const all11: Array<Record<string, unknown>> = [];
+      for (const dec of activeApprovals(cFile)) {
+        if (seen.has(dec.contractKey)) continue;
+        seen.add(dec.contractKey);
+        const a = cFile.assets.find((x) => x.id === dec.assetId);
+        const title = a?.sourceUrl ? decodeURIComponent(a.sourceUrl.split("/wiki/")[1] ?? a.id) : (a?.id ?? "?");
+        all11.push({
+          k: dec.contractKey.slice(0, 34),
+          kind: dec.contract.kind === "IDENTITY" ? "ID" : "EV",
+          lbl: (dec.contract.kind === "IDENTITY" ? dec.contract.name : dec.contract.proposition).slice(0, 38),
+          file: title.replace(/^File:/, "").slice(0, 52),
+          lic: a?.rights.kind ?? "?",
+          wh: a ? `${a.width}x${a.height}` : "?",
+          cred: (dec.approved?.creditText || a?.creditText || a?.creator || "").replace(/[\r\n]+/g, " ").replace(/https?:\/\/\S+/g, "").trim().slice(0, 46),
+        });
+      }
+      for (let i = 0; i < all11.length; i += 4) {
+        console.log(`::notice title=v6-all11-${i + 1}::${JSON.stringify(all11.slice(i, i + 4)).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
+      }
+    } catch { /* ignore */ }
   }
 }
 
