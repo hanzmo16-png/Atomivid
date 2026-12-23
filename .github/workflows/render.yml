@@ -187,6 +187,8 @@ jobs:
           # Vacío = se intenta subir tal cual y, si Storage rechaza por
           # tamaño, se ajusta desde el mismo archivo al límite demostrado.
           LONG_FORM_STORAGE_MAX_OBJECT_BYTES: ${{ vars.LONG_FORM_STORAGE_MAX_OBJECT_BYTES }}
+          # Techo acotado a UNA solicitud concreta (<uuid>:26), sin subir el tope global de USD 20.
+          LONG_FORM_REQUEST_MAX_TOTAL_USD: ${{ (github.event.client_payload.mode == 'long_form' || inputs.mode == 'long_form') && vars.LONG_FORM_REQUEST_MAX_TOTAL_USD || '' }}
           # Cinematic V6 (plan v6): el worker vuelve a comprobar la cuenta dueña del trabajo.
           # Vacío = ningún plan v6 se ejecuta (falla cerrado). Mismos valores que en Vercel.
           CINEMATIC_V6_ENABLED_EMAILS: ${{ secrets.CINEMATIC_V6_ENABLED_EMAILS }}

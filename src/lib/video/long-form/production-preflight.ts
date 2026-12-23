@@ -103,8 +103,8 @@ export function sourceLabel(reliability: string | null | undefined): string | nu
   return reliability ? reliability : null;
 }
 
-export async function strategyPreflight(service: SupabaseClient, input: { strategy: VisualStrategy; plan: ProductionPlan; scriptJson: unknown; env?: Record<string, string | undefined>; refreshErrors?: Record<string, string>; material?: MaterialPlanCheck; workerBudget?: WorkerAuthorization | null }): Promise<StrategyPreflight> {
-  const limitUsd = getLongFormBudget(input.env).maxTotalUsd;
+export async function strategyPreflight(service: SupabaseClient, input: { strategy: VisualStrategy; plan: ProductionPlan; scriptJson: unknown; requestId?: string; env?: Record<string, string | undefined>; refreshErrors?: Record<string, string>; material?: MaterialPlanCheck; workerBudget?: WorkerAuthorization | null }): Promise<StrategyPreflight> {
+  const limitUsd = getLongFormBudget(input.env, input.requestId).maxTotalUsd;
   // When the caller computed the worker total, that is the gate. The provider-only estimate is kept for display.
   const withinLimit = input.workerBudget ? input.workerBudget.admits : input.plan.estimatedProviderCostUsd <= limitUsd;
   const out: StrategyPreflight = { strategy: input.strategy, estimatedUsd: input.plan.estimatedProviderCostUsd, limitUsd, withinLimit, authorization: input.workerBudget ?? null, providers: [], capacityReady: false, globalNote: null,

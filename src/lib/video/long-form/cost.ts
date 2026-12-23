@@ -34,11 +34,43 @@ function envNumber(name: string, fallback: number, env: Record<string, string | 
   return Number.isFinite(n) && n >= 0 ? n : fallback;
 }
 
+const SCOPED_REQUEST_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Hard safety upper bound for a single-request scoped budget authorization. */
+export const MAX_SCOPED_REQUEST_BUDGET_USD = 30;
+
+/**
+ * Resolves a single-request ceiling from `LONG_FORM_REQUEST_MAX_TOTAL_USD`
+ * (format: "<uuid>=<usd>" or "<uuid>:<usd>", comma/semicolon separated).
+ * Never raises the global product cap for any other request.
+ */
+export function parseScopedRequestMaxTotalUsd(
+  raw: string | undefined,
+  requestId: string | undefined,
+): number | null {
+  if (!raw || !requestId || !SCOPED_REQUEST_UUID.test(requestId.trim())) return null;
+  const target = requestId.trim().toLowerCase();
+  for (const entry of raw.split(/[;,]/)) {
+    const trimmed = entry.trim();
+    if (!trimmed) continue;
+    const match = trimmed.match(/^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s*[:=]\s*(\d+(?:\.\d+)?)$/i);
+    if (!match) continue;
+    if (match[1].toLowerCase() !== target) continue;
+    const usd = Number(match[2]);
+    if (Number.isFinite(usd) && usd > 0 && usd <= MAX_SCOPED_REQUEST_BUDGET_USD) {
+      return usd;
+    }
+  }
+  return null;
+}
+
 export function getLongFormBudget(
   env: Record<string, string | undefined> = process.env,
+  requestId?: string,
 ): LongFormBudget {
+  const baseMaxTotalUsd = envNumber("LONG_FORM_MAX_TOTAL_USD", DEFAULT_LONG_FORM_BUDGET.maxTotalUsd, env);
+  const scopedUsd = parseScopedRequestMaxTotalUsd(env.LONG_FORM_REQUEST_MAX_TOTAL_USD, requestId);
   return {
-    maxTotalUsd: envNumber("LONG_FORM_MAX_TOTAL_USD", DEFAULT_LONG_FORM_BUDGET.maxTotalUsd, env),
+    maxTotalUsd: scopedUsd !== null ? scopedUsd : baseMaxTotalUsd,
     maxLlmUsd: envNumber("LONG_FORM_MAX_LLM_USD", DEFAULT_LONG_FORM_BUDGET.maxLlmUsd, env),
     maxTtsUsd: envNumber("LONG_FORM_MAX_TTS_USD", DEFAULT_LONG_FORM_BUDGET.maxTtsUsd, env),
     maxImageUsd: envNumber("LONG_FORM_MAX_IMAGE_USD", DEFAULT_LONG_FORM_BUDGET.maxImageUsd, env),

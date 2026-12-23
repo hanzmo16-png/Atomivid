@@ -50,9 +50,9 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
     scriptSpent = { error: error instanceof Error ? error.message : "gasto del guion" };
   }
   const check = async (r: typeof results, material: Record<VisualStrategy, MaterialPlanCheck>) => {
-    const budgets = await budgetsForPlans(service, Object.fromEntries(VISUAL_STRATEGIES.map((strategy) => [strategy, r[strategy].plan])), scriptSpent);
+    const budgets = await budgetsForPlans(service, Object.fromEntries(VISUAL_STRATEGIES.map((strategy) => [strategy, r[strategy].plan])), scriptSpent, id);
     return Object.fromEntries(await Promise.all(VISUAL_STRATEGIES.map(async (strategy) =>
-      [strategy, await strategyPreflight(service, { strategy, plan: r[strategy].plan, scriptJson: script, refreshErrors: outcome.errors, workerBudget: budgets[strategy], material: material[strategy] })]))) as Record<VisualStrategy, StrategyPreflight>;
+      [strategy, await strategyPreflight(service, { strategy, plan: r[strategy].plan, scriptJson: script, requestId: id, refreshErrors: outcome.errors, workerBudget: budgets[strategy], material: material[strategy] })]))) as Record<VisualStrategy, StrategyPreflight>;
   };
   const [preflight, recraftPreflight, fluxPreflight] = await Promise.all([check(results, withMaterial.material),
     recraftResults && recraftWithMaterial ? check(recraftResults, recraftWithMaterial.material) : Promise.resolve(undefined),

@@ -109,6 +109,14 @@ export async function assertCanGenerate(
   if ((INTERNAL_PRODUCTION_MODES as readonly string[]).includes(mode) && user?.id === userId && isInternalProductionOwner(user)) {
     return { allowed: true };
   }
+  // Long Form documentaries have materially higher unit COGS than short Reels and must never
+  // consume or ride on ordinary Starter/Pro/Business Reel quotas until dedicated Long Form billing exists.
+  if (mode === "long_form") {
+    return {
+      allowed: false,
+      reason: "Los documentales Long Form requieren acceso autorizado independiente y no consumen cuotas ordinarias de Reels.",
+    };
+  }
   const resolution = await resolveActivePlan(service, userId);
   if (!resolution.active) return { allowed: false, reason: resolution.reason };
   const { plan } = resolution;
@@ -153,11 +161,10 @@ async function countMonthlyUsage(service: ServiceClient, userId: string, isAvata
     // Legacy rows without a render timestamp keep their creation-date fallback.
     .or(`render_started_at.gte.${startOfMonth.toISOString()},and(render_started_at.is.null,created_at.gte.${startOfMonth.toISOString()})`);
 
-  // "hybrid" (mode en video_requests admite 'visual'/'avatar'/'hybrid' —
-  // ver migración 0011) todavía no está implementado; cuando exista, su
-  // costo real decidirá a qué cuota debe sumar — hoy cae en "normal" por
-  // ser distinto de 'avatar', no por una decisión deliberada.
-  countQuery = isAvatar ? countQuery.eq("mode", "avatar") : countQuery.neq("mode", "avatar");
+  // Long Form documentaries are strictly isolated from ordinary Reel quotas and never subtract from them.
+  countQuery = isAvatar
+    ? countQuery.eq("mode", "avatar")
+    : countQuery.neq("mode", "avatar").neq("mode", "long_form");
 
   const { count, error: countError } = await countQuery;
   if (countError) throw countError;

@@ -382,7 +382,8 @@ export async function generateLongFormVideoFromScript({
   const conservative = conservativeUnits({ imageUsd: units.imageUsd, clipUsd: units.veoClipUsd, voiceUsdPer1kChars: getPricingConfig().elevenLabsUsdPer1kChars },
     runtime.observedUnitMax ?? (replayOnly ? {} : await loadObservedMax(supabase, plan.providers)));
   const narrationUsd = (plan.voiceCharacters / 1000) * conservative.voiceUsdPer1kChars;
-  const hardCapUsd = productionHardCap(conservativeWorstCaseUsd({ voiceCharacters: plan.voiceCharacters, allocation }, conservative), getLongFormBudget().maxTotalUsd);
+  const requestMaxTotalUsd = getLongFormBudget(process.env, requestId).maxTotalUsd;
+  const hardCapUsd = productionHardCap(conservativeWorstCaseUsd({ voiceCharacters: plan.voiceCharacters, allocation }, conservative), requestMaxTotalUsd);
   const budget = await ProductionBudget.open(runtime.budgetStore ?? supabaseBudgetStore(supabase, requestId, STORAGE_BUCKET), allocation,
     { capUsd: hardCapUsd, fixedUsd: narrationUsd });
   // Fail before speech/image spend if a Runway plan cannot actually animate.
@@ -458,7 +459,7 @@ export async function generateLongFormVideoFromScript({
       requestId,
       stages,
       contingencyPct: rb.contingencyPct ?? Number(process.env.LONG_FORM_BUDGET_CONTINGENCY_PCT || "20"),
-      hardMaxUsd: rb.hardMaxUsd ?? getLongFormBudget().maxTotalUsd,
+      hardMaxUsd: rb.hardMaxUsd ?? requestMaxTotalUsd,
       ledgerScopes: scopes,
       store: rb.store ?? storageAuthorizationStore(supabase as never, STORAGE_BUCKET),
     });

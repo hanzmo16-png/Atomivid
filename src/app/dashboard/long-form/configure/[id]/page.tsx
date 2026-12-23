@@ -88,9 +88,9 @@ export default async function ConfigureLongFormProductionPage({ params }: { para
     scriptSpent = { error: error instanceof Error ? error.message : "gasto del guion" };
   }
   const check = async (set: Record<VisualStrategy, ProductionPlan>, material: Record<VisualStrategy, MaterialPlanCheck>) => {
-    const budgets = await budgetsForPlans(service, set, scriptSpent);
+    const budgets = await budgetsForPlans(service, set, scriptSpent, id);
     return Object.fromEntries(await Promise.all(VISUAL_STRATEGIES.map(async (strategy) =>
-      [strategy, await strategyPreflight(service, { strategy, plan: set[strategy], scriptJson: script, workerBudget: budgets[strategy], material: material[strategy] })]))) as Record<VisualStrategy, StrategyPreflight>;
+      [strategy, await strategyPreflight(service, { strategy, plan: set[strategy], scriptJson: script, requestId: id, workerBudget: budgets[strategy], material: material[strategy] })]))) as Record<VisualStrategy, StrategyPreflight>;
   };
   const [preflight, recraftPreflight, fluxPreflight] = await Promise.all([check(plans, withMaterial.material),
     recraftPlans && recraftWithMaterial ? check(recraftPlans, recraftWithMaterial.material) : Promise.resolve(undefined),

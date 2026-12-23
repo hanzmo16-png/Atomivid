@@ -419,3 +419,58 @@ test("recovery: refused Runway supply gate leaves zero STARTED Storage records a
   assert.equal(asset.providerJobId, "rw-job-1");
 });
 
+test("certification guards: scoped USD 26 budget applies ONLY to its UUID, ElevenLabs default reconciles to 0.20, and Long Form never consumes ordinary Reel quotas", async () => {
+  const targetId = "11111111-2222-4333-8444-555555555555";
+  const otherId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const env = { LONG_FORM_REQUEST_MAX_TOTAL_USD: `${targetId}:26` };
+
+  assert.equal(getLongFormBudget(env, targetId).maxTotalUsd, 26);
+  assert.equal(getLongFormBudget(env, otherId).maxTotalUsd, 20, "other requests must keep global USD 20 ceiling");
+  assert.equal(getLongFormBudget(env).maxTotalUsd, 20, "unscoped calls must keep global USD 20 ceiling");
+  assert.equal(getLongFormBudget({ LONG_FORM_REQUEST_MAX_TOTAL_USD: `${targetId}:99` }, targetId).maxTotalUsd, 20, "values above hard safety cap (30) must be ignored");
+
+  const { getPricingConfig } = await import("@/lib/billing/pricing");
+  const prevRate = process.env.PRICING_ELEVENLABS_USD_PER_1K_CHARS;
+  process.env.PRICING_ELEVENLABS_USD_PER_1K_CHARS = "0.2";
+  try {
+    assert.equal(getPricingConfig().elevenLabsUsdPer1kChars, 0.2, "reconciled ElevenLabs env rate must match render.yml (0.20)");
+  } finally {
+    if (prevRate === undefined) delete process.env.PRICING_ELEVENLABS_USD_PER_1K_CHARS;
+    else process.env.PRICING_ELEVENLABS_USD_PER_1K_CHARS = prevRate;
+  }
+
+  const { assertCanGenerate } = await import("@/lib/billing/quota");
+  const neqFilters: Array<[string, string]> = [];
+  const fakeSvc = {
+    from(table: string) {
+      const builder = {
+        select: () => builder,
+        eq: () => builder,
+        neq: (col: string, val: string) => {
+          neqFilters.push([col, val]);
+          return builder;
+        },
+        in: () => builder,
+        or: () => builder,
+        maybeSingle: async () => ({ data: { status: "active", price_id: null }, error: null }),
+        then: (resolve: (v: unknown) => unknown) => resolve({ data: null, count: 1, error: null }),
+      };
+      if (table === "subscriptions" || table === "video_requests") return builder;
+      throw new Error(`unexpected table ${table}`);
+    },
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  } as any;
+
+  const retailLongForm = await assertCanGenerate(fakeSvc, "retail-user-1", "long_form", { id: "retail-user-1", email_confirmed_at: "2026-10-01" });
+  assert.equal(retailLongForm.allowed, false, "non-owner retail subscription must not spend ordinary Reel quota on Long Form");
+  assert.match(retailLongForm.allowed ? "" : retailLongForm.reason, /no consumen cuotas ordinarias de Reels/i);
+
+  const retailReel = await assertCanGenerate(fakeSvc, "retail-user-1", "visual", { id: "retail-user-1", email_confirmed_at: "2026-10-01" });
+  assert.equal(retailReel.allowed, true);
+  assert.ok(
+    neqFilters.some(([c, v]) => c === "mode" && v === "long_form"),
+    "normal Reel quota count must exclude mode=long_form rows",
+  );
+});
+
+

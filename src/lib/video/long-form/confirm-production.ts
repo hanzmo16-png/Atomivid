@@ -189,7 +189,7 @@ export async function confirmLongFormProduction(
     return { ok: false, status: 503, error: `No se pudo comprobar el material de archivo ahora (${material.reason}). No se confirmó ni se cobró nada; vuelve a intentarlo en unos minutos.` };
   }
   if (packagingCheck.packaging) plan.packaging = packagingCheck.packaging;
-  const budget = getLongFormBudget();
+  const budget = getLongFormBudget(process.env, input.requestId);
   // Same formula as the worker (script already spent + conservative units + music + render worst case).
   // Provider-only `estimatedProviderCostUsd` can sit under the ceiling while that total does not.
   let authorization: WorkerAuthorization;

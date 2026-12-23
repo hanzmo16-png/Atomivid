@@ -171,11 +171,12 @@ export async function budgetsForPlans(
   service: SupabaseClient,
   plans: Record<string, ProductionPlan>,
   scriptSpent: number | { error: string },
+  requestId?: string,
 ): Promise<Record<string, WorkerAuthorization>> {
   if (typeof scriptSpent !== "number") {
     return Object.fromEntries(Object.keys(plans).map((key) => [key, refusedAuthorization(scriptSpent.error)]));
   }
-  const hardMaxUsd = getLongFormBudget().maxTotalUsd;
+  const hardMaxUsd = getLongFormBudget(process.env, requestId).maxTotalUsd;
   const observedCache = new Map<string, ObservedMax | Error>();
   const out: Record<string, WorkerAuthorization> = {};
   for (const [key, plan] of Object.entries(plans)) {

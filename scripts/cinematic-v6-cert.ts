@@ -1,0 +1,571 @@
+/**
+ * Cinematic V6 Real 30-Minute Certification Runner (owner-authorized, max USD 26).
+ *
+ * Modes (CERT_MODE):
+ * - preflight          : 100% read-only (USD 0). Probes live Vercel /api/internal/provider-config,
+ *                        Supabase pi_provider_supply / pi_budget_policies, ElevenLabs voices (El Duro Hans),
+ *                        and owner V6 / curator eligibility.
+ * - start-script       : Enqueues the real 30-min science_universe script job via enqueueScriptJob().
+ * - inspect-and-confirm: Inspects generated script, V6 sequences, visual curation gates, Recraft+Veo plan,
+ *                        and live supply; when CERT_EXECUTE=true, confirms plan, reserves supply, and marks
+ *                        processing so render.yml executes the real worker.
+ * - audit-output       : Downloads finished MP4, SRT, visual-report.json, and pi_paid_operations ledger rows;
+ *                        runs real ffprobe, loudnorm/ebur128, blackdetect, SRT validation, and frame extraction.
+ */
+import { randomUUID } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { providerConfigSignature, PROVIDER_CONFIG_PATH } from "../src/lib/ops/provider-config";
+import { cinematicV6Enabled } from "../src/lib/video/long-form/cinematic-v6-access";
+import { canCurateAssets } from "../src/lib/video/long-form/asset-curation";
+import { enqueueScriptJob, documentaryLedgerScopeFor } from "../src/lib/video/long-form/script-jobs";
+import { confirmLongFormProduction } from "../src/lib/video/long-form/confirm-production";
+import { getLongFormBudget } from "../src/lib/video/long-form/cost";
+import { productPlan } from "../src/lib/video/long-form/product-plan";
+import { getRealLongFormProviderNames, resolveExecutablePlan, type ProductionPlan, type ProductionPlanBeatInput } from "../src/lib/video/long-form/production-plan";
+import { visualCheck } from "../src/lib/video/long-form/production-preflight";
+import { loadScriptSpentUsd, workerBudgetForPlan } from "../src/lib/video/long-form/worker-budget-preview";
+import { jobSupplyDemands, reserveJobSupply } from "../src/lib/supply/job";
+import { ensureJobSupplyReady } from "../src/lib/supply/readiness";
+import { evaluateRenderStart } from "../src/lib/video/render-guard";
+import { assertCanGenerate } from "../src/lib/billing/quota";
+import { editorialApprovalError } from "../src/lib/video/long-form/editorial";
+import { isLongFormScriptJson } from "../src/lib/video/long-form/script-json";
+import { requestSpend } from "../src/lib/video/long-form/request-budget";
+import { supabaseLedgerStore } from "../src/lib/paid-calls/supabase-ledger-store";
+import { canonicalSubtitlePath } from "../src/lib/video/long-form/packaging";
+
+const EL_DURO_VOICE_ID = "CeFSZuaHs4SxcBxb9nCr";
+const DEFAULT_TOPIC = "Los grandes misterios del universo que la ciencia todavía no puede explicar";
+const DEFAULT_CHANNEL_CONTEXT =
+  "Canal: Crónicas y Misterios del Universo. Enfoque documental riguroso de astrofísica y cosmología observacional: " +
+  "materia oscura, energía oscura y tensión de Hubble, interior de los agujeros negros y paradoja de la información, " +
+  "origen del tiempo e inflación cósmica, y frontera actual del telescopio espacial James Webb (JWST). " +
+  "Priorizar fenómenos cósmicos, observatorios, física y evidencia astronómica verificada.";
+const DEFAULT_OPEN_QUESTIONS =
+  "¿Por qué el 95% del cosmos sigue siendo invisible? ¿Qué sucede con la información dentro de un agujero negro? " +
+  "¿Por qué las mediciones del universo temprano y local discrepan sobre la velocidad de expansión?";
+
+function reqEnv(name: string): string {
+  const v = process.env[name]?.trim();
+  if (!v) throw new Error(`Missing required env var: ${name}`);
+  return v;
+}
+
+function makeSupabase(): SupabaseClient {
+  return createClient(reqEnv("NEXT_PUBLIC_SUPABASE_URL"), reqEnv("SUPABASE_SERVICE_ROLE_KEY"), {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
+
+async function resolveOwnerUser(supabase: SupabaseClient) {
+  const explicitId = process.env.INTERNAL_PRODUCTION_OWNER_USER_ID?.trim().toLowerCase();
+  const allowedEmails = (process.env.CINEMATIC_V6_ENABLED_EMAILS ?? "")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+
+  if (explicitId) {
+    const { data, error } = await supabase.auth.admin.getUserById(explicitId);
+    if (!error && data?.user) return data.user;
+  }
+
+  let page = 1;
+  while (page <= 10) {
+    const { data, error } = await supabase.auth.admin.listUsers({ page, perPage: 100 });
+    if (error || !data?.users?.length) break;
+    const match = data.users.find(
+      (u) => u.email && u.email_confirmed_at && allowedEmails.includes(u.email.trim().toLowerCase()),
+    );
+    if (match) return match;
+    if (data.users.length < 100) break;
+    page++;
+  }
+  throw new Error("Could not resolve confirmed owner user from INTERNAL_PRODUCTION_OWNER_USER_ID or CINEMATIC_V6_ENABLED_EMAILS.");
+}
+
+async function probeVercelProviderConfig() {
+  const origin = (process.env.ATOMIVID_ORIGIN || "https://atomivid.vercel.app").replace(/\/$/, "");
+  const secret = reqEnv("SUPABASE_SERVICE_ROLE_KEY");
+  const nonce = randomUUID();
+  const timestamp = String(Date.now());
+  const sig = providerConfigSignature(secret, nonce, timestamp);
+  const res = await fetch(`${origin}${PROVIDER_CONFIG_PATH}`, {
+    method: "POST",
+    headers: {
+      "x-probe-nonce": nonce,
+      "x-probe-time": timestamp,
+      "x-probe-signature": sig,
+    },
+    signal: AbortSignal.timeout(20_000),
+  });
+  const body = await res.json().catch(() => null);
+  return { httpStatus: res.status, ok: res.ok, body };
+}
+
+async function checkElevenLabsElDuro() {
+  const key = process.env.ELEVENLABS_API_KEY?.trim();
+  if (!key) return { checked: false, reason: "ELEVENLABS_API_KEY missing" };
+  const [voicesRes, userRes] = await Promise.all([
+    fetch("https://api.elevenlabs.io/v1/voices", {
+      headers: { "xi-api-key": key },
+      signal: AbortSignal.timeout(15_000),
+    }),
+    fetch("https://api.elevenlabs.io/v1/user/subscription", {
+      headers: { "xi-api-key": key },
+      signal: AbortSignal.timeout(15_000),
+    }),
+  ]);
+  const voicesJson = voicesRes.ok ? ((await voicesRes.json().catch(() => null)) as { voices?: Array<{ voice_id: string; name: string; category?: string; high_quality_base_model_ids?: string[] }> } | null) : null;
+  const subJson = userRes.ok ? ((await userRes.json().catch(() => null)) as { tier?: string; character_count?: number; character_limit?: number; status?: string } | null) : null;
+  const duro = voicesJson?.voices?.find((v) => v.voice_id === EL_DURO_VOICE_ID);
+  return {
+    checked: true,
+    voicesHttp: voicesRes.status,
+    totalVoices: voicesJson?.voices?.length ?? 0,
+    elDuroFound: Boolean(duro),
+    elDuro: duro
+      ? {
+          voiceId: duro.voice_id,
+          name: duro.name,
+          category: duro.category ?? null,
+          models: duro.high_quality_base_model_ids ?? [],
+        }
+      : null,
+    subscription: subJson
+      ? {
+          tier: subJson.tier ?? null,
+          status: subJson.status ?? null,
+          characterCount: subJson.character_count ?? null,
+          characterLimit: subJson.character_limit ?? null,
+          charactersRemaining:
+            typeof subJson.character_limit === "number" && typeof subJson.character_count === "number"
+              ? Math.max(0, subJson.character_limit - subJson.character_count)
+              : null,
+        }
+      : { http: userRes.status },
+  };
+}
+
+async function modePreflight(supabase: SupabaseClient) {
+  const [vercelProbe, elevenProbe, owner] = await Promise.all([
+    probeVercelProviderConfig().catch((e) => ({ ok: false, error: e instanceof Error ? e.message : String(e) })),
+    checkElevenLabsElDuro().catch((e) => ({ checked: false, error: e instanceof Error ? e.message : String(e) })),
+    resolveOwnerUser(supabase).catch((e) => ({ error: e instanceof Error ? e.message : String(e) })),
+  ]);
+
+  const { data: policies } = await supabase.from("pi_budget_policies").select("*");
+  const { data: snapshots } = await supabase
+    .from("pi_capacity_snapshots")
+    .select("provider,unit,available,held,health,reliability,checked_at")
+    .order("checked_at", { ascending: false })
+    .limit(50);
+
+  const latestByProvider: Record<string, unknown> = {};
+  for (const s of snapshots ?? []) {
+    if (!latestByProvider[s.provider]) latestByProvider[s.provider] = s;
+  }
+
+  const ownerSummary =
+    "id" in owner
+      ? {
+          userIdPrefix: owner.id.slice(0, 8),
+          emailConfirmed: Boolean(owner.email_confirmed_at),
+          cinematicV6Enabled: cinematicV6Enabled(owner),
+          canCurateAssets: canCurateAssets(owner),
+        }
+      : owner;
+
+  console.log(
+    "CERT_PREFLIGHT",
+    JSON.stringify(
+      {
+        checkedAt: new Date().toISOString(),
+        vercelProbe,
+        elevenProbe,
+        owner: ownerSummary,
+        latestCapacitySnapshots: latestByProvider,
+        budgetPolicies: policies ?? [],
+      },
+      null,
+      2,
+    ),
+  );
+}
+
+async function modeStartScript(supabase: SupabaseClient) {
+  const owner = await resolveOwnerUser(supabase);
+  const topic = process.env.CERT_TOPIC?.trim() || DEFAULT_TOPIC;
+  const sources = process.env.CERT_SOURCES?.trim() || DEFAULT_CHANNEL_CONTEXT;
+  const openQuestions = process.env.CERT_OPEN_QUESTIONS?.trim() || DEFAULT_OPEN_QUESTIONS;
+  const job = await enqueueScriptJob(
+    supabase,
+    { id: owner.id, email_confirmed_at: owner.email_confirmed_at ?? undefined },
+    {
+      topic,
+      durationMinutes: "30",
+      sources,
+      openQuestions,
+      language: "es",
+      niche: "science_universe",
+    },
+    supabase,
+  );
+  const { data: fullJob } = await supabase
+    .from("documentary_script_jobs")
+    .select("id,status,stage,request_id,error_message,updated_at")
+    .eq("id", job.id)
+    .single();
+  console.log("CERT_SCRIPT_JOB", JSON.stringify(fullJob, null, 2));
+}
+
+async function modeInspectAndConfirm(supabase: SupabaseClient) {
+  const jobId = process.env.CERT_JOB_ID?.trim();
+  const explicitRequestId = process.env.CERT_REQUEST_ID?.trim();
+  let requestId = explicitRequestId || "";
+  if (!requestId && jobId) {
+    const { data: job } = await supabase
+      .from("documentary_script_jobs")
+      .select("id,status,stage,request_id,error_message,updated_at")
+      .eq("id", jobId)
+      .single();
+    console.log("CERT_JOB_STATE", JSON.stringify(job, null, 2));
+    if (!job?.request_id) {
+      throw new Error(`Script job ${jobId} is in status=${job?.status} stage=${job?.stage} without request_id yet.`);
+    }
+    requestId = job.request_id;
+  }
+  if (!requestId) throw new Error("Provide CERT_REQUEST_ID or CERT_JOB_ID.");
+
+  const { data: row, error } = await supabase
+    .from("video_requests")
+    .select(
+      "id,mode,duration_seconds,user_id,status,topic,language,script_json,render_attempts,render_started_at,created_at,error_message,long_form_confirmed_at,long_form_progress,long_form_production_plan,recorded_audio_path,supply_wait_started_at,reel_voice_id,reel_image_source",
+    )
+    .eq("id", requestId)
+    .single();
+  if (error || !row) throw new Error(`Could not read video_requests ${requestId}: ${error?.message}`);
+  if (!isLongFormScriptJson(row.script_json)) throw new Error("Row script_json is not valid long_form script JSON.");
+
+  const { data: ownerData } = await supabase.auth.admin.getUserById(row.user_id);
+  const owner = ownerData?.user;
+  if (!owner) throw new Error("Owner user not found.");
+
+  const beats = row.script_json.beats as (ProductionPlanBeatInput & { purpose?: string })[];
+  const totalWords = beats.reduce((sum, b) => sum + b.narration.trim().split(/\s+/).filter(Boolean).length, 0);
+  const editorialErr = editorialApprovalError(row.script_json);
+  const v6Active = cinematicV6Enabled(owner);
+
+  const providers = { ...getRealLongFormProviderNames(), image: "recraft" as const };
+  const computed = productPlan({
+    beats,
+    topic: row.script_json.topic || row.topic || DEFAULT_TOPIC,
+    strategy: "cinematic",
+    providers,
+    requestedDurationSeconds: row.duration_seconds ?? 1800,
+    cinematicV6: v6Active,
+  });
+
+  const budget = getLongFormBudget(process.env, requestId);
+  const scriptSpentUsd = await loadScriptSpentUsd(supabase, requestId);
+  const authPreview = await workerBudgetForPlan(supabase, computed.plan, {
+    scriptSpentUsd,
+    hardMaxUsd: budget.maxTotalUsd,
+  });
+  const visual = await visualCheck(supabase, {
+    requestId,
+    plan: computed.plan,
+    beats,
+    topic: row.script_json.topic || row.topic || DEFAULT_TOPIC,
+  });
+  const demands = jobSupplyDemands(
+    { mode: "long_form", script_json: row.script_json, recorded_audio_path: null, long_form_production_plan: computed.plan },
+    computed.plan.providers.voice,
+  );
+  const readiness = await ensureJobSupplyReady(supabase, demands, { refresh: true });
+  const elevenProbe = await checkElevenLabsElDuro().catch(() => ({ elDuroFound: false }));
+  const chosenVoiceId = process.env.CERT_USE_EL_DURO !== "false" && elevenProbe.elDuroFound ? EL_DURO_VOICE_ID : undefined;
+
+  console.log(
+    "CERT_INSPECTION",
+    JSON.stringify(
+      {
+        requestId,
+        status: row.status,
+        durationSecondsRequested: row.duration_seconds,
+        beatCount: beats.length,
+        totalWords,
+        editorialError: editorialErr,
+        cinematicV6Enabled: v6Active,
+        planEngine: computed.engine,
+        planReason: computed.reason,
+        planVersion: computed.plan.version,
+        providers: computed.plan.providers,
+        shotCount: computed.plan.shotCount,
+        aiImageCount: computed.plan.aiImageCount,
+        aiVideoClipCount: computed.plan.aiVideoClipCount,
+        voiceCharacters: computed.plan.voiceCharacters,
+        budgetMaxTotalUsd: budget.maxTotalUsd,
+        scriptSpentUsd,
+        workerAuthorization: authPreview,
+        visualCheck: visual,
+        supplyReadiness: readiness,
+        chosenVoiceId: chosenVoiceId ?? "(default)",
+      },
+      null,
+      2,
+    ),
+  );
+
+  if (process.env.CERT_EXECUTE !== "true") return;
+
+  if (!row.long_form_confirmed_at) {
+    const confirmResult = await confirmLongFormProduction(supabase, {
+      requestId,
+      userId: row.user_id,
+      strategy: "cinematic",
+      cinematicV6: v6Active,
+      recraft: {
+        styleId: null,
+        referencePaths: [],
+        match: null,
+        styleNote:
+          "Photorealistic dark-space astronomical documentary cinematography, authentic deep-cosmos lighting, crisp telescope realism, rich depth, strictly zero text or labels",
+        onMissingStyleId: "same_references",
+      },
+      ...(chosenVoiceId ? { voiceId: chosenVoiceId } : {}),
+    });
+    console.log("CERT_CONFIRM_RESULT", JSON.stringify(confirmResult, null, 2));
+    if (!confirmResult.ok) throw new Error(`Confirmation refused (${confirmResult.status}): ${confirmResult.error}`);
+  }
+
+  const { data: confirmedRow } = await supabase
+    .from("video_requests")
+    .select("id,mode,duration_seconds,user_id,status,script_json,render_attempts,render_started_at,created_at,error_message,long_form_confirmed_at,long_form_progress,long_form_production_plan,recorded_audio_path,supply_wait_started_at")
+    .eq("id", requestId)
+    .single();
+  if (!confirmedRow) throw new Error("Could not re-read confirmed row.");
+
+  const confirmedPlan = confirmedRow.long_form_production_plan as ProductionPlan;
+  resolveExecutablePlan({ confirmedAt: confirmedRow.long_form_confirmed_at, plan: confirmedPlan, beats });
+  const renderDecision = evaluateRenderStart(confirmedRow as never);
+  if (!renderDecision.allowed) throw new Error(`Render guard refused start: ${renderDecision.error}`);
+
+  const quota = await assertCanGenerate(supabase as never, confirmedRow.user_id, confirmedRow.mode, owner as never);
+  if (!quota.allowed) throw new Error(`Quota refused: ${quota.reason}`);
+
+  const nextAttempt = (confirmedRow.render_attempts ?? 0) + 1;
+  const confirmedDemands = jobSupplyDemands(confirmedRow as never, confirmedPlan.providers.voice);
+  const readyNow = await ensureJobSupplyReady(supabase, confirmedDemands, { refresh: true });
+  if (!readyNow.ready) {
+    throw new Error(`Supply not ready for confirmed plan: ${JSON.stringify(readyNow.providers.filter((p) => !p.ok))}`);
+  }
+  await reserveJobSupply(supabase, requestId, nextAttempt, confirmedDemands);
+
+  const { data: started, error: startErr } = await supabase
+    .from("video_requests")
+    .update({
+      supply_wait_started_at: null,
+      supply_not_before: null,
+      status: "processing",
+      error_message: null,
+      progress_stage: "queued",
+      render_started_at: new Date().toISOString(),
+      render_attempts: nextAttempt,
+      render_worker: "github-actions",
+    })
+    .eq("id", requestId)
+    .eq("status", confirmedRow.status)
+    .eq("render_attempts", confirmedRow.render_attempts)
+    .select("id");
+  if (startErr || started?.length !== 1) throw new Error(`Failed CAS transition to processing: ${startErr?.message ?? "state changed"}`);
+
+  console.log("CERT_RENDER_READY", JSON.stringify({ requestId, renderAttempt: nextAttempt, status: "processing" }));
+}
+
+function runBin(bin: string, args: string[]) {
+  const res = spawnSync(bin, args, { encoding: "utf8", maxBuffer: 25 * 1024 * 1024 });
+  return { status: res.status, stdout: res.stdout ?? "", stderr: res.stderr ?? "" };
+}
+
+async function modeAuditOutput(supabase: SupabaseClient) {
+  const requestId = reqEnv("CERT_REQUEST_ID");
+  const outDir = path.resolve(process.env.CERT_OUT_DIR || "cert-audit-artifacts");
+  await fs.mkdir(outDir, { recursive: true });
+
+  const { data: row, error } = await supabase
+    .from("video_requests")
+    .select("id,status,mode,topic,language,duration_seconds,video_path,error_message,render_attempts,long_form_stage,long_form_progress,long_form_production_plan,reel_voice_id,reel_image_source,script_json")
+    .eq("id", requestId)
+    .single();
+  if (error || !row) throw new Error(`Could not read video_requests ${requestId}: ${error?.message}`);
+
+  const { data: scriptJob } = await supabase
+    .from("documentary_script_jobs")
+    .select("id,user_id,input,status")
+    .eq("request_id", requestId)
+    .maybeSingle();
+  const scriptScope = scriptJob ? documentaryLedgerScopeFor(scriptJob) : null;
+  const ledger = supabaseLedgerStore(supabase);
+  const scopes = [requestId, ...(scriptScope ? [scriptScope] : [])];
+  const ops = ledger.listByProjects ? await ledger.listByProjects(scopes) : [];
+  const spendSummary = requestSpend(ops);
+
+  const byProvider: Record<string, { calls: number; committedUsd: number; pendingUsd: number; refunded: number }> = {};
+  for (const op of ops) {
+    const key = `${op.provider}:${op.method}`;
+    byProvider[key] ??= { calls: 0, committedUsd: 0, pendingUsd: 0, refunded: 0 };
+    byProvider[key].calls++;
+    if (op.status === "COMMITTED") byProvider[key].committedUsd = +(byProvider[key].committedUsd + (op.committedUsd ?? 0)).toFixed(4);
+    else if (op.status === "REFUNDED") byProvider[key].refunded++;
+    else byProvider[key].pendingUsd = +(byProvider[key].pendingUsd + (op.reservedUsd ?? 0)).toFixed(4);
+  }
+
+  let visualReport: unknown = null;
+  const vrDownload = await supabase.storage.from("videos").download(`${requestId}/state/visual-report.json`);
+  if (!vrDownload.error && vrDownload.data) {
+    const txt = await vrDownload.data.text();
+    await fs.writeFile(path.join(outDir, "visual-report.json"), txt);
+    visualReport = JSON.parse(txt);
+  }
+
+  let requestBudgetAuth: unknown = null;
+  const rbDownload = await supabase.storage.from("videos").download(`${requestId}/state/request-budget.json`);
+  if (!rbDownload.error && rbDownload.data) {
+    requestBudgetAuth = JSON.parse(await rbDownload.data.text());
+  }
+
+  let srtInfo: Record<string, unknown> | null = null;
+  const srtPathStorage = canonicalSubtitlePath(requestId, row.language === "en" ? "en" : "es");
+  const srtDownload = await supabase.storage.from("videos").download(srtPathStorage);
+  if (!srtDownload.error && srtDownload.data) {
+    const srtText = await srtDownload.data.text();
+    await fs.writeFile(path.join(outDir, `subtitles-${requestId}.srt`), srtText);
+    const cueTimestamps = [...srtText.matchAll(/(\d{2}:\d{2}:\d{2},\d{3})\s*-->\s*(\d{2}:\d{2}:\d{2},\d{3})/g)];
+    srtInfo = {
+      storagePath: srtPathStorage,
+      bytes: Buffer.byteLength(srtText),
+      cueCount: cueTimestamps.length,
+      firstCue: cueTimestamps[0]?.[0] ?? null,
+      lastCue: cueTimestamps[cueTimestamps.length - 1]?.[0] ?? null,
+    };
+  }
+
+  let mediaProbe: unknown = null;
+  let loudnessSummary: unknown = null;
+  let blackSegments: string[] = [];
+  const extractedFrames: string[] = [];
+
+  if (row.video_path) {
+    const mp4Download = await supabase.storage.from("videos").download(row.video_path);
+    if (!mp4Download.error && mp4Download.data) {
+      const mp4File = path.join(outDir, `final-${requestId}.mp4`);
+      const buf = Buffer.from(await mp4Download.data.arrayBuffer());
+      await fs.writeFile(mp4File, buf);
+
+      const probe = runBin(process.env.FFPROBE_BIN || "ffprobe", [
+        "-v",
+        "quiet",
+        "-print_format",
+        "json",
+        "-show_format",
+        "-show_streams",
+        mp4File,
+      ]);
+      if (probe.status === 0) {
+        mediaProbe = JSON.parse(probe.stdout);
+      }
+
+      const loud = runBin(process.env.FFMPEG_BIN || "ffmpeg", [
+        "-i",
+        mp4File,
+        "-af",
+        "loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json",
+        "-f",
+        "null",
+        "-",
+      ]);
+      const jsonMatch = loud.stderr.match(/\{[\s\S]*?"input_i"[\s\S]*?\}/);
+      if (jsonMatch) loudnessSummary = JSON.parse(jsonMatch[0]);
+
+      const black = runBin(process.env.FFMPEG_BIN || "ffmpeg", [
+        "-i",
+        mp4File,
+        "-vf",
+        "blackdetect=d=0.5:pix_th=0.10",
+        "-an",
+        "-f",
+        "null",
+        "-",
+      ]);
+      blackSegments = black.stderr
+        .split("\n")
+        .filter((l) => l.includes("black_start:"))
+        .map((l) => l.trim());
+
+      const durationSec = Number((mediaProbe as { format?: { duration?: string } } | null)?.format?.duration ?? 0);
+      if (durationSec > 10) {
+        const marks = [5, 300, 600, 900, 1320, Math.max(10, Math.floor(durationSec - 20))].filter(
+          (t, idx, arr) => t < durationSec && arr.indexOf(t) === idx,
+        );
+        for (const t of marks) {
+          const frameName = `frame-${String(t).padStart(4, "0")}s.png`;
+          const framePath = path.join(outDir, frameName);
+          const ex = runBin(process.env.FFMPEG_BIN || "ffmpeg", [
+            "-y",
+            "-ss",
+            String(t),
+            "-i",
+            mp4File,
+            "-frames:v",
+            "1",
+            framePath,
+          ]);
+          if (ex.status === 0) extractedFrames.push(frameName);
+        }
+      }
+    }
+  }
+
+  const report = {
+    auditedAt: new Date().toISOString(),
+    requestId,
+    status: row.status,
+    videoPath: row.video_path,
+    errorMessage: row.error_message,
+    renderAttempts: row.render_attempts,
+    reelVoiceId: row.reel_voice_id,
+    reelImageSource: row.reel_image_source,
+    plan: row.long_form_production_plan,
+    requestBudgetAuth,
+    realLedgerSpend: spendSummary,
+    realLedgerByProvider: byProvider,
+    srtInfo,
+    mediaProbe,
+    loudnessSummary,
+    blackSegmentsCount: blackSegments.length,
+    blackSegments: blackSegments.slice(0, 20),
+    extractedFrames,
+    visualReportPresent: Boolean(visualReport),
+  };
+
+  await fs.writeFile(path.join(outDir, "cert-audit-report.json"), JSON.stringify(report, null, 2));
+  console.log("CERT_AUDIT_REPORT", JSON.stringify(report, null, 2));
+}
+
+async function main() {
+  const mode = reqEnv("CERT_MODE");
+  const supabase = makeSupabase();
+  if (mode === "preflight") return modePreflight(supabase);
+  if (mode === "start-script") return modeStartScript(supabase);
+  if (mode === "inspect-and-confirm") return modeInspectAndConfirm(supabase);
+  if (mode === "audit-output") return modeAuditOutput(supabase);
+  throw new Error(`Unknown CERT_MODE: ${mode}`);
+}
+
+main().catch((err) => {
+  console.error("CERT_ERROR:", err instanceof Error ? `${err.name}: ${err.message}` : String(err));
+  process.exitCode = 1;
+});

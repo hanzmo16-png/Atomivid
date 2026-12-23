@@ -1,0 +1,99 @@
+name: Cinematic V6 Certification (owner-authorized, manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "preflight | start-script | inspect-and-confirm | audit-output"
+        required: true
+        type: choice
+        options:
+          - preflight
+          - start-script
+          - inspect-and-confirm
+          - audit-output
+      job_id:
+        description: "documentary_script_jobs.id (for inspect-and-confirm)"
+        required: false
+        type: string
+        default: ""
+      request_id:
+        description: "video_requests.id (for inspect-and-confirm / audit-output)"
+        required: false
+        type: string
+        default: ""
+      execute:
+        description: "Set true ONLY to confirm & reserve supply in inspect-and-confirm"
+        required: false
+        type: boolean
+        default: false
+      use_el_duro:
+        description: "Use El Duro Hans voice (CeFSZuaHs4SxcBxb9nCr) when available"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cinematic-v6-cert-${{ inputs.mode }}
+  cancel-in-progress: false
+
+jobs:
+  cert:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Expose bundled ffmpeg/ffprobe
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            test -x node_modules/@ffmpeg-installer/linux-x64/ffmpeg
+            echo "$PWD/node_modules/@ffmpeg-installer/linux-x64" >> "$GITHUB_PATH"
+          fi
+          if ! command -v ffprobe >/dev/null 2>&1; then
+            test -f node_modules/@ffprobe-installer/linux-x64/ffprobe
+            chmod +x node_modules/@ffprobe-installer/linux-x64/ffprobe
+            echo "$PWD/node_modules/@ffprobe-installer/linux-x64" >> "$GITHUB_PATH"
+          fi
+      - name: Run certification step (${{ inputs.mode }})
+        run: npx tsx scripts/cinematic-v6-cert.ts
+        env:
+          ATOMIVID_RUNTIME: production
+          CERT_MODE: ${{ inputs.mode }}
+          CERT_JOB_ID: ${{ inputs.job_id }}
+          CERT_REQUEST_ID: ${{ inputs.request_id }}
+          CERT_EXECUTE: ${{ inputs.execute }}
+          CERT_USE_EL_DURO: ${{ inputs.use_el_duro }}
+          CERT_OUT_DIR: cert-audit-artifacts
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          FAL_KEY: ${{ secrets.FAL_KEY }}
+          FAL_ADMIN_KEY: ${{ secrets.FAL_ADMIN_KEY }}
+          VEO_API_KEY: ${{ secrets.VEO_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          RUNWAY_API_KEY: ${{ secrets.RUNWAY_API_KEY }}
+          PRICING_ELEVENLABS_USD_PER_1K_CHARS: '0.2'
+          VIDEO_PROVIDER: veo
+          PREMIUM_CLIPS_ENABLED: 'true'
+          LONG_FORM_AI_VIDEO_ENABLED: 'true'
+          CINEMATIC_V6_ENABLED_EMAILS: ${{ secrets.CINEMATIC_V6_ENABLED_EMAILS }}
+          CINEMATIC_V6_ALL_USERS: ${{ vars.CINEMATIC_V6_ALL_USERS }}
+          ASSET_CURATOR_EMAILS: ${{ secrets.ASSET_CURATOR_EMAILS }}
+          INTERNAL_PRODUCTION_OWNER_USER_ID: ${{ secrets.INTERNAL_PRODUCTION_OWNER_USER_ID }}
+          LONG_FORM_REQUEST_MAX_TOTAL_USD: ${{ vars.LONG_FORM_REQUEST_MAX_TOTAL_USD }}
+      - name: Upload audit artifacts (audit-output only)
+        if: inputs.mode == 'audit-output'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cinematic-v6-cert-audit-${{ inputs.request_id }}
+          path: cert-audit-artifacts/**
+          retention-days: 3
