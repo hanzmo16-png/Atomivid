@@ -533,7 +533,7 @@ export function buildDocumentaryVisualBible(input: {
 export function buildNicheResearchGuidance(profile: NicheProfile, durationMinutes?: number): string {
   const depthNote =
     durationMinutes && durationMinutes >= 15
-      ? `Long-form depth (${durationMinutes} min): gather rich chronology, concrete measurements/numbers, and distinct chapter angles across up to 2 targeted web searches.`
+      ? `Long-form depth (${durationMinutes} min): gather rich chronology, concrete measurements/numbers, and distinct chapter angles within the focused web search.`
       : "";
   return [
     `Editorial niche: ${profile.labelEn} (${profile.id}).`,

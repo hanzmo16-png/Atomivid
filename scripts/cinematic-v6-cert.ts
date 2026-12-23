@@ -20,7 +20,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { providerConfigSignature, PROVIDER_CONFIG_PATH } from "../src/lib/ops/provider-config";
 import { cinematicV6Enabled } from "../src/lib/video/long-form/cinematic-v6-access";
 import { canCurateAssets } from "../src/lib/video/long-form/asset-curation";
-import { enqueueScriptJob, documentaryLedgerScopeFor } from "../src/lib/video/long-form/script-jobs";
+import { enqueueScriptJob, retryScriptJob, documentaryLedgerScopeFor } from "../src/lib/video/long-form/script-jobs";
 import { confirmLongFormProduction } from "../src/lib/video/long-form/confirm-production";
 import { getLongFormBudget } from "../src/lib/video/long-form/cost";
 import { productPlan } from "../src/lib/video/long-form/product-plan";
@@ -213,6 +213,10 @@ async function modeStartScript(supabase: SupabaseClient) {
     },
     supabase,
   );
+  if (job.status === "failed") {
+    const retried = await retryScriptJob(owner.id, job.id, supabase);
+    console.log("CERT_SCRIPT_RETRY", JSON.stringify({ jobId: job.id, outcome: retried }));
+  }
   const { data: fullJob } = await supabase
     .from("documentary_script_jobs")
     .select("id,status,stage,request_id,error_message,updated_at")

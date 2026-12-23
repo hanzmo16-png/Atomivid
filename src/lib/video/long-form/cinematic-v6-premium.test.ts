@@ -73,7 +73,7 @@ test("niche-profiles: all 7 niches define distinct narrative, visual bible, harm
     durationMinutes: 30,
   });
   assert.equal(bible.niche, "science_universe");
-  assert.match(buildNicheResearchGuidance(getNicheProfile("science_universe"), 30), /2 targeted web searches/);
+  assert.match(buildNicheResearchGuidance(getNicheProfile("science_universe"), 30), /focused web search/i);
   assert.match(buildNicheNarrativeGuidance(getNicheProfile("science_universe"), 30), /three unmistakable macro-acts/i);
 
   const photoPrompt = buildNichePhotographyPrompt({
@@ -471,6 +471,53 @@ test("certification guards: scoped USD 26 budget applies ONLY to its UUID, Eleve
     neqFilters.some(([c, v]) => c === "mode" && v === "long_form"),
     "normal Reel quota count must exclude mode=long_form rows",
   );
+
+  // Regression: 30-min niche research params MUST pass anthropicReservation (max_uses === 1)
+  const { researchDocumentary } = await import("./research");
+  const { anthropicReservation } = await import("@/lib/supply/anthropic-cost");
+  let capturedParams: Record<string, unknown> | null = null;
+  await researchDocumentary(
+    {
+      topic: "Los grandes misterios del universo",
+      references: [],
+      openQuestions: [],
+      niche: "science_universe",
+      durationMinutes: 30,
+    },
+    async (params) => {
+      capturedParams = params as unknown as Record<string, unknown>;
+      const urls = ["https://science.nasa.gov/universe", "https://www.esa.int/Science_Exploration/Space_Science/Planck"];
+      return {
+        stop_reason: "end_turn",
+        content: [
+          {
+            type: "web_search_tool_result",
+            tool_use_id: "search-1",
+            content: urls.map((url) => ({ type: "web_search_result", url, title: "Source", encrypted_content: "opaque", page_age: null })),
+          },
+          {
+            type: "text",
+            text: "La energía oscura representa cerca del 68% del universo observable según Planck y JWST.",
+            citations: urls.map((url, i) => ({
+              type: "web_search_result_location",
+              url,
+              title: i === 0 ? "NASA Science" : "ESA Planck",
+              encrypted_index: "opaque",
+              cited_text: i === 0
+                ? "Dark energy makes up roughly 68 percent of the observable universe."
+                : "Planck precision cosmology measurements constrain cosmic expansion parameters.",
+            })),
+          },
+        ] as never,
+      };
+    },
+  );
+  assert.ok(capturedParams !== null);
+  const reserved = anthropicReservation(capturedParams as { model: string; max_tokens: number }, {
+    scriptInputUsdPer1MTokens: 2,
+    scriptOutputUsdPer1MTokens: 10,
+  });
+  assert.ok(reserved > 0, "30-min niche research must pass anthropicReservation cleanly");
 });
 
 
