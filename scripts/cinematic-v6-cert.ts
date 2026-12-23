@@ -891,6 +891,7 @@ async function modeAuditOutput(supabase: SupabaseClient) {
       };
       scenes?: Array<{
         shotId: string;
+        plannedType?: string;
         executedType?: string;
         display?: string;
         relevance?: string;
@@ -1014,18 +1015,20 @@ async function modeAuditOutput(supabase: SupabaseClient) {
     const tscErrs = `${tscRun.stdout}\n${tscRun.stderr}`.split("\n").filter((l) => /error TS/i.test(l)).slice(0, 6).join(" | ");
     console.log(`::notice title=v6-tsc::${JSON.stringify({ exit: tscRun.status, errs: tscErrs.slice(0, 820) }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
 
-    const testRun = runBin("npx", [
+    const testEnv = { ...process.env, ATOMIVID_RUNTIME: "test" };
+    delete (testEnv as Record<string, string | undefined>).SUPABASE_SERVICE_ROLE_KEY;
+    const testRes = spawnSync("npx", [
       "tsx", "--test",
       "src/lib/video/long-form/visual-quality.test.ts",
       "src/lib/video/long-form/gap-fill.test.ts",
       "src/lib/video/long-form/production-budget.test.ts",
       "src/lib/video/long-form/shot-executor.test.ts",
       "src/lib/video/long-form/asset-identity-video.test.ts",
-    ]);
-    const allLines = `${testRun.stdout}\n${testRun.stderr}`.split("\n");
+    ], { encoding: "utf8", maxBuffer: 25 * 1024 * 1024, env: testEnv });
+    const allLines = `${testRes.stdout ?? ""}\n${testRes.stderr ?? ""}`.split("\n");
     const fails = allLines.filter((l) => /not ok|AssertionError|TypeError|ReferenceError|SyntaxError|✖|error:/i.test(l)).slice(0, 8);
     const summaryLine = allLines.filter((l) => /pass \d+|fail \d+|tests \d+/i.test(l)).slice(-4);
-    console.log(`::notice title=v6-unit-tests::${JSON.stringify({ exit: testRun.status, summary: summaryLine, fails }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
+    console.log(`::notice title=v6-unit-tests::${JSON.stringify({ exit: testRes.status, summary: summaryLine, fails }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
 
     // 2. Check exact gap eligibility (non-IDENTITY, non-EVIDENCE, non-schematic).
     const { recreationEligible } = await import("../src/lib/video/long-form/image-priority");
@@ -1161,9 +1164,9 @@ async function modePrepareCuration(supabase: SupabaseClient) {
     error: string | null;
   }> = [];
 
-  // Clean up ONLY the 4 un-decided false-positive proposals added in 51421262456 (never touch any human decision).
+  // Prune ONLY un-decided false-positive/off-topic proposals added in earlier searches (never touch any human decision).
   const decidedProposalIds = new Set(file.decisions.map((d) => d.proposalId));
-  const badUndecidedRe = /Apollo_11_Crew|PORTRAIT_-_ALDRIN|Mashpee_Accounts/i;
+  const badUndecidedRe = /Apollo_11_Crew|PORTRAIT_-_ALDRIN|Mashpee_Accounts|velocity-distance_relation_1929/i;
   const beforePrune = file.proposals.length;
   file = {
     ...file,
@@ -1171,74 +1174,79 @@ async function modePrepareCuration(supabase: SupabaseClient) {
   };
   const prunedCount = beforePrune - file.proposals.length;
 
-  const PROBLEM_CONTRACTS = new Map<string, { queries: string[]; requireTitleRe?: RegExp; rejectTitleRe: RegExp }>([
-    ["IDENTITY:edwin hubble", {
-      queries: ['"Edwin Powell Hubble"', '"Edwin Hubble" portrait', '"Edwin Hubble" 1931', '"Edwin Hubble" Mount Wilson'],
-      requireTitleRe: /\bhubble\b/i,
-      rejectTitleRe: /\b(house|home|telescope|nebula|memorial|bridge|street|plaque|grave|replica|space\s+telescope|heritage|aldrin|apollo|galaxy|deep\s+field)\b/i,
-    }],
-    ["IDENTITY:vera rubin", {
-      queries: ['"Vera Rubin" portrait', '"Vera C. Rubin" portrait', '"Vera Rubin" National Medal', '"Vera Rubin" astronomer'],
-      requireTitleRe: /\bvera\b.*\brubin\b/i,
-      rejectTitleRe: /\b(observatory|telescope|snow|building|site|dome|construction|aerial|ridge|summit|mashpee|accounts|dpla)\b/i,
-    }],
-  ]);
+  // Direct Commons API lookup by exact canonical filenames (still passes full license, >=1280 px, and curator approval gates).
+  const { COMMONS_API, proposalFromCommonsPage } = await import("../src/lib/providers/footage/commons");
+  const EXACT_PORTRAIT_FILES: Record<string, string[]> = {
+    "IDENTITY:edwin hubble": [
+      "File:Studio portrait photograph of Edwin Powell Hubble (cropped).JPG",
+      "File:Studio portrait photograph of Edwin Powell Hubble.JPG",
+      "File:Edwin Hubble 1931.jpg",
+      "File:Edwin_Hubble.jpg",
+      "File:Edwin_Powell_Hubble_portrait.jpg",
+    ],
+    "IDENTITY:vera rubin": [
+      "File:Vera Rubin.jpg",
+      "File:Vera C. Rubin 2013.jpg",
+      "File:Vera Rubin 1974.jpg",
+      "File:Vera_Rubin_astronomer.jpg",
+      "File:Vera_Rubin_measuring_spectra.jpg",
+    ],
+  };
 
   let idx = 0;
   let totalAdded = 0;
   const addedList: Array<Record<string, unknown>> = [];
+  const exactDiag: Array<Record<string, unknown>> = [];
   for (const [key, req] of requested.entries()) {
     idx++;
     const label = req.contract.kind === "IDENTITY" ? req.contract.name : req.contract.proposition.slice(0, 70);
     const existingProposals = file.proposals.filter((p) => contractKey(p.contract) === key).length;
-    const problemSpec = PROBLEM_CONTRACTS.get(key);
-    if (!problemSpec) {
+    const exactTitles = EXACT_PORTRAIT_FILES[key];
+    if (!exactTitles) {
       reportItems.push({ idx, kind: req.contract.kind, label, shotCount: req.shotIds.length, approved: approvedKeys.has(key), existingProposals, addedProposals: 0, queriesTried: [], rejectedSample: [], error: null });
       continue;
     }
 
-    const queries = problemSpec.queries;
     let added = 0;
     const rejectedSample: string[] = [];
     let queryError: string | null = null;
-    const targetAdd = 2;
-
-    for (const q of queries) {
-      if (added >= targetAdd) break;
-      try {
-        const { proposals, rejected } = await searchCommonsProposals(q, { limit: 20 });
-        for (const r of rejected.slice(0, 2)) rejectedSample.push(`${r.title.slice(0, 35)}: ${r.reason}`);
-        for (const prop of proposals) {
-          if (added >= targetAdd) break;
-          const haystack = `${prop.title} ${prop.description ?? ""}`;
-          if (problemSpec.requireTitleRe && !problemSpec.requireTitleRe.test(haystack)) continue;
-          if (problemSpec.rejectTitleRe.test(haystack)) continue;
-          const converted = assetFromProposal(prop);
-          if (!("asset" in converted)) continue;
-          const cred = (converted.asset.creditText || converted.asset.creator || "").trim();
-          if (converted.asset.rights.kind === "CC_BY" && cred.length < 3) continue;
-          if (file.proposals.some((p) => p.assetId === converted.asset.id && contractKey(p.contract) === key)) continue;
-          const out = proposeAsset(file, { asset: converted.asset, contractKey: key, origin: "commons", now: new Date().toISOString() }, requested);
-          if ("file" in out && out.file.proposals.length > file.proposals.length) {
-            file = out.file;
-            added++;
-            totalAdded++;
-            addedList.push({
-              k: key.slice(0, 26),
-              file: prop.title.replace(/^File:/, "").slice(0, 48),
-              lic: converted.asset.rights.kind,
-              wh: `${converted.asset.width}x${converted.asset.height}`,
-              cred: cred.replace(/[\r\n]+/g, " ").replace(/https?:\/\/\S+/g, "").slice(0, 44),
-            });
-          }
+    try {
+      const params = new URLSearchParams({
+        action: "query", format: "json", redirects: "1",
+        titles: exactTitles.join("|"),
+        prop: "imageinfo", iiprop: "url|size|mime|extmetadata",
+      });
+      const res = await fetch(`${COMMONS_API}?${params}`, { headers: { "User-Agent": "Atomivid/1.0 (documentary research; https://atomivid.com)" } });
+      if (!res.ok) throw new Error(`Commons HTTP ${res.status}`);
+      const body = (await res.json()) as { query?: { pages?: Record<string, { title: string; missing?: string; imageinfo?: { url?: string; descriptionurl?: string; width?: number; height?: number; mime?: string; extmetadata?: Record<string, { value?: string } | undefined> }[] }> } };
+      for (const page of Object.values(body.query?.pages ?? {})) {
+        if ("missing" in page) { exactDiag.push({ k: key, t: page.title.slice(0, 38), r: "missing" }); continue; }
+        const pOut = proposalFromCommonsPage(page);
+        if (!("proposal" in pOut)) { exactDiag.push({ k: key, t: page.title.slice(0, 38), r: pOut.rejected.slice(0, 50) }); rejectedSample.push(`${page.title}: ${pOut.rejected}`); continue; }
+        const prop = pOut.proposal;
+        const converted = assetFromProposal(prop);
+        if (!("asset" in converted)) { exactDiag.push({ k: key, t: page.title.slice(0, 38), r: "convert_fail" }); continue; }
+        const cred = (converted.asset.creditText || converted.asset.creator || "").trim();
+        if (file.proposals.some((p) => p.assetId === converted.asset.id && contractKey(p.contract) === key)) continue;
+        const out = proposeAsset(file, { asset: converted.asset, contractKey: key, origin: "commons", now: new Date().toISOString() }, requested);
+        if ("file" in out && out.file.proposals.length > file.proposals.length) {
+          file = out.file;
+          added++;
+          totalAdded++;
+          addedList.push({
+            k: key.slice(0, 26),
+            file: prop.title.replace(/^File:/, "").slice(0, 48),
+            lic: converted.asset.rights.kind,
+            wh: `${converted.asset.width}x${converted.asset.height}`,
+            cred: cred.replace(/[\r\n]+/g, " ").replace(/https?:\/\/\S+/g, "").slice(0, 44),
+          });
         }
-      } catch (e) {
-        queryError = e instanceof Error ? e.message.slice(0, 120) : "search failed";
       }
-      await new Promise((r) => setTimeout(r, 250));
+    } catch (e) {
+      queryError = e instanceof Error ? e.message.slice(0, 120) : "lookup failed";
     }
-
-    reportItems.push({ idx, kind: req.contract.kind, label, shotCount: req.shotIds.length, approved: approvedKeys.has(key), existingProposals, addedProposals: added, queriesTried: queries, rejectedSample: rejectedSample.slice(0, 3), error: queryError });
+    if (added === 0) exactDiag.push({ k: key, t: "fallback", r: `added=0 err=${queryError ?? "none"}` });
+    reportItems.push({ idx, kind: req.contract.kind, label, shotCount: req.shotIds.length, approved: approvedKeys.has(key), existingProposals, addedProposals: added, queriesTried: exactTitles, rejectedSample: rejectedSample.slice(0, 3), error: queryError });
   }
 
   if (writeProposals && (totalAdded > 0 || prunedCount > 0)) {
@@ -1268,10 +1276,11 @@ async function modePrepareCuration(supabase: SupabaseClient) {
     const clean = JSON.stringify(data).replace(/[\r\n]+/g, " ").replace(/https?:\/\/\S+/g, "[url]").slice(0, 950);
     console.log(`::notice title=${title}::${clean}`);
   };
-  annot("v6-curation-summary", summary);
+  annot("v6-curation-summary", { ...summary, prunedCount });
   for (let i = 0; i < addedList.length; i += 4) {
     annot(`v6-new-candidates-${i + 1}`, addedList.slice(i, i + 4));
   }
+  if (exactDiag.length > 0) annot("v6-exact-diag", exactDiag.slice(0, 8));
 }
 
 async function modeBootstrapRecraftStyle(supabase: SupabaseClient) {
