@@ -1009,7 +1009,11 @@ async function modeAuditOutput(supabase: SupabaseClient) {
       avgCorner, avgCenter, darkCornerCount, madOnOldCollide: madSamples,
     }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
 
-    // Run targeted regression tests directly in CI runner (sandbox lacks local node_modules).
+    // Run tsc --noEmit + targeted regression tests directly in CI runner (sandbox lacks local node_modules).
+    const tscRun = runBin("npx", ["tsc", "--noEmit"]);
+    const tscErrs = `${tscRun.stdout}\n${tscRun.stderr}`.split("\n").filter((l) => /error TS/i.test(l)).slice(0, 6).join(" | ");
+    console.log(`::notice title=v6-tsc::${JSON.stringify({ exit: tscRun.status, errs: tscErrs.slice(0, 820) }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
+
     const testRun = runBin("npx", [
       "tsx", "--test",
       "src/lib/video/long-form/visual-quality.test.ts",
@@ -1018,8 +1022,10 @@ async function modeAuditOutput(supabase: SupabaseClient) {
       "src/lib/video/long-form/shot-executor.test.ts",
       "src/lib/video/long-form/asset-identity-video.test.ts",
     ]);
-    const tail = `${testRun.stdout}\n${testRun.stderr}`.split("\n").filter((l) => /pass|fail|tests|ok |not ok|Error|AssertionError/i.test(l)).slice(-12).join(" | ");
-    console.log(`::notice title=v6-unit-tests::${JSON.stringify({ exit: testRun.status, tail: tail.slice(0, 820) }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
+    const allLines = `${testRun.stdout}\n${testRun.stderr}`.split("\n");
+    const fails = allLines.filter((l) => /not ok|AssertionError|TypeError|ReferenceError|SyntaxError|✖|error:/i.test(l)).slice(0, 8);
+    const summaryLine = allLines.filter((l) => /pass \d+|fail \d+|tests \d+/i.test(l)).slice(-4);
+    console.log(`::notice title=v6-unit-tests::${JSON.stringify({ exit: testRun.status, summary: summaryLine, fails }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
 
     // 2. Check exact gap eligibility (non-IDENTITY, non-EVIDENCE, non-schematic).
     const { recreationEligible } = await import("../src/lib/video/long-form/image-priority");
@@ -1049,33 +1055,7 @@ async function modeAuditOutput(supabase: SupabaseClient) {
     console.log(`::notice title=v6-gap-eligibility::${JSON.stringify({ gaps: gapIds.size, eligCount, protCount, matchedInPlan: eligCount + protCount })}`);
   }
 
-  // 3. Full audit of ALL 11 curation contracts (current approved asset metadata & title/source).
-  const curDl2 = await supabase.storage.from("videos").download(CURATION_FILE_PATH(requestId));
-  if (!curDl2.error && curDl2.data) {
-    try {
-      const cFile = parseCurationFile(JSON.parse(await curDl2.data.text()), requestId);
-      const seen = new Set<string>();
-      const all11: Array<Record<string, unknown>> = [];
-      for (const dec of activeApprovals(cFile)) {
-        if (seen.has(dec.contractKey)) continue;
-        seen.add(dec.contractKey);
-        const a = cFile.assets.find((x) => x.id === dec.assetId);
-        const title = a?.sourceUrl ? decodeURIComponent(a.sourceUrl.split("/wiki/")[1] ?? a.id) : (a?.id ?? "?");
-        all11.push({
-          k: dec.contractKey.slice(0, 34),
-          kind: dec.contract.kind === "IDENTITY" ? "ID" : "EV",
-          lbl: (dec.contract.kind === "IDENTITY" ? dec.contract.name : dec.contract.proposition).slice(0, 38),
-          file: title.replace(/^File:/, "").slice(0, 52),
-          lic: a?.rights.kind ?? "?",
-          wh: a ? `${a.width}x${a.height}` : "?",
-          cred: (dec.approved?.creditText || a?.creditText || a?.creator || "").replace(/[\r\n]+/g, " ").replace(/https?:\/\/\S+/g, "").trim().slice(0, 46),
-        });
-      }
-      for (let i = 0; i < all11.length; i += 4) {
-        console.log(`::notice title=v6-all11-${i + 1}::${JSON.stringify(all11.slice(i, i + 4)).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
-      }
-    } catch { /* ignore */ }
-  }
+  // Full 11-contract audit already captured in run 51420249529 (omitted from notices to stay <= 10).
 }
 
 function identityQueriesFor(name: string): string[] {
@@ -1181,26 +1161,26 @@ async function modePrepareCuration(supabase: SupabaseClient) {
     error: string | null;
   }> = [];
 
-  const PROBLEM_CONTRACTS = new Map<string, { queries: string[]; rejectTitleRe: RegExp }>([
+  // Clean up ONLY the 4 un-decided false-positive proposals added in 51421262456 (never touch any human decision).
+  const decidedProposalIds = new Set(file.decisions.map((d) => d.proposalId));
+  const badUndecidedRe = /Apollo_11_Crew|PORTRAIT_-_ALDRIN|Mashpee_Accounts/i;
+  const beforePrune = file.proposals.length;
+  file = {
+    ...file,
+    proposals: file.proposals.filter((p) => decidedProposalIds.has(p.id) || !badUndecidedRe.test(p.assetId)),
+  };
+  const prunedCount = beforePrune - file.proposals.length;
+
+  const PROBLEM_CONTRACTS = new Map<string, { queries: string[]; requireTitleRe?: RegExp; rejectTitleRe: RegExp }>([
     ["IDENTITY:edwin hubble", {
-      queries: ["Edwin Hubble portrait", "Edwin Hubble Mount Wilson", "Edwin Hubble 1931", "Edwin Hubble astronomer"],
-      rejectTitleRe: /\b(house|home|telescope|nebula|memorial|bridge|street|plaque|grave|replica|space\s+telescope|heritage)\b/i,
+      queries: ['"Edwin Powell Hubble"', '"Edwin Hubble" portrait', '"Edwin Hubble" 1931', '"Edwin Hubble" Mount Wilson'],
+      requireTitleRe: /\bhubble\b/i,
+      rejectTitleRe: /\b(house|home|telescope|nebula|memorial|bridge|street|plaque|grave|replica|space\s+telescope|heritage|aldrin|apollo|galaxy|deep\s+field)\b/i,
     }],
     ["IDENTITY:vera rubin", {
-      queries: ["Vera Rubin astronomer", "Vera Rubin portrait", "Vera Rubin National Medal", "Vera Rubin 1974"],
-      rejectTitleRe: /\b(observatory|telescope|snow|building|site|dome|construction|aerial|ridge|summit)\b/i,
-    }],
-    ["IDENTITY:stephen hawking", {
-      queries: ["Stephen Hawking portrait", "Stephen Hawking NASA", "Stephen Hawking Cambridge", "Stephen Hawking 2008"],
-      rejectTitleRe: /\b(plaque|grave|memorial|westminster|chair|book|cover|statue|building)\b/i,
-    }],
-    ["EVIDENCE:web-1+web-6", {
-      queries: ["Hubble tension", "Hubble constant", "Planck CMB map", "cosmic distance ladder", "Hubble expansion diagram"],
-      rejectTitleRe: /\b(polyp|colorectal|colon|endoscop|cancer|tumor|epidemiolog|disease|patient|medical|clinical|hospital|biopsy|cell|gene|virus|bacteria)\b/i,
-    }],
-    ["EVIDENCE:web-6", {
-      queries: ["Antennae galaxies Hubble", "NASA ESA galaxies", "Hubble Ultra Deep Field", "James Webb Deep Field"],
-      rejectTitleRe: /\b(polyp|colorectal|endoscop|medical|logo|icon|flag|map\s+of)\b/i,
+      queries: ['"Vera Rubin" portrait', '"Vera C. Rubin" portrait', '"Vera Rubin" National Medal', '"Vera Rubin" astronomer'],
+      requireTitleRe: /\bvera\b.*\brubin\b/i,
+      rejectTitleRe: /\b(observatory|telescope|snow|building|site|dome|construction|aerial|ridge|summit|mashpee|accounts|dpla)\b/i,
     }],
   ]);
 
@@ -1212,59 +1192,56 @@ async function modePrepareCuration(supabase: SupabaseClient) {
     const label = req.contract.kind === "IDENTITY" ? req.contract.name : req.contract.proposition.slice(0, 70);
     const existingProposals = file.proposals.filter((p) => contractKey(p.contract) === key).length;
     const problemSpec = PROBLEM_CONTRACTS.get(key);
-    if (approvedKeys.has(key) && !problemSpec) {
-      reportItems.push({ idx, kind: req.contract.kind, label, shotCount: req.shotIds.length, approved: true, existingProposals, addedProposals: 0, queriesTried: [], rejectedSample: [], error: null });
+    if (!problemSpec) {
+      reportItems.push({ idx, kind: req.contract.kind, label, shotCount: req.shotIds.length, approved: approvedKeys.has(key), existingProposals, addedProposals: 0, queriesTried: [], rejectedSample: [], error: null });
       continue;
     }
 
-    const visuals = req.shotIds.map((sid) => ((shotById.get(sid)?.anchoredVisual ?? {}) as Record<string, unknown>));
-    const queries = problemSpec ? problemSpec.queries : (req.contract.kind === "IDENTITY" ? identityQueriesFor(req.contract.name) : evidenceQueriesFor(req.contract.proposition, visuals));
+    const queries = problemSpec.queries;
     let added = 0;
     const rejectedSample: string[] = [];
     let queryError: string | null = null;
-    const targetAdd = problemSpec ? 2 : 3;
+    const targetAdd = 2;
 
-    if (problemSpec || existingProposals < targetAdd) {
-      for (const q of queries) {
-        if (problemSpec ? added >= targetAdd : existingProposals + added >= targetAdd) break;
-        try {
-          const { proposals, rejected } = await searchCommonsProposals(q, { limit: 15 });
-          for (const r of rejected.slice(0, 2)) rejectedSample.push(`${r.title.slice(0, 35)}: ${r.reason}`);
-          for (const prop of proposals) {
-            if (problemSpec ? added >= targetAdd : existingProposals + added >= targetAdd) break;
-            if (problemSpec && problemSpec.rejectTitleRe.test(`${prop.title} ${prop.description ?? ""}`)) continue;
-            // Require a usable non-junk credit string on CC_BY new proposals.
-            const converted = assetFromProposal(prop);
-            if (!("asset" in converted)) continue;
-            const cred = (converted.asset.creditText || converted.asset.creator || "").trim();
-            if (problemSpec && converted.asset.rights.kind === "CC_BY" && cred.length < 3) continue;
-            // Avoid proposing the exact same asset already approved/rejected.
-            if (file.proposals.some((p) => p.assetId === converted.asset.id && contractKey(p.contract) === key)) continue;
-            const out = proposeAsset(file, { asset: converted.asset, contractKey: key, origin: "commons", now: new Date().toISOString() }, requested);
-            if ("file" in out && out.file.proposals.length > file.proposals.length) {
-              file = out.file;
-              added++;
-              totalAdded++;
-              addedList.push({
-                k: key.slice(0, 26),
-                file: prop.title.replace(/^File:/, "").slice(0, 46),
-                lic: converted.asset.rights.kind,
-                wh: `${converted.asset.width}x${converted.asset.height}`,
-                cred: cred.replace(/[\r\n]+/g, " ").replace(/https?:\/\/\S+/g, "").slice(0, 44),
-              });
-            }
+    for (const q of queries) {
+      if (added >= targetAdd) break;
+      try {
+        const { proposals, rejected } = await searchCommonsProposals(q, { limit: 20 });
+        for (const r of rejected.slice(0, 2)) rejectedSample.push(`${r.title.slice(0, 35)}: ${r.reason}`);
+        for (const prop of proposals) {
+          if (added >= targetAdd) break;
+          const haystack = `${prop.title} ${prop.description ?? ""}`;
+          if (problemSpec.requireTitleRe && !problemSpec.requireTitleRe.test(haystack)) continue;
+          if (problemSpec.rejectTitleRe.test(haystack)) continue;
+          const converted = assetFromProposal(prop);
+          if (!("asset" in converted)) continue;
+          const cred = (converted.asset.creditText || converted.asset.creator || "").trim();
+          if (converted.asset.rights.kind === "CC_BY" && cred.length < 3) continue;
+          if (file.proposals.some((p) => p.assetId === converted.asset.id && contractKey(p.contract) === key)) continue;
+          const out = proposeAsset(file, { asset: converted.asset, contractKey: key, origin: "commons", now: new Date().toISOString() }, requested);
+          if ("file" in out && out.file.proposals.length > file.proposals.length) {
+            file = out.file;
+            added++;
+            totalAdded++;
+            addedList.push({
+              k: key.slice(0, 26),
+              file: prop.title.replace(/^File:/, "").slice(0, 48),
+              lic: converted.asset.rights.kind,
+              wh: `${converted.asset.width}x${converted.asset.height}`,
+              cred: cred.replace(/[\r\n]+/g, " ").replace(/https?:\/\/\S+/g, "").slice(0, 44),
+            });
           }
-        } catch (e) {
-          queryError = e instanceof Error ? e.message.slice(0, 120) : "search failed";
         }
-        await new Promise((r) => setTimeout(r, 250));
+      } catch (e) {
+        queryError = e instanceof Error ? e.message.slice(0, 120) : "search failed";
       }
+      await new Promise((r) => setTimeout(r, 250));
     }
 
     reportItems.push({ idx, kind: req.contract.kind, label, shotCount: req.shotIds.length, approved: approvedKeys.has(key), existingProposals, addedProposals: added, queriesTried: queries, rejectedSample: rejectedSample.slice(0, 3), error: queryError });
   }
 
-  if (writeProposals && totalAdded > 0) {
+  if (writeProposals && (totalAdded > 0 || prunedCount > 0)) {
     const { error: upErr } = await supabase.storage
       .from("videos")
       .upload(CURATION_FILE_PATH(requestId), Buffer.from(JSON.stringify(file, null, 1)), { contentType: "application/json", cacheControl: "0", upsert: true });
