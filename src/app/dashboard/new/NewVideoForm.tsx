@@ -150,24 +150,29 @@ export function NewVideoForm({
     if (!ownerId || !recoveryRef || mode !== "visual") return;
     const saved = readReelRecovery(browserSessionStorage(), ownerId, recoveryRef);
     if (!saved) return;
-    if (typeof saved.topic === "string") setTopic(saved.topic.slice(0, 500));
-    if (typeof saved.style === "string" && STYLES.includes(saved.style)) {
-      setStyleState(saved.style);
-      setStyleTouched(true);
-    }
-    const savedDuration = Number(saved.duration_seconds);
-    if ([15, 30, 60, 90].includes(savedDuration)) setDuration(savedDuration);
-    if (saved.language === "es" || saved.language === "en") setLanguage(saved.language);
-    if (saved.script_choice === "generated" || saved.script_choice === "own" || saved.script_choice === "adapt") {
-      setScriptChoice(saved.script_choice);
-    }
-    if (typeof saved.own_script_text === "string") setOwnText(saved.own_script_text);
-    if (saved.adapt_accepted === "on") setAdaptAccepted(true);
-    if (saved.repeat_intent === "on" && saved.repeat_request_token) {
-      setRepeatIntent(true);
-      setRepeatToken(saved.repeat_request_token);
-    }
-    clearReelRecovery(browserSessionStorage(), ownerId, recoveryRef);
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (!active) return;
+      if (typeof saved.topic === "string") setTopic(saved.topic.slice(0, 500));
+      if (typeof saved.style === "string" && STYLES.includes(saved.style)) {
+        setStyleState(saved.style);
+        setStyleTouched(true);
+      }
+      const savedDuration = Number(saved.duration_seconds);
+      if ([15, 30, 60, 90].includes(savedDuration)) setDuration(savedDuration);
+      if (saved.language === "es" || saved.language === "en") setLanguage(saved.language);
+      if (saved.script_choice === "generated" || saved.script_choice === "own" || saved.script_choice === "adapt") {
+        setScriptChoice(saved.script_choice);
+      }
+      if (typeof saved.own_script_text === "string") setOwnText(saved.own_script_text);
+      if (saved.adapt_accepted === "on") setAdaptAccepted(true);
+      if (saved.repeat_intent === "on" && saved.repeat_request_token) {
+        setRepeatIntent(true);
+        setRepeatToken(saved.repeat_request_token);
+      }
+      clearReelRecovery(browserSessionStorage(), ownerId, recoveryRef);
+    });
+    return () => { active = false; };
   }, [ownerId, recoveryRef, mode]);
 
   const visualOwn = mode === "visual" && scriptChoice !== "generated";
