@@ -79,6 +79,8 @@ export type GapFillState = {
   maxExtraImages: number;
   maxTotalUsd: number;
   styleId?: string;
+  /** Shot IDs of legacy V1 oval ai_image records explicitly scheduled for replacement with styleId. */
+  replaceShotIds?: string[];
   reservedShotIds: string[];
   updatedAtIso: string;
 };
@@ -157,6 +159,21 @@ export class GapFillBudget {
     return this.state.styleId;
   }
 
+  shouldReplace(shotId: string): boolean {
+    return Boolean(this.state.replaceShotIds?.includes(shotId));
+  }
+
+  async setReplaceShotIds(shotIds: string[]): Promise<void> {
+    const merged = [...new Set([...(this.state.replaceShotIds ?? []), ...shotIds])];
+    if (merged.length === (this.state.replaceShotIds?.length ?? 0)) return;
+    this.state = {
+      ...this.state,
+      replaceShotIds: merged,
+      updatedAtIso: new Date().toISOString(),
+    };
+    await this.store.save(this.state);
+  }
+
   snapshot(): GapFillState {
     return structuredClone(this.state);
   }
@@ -183,4 +200,17 @@ export class GapFillBudget {
     };
     await this.store.save(this.state);
   }
+}
+
+/** True when an image exhibits the CMB-style black-corner oval frame (proven 40/50 in run 51435231750). */
+export async function isOvalFramedImage(buffer: Buffer): Promise<boolean> {
+  const sharp = (await import("sharp")).default;
+  const rgb = await sharp(buffer).resize(32, 18, { fit: "fill" }).removeAlpha().raw().toBuffer();
+  const lum = (x: number, y: number) => {
+    const idx = (y * 32 + x) * 3;
+    return (rgb[idx] + rgb[idx + 1] + rgb[idx + 2]) / 3;
+  };
+  const cornerMean = (lum(0, 0) + lum(31, 0) + lum(0, 17) + lum(31, 17)) / 4;
+  const centerMean = (lum(15, 8) + lum(16, 8) + lum(15, 9) + lum(16, 9)) / 4;
+  return cornerMean < 20 && centerMean > 80;
 }

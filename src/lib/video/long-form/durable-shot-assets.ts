@@ -80,6 +80,8 @@ export type ShotAssetRecord = {
   noChargeFailures?: number;
   /** Chosen image provider only: images of this scene rejected by the automatic check (each regeneration: new key). */
   qcRejections?: number;
+  /** Recraft style_id used to produce this ai_image (lets retries distinguish V2 full-bleed replacements from legacy V1). */
+  styleId?: string;
 };
 
 export interface ShotAssetStore {

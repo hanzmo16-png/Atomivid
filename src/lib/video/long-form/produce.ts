@@ -78,7 +78,7 @@ import {
   type ProductionPlanBeatInput,
 } from "./production-plan";
 import { dhash256Image, DocumentAssetRegistry, hammingHex, PERCEPTUAL_DUPLICATE_MAX_DISTANCE, type AssetIdentity } from "./asset-identity";
-import { GapFillBudget, parseScopedGapFill, supabaseGapFillStore } from "./gap-fill";
+import { GapFillBudget, isOvalFramedImage, parseScopedGapFill, supabaseGapFillStore } from "./gap-fill";
 import { assertVisualQuality, buildVisualReport, LongFormVisualQualityError, type VisualReport } from "./visual-report";
 import { VerifiedAssetRegistry } from "./verified-assets";
 import { MAX_TEXT_FALLBACK_RATIO, visualReleasePreflight } from "./visual-release-preflight";
@@ -101,7 +101,7 @@ import { getPricingConfig } from "@/lib/billing/pricing";
 import { getLongFormBudget, LONG_FORM_RENDER_JOB_TIMEOUT_MIN, longFormRenderCeilingUsd } from "./cost";
 import { conservativeUnits, conservativeWorstCaseUsd, loadObservedMax, productionHardCap, type ObservedMax } from "./spend-cap";
 import { supabaseShotAssetStore, type ShotAssetStore } from "./durable-shot-assets";
-import { createFixedProviderContext, createImageStyleContext, executeShot, type ImageStyleContext, type ShotExecution } from "./shot-executor";
+import { createFixedProviderContext, createImageStyleContext, executeShot, isCachedAiImageStillValid, isCachedStockStillValid, type ImageStyleContext, type ShotExecution } from "./shot-executor";
 import { type LongFormStage } from "./stages";
 import {
   finalizeLongFormOutput,
@@ -613,9 +613,33 @@ export async function generateLongFormVideoFromScript({
         })
       : undefined;
 
-  // Registro de identidad del documental (v3): se siembra con TODO lo ya
-  // resuelto en intentos anteriores ANTES de elegir nada nuevo, para que un
-  // reintento nunca reutilice en otra escena un recurso ya usado.
+  // If a V2 full-bleed Recraft style is authorized, identify legacy V1 oval ai_image records once
+  // (read-only image inspection, USD 0) so ONLY the oval shots are replaced while valid full-bleed
+  // V1 images are kept and reused at USD 0.
+  if (gapFillBudget?.styleId && !replayOnly) {
+    const ovalIds: string[] = [];
+    for (let i = 0; i < allocated.shots.length; i += 8) {
+      await Promise.all(
+        allocated.shots.slice(i, i + 8).map(async (shot) => {
+          const rec = await store.read(shot.id, "ai_image");
+          if (rec?.status !== "COMPLETED" || !rec.objectPath || rec.styleId === gapFillBudget!.styleId) return;
+          if (gapFillBudget!.shouldReplace(shot.id)) { ovalIds.push(shot.id); return; }
+          try {
+            const { data, error } = await supabase.storage.from(STORAGE_BUCKET).download(rec.objectPath);
+            if (error || !data) return;
+            const buf = Buffer.from(await data.arrayBuffer());
+            if (await isOvalFramedImage(buf)) ovalIds.push(shot.id);
+          } catch {
+            // Keep existing cached image if unreadable.
+          }
+        }),
+      );
+    }
+    if (ovalIds.length > 0) await gapFillBudget.setReplaceShotIds(ovalIds);
+  }
+
+  // Registro de identidad del documental (v3): se siembra SOLO con los recursos
+  // vigentes de intentos anteriores (nunca curaduría revocada/alterada ni óvalos V1 por reemplazar).
   const priorTextDeviations = new Set(budget.snapshot().deviations.filter((d) => d.executed === "text").map((d) => d.shotId));
   const registry = anchored ? new DocumentAssetRegistry() : undefined;
   if (registry) {
@@ -624,7 +648,10 @@ export async function generateLongFormVideoFromScript({
         allocated.shots.slice(i, i + 10).map(async (shot) => {
           for (const kind of ["stock", "ai_image", "ai_video"] as const) {
             const record = await store.read(shot.id, kind);
-            if (record?.status === "COMPLETED" && record.identity) registry.register(shot.id, record.identity);
+            if (record?.status !== "COMPLETED" || !record.identity) continue;
+            if (kind === "stock" && !isCachedStockStillValid(record, shot.anchoredVisual, verifiedAssets)) continue;
+            if (kind === "ai_image" && !isCachedAiImageStillValid(record, shot.id, gapFillBudget)) continue;
+            registry.register(shot.id, record.identity);
           }
         }),
       );

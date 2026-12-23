@@ -199,7 +199,12 @@ export type ShotExecutionDeps = {
   /** V6: tono emocional por beatId para modular dirección de fotografía. */
   beatEmotionalTone?: Record<string, string>;
   /** Explicit single-request owner-authorized Recraft V4 gap fill for unverified recreation-eligible scenes. */
-  gapFill?: { reserve(shotId: string): Promise<boolean>; release(shotId: string): Promise<void>; styleId?: string };
+  gapFill?: {
+    reserve(shotId: string): Promise<boolean>;
+    release(shotId: string): Promise<void>;
+    styleId?: string;
+    shouldReplace?(shotId: string): boolean;
+  };
 };
 
 /** Qué recurso ocupa la escena y por qué (insumo del informe previo al render). */
@@ -276,6 +281,47 @@ async function reuseCompleted(deps: ShotExecutionDeps, shotId: string, kind: Sho
   }
 }
 
+/**
+ * Returns false when a cached stock record represents a curated/IDENTITY/EVIDENCE
+ * asset whose approval was revoked, whose credit changed, or whose SHA-256 changed.
+ * Shared by resolveStockAnchored and registry seeding in produce.ts.
+ */
+export function isCachedStockStillValid(
+  record: Pick<import("./durable-shot-assets").ShotAssetRecord, "provenance" | "selection" | "identity">,
+  visual: import("./visual-intents").BeatVisual | undefined,
+  verifiedAssets: VerifiedAssetRegistry | undefined,
+): boolean {
+  const isCuratedRecord =
+    record.provenance?.kind === "archival_documentary" ||
+    Boolean(record.selection?.entityLink) ||
+    Boolean(record.selection?.evidenceLink);
+  const needsCurated = Boolean(visual && (requiresIdentity(visual) || requiresEvidence(visual)));
+  if (!isCuratedRecord && !needsCurated) return true;
+  if (!verifiedAssets || !visual) return false;
+  const cachedPageUrl = record.provenance?.pageUrl;
+  const cachedCredit = record.provenance?.credit ?? "";
+  const cachedSha = record.identity?.sha256;
+  return verifiedAssets.recordsFor(visual).some((rec) => {
+    if (rec.sourceUrl !== cachedPageUrl) return false;
+    if (rec.contentSha256 && (!cachedSha || rec.contentSha256.toLowerCase() !== cachedSha.toLowerCase())) return false;
+    if ((creditFor(rec) ?? "") !== cachedCredit) return false;
+    return true;
+  });
+}
+
+/**
+ * Returns false when a cached ai_image belongs to the explicit legacy oval
+ * replacement set and was not yet regenerated with the authorized full-bleed styleId.
+ */
+export function isCachedAiImageStillValid(
+  record: Pick<import("./durable-shot-assets").ShotAssetRecord, "styleId">,
+  shotId: string,
+  gapFill?: Pick<NonNullable<ShotExecutionDeps["gapFill"]>, "styleId" | "shouldReplace">,
+): boolean {
+  if (!gapFill?.styleId || !gapFill.shouldReplace?.(shotId)) return true;
+  return record.styleId === gapFill.styleId;
+}
+
 async function persistMedia(
   deps: ShotExecutionDeps,
   shotId: string,
@@ -286,7 +332,7 @@ async function persistMedia(
   mediaType: "image" | "video",
   provider: string,
   costUsd: number,
-  extra: { identity?: AssetIdentity; provenance?: AssetProvenance; selection?: AssetSelectionTrace } = {},
+  extra: { identity?: AssetIdentity; provenance?: AssetProvenance; selection?: AssetSelectionTrace; styleId?: string } = {},
 ): Promise<string> {
   const objectPath = deps.store.objectPathFor(shotId, kind, extension);
   await deps.store.putObject(objectPath, buffer, contentType);
@@ -312,11 +358,18 @@ async function persistMedia(
  * documental. Sin candidato pertinente y único → carencia explícita.
  */
 async function resolveStockAnchored(shot: AllocatedShot, deps: ShotExecutionDeps, preferVideo: boolean): Promise<MediaOutcome | GapOutcome | null> {
-  const cached = await reuseCompleted(deps, shot.id, "stock");
-  if (cached) return cached;
+  const visual = shot.anchoredVisual ?? { description: shot.visualIntent, motion: false };
+  const priorRecord = await deps.store.read(shot.id, "stock");
+  if (priorRecord?.status === "COMPLETED" && priorRecord.objectPath) {
+    if (isCachedStockStillValid(priorRecord, shot.anchoredVisual, deps.verifiedAssets)) {
+      const cached = await reuseCompleted(deps, shot.id, "stock");
+      if (cached) return cached;
+    } else if (deps.replayOnly) {
+      throw new ShotReplayError(shot.id, "el recurso curado en caché ya no coincide con la curaduría vigente");
+    }
+  }
   if (deps.replayOnly) return null;
   if (!deps.registry) throw new Error("visualPipeline anchored_v1 requiere un DocumentAssetRegistry");
-  const visual = shot.anchoredVisual ?? { description: shot.visualIntent, motion: false };
   const outcome = await selectStockForShot(
     // Margen: el corte puede desplazarse hasta ±0.6 s al alinearse con la voz y un fundido añade cola.
     { shotId: shot.id, visual, preferVideo, minDurationSec: shot.durationSec + STOCK_CLIP_MARGIN_SEC },
@@ -456,17 +509,26 @@ async function resolveAiImage(shot: AllocatedShot, deps: ShotExecutionDeps, opts
   if (shot.anchoredVisual && requiresEvidence(shot.anchoredVisual)) {
     return { unavailable: "la escena debe probar un hecho: una imagen IA no es una prueba" };
   }
-  const cached = await reuseCompleted(deps, shot.id, "ai_image");
-  if (cached) return cached;
+  const existing = await deps.store.read(shot.id, "ai_image");
+  const isV2Replacement = Boolean(
+    !deps.replayOnly &&
+    deps.gapFill?.styleId &&
+    deps.gapFill.shouldReplace?.(shot.id),
+  );
+  const replacingOval = Boolean(isV2Replacement && existing?.styleId !== deps.gapFill!.styleId);
+  if (!replacingOval) {
+    const cached = await reuseCompleted(deps, shot.id, "ai_image");
+    if (cached) return cached;
+  }
   if (deps.replayOnly) return { unavailable: "recuperación: sin imagen IA durable (no se genera)" };
   const strict = deps.imageStyle;
   const stop = (reason: string, paidUncertain = false, resumable = false): never => {
     throw new ChosenImageProviderError(shot.id, reason, paidUncertain, resumable, true, chosenProviderLabel(deps.imageProvider.name));
   };
-  const existing = await deps.store.read(shot.id, "ai_image");
   // Chosen provider: an earlier STARTED is handed to the ledger, which resumes a recorded request id or refuses
   // (reconciliation); it is never sent again and its earlier reservation is still counted in the budget.
-  const resuming = existing?.status === "STARTED";
+  // When replacing a legacy V1 COMPLETED oval with V2, we are starting a NEW V2 call (not resuming V1).
+  const resuming = existing?.status === "STARTED" && (!replacingOval || existing.styleId === deps.gapFill?.styleId);
   if (resuming && !strict) {
     return { unavailable: "una generación anterior de esta imagen quedó sin confirmar (costo incierto) — no se regenera" };
   }
@@ -483,11 +545,12 @@ async function resolveAiImage(shot: AllocatedShot, deps: ShotExecutionDeps, opts
     throw new ChosenImageProviderError(shot.id, "la imagen generada no pasó el control automático tras regenerarla", false, false, false);
   }
   const baseStyle = strict?.current();
-  const style = opts?.gapFill && deps.gapFill?.styleId
-    ? { styleId: deps.gapFill.styleId, referenceImageUrls: [], match: baseStyle?.match ?? "flexible" }
+  const usingGapFill = Boolean((opts?.gapFill || isV2Replacement) && deps.gapFill);
+  const useV2Style = Boolean(usingGapFill && deps.gapFill?.styleId);
+  const style = useV2Style
+    ? { styleId: deps.gapFill!.styleId!, referenceImageUrls: [], match: baseStyle?.match ?? "flexible" }
     : baseStyle;
   const realUsd = Math.max(deps.units.imageUsd, deps.conservativeImageUsd ?? deps.units.imageUsd);
-  const usingGapFill = Boolean(opts?.gapFill && deps.gapFill);
   if (!resuming) {
     const reserved = usingGapFill
       ? await deps.gapFill!.reserve(shot.id)
@@ -508,6 +571,7 @@ async function resolveAiImage(shot: AllocatedShot, deps: ShotExecutionDeps, opts
     maxCostUsd: realUsd,
     ...(style ? { style } : {}),
   };
+  const persistedStyleId = useV2Style ? deps.gapFill!.styleId : style?.styleId;
   const persistImage = async (asset: GenerativeAsset): Promise<MediaOutcome> => {
     if (deps.visualPipeline === "anchored_v1") {
       // Recreación IA: identidad de contenido (para el registro del documental) y procedencia explícita.
@@ -519,6 +583,7 @@ async function resolveAiImage(shot: AllocatedShot, deps: ShotExecutionDeps, opts
         identity,
         provenance,
         selection,
+        ...(persistedStyleId ? { styleId: persistedStyleId } : {}),
       });
       return {
         url,
@@ -530,7 +595,8 @@ async function resolveAiImage(shot: AllocatedShot, deps: ShotExecutionDeps, opts
         meta: { objectPath: deps.store.objectPathFor(shot.id, "ai_image", asset.extension), identity, provenance, selection },
       };
     }
-    const url = await persistMedia(deps, shot.id, "ai_image", asset.buffer, asset.mimeType, asset.extension, "image", deps.imageProvider.name, asset.costUsd);
+    const url = await persistMedia(deps, shot.id, "ai_image", asset.buffer, asset.mimeType, asset.extension, "image", deps.imageProvider.name, asset.costUsd,
+      persistedStyleId ? { styleId: persistedStyleId } : {});
     return { url, mediaType: "image", costUsd: asset.costUsd, bytes: asset.buffer.byteLength, provider: deps.imageProvider.name, reused: false };
   };
 
@@ -540,7 +606,8 @@ async function resolveAiImage(shot: AllocatedShot, deps: ShotExecutionDeps, opts
     // Supply admission happens in guardPaidCall BEFORE this hook. A refused
     // admission is resumable and must not leave an uncertain STARTED asset.
     await deps.store.write({ shotId: shot.id, kind: "ai_image", status: "STARTED", provider: deps.imageProvider.name, updatedAtIso: new Date().toISOString(),
-      ...(noChargeRetry > 0 ? { noChargeFailures: noChargeRetry } : {}), ...(qcRejections > 0 ? { qcRejections } : {}) });
+      ...(noChargeRetry > 0 ? { noChargeFailures: noChargeRetry } : {}), ...(qcRejections > 0 ? { qcRejections } : {}),
+      ...(persistedStyleId ? { styleId: persistedStyleId } : {}) });
     providerStarted = true;
   };
   const generate = async () => {
@@ -583,7 +650,7 @@ async function resolveAiImage(shot: AllocatedShot, deps: ShotExecutionDeps, opts
       else await strict.missing(a.providerJobId);
     }
     // The provider's job id travels in the ledger result so a later attempt can re-read a paid result (GET only).
-    return { result: a, costUsd: a.costUsd, resultRef: `shot-asset:${shot.id}:ai_image${twoStep && a.providerJobId ? `:job=${a.providerJobId}` : ""}` };
+    return { result: a, costUsd: a.costUsd, resultRef: `shot-asset:${shot.id}:ai_image${useV2Style ? ":style-v2" : ""}${twoStep && a.providerJobId ? `:job=${a.providerJobId}` : ""}` };
   };
   try {
     if (deps.imageProvider.name === "fixture") {
@@ -591,19 +658,22 @@ async function resolveAiImage(shot: AllocatedShot, deps: ShotExecutionDeps, opts
     } else {
       // Puerta de llamadas pagadas (PI V2 B1, RB-01): fila en pi_paid_operations antes del HTTP;
       // COMMITTED sin registro COMPLETED (el reuso de arriba no lo encontró) no regenera.
+      // When replacing a V1 oval with V2 full-bleed, use a distinct ledger shotId/fingerprint so the
+      // historical V1 row stays intact and the V2 replacement is independently idempotent.
       const guarded = await guardPaidCall<GenerativeAsset>(
         ledgerFor(deps),
         {
           projectId: deps.metadata?.requestId ?? "unknown-request",
-          shotId: `ai_image:${shot.id}`,
+          shotId: useV2Style ? `ai_image:${shot.id}:style-v2` : `ai_image:${shot.id}`,
           provider: deps.imageProvider.name,
           model: deps.imageProvider.name,
           method: "generate_image",
           // Stable across attempts: never the signed reference URLs or the style id (set after the first image).
           inputFingerprint: strict
             ? { prompt: request.prompt, aspectRatio: request.aspectRatio, style: "chosen-video-style", match: style?.match ?? null, noChargeRetry,
+                ...(useV2Style ? { styleId: deps.gapFill!.styleId } : {}),
                 ...(qcRejections > 0 ? { regeneration: qcRejections } : {}) }
-            : { prompt: request.prompt, aspectRatio: request.aspectRatio },
+            : { prompt: request.prompt, aspectRatio: request.aspectRatio, ...(useV2Style ? { styleId: deps.gapFill!.styleId } : {}) },
           reservedUsd: Math.max(0, realUsd),
         },
         {

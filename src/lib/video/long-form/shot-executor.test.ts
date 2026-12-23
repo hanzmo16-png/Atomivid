@@ -295,3 +295,227 @@ test("an error after provider entry retains the uncertain image and reservation"
   await executeShot(target, d, emptyAiVideoLedgerState());
   assert.equal(images.calls(), 1);
 });
+
+test("Risk 1: resolveAiImage replaces legacy V1 oval with V2 styleId, preserves V1 ledger row & full-bleed cache, and reuses V2 on retry", async () => {
+  const { memoryLedgerStore } = await import("@/lib/production-intelligence/ledger");
+  const { GapFillBudget, memoryGapFillStore } = await import("./gap-fill");
+  const { isCachedAiImageStillValid } = await import("./shot-executor");
+  const V2_STYLE = "e695e161-21a0-4c9c-9180-1a0e5d064dd1";
+  const REQ_ID = "2039d475-ab8a-496d-9d4d-51d48f1dc044";
+  const seenStyles: Array<string | undefined> = [];
+  const ledger = memoryLedgerStore();
+  // Historical V1 paid row for the oval shot (must remain untouched).
+  ledger.ops.set("legacy-v1-key", {
+    idempotencyKey: "legacy-v1-key",
+    projectId: REQ_ID,
+    shotId: "ai_image:oval-shot",
+    provider: "openai",
+    model: "openai",
+    method: "generate_image",
+    attemptKind: "primary",
+    reservedUsd: 0.035,
+    committedUsd: 0.035,
+    status: "COMMITTED",
+    providerJobId: null,
+    resultRef: "shot-asset:oval-shot:ai_image",
+    updatedAt: new Date().toISOString(),
+  });
+  const images = fakeImages(async (req) => {
+    seenStyles.push(req.style?.styleId);
+    return { ...pngAsset(), costUsd: 0.035 };
+  });
+  const gapFill = await GapFillBudget.open(memoryGapFillStore(), {
+    requestId: REQ_ID,
+    maxExtraImages: 204,
+    maxTotalUsd: 26,
+    externalFixedUsd: 0.185,
+    styleId: V2_STYLE,
+  });
+  await gapFill.setReplaceShotIds(["oval-shot"]);
+  const { deps: d } = await deps({
+    ledger,
+    imageProvider: images.provider,
+    metadata: { requestId: REQ_ID },
+    gapFill: {
+      reserve: (id) => gapFill.reserve(id),
+      release: (id) => gapFill.release(id),
+      styleId: gapFill.styleId,
+      shouldReplace: (id) => gapFill.shouldReplace(id),
+    },
+  });
+  // Seed legacy V1 COMPLETED records (no styleId) for both oval-shot and fullbleed-shot.
+  for (const sid of ["oval-shot", "fullbleed-shot"]) {
+    const objectPath = d.store.objectPathFor(sid, "ai_image", "png");
+    await d.store.putObject(objectPath, testPng(), "image/png");
+    await d.store.write({
+      shotId: sid,
+      kind: "ai_image",
+      status: "COMPLETED",
+      objectPath,
+      mediaType: "image",
+      provider: "openai",
+      costUsd: 0.035,
+      updatedAtIso: new Date().toISOString(),
+    });
+  }
+  assert.equal(isCachedAiImageStillValid(await d.store.read("oval-shot", "ai_image") ?? {}, "oval-shot", d.gapFill), false);
+  assert.equal(isCachedAiImageStillValid(await d.store.read("fullbleed-shot", "ai_image") ?? {}, "fullbleed-shot", d.gapFill), true);
+
+  // Full-bleed V1 image is preserved and reused at USD 0.
+  const kept = await executeShot(shot("generated_placeholder", { id: "fullbleed-shot" }), d, emptyAiVideoLedgerState());
+  assert.equal(kept.reused, true);
+  assert.equal(kept.costUsd, 0);
+  assert.equal(images.calls(), 0);
+
+  // Oval V1 image is replaced using V2 styleId and a distinct ledger shotId.
+  const replaced = await executeShot(shot("generated_placeholder", { id: "oval-shot" }), d, emptyAiVideoLedgerState());
+  assert.equal(replaced.reused, false);
+  assert.equal(replaced.costUsd, 0.035);
+  assert.equal(images.calls(), 1);
+  assert.deepEqual(seenStyles, [V2_STYLE]);
+  assert.equal((await d.store.read("oval-shot", "ai_image"))?.styleId, V2_STYLE);
+  const ops = [...ledger.ops.values()];
+  assert.equal(ops.length, 2, "V1 row preserved and distinct V2 row added");
+  assert.ok(ops.some((o) => o.shotId === "ai_image:oval-shot" && o.status === "COMMITTED"));
+  assert.ok(ops.some((o) => o.shotId === "ai_image:oval-shot:style-v2" && o.status === "COMMITTED"));
+  assert.equal(d.budget.snapshot().used.aiImageGenerations, 0, "oval replacement uses scoped gapFill, not main budget");
+  assert.deepEqual(gapFill.snapshot().reservedShotIds, ["oval-shot"]);
+
+  // Subsequent retry reuses the V2 image at USD 0 with 0 extra provider calls.
+  const retry = await executeShot(shot("generated_placeholder", { id: "oval-shot" }), d, emptyAiVideoLedgerState());
+  assert.equal(retry.reused, true);
+  assert.equal(retry.costUsd, 0);
+  assert.equal(images.calls(), 1);
+  assert.equal(isCachedAiImageStillValid(await d.store.read("oval-shot", "ai_image") ?? {}, "oval-shot", d.gapFill), true);
+});
+
+test("Risk 2: resolveStockAnchored rejects cached curated stock when revoked, credit changed, or SHA changed, while reusing valid curated & Pexels cache", async () => {
+  const { createHash } = await import("node:crypto");
+  const { VerifiedAssetRegistry, assetFingerprint, contractKey } = await import("./verified-assets");
+  const { DocumentAssetRegistry } = await import("./asset-identity");
+  const { isCachedStockStillValid } = await import("./shot-executor");
+  const REQ_ID = "2039d475-ab8a-496d-9d4d-51d48f1dc044";
+  const CURATOR = "hans@example.com";
+  const HAWKING_URL = "https://commons.wikimedia.org/wiki/File:Stephen_Hawking_Zero-G.jpg";
+  const GOOD_CREDIT = "NASA / Jim Campbell / Aero-News Network (CC BY 3.0)";
+  const imgBuf = testPng();
+  const imgSha = createHash("sha256").update(imgBuf).digest("hex");
+
+  const makeAsset = (overrides: Record<string, unknown> = {}) => ({
+    id: "commons:hawking",
+    source: "commons" as const,
+    sourceUrl: HAWKING_URL,
+    mediaUrl: "https://upload.wikimedia.org/hawking.jpg",
+    mediaType: "image" as const,
+    mime: "image/png",
+    width: 3990,
+    height: 2660,
+    rights: { kind: "CC_BY" as const },
+    licenseEvidence: { code: "cc-by-3.0", shortName: "CC BY 3.0" },
+    creator: "NASA",
+    creditText: GOOD_CREDIT,
+    contentSha256: imgSha,
+    ...overrides,
+  });
+
+  const makeRegistry = (asset: ReturnType<typeof makeAsset>, status: "ACTIVE" | "REVOKED" = "ACTIVE") => {
+    const contract = { kind: "IDENTITY" as const, name: "Stephen Hawking" };
+    return VerifiedAssetRegistry.rehydrate(
+      {
+        version: 1,
+        requestId: REQ_ID,
+        assets: [asset],
+        proposals: [{ id: "p-47", assetId: asset.id, contract, origin: "commons", proposedAt: "2026-12-23T00:00:00Z" }],
+        decisions: [{
+          id: "d-1",
+          proposalId: "p-47",
+          assetId: asset.id,
+          assetFingerprint: assetFingerprint(asset),
+          contractKey: contractKey(contract),
+          contract,
+          requestId: REQ_ID,
+          verdict: "APPROVED",
+          status,
+          curatorEmail: CURATOR,
+          decidedBy: CURATOR,
+          decidedAt: "2026-12-23T01:00:00Z",
+          version: 1,
+          approved: { creditText: asset.creditText },
+        }],
+      },
+      { requestId: REQ_ID, isAuthorizedCurator: (e) => e === CURATOR },
+    );
+  };
+
+  const identityVisual = {
+    description: "Stephen Hawking floating in zero gravity",
+    beatClass: "IDENTITY" as const,
+    identity: { name: "Stephen Hawking", kind: "person" as const },
+    motion: false,
+  };
+
+  // Non-curated Pexels illustrative stock stays valid and reusable without verifiedAssets.
+  assert.equal(isCachedStockStillValid({ provenance: { kind: "stock_illustrative", provider: "pexels" } }, { description: "stars", motion: false }, undefined), true);
+
+  const staleRecord = {
+    provenance: { kind: "archival_documentary" as const, provider: "commons", pageUrl: HAWKING_URL, credit: "/" },
+    identity: { provider: "commons", sha256: imgSha },
+  };
+  const validReg = makeRegistry(makeAsset());
+  const revokedReg = makeRegistry(makeAsset(), "REVOKED");
+  const changedShaReg = makeRegistry(makeAsset({ contentSha256: "a".repeat(64) }));
+
+  assert.equal(isCachedStockStillValid(staleRecord, identityVisual, validReg), false, "broken '/' credit invalidated");
+  assert.equal(isCachedStockStillValid({ provenance: { kind: "archival_documentary", provider: "commons", pageUrl: HAWKING_URL, credit: GOOD_CREDIT }, identity: { provider: "commons", sha256: imgSha } }, identityVisual, revokedReg), false, "revoked decision invalidated");
+  assert.equal(isCachedStockStillValid({ provenance: { kind: "archival_documentary", provider: "commons", pageUrl: HAWKING_URL, credit: GOOD_CREDIT }, identity: { provider: "commons", sha256: imgSha } }, identityVisual, changedShaReg), false, "SHA mismatch invalidated");
+  assert.equal(isCachedStockStillValid({ provenance: { kind: "archival_documentary", provider: "commons", pageUrl: HAWKING_URL, credit: GOOD_CREDIT }, identity: { provider: "commons", sha256: imgSha } }, identityVisual, validReg), true, "exact match stays valid");
+  assert.equal(isCachedStockStillValid({ provenance: { kind: "archival_documentary", provider: "commons", pageUrl: HAWKING_URL, credit: GOOD_CREDIT }, identity: { provider: "commons", sha256: imgSha.toUpperCase() } }, identityVisual, validReg), true, "SHA comparison is case-insensitive");
+
+  // Full resolveStockAnchored path: stale cached record with credit "/" is NOT reused;
+  // when verifiedAssets has no active approval, it falls back to explicit gap/text card.
+  const identify = async (buf: Buffer) => ({ sha256: createHash("sha256").update(buf).digest("hex") });
+  const curatedFootage: FootageProvider = {
+    ...fakeFootage({ fail: () => true }).provider,
+    async downloadFootage() { return imgBuf; },
+  };
+  const { deps: d } = await deps({
+    visualPipeline: "anchored_v1",
+    registry: new DocumentAssetRegistry(),
+    verifiedAssets: revokedReg,
+    identify,
+    footageProvider: curatedFootage,
+  });
+  const objectPath = d.store.objectPathFor("hawking-shot", "stock", "png");
+  await d.store.putObject(objectPath, imgBuf, "image/png");
+  await d.store.write({
+    shotId: "hawking-shot",
+    kind: "stock",
+    status: "COMPLETED",
+    objectPath,
+    mediaType: "image",
+    provider: "commons",
+    costUsd: 0,
+    identity: { provider: "commons", sha256: imgSha },
+    provenance: { kind: "archival_documentary", provider: "commons", pageUrl: HAWKING_URL, credit: "/" },
+    selection: { entityLink: { name: "Stephen Hawking", verifiedBy: "curated" } } as never,
+    updatedAtIso: new Date().toISOString(),
+  });
+  const res = await executeShot(shot("ken_burns_image", { id: "hawking-shot", anchoredVisual: identityVisual }), d, emptyAiVideoLedgerState());
+  assert.equal(res.reused, false, "revoked/stale curated cache must never be reused");
+  assert.equal(res.executedType, "text", "with no active approval, falls back cleanly to explicit gap card");
+
+  // Same shot with valid re-approved Hawking record (clean credit) replaces the stale cache cleanly.
+  const { deps: d2 } = await deps({
+    visualPipeline: "anchored_v1",
+    registry: new DocumentAssetRegistry(),
+    verifiedAssets: validReg,
+    identify,
+    footageProvider: curatedFootage,
+    store: d.store,
+  });
+  const refreshed = await executeShot(shot("ken_burns_image", { id: "hawking-shot", anchoredVisual: identityVisual }), d2, emptyAiVideoLedgerState());
+  assert.equal(refreshed.reused, false);
+  assert.equal(refreshed.executedType, "ken_burns_image");
+  assert.equal((await d.store.read("hawking-shot", "stock"))?.provenance?.credit, GOOD_CREDIT);
+});
+

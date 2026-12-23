@@ -1025,6 +1025,7 @@ async function modeAuditOutput(supabase: SupabaseClient) {
       "src/lib/video/long-form/production-budget.test.ts",
       "src/lib/video/long-form/shot-executor.test.ts",
       "src/lib/video/long-form/asset-identity-video.test.ts",
+      "src/lib/video/long-form/verified-assets.test.ts",
     ], { encoding: "utf8", maxBuffer: 25 * 1024 * 1024, env: testEnv });
     const allLines = `${testRes.stdout ?? ""}\n${testRes.stderr ?? ""}`.split("\n");
     const fails = allLines.filter((l) => /not ok|AssertionError|TypeError|ReferenceError|SyntaxError|✖|error:/i.test(l)).slice(0, 8);
@@ -1064,9 +1065,89 @@ async function modeAuditOutput(supabase: SupabaseClient) {
     }
     const fullBleedCached = recraftWith256.filter((r) => (r.cornerMean ?? 0) >= 20 || (r.centerMean ?? 0) <= 80).length;
     console.log(`::notice title=v6-gap-eligibility::${JSON.stringify({ gaps: gapIds.size, eligCount, protCount, protShots: protShots.slice(0, 3), fullBleedCached, ovalCached: recraftWith256.length - fullBleedCached }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
+
+    // 3. Live curation approval status (read-only) — verify which contracts are approved & flag any bad active asset.
+    let activeCount = 0;
+    const activeBad: string[] = [];
+    const approvedCompact: Array<{ p: string; k: string; c: string }> = [];
+    const BAD_PAT = /colorectal_polyp|Hubble,_Edwin,_House|Observatory_in_the_Snow|\(\s*direct link\s*\)|^\/$/i;
+    let curTotalProps = 0;
+    let curTotalDecs = 0;
+    let curRehydrated = 0;
+    let curRejected = 0;
+    if (!curDownload.error && curDownload.data) {
+      try {
+        const rawCur = JSON.parse(await curDownload.data.text());
+        const cFile = parseCurationFile(rawCur, requestId);
+        curTotalProps = cFile.proposals.length;
+        curTotalDecs = cFile.decisions.length;
+        const active = activeApprovals(cFile);
+        activeCount = active.length;
+        for (const dec of active) {
+          const asset = cFile.assets.find((a) => a.id === dec.assetId);
+          const credit = (dec.approved?.creditText || asset?.creditText || "").replace(/[\r\n]+/g, " ").trim();
+          const url = asset?.sourceUrl || "";
+          if (BAD_PAT.test(url) || BAD_PAT.test(credit) || BAD_PAT.test(asset?.id ?? "")) {
+            activeBad.push(`${dec.proposalId}:${(asset?.id ?? "").slice(0, 36)}:${credit.slice(0, 20)}`);
+          }
+          approvedCompact.push({ p: dec.proposalId, k: dec.contractKey.slice(0, 26), c: credit.slice(0, 28) });
+        }
+        const { VerifiedAssetRegistry } = await import("../src/lib/video/long-form/verified-assets");
+        const rehyd = VerifiedAssetRegistry.rehydrate(rawCur, {
+          requestId,
+          isAuthorizedCurator: (e) => canCurateAssets({ email: e, email_confirmed_at: "2026-01-01T00:00:00Z" }),
+        });
+        curRehydrated = rehyd.size;
+        curRejected = rehyd.rejected.length;
+      } catch { /* ignore */ }
+    }
+    const visualStatus = isLongFormScriptJson(row.script_json) && row.long_form_production_plan
+      ? await visualCheck(supabase, {
+          requestId,
+          plan: row.long_form_production_plan as ProductionPlan,
+          beats: row.script_json.beats as (ProductionPlanBeatInput & { purpose?: string })[],
+          topic: row.script_json.topic || row.topic || DEFAULT_TOPIC,
+        }).catch(() => null)
+      : null;
+    console.log(`::notice title=v6-curation-status::${JSON.stringify({
+      visualOk: visualStatus?.ready ?? null,
+      activeCount,
+      rehydrated: curRehydrated,
+      rejected: curRejected,
+      props: curTotalProps,
+      decs: curTotalDecs,
+      activeBad,
+      approved: approvedCompact.slice(0, 12),
+    }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
+
+    // 4. Budget math check against USD 26.00 hard ceiling (including $0.185 external Recraft style V1+V2 spend).
+    const externalFixedUsd = 0.185;
+    const ledgerSpent = spendSummary.committedUsd;
+    const knownSpentWithExt = +(ledgerSpent + externalFixedUsd).toFixed(4);
+    const ovalCount = recraftWith256.length - fullBleedCached;
+    const plannedExtra = ovalCount + eligCount;
+    const extraEstUsd = +(plannedExtra * 0.035).toFixed(4);
+    const extraConsUsd = +(plannedExtra * 0.04).toFixed(4);
+    const renderCeilingUsd = +(3 * 330 * 0.006).toFixed(4);
+    const worstCaseUsd = +(knownSpentWithExt + extraConsUsd + renderCeilingUsd).toFixed(4);
+    console.log(`::notice title=v6-budget-check::${JSON.stringify({
+      ledgerSpent,
+      externalFixedUsd,
+      knownSpentWithExt,
+      ovalCount,
+      eligCount,
+      plannedExtra,
+      extraEstUsd,
+      extraConsUsd,
+      renderCeilingUsd,
+      worstCaseUsd,
+      maxAllowedUsd: 26,
+      marginWorstCaseUsd: +(26 - worstCaseUsd).toFixed(4),
+      fits26: worstCaseUsd <= 26,
+    }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
   }
 
-  // Full 11-contract audit already captured in run 51420249529 (omitted from notices to stay <= 10).
+  // Note: total annotations in audit-output <= 8 (GitHub limit: 10/job).
 }
 
 function identityQueriesFor(name: string): string[] {
