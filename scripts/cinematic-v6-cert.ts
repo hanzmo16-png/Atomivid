@@ -787,6 +787,11 @@ async function modeAuditOutput(supabase: SupabaseClient) {
   console.log("CERT_AUDIT_REPORT", JSON.stringify(report, null, 2));
 }
 
+function identityQueriesFor(name: string): string[] {
+  const clean = name.trim();
+  return [...new Set([clean, `${clean} NASA`, `${clean} White House`, `${clean} zero gravity`])];
+}
+
 function evidenceQueriesFor(proposition: string, shotVisuals: Record<string, unknown>[]): string[] {
   const queries: string[] = [];
   for (const v of shotVisuals) {
@@ -796,6 +801,19 @@ function evidenceQueriesFor(proposition: string, shotVisuals: Record<string, unk
     if (q1) queries.push(q1);
     if (subj) queries.push(subj);
   }
+  const pLower = proposition.toLowerCase();
+  if (/desi/.test(pLower) || queries.some((q) => /\bdesi\b/i.test(q))) {
+    queries.push("Dark Energy Spectroscopic Instrument", "Mayall Telescope Kitt Peak", "DESI focal plane");
+  }
+  if (/tensi[oó]n de hubble|hubble/.test(pLower) || queries.some((q) => /research paper/i.test(q))) {
+    queries.push("Hubble constant", "Hubble diagram", "James Webb Space Telescope Cepheid", "Planck satellite CMB");
+  }
+  if (/m[eé]todos de medici[oó]n|diverg/.test(pLower) || queries.some((q) => /diverging data graphs/i.test(q))) {
+    queries.push("cosmic distance ladder", "Hubble constant measurement", "Planck CMB map");
+  }
+  if (/contaminaci[oó]n|infrared/.test(pLower) || queries.some((q) => /infrared star/i.test(q))) {
+    queries.push("JWST NIRCam star", "James Webb infrared nebula");
+  }
   const kw = proposition
     .replace(/[^\p{L}\p{N}\s-]+/gu, " ")
     .split(/\s+/)
@@ -803,7 +821,7 @@ function evidenceQueriesFor(proposition: string, shotVisuals: Record<string, unk
     .slice(0, 4)
     .join(" ");
   if (kw) queries.push(kw);
-  return [...new Set(queries)].slice(0, 3);
+  return [...new Set(queries)].slice(0, 6);
 }
 
 async function modePrepareCuration(supabase: SupabaseClient) {
@@ -876,7 +894,7 @@ async function modePrepareCuration(supabase: SupabaseClient) {
     }
 
     const visuals = req.shotIds.map((sid) => ((shotById.get(sid)?.anchoredVisual ?? {}) as Record<string, unknown>));
-    const queries = req.contract.kind === "IDENTITY" ? [req.contract.name] : evidenceQueriesFor(req.contract.proposition, visuals);
+    const queries = req.contract.kind === "IDENTITY" ? identityQueriesFor(req.contract.name) : evidenceQueriesFor(req.contract.proposition, visuals);
     let added = 0;
     const rejectedSample: string[] = [];
     let queryError: string | null = null;
@@ -945,7 +963,8 @@ async function modePrepareCuration(supabase: SupabaseClient) {
       k: x.kind === "IDENTITY" ? "ID" : "EV",
       l: x.label.slice(0, 48),
       ok: x.approved ? "APR" : x.existingProposals + x.addedProposals,
-      q: x.queriesTried[0]?.slice(0, 32) ?? "",
+      q: x.queriesTried[0]?.slice(0, 28) ?? "",
+      rej: x.existingProposals + x.addedProposals === 0 ? x.rejectedSample[0]?.slice(0, 50) ?? null : null,
       e: x.error ?? null,
     }));
     annot(`v6-contracts-${i + 1}-${i + chunk.length}`, chunk);
