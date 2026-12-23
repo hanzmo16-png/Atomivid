@@ -1066,8 +1066,13 @@ async function modeAuditOutput(supabase: SupabaseClient) {
     const fullBleedCached = recraftWith256.filter((r) => (r.cornerMean ?? 0) >= 20 || (r.centerMean ?? 0) <= 80).length;
     console.log(`::notice title=v6-gap-eligibility::${JSON.stringify({ gaps: gapIds.size, eligCount, protCount, protShots: protShots.slice(0, 3), fullBleedCached, ovalCached: recraftWith256.length - fullBleedCached }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
 
-    // 3. Live curation approval status (read-only) — verify which contracts are approved & flag any bad active asset.
+    // 3. Live curation approval status (cache-busted read-only) — verify exact saved state & any UI approval blockers.
     let activeCount = 0;
+    let revokedCount = 0;
+    let latestDecidedAt: string | null = null;
+    let latestRevokedAt: string | null = null;
+    let fileUpdatedAt: string | null = null;
+    let readVia: "signed-nocache" | "download" | "none" = "none";
     const activeBad: string[] = [];
     const targetProps: Record<string, string> = {};
     const TARGET_IDS = new Set(["p-36", "p-37", "p-40", "p-41", "p-44", "p-45", "p-46", "p-47"]);
@@ -1076,31 +1081,63 @@ async function modeAuditOutput(supabase: SupabaseClient) {
     let curTotalDecs = 0;
     let curRehydrated = 0;
     let curRejected = 0;
-    const activeAllIds: string[] = [];
-    if (!curDownload.error && curDownload.data) {
+    let rawCurFresh: unknown = null;
+    try {
+      const storagePath = CURATION_FILE_PATH(requestId);
+      const { data: listed } = await supabase.storage.from("videos").list(`${requestId}/state`, { search: "curation.json" });
+      const meta = listed?.find((f) => f.name === "curation.json");
+      fileUpdatedAt = (meta as { updated_at?: string } | undefined)?.updated_at ?? null;
+      const { data: signed } = await supabase.storage.from("videos").createSignedUrl(storagePath, 60);
+      if (signed?.signedUrl) {
+        const sep = signed.signedUrl.includes("?") ? "&" : "?";
+        const res = await fetch(`${signed.signedUrl}${sep}_cb=${Date.now()}`, { cache: "no-store" });
+        if (res.ok) {
+          rawCurFresh = await res.json();
+          readVia = "signed-nocache";
+        }
+      }
+      if (rawCurFresh === null && !curDownload.error && curDownload.data) {
+        rawCurFresh = JSON.parse(await curDownload.data.text());
+        readVia = "download";
+      }
+    } catch {
+      rawCurFresh = null;
+    }
+    if (rawCurFresh !== null) {
       try {
-        const rawCur = JSON.parse(await curDownload.data.text());
-        const cFile = parseCurationFile(rawCur, requestId);
+        const { validateAsset } = await import("../src/lib/video/long-form/verified-assets");
+        const cFile = parseCurationFile(rawCurFresh, requestId);
         curTotalProps = cFile.proposals.length;
         curTotalDecs = cFile.decisions.length;
+        for (const d of cFile.decisions) {
+          if (d.status === "REVOKED") revokedCount++;
+          if (d.decidedAt && (!latestDecidedAt || d.decidedAt > latestDecidedAt)) latestDecidedAt = d.decidedAt;
+          if (d.revokedAt && (!latestRevokedAt || d.revokedAt > latestRevokedAt)) latestRevokedAt = d.revokedAt;
+        }
         const active = activeApprovals(cFile);
         activeCount = active.length;
         const activeByProp = new Map(active.map((d) => [d.proposalId, d]));
         for (const pid of TARGET_IDS) {
           const dec = activeByProp.get(pid);
-          targetProps[pid] = dec ? "APPROVED" : "pending";
+          if (dec) {
+            targetProps[pid] = "APPROVED";
+          } else {
+            const prop = cFile.proposals.find((p) => p.id === pid);
+            const asset = prop ? cFile.assets.find((a) => a.id === prop.assetId) : undefined;
+            const blockers = asset ? validateAsset(asset, { forApproval: true }) : ["missing-proposal"];
+            targetProps[pid] = blockers.length ? `BLOCKED:${blockers.join("|").slice(0, 32)}` : "pending";
+          }
         }
         for (const dec of active) {
-          activeAllIds.push(dec.proposalId);
           const asset = cFile.assets.find((a) => a.id === dec.assetId);
           const credit = (dec.approved?.creditText || asset?.creditText || "").replace(/[\r\n]+/g, " ").trim();
           const url = asset?.sourceUrl || "";
           if (BAD_PAT.test(url) || BAD_PAT.test(credit) || BAD_PAT.test(asset?.id ?? "")) {
-            activeBad.push(`${dec.proposalId}:${credit.slice(0, 18)}`);
+            activeBad.push(`${dec.proposalId}:${credit.slice(0, 16)}`);
           }
         }
         const { VerifiedAssetRegistry } = await import("../src/lib/video/long-form/verified-assets");
-        const rehyd = VerifiedAssetRegistry.rehydrate(rawCur, {
+        const rehyd = VerifiedAssetRegistry.rehydrate(rawCurFresh, {
           requestId,
           isAuthorizedCurator: (e) => canCurateAssets({ email: e, email_confirmed_at: "2026-01-01T00:00:00Z" }),
         });
@@ -1117,15 +1154,19 @@ async function modeAuditOutput(supabase: SupabaseClient) {
         }).catch(() => null)
       : null;
     console.log(`::notice title=v6-curation-status::${JSON.stringify({
+      via: readVia,
+      fileUpdatedAt,
+      latestDecidedAt,
+      latestRevokedAt,
       visualOk: visualStatus?.ready ?? null,
       activeCount,
+      revokedCount,
       rehydrated: curRehydrated,
       rejected: curRejected,
       props: curTotalProps,
       decs: curTotalDecs,
       targets: targetProps,
       activeBad,
-      activeIds: activeAllIds,
     }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
 
     // 4. Budget math check against USD 26.00 hard ceiling (including $0.185 external Recraft style V1+V2 spend).

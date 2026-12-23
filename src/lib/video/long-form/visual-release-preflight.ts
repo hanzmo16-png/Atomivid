@@ -33,11 +33,23 @@ export type VisualReleasePreflight = {
  * Absent or unreadable = empty. Fixture/test material never enters a real request.
  */
 export async function loadVerifiedAssets(supabase: SupabaseClient, requestId: string, contracts: ReadonlySet<string>): Promise<VerifiedAssetRegistry> {
-  let raw: unknown;
+  let raw: unknown = null;
+  const storagePath = CURATION_FILE_PATH(requestId);
   try {
-    const { data, error } = await supabase.storage.from(BUCKET).download(CURATION_FILE_PATH(requestId));
-    if (error || !data) return VerifiedAssetRegistry.empty();
-    raw = JSON.parse(await data.text());
+    const bucket = supabase.storage.from(BUCKET);
+    if (typeof bucket.createSignedUrl === "function") {
+      const { data: signed } = await bucket.createSignedUrl(storagePath, 60);
+      if (signed?.signedUrl) {
+        const sep = signed.signedUrl.includes("?") ? "&" : "?";
+        const res = await fetch(`${signed.signedUrl}${sep}_cb=${Date.now()}`, { cache: "no-store" });
+        if (res.ok) raw = await res.json();
+      }
+    }
+    if (raw === null) {
+      const { data, error } = await bucket.download(storagePath);
+      if (error || !data) return VerifiedAssetRegistry.empty();
+      raw = JSON.parse(await data.text());
+    }
   } catch {
     return VerifiedAssetRegistry.empty();
   }
