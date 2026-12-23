@@ -238,12 +238,47 @@ async function main() {
     }
   }
 
+  const probeAuth = async (name: string, fn: () => Promise<number>) => {
+    try { return { name, status: await fn() }; } catch { return { name, status: -1 }; }
+  };
+  const authProbes = await Promise.all([
+    probeAuth("anthropic", async () => {
+      const k = process.env.ANTHROPIC_API_KEY?.trim();
+      if (!k) return 0;
+      const r = await fetch("https://api.anthropic.com/v1/models", { headers: { "x-api-key": k, "anthropic-version": "2023-06-01" }, signal: AbortSignal.timeout(10_000) });
+      return r.status;
+    }),
+    probeAuth("elevenlabs", async () => {
+      const k = process.env.ELEVENLABS_API_KEY?.trim();
+      if (!k) return 0;
+      const r = await fetch("https://api.elevenlabs.io/v1/user", { headers: { "xi-api-key": k }, signal: AbortSignal.timeout(10_000) });
+      return r.status;
+    }),
+    probeAuth("pexels", async () => {
+      const k = process.env.PEXELS_API_KEY?.trim();
+      if (!k) return 0;
+      const r = await fetch("https://api.pexels.com/v1/curated?per_page=1", { headers: { Authorization: k }, signal: AbortSignal.timeout(10_000) });
+      return r.status;
+    }),
+    probeAuth("fal_admin", async () => {
+      const k = process.env.FAL_ADMIN_KEY?.trim();
+      if (!k) return 0;
+      const r = await fetch("https://api.fal.ai/v1/account/billing?expand=credits", { headers: { Authorization: `Key ${k}` }, signal: AbortSignal.timeout(10_000) });
+      return r.status;
+    }),
+  ]);
+  const authSummary = Object.fromEntries(authProbes.map((p) => [p.name, p.status]));
+
   if (!execute) {
-    await fs.writeFile(path.join(outDir, "audit.json"), JSON.stringify({ preflight, existingId: existing?.id?.slice(0, 8) ?? null }, null, 2));
-    safeAnnot("notice", "reel-cert-preflight", "PASS execute=false USD=0");
-    console.log("[reel-cert] Preflight PASS (execute=false, USD 0 gastados).");
+    await fs.writeFile(path.join(outDir, "audit.json"), JSON.stringify({ preflight, authSummary, existingId: existing?.id?.slice(0, 8) ?? null }, null, 2));
+    safeAnnot("notice", "reel-cert-preflight", JSON.stringify({ ok: true, auth: authSummary, existingId: existing?.id?.slice(0, 8) ?? null }));
+    console.log("[reel-cert] Preflight PASS (execute=false, USD 0 gastados).", authSummary);
     return;
   }
+
+  // Fail fast with exact auth statuses before attempting paid generation.
+  if (authSummary.anthropic !== 200) throw new Error(`ANTHROPIC_AUTH_HTTP_${authSummary.anthropic}`);
+  if (authSummary.elevenlabs !== 200) throw new Error(`ELEVENLABS_AUTH_HTTP_${authSummary.elevenlabs}`);
 
   // 1. Generar guion real con Anthropic y validar gancho/retención/Director antes de insertar o gastar en voz/FLUX.
   const targetWords = targetWordsFor(DURATION_SECONDS);
@@ -258,7 +293,7 @@ async function main() {
   const retention = auditReelScriptRetention(script);
   const dirPreflight = directorReelPreflight(script);
   if (dirPreflight.blockers.length > 0) {
-    throw new Error(`DIRECTOR_PREFLIGHT:${dirPreflight.blockers.map((b) => b.code).join(",")}`);
+    throw new Error(`DIRECTOR_PREFLIGHT:${dirPreflight.blockers.map((b) => b.policyClass).join(",")}`);
   }
 
   const requestId = randomUUID();
