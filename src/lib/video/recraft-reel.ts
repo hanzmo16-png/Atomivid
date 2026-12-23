@@ -95,10 +95,12 @@ export function recraftScenePrompt(segment: Pick<ScriptScene, "text" | "visualQu
   return styleNote ? `${prompt} ${styleNote}` : prompt;
 }
 
-export function parseStoredRecraftStyle(raw: unknown): ReelRecraftStyle | null {
+export function parseStoredRecraftStyle(raw: unknown, persistedStyleId?: string | null): ReelRecraftStyle | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
-  const styleId = typeof r.styleId === "string" && isValidStyleId(r.styleId) ? r.styleId : null;
+  const storedStyleId = typeof r.styleId === "string" && isValidStyleId(r.styleId) ? r.styleId : null;
+  const validPersisted = typeof persistedStyleId === "string" && isValidStyleId(persistedStyleId) ? persistedStyleId : null;
+  const styleId = storedStyleId ?? validPersisted;
   const referencePaths = Array.isArray(r.referencePaths) ? r.referencePaths.filter((p): p is string => typeof p === "string").slice(0, RECRAFT_MAX_REFERENCES) : [];
   if (!styleId && referencePaths.length === 0) return null;
   const match = r.match === "precise" || r.match === "flexible" ? r.match : null;

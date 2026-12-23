@@ -125,6 +125,9 @@ test("el prompt no impone estética (nada romano/antiguo); solo la nota del usua
 });
 test("configuración guardada inválida → null (el worker falla claro)", () => {
   assert.equal(parseStoredRecraftStyle({ styleId: null, referencePaths: [] }), null);
+  assert.equal(parseStoredRecraftStyle({ styleId: null, referencePaths: [] }, "bad"), null);
+  assert.deepEqual(parseStoredRecraftStyle({ styleId: null, referencePaths: [] }, "style-12345678"),
+    { styleId: "style-12345678", referencePaths: [], match: null, styleNote: null, onMissingStyleId: "stop" });
   assert.deepEqual(parseStoredRecraftStyle({ styleId: null, referencePaths: ["r/recraft-style/ref-0.png"], match: "flexible" }),
     { styleId: null, referencePaths: ["r/recraft-style/ref-0.png"], match: "flexible", styleNote: null, onMissingStyleId: "stop" });
 });

@@ -21,6 +21,8 @@ import { providerConfigSignature, PROVIDER_CONFIG_PATH } from "../src/lib/ops/pr
 import { cinematicV6Enabled } from "../src/lib/video/long-form/cinematic-v6-access";
 import { canCurateAssets, CURATION_FILE_PATH, decideLink, nextReview, parseCurationFile, proposeAsset, requestedContracts, activeApprovals } from "../src/lib/video/long-form/asset-curation";
 import { assetFingerprint, assetFromProposal, contractKey } from "../src/lib/video/long-form/verified-assets";
+import { imageDimensions, isValidStyleId, recraftImageProvider } from "../src/lib/providers/image/recraft";
+import { persistReelStyleId } from "../src/lib/video/recraft-reel-server";
 import { curationPlanShots } from "../src/lib/video/long-form/curation-plan";
 import { searchCommonsProposals } from "../src/lib/providers/footage/commons";
 import { enqueueScriptJob, retryScriptJob, documentaryLedgerScopeFor } from "../src/lib/video/long-form/script-jobs";
@@ -1043,6 +1045,81 @@ async function modePrepareCuration(supabase: SupabaseClient) {
   }
 }
 
+async function modeBootstrapRecraftStyle(supabase: SupabaseClient) {
+  const requestId = reqEnv("CERT_REQUEST_ID");
+  const { data: row, error } = await supabase
+    .from("video_requests")
+    .select("id,reel_image_source,reel_recraft_style_id")
+    .eq("id", requestId)
+    .single();
+  if (error || !row) throw new Error(`Could not read video_requests ${requestId}: ${error?.message}`);
+  if (row.reel_image_source !== "recraft") throw new Error(`Request is not recraft (${row.reel_image_source})`);
+  if (row.reel_recraft_style_id && isValidStyleId(row.reel_recraft_style_id)) {
+    console.log(`::notice title=v6-recraft-style::${JSON.stringify({ requestId, alreadySet: true, styleId: row.reel_recraft_style_id, costUsd: 0 })}`);
+    return;
+  }
+
+  const { data: blob, error: dlErr } = await supabase.storage.from("videos").download(CURATION_FILE_PATH(requestId));
+  if (dlErr || !blob) throw new Error(`Could not load curation.json: ${dlErr?.message}`);
+  const file = parseCurationFile(JSON.parse(await blob.text()), requestId);
+  const approvals = activeApprovals(file);
+  const candidates = approvals
+    .filter((d) => d.contract.kind === "EVIDENCE")
+    .map((d) => file.assets.find((a) => a.id === d.assetId))
+    .filter((a): a is NonNullable<typeof a> => Boolean(a && ["image/jpeg", "image/png", "image/webp"].includes(a.mime.toLowerCase())));
+  if (candidates.length === 0) throw new Error("No approved bitmap EVIDENCE asset found for Recraft style reference.");
+
+  // Pick a cosmic image (prefer JWST / infrared / CMB / galaxy / nebula over graphs/diagrams).
+  const refAsset =
+    candidates.find((a) => /nebula|galaxy|jwst|infrared|cosmos|star|webb|cmb|planck/i.test(`${a.id} ${a.description ?? ""}`)) ??
+    candidates[0];
+
+  const imgRes = await fetch(refAsset.mediaUrl, {
+    headers: { "User-Agent": "Atomivid/1.0 (documentary style bootstrap; https://atomivid.com)" },
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!imgRes.ok) throw new Error(`Failed downloading reference image: HTTP ${imgRes.status}`);
+  const buf = Buffer.from(await imgRes.arrayBuffer());
+  const dims = imageDimensions(buf);
+  if (!dims) throw new Error("Reference image header unreadable.");
+
+  const ext = dims.type === "image/png" ? "png" : dims.type === "image/webp" ? "webp" : "jpg";
+  const storagePath = `${requestId}/recraft-style/ref-0.${ext}`;
+  const { error: upErr } = await supabase.storage
+    .from("videos")
+    .upload(storagePath, buf, { contentType: dims.type, upsert: true });
+  if (upErr) throw new Error(`Failed uploading style reference: ${upErr.message}`);
+
+  const { data: signed, error: signErr } = await supabase.storage.from("videos").createSignedUrl(storagePath, 3600);
+  if (signErr || !signed?.signedUrl) throw new Error(`Failed signing style reference: ${signErr?.message}`);
+
+  const result = await recraftImageProvider.generateImage({
+    prompt: "Deep cosmos spiral galaxy and luminous nebula in dark space, photorealistic astronomical documentary cinematography, rich depth, natural starlight, strictly zero text, zero labels, zero watermark",
+    aspectRatio: "16:9",
+    maxCostUsd: 0.04,
+    style: { referenceImageUrls: [signed.signedUrl], match: "flexible" },
+  });
+  if (!result.styleId || !isValidStyleId(result.styleId)) {
+    throw new Error(`Recraft completed (job=${result.providerJobId ?? "?"}) without returning a valid style_id; USD ${result.costUsd}.`);
+  }
+  await persistReelStyleId(supabase, requestId, result.styleId);
+  // Save preview output inside request storage (best effort).
+  await supabase.storage
+    .from("videos")
+    .upload(`${requestId}/recraft-style/bootstrap-preview.${result.extension}`, result.buffer, { contentType: result.mimeType, upsert: true })
+    .catch(() => undefined);
+
+  console.log(`::notice title=v6-recraft-style::${JSON.stringify({
+    requestId,
+    alreadySet: false,
+    styleId: result.styleId,
+    providerJobId: result.providerJobId ?? null,
+    costUsd: result.costUsd,
+    refAssetId: refAsset.id.slice(0, 60),
+    dims: `${dims.width}x${dims.height}`,
+  })}`);
+}
+
 async function main() {
   const mode = reqEnv("CERT_MODE");
   const supabase = makeSupabase();
@@ -1050,6 +1127,7 @@ async function main() {
   if (mode === "start-script") return modeStartScript(supabase);
   if (mode === "inspect-and-confirm") return modeInspectAndConfirm(supabase);
   if (mode === "prepare-curation") return modePrepareCuration(supabase);
+  if (mode === "bootstrap-recraft-style") return modeBootstrapRecraftStyle(supabase);
   if (mode === "audit-output") return modeAuditOutput(supabase);
   throw new Error(`Unknown CERT_MODE: ${mode}`);
 }

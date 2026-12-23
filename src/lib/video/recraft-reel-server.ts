@@ -20,7 +20,7 @@ export async function loadReelRecraft(service: SupabaseClient, requestId: string
   }
   const row = data as { reel_image_source?: string | null; reel_recraft_style?: unknown; reel_recraft_style_id?: string | null } | null;
   if (!row || row.reel_image_source !== "recraft") return null;
-  const style = parseStoredRecraftStyle(row.reel_recraft_style);
+  const style = parseStoredRecraftStyle(row.reel_recraft_style, row.reel_recraft_style_id);
   if (!style) throw new Error("La configuración de estilo Recraft de este Reel está incompleta. No se ha cobrado nada.");
   return { style, styleId: row.reel_recraft_style_id ?? style.styleId };
 }
