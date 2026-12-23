@@ -148,10 +148,13 @@ jobs:
           node --import tsx scripts/qa/reconcile-not-charged-postgres.ts
       - name: Full SaaS & Spend suites
         run: |
-          if ! command -v ffmpeg >/dev/null 2>&1 && [ -f node_modules/@ffmpeg-installer/linux-x64/ffmpeg ]; then
+          if [ -f node_modules/@ffmpeg-installer/linux-x64/ffmpeg ]; then
             chmod +x node_modules/@ffmpeg-installer/linux-x64/ffmpeg
-            echo "$PWD/node_modules/@ffmpeg-installer/linux-x64" >> "$GITHUB_PATH"
             export PATH="$PWD/node_modules/@ffmpeg-installer/linux-x64:$PATH"
+          fi
+          if [ -f node_modules/@ffprobe-installer/linux-x64/ffprobe ]; then
+            chmod +x node_modules/@ffprobe-installer/linux-x64/ffprobe
+            export PATH="$PWD/node_modules/@ffprobe-installer/linux-x64:$PATH"
           fi
           run_suite() {
             local label="$1" cmd="$2"
