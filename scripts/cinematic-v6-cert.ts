@@ -159,16 +159,40 @@ async function modePreflight(supabase: SupabaseClient) {
     resolveOwnerUser(supabase).catch((e) => ({ error: e instanceof Error ? e.message : String(e) })),
   ]);
 
-  const { data: policies } = await supabase.from("pi_budget_policies").select("*");
-  const { data: snapshots } = await supabase
-    .from("pi_capacity_snapshots")
-    .select("provider,unit,available,held,health,reliability,checked_at")
-    .order("checked_at", { ascending: false })
-    .limit(50);
+  const targetProviders = ["__global__", "anthropic", "elevenlabs", "recraft", "veo", "openai", "runway"];
+  const { data: policies } = await supabase
+    .from("pi_supply_policies")
+    .select("provider,enabled,unit,unit_cost_usd,daily_cap_usd,monthly_cap_usd,max_daily_calls,timezone,evidence")
+    .in("provider", targetProviders);
 
-  const latestByProvider: Record<string, unknown> = {};
-  for (const s of snapshots ?? []) {
-    if (!latestByProvider[s.provider]) latestByProvider[s.provider] = s;
+  const states: Record<string, unknown> = {};
+  const now = new Date();
+  for (const p of policies ?? []) {
+    if (p.provider !== "__global__") {
+      const { data: st } = await supabase.rpc("pi_supply_state", { p_provider: p.provider });
+      states[p.provider] = st ?? null;
+    }
+    const tz = p.timezone || "America/Cancun";
+    const { periodStart } = await import("../src/lib/supply/readiness");
+    const { data: daySpend } = await supabase.rpc("pi_supply_spend", {
+      p_provider: p.provider === "__global__" ? null : p.provider,
+      p_start: periodStart(tz, "day", now).toISOString(),
+    });
+    const { data: monthSpend } = await supabase.rpc("pi_supply_spend", {
+      p_provider: p.provider === "__global__" ? null : p.provider,
+      p_start: periodStart(tz, "month", now).toISOString(),
+    });
+    states[`${p.provider}:spend`] = { dayUsd: daySpend ?? null, monthUsd: monthSpend ?? null };
+  }
+
+  let jobState: unknown = null;
+  if (process.env.CERT_JOB_ID?.trim()) {
+    const { data: j } = await supabase
+      .from("documentary_script_jobs")
+      .select("id,status,stage,request_id,error_message,retry_count,updated_at")
+      .eq("id", process.env.CERT_JOB_ID.trim())
+      .maybeSingle();
+    jobState = j ?? null;
   }
 
   const ownerSummary =
@@ -186,11 +210,12 @@ async function modePreflight(supabase: SupabaseClient) {
     JSON.stringify(
       {
         checkedAt: new Date().toISOString(),
-        vercelProbe,
+        vercelCommit: (vercelProbe as { body?: { commit?: string } }).body?.commit ?? null,
         elevenProbe,
         owner: ownerSummary,
-        latestCapacitySnapshots: latestByProvider,
-        budgetPolicies: policies ?? [],
+        supplyPolicies: policies ?? [],
+        supplyStates: states,
+        jobState,
       },
       null,
       2,
