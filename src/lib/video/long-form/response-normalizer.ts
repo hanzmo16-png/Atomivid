@@ -160,10 +160,13 @@ export function repairJsonSyntax(src: string, mismatch: "convert" | "drop" = "co
   // string value. A `"` inside a string closes it ONLY when what follows is structurally possible for the
   // enclosing container; otherwise it is the model's own quotation mark and is escaped (`\"`). Every character
   // is kept: the decoded text is exactly what the model wrote. A document still invalid afterwards is refused.
-  const keyAt = (m: number) => {   // `"…` or an unquoted identifier followed by `:` (the unquoted_key shape)
+  const keyAt = (m: number) => {   // `"…`, or an unquoted identifier (optionally with a stray closing `"`) followed by `:`
     if (src[m] === '"') return true;
     let k = m; while (k < src.length && /[\w$]/.test(src[k])) k++;
-    return k > m && /[A-Za-z_$]/.test(src[m]) && src[skipWs(k)] === ":";
+    if (!(k > m && /[A-Za-z_$]/.test(src[m]))) return false;
+    const next = skipWs(k);
+    if (src[next] === ":") return true;
+    return src[next] === '"' && src[skipWs(next + 1)] === ":";
   };
   // Only an unambiguous quotation mark is escaped. A key, or a quote followed by `"` / `:` (a missing comma or
   // colon), keeps the original error: those are structural mistakes, and repairing them could merge two fields.
@@ -233,6 +236,7 @@ export function repairJsonSyntax(src: string, mismatch: "convert" | "drop" = "co
       let k = i; while (k < src.length && /[\w$]/.test(src[k])) k++;
       const m = skipWs(k);
       if (src[m] === ":") { out += `"${src.slice(i, k)}"`; quoted++; i = k - 1; continue; }
+      if (src[m] === '"' && src[skipWs(m + 1)] === ":") { out += `"${src.slice(i, k)}"`; quoted++; i = m; continue; }
     }
     out += c;
   }

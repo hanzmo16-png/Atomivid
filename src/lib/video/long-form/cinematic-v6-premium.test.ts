@@ -518,6 +518,14 @@ test("certification guards: scoped USD 26 budget applies ONLY to its UUID, Eleve
     scriptOutputUsdPer1MTokens: 10,
   });
   assert.ok(reserved > 0, "30-min niche research must pass anthropicReservation cleanly");
+
+  // Regression (real run 22270bfa block 4): half-quoted key `alternates":` right after `"era":""`
+  const { extractJsonDocument } = await import("./response-normalizer");
+  const halfQuoted = '{"visuals":[{"place":"","era":"",alternates":["redshifted light","wavelength expansion"],"beatClass":"PROCESS"}]}';
+  const parsed = extractJsonDocument(halfQuoted) as { visuals: Array<{ era: string; alternates: string[]; beatClass: string }> };
+  assert.equal(parsed.visuals[0].era, "");
+  assert.deepEqual(parsed.visuals[0].alternates, ["redshifted light", "wavelength expansion"]);
+  assert.equal(parsed.visuals[0].beatClass, "PROCESS");
 });
 
 
