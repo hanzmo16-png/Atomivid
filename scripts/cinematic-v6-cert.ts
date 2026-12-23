@@ -1010,10 +1010,11 @@ async function modeAuditOutput(supabase: SupabaseClient) {
       avgCorner, avgCenter, darkCornerCount, madOnOldCollide: madSamples,
     }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
 
-    // Run tsc --noEmit + targeted regression tests directly in CI runner (sandbox lacks local node_modules).
+    // Full TypeScript verification including Next.js generated LayoutProps types.
+    const typegenRun = runBin("npx", ["next", "typegen"]);
     const tscRun = runBin("npx", ["tsc", "--noEmit"]);
     const tscErrs = `${tscRun.stdout}\n${tscRun.stderr}`.split("\n").filter((l) => /error TS/i.test(l)).slice(0, 6).join(" | ");
-    console.log(`::notice title=v6-tsc::${JSON.stringify({ exit: tscRun.status, errs: tscErrs.slice(0, 820) }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
+    console.log(`::notice title=v6-tsc::${JSON.stringify({ typegen: typegenRun.status, exit: tscRun.status, errs: tscErrs.slice(0, 780) }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
 
     const testEnv = { ...process.env, ATOMIVID_RUNTIME: "test" };
     delete (testEnv as Record<string, string | undefined>).SUPABASE_SERVICE_ROLE_KEY;
@@ -1030,11 +1031,12 @@ async function modeAuditOutput(supabase: SupabaseClient) {
     const summaryLine = allLines.filter((l) => /pass \d+|fail \d+|tests \d+/i.test(l)).slice(-4);
     console.log(`::notice title=v6-unit-tests::${JSON.stringify({ exit: testRes.status, summary: summaryLine, fails }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
 
-    // 2. Check exact gap eligibility (non-IDENTITY, non-EVIDENCE, non-schematic).
+    // 2. Check exact gap eligibility + identify the exact protected gap shot.
     const { recreationEligible } = await import("../src/lib/video/long-form/image-priority");
     const gapIds = new Set((vr.scenes ?? []).filter((sc) => sc.gap).map((sc) => sc.shotId));
     let eligCount = 0;
     let protCount = 0;
+    const protShots: Array<Record<string, unknown>> = [];
     if (isLongFormScriptJson(row.script_json)) {
       const beats = row.script_json.beats as (ProductionPlanBeatInput & { purpose?: string })[];
       const topic = row.script_json.topic || row.topic || DEFAULT_TOPIC;
@@ -1050,12 +1052,18 @@ async function modeAuditOutput(supabase: SupabaseClient) {
         const shots = curationPlanShots(beats, topic, computed.plan);
         for (const s of shots) {
           if (!gapIds.has(s.id)) continue;
-          if (recreationEligible({ type: "ken_burns_image", anchoredVisual: s.anchoredVisual as never })) eligCount++;
-          else protCount++;
+          if (recreationEligible({ type: "ken_burns_image", anchoredVisual: s.anchoredVisual as never })) {
+            eligCount++;
+          } else {
+            protCount++;
+            const av = (s.anchoredVisual ?? {}) as Record<string, unknown>;
+            protShots.push({ id: s.id, kind: av.kind ?? null, beatClass: av.beatClass ?? null, desc: String(av.description ?? "").slice(0, 90) });
+          }
         }
       }
     }
-    console.log(`::notice title=v6-gap-eligibility::${JSON.stringify({ gaps: gapIds.size, eligCount, protCount, matchedInPlan: eligCount + protCount })}`);
+    const fullBleedCached = recraftWith256.filter((r) => (r.cornerMean ?? 0) >= 20 || (r.centerMean ?? 0) <= 80).length;
+    console.log(`::notice title=v6-gap-eligibility::${JSON.stringify({ gaps: gapIds.size, eligCount, protCount, protShots: protShots.slice(0, 3), fullBleedCached, ovalCached: recraftWith256.length - fullBleedCached }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
   }
 
   // Full 11-contract audit already captured in run 51420249529 (omitted from notices to stay <= 10).
@@ -1174,23 +1182,73 @@ async function modePrepareCuration(supabase: SupabaseClient) {
   };
   const prunedCount = beforePrune - file.proposals.length;
 
-  // Direct Commons API lookup by exact canonical filenames (still passes full license, >=1280 px, and curator approval gates).
   const { COMMONS_API, proposalFromCommonsPage } = await import("../src/lib/providers/footage/commons");
-  const EXACT_PORTRAIT_FILES: Record<string, string[]> = {
-    "IDENTITY:edwin hubble": [
-      "File:Studio portrait photograph of Edwin Powell Hubble (cropped).JPG",
-      "File:Studio portrait photograph of Edwin Powell Hubble.JPG",
-      "File:Edwin Hubble 1931.jpg",
-      "File:Edwin_Hubble.jpg",
-      "File:Edwin_Powell_Hubble_portrait.jpg",
-    ],
-    "IDENTITY:vera rubin": [
-      "File:Vera Rubin.jpg",
-      "File:Vera C. Rubin 2013.jpg",
-      "File:Vera Rubin 1974.jpg",
-      "File:Vera_Rubin_astronomer.jpg",
-      "File:Vera_Rubin_measuring_spectra.jpg",
-    ],
+  const UA = { "User-Agent": "Atomivid/1.0 (documentary research; https://atomivid.com)" };
+
+  // Fetch verbatim Commons credit metadata for Hawking & Antennae Galaxies (for complete legal attribution).
+  const creditCheckTitles = [
+    "File:Physicist Stephen Hawking in Zero Gravity NASA.jpg",
+    "File:Antennae galaxies xl.jpg",
+    "File:Cosmic Microwave Background (CMB).jpeg",
+    "File:Michael Turner2011.jpg",
+  ];
+  const metaNotes: Array<Record<string, unknown>> = [];
+  try {
+    const mp = new URLSearchParams({ action: "query", format: "json", redirects: "1", titles: creditCheckTitles.join("|"), prop: "imageinfo", iiprop: "url|size|extmetadata" });
+    const mr = await fetch(`${COMMONS_API}?${mp}`, { headers: UA });
+    if (mr.ok) {
+      const mb = (await mr.json()) as { query?: { pages?: Record<string, { title: string; imageinfo?: { width?: number; height?: number; extmetadata?: Record<string, { value?: string } | undefined> }[] }> } };
+      const st = (s?: string) => (s ?? "").replace(/<[^>]*>/g, " ").replace(/&[a-z]+;/gi, " ").replace(/\s+/g, " ").trim();
+      for (const pg of Object.values(mb.query?.pages ?? {})) {
+        const em = pg.imageinfo?.[0]?.extmetadata ?? {};
+        metaNotes.push({
+          t: pg.title.replace(/^File:/, "").slice(0, 34),
+          lic: st(em.LicenseShortName?.value).slice(0, 18),
+          art: st(em.Artist?.value).slice(0, 48),
+          attr: st(em.Attribution?.value).slice(0, 48),
+          cr: st(em.Credit?.value).slice(0, 48),
+        });
+      }
+    }
+  } catch { /* ignore */ }
+
+  type RawPage = { title: string; missing?: string; imageinfo?: { url?: string; descriptionurl?: string; width?: number; height?: number; mime?: string; extmetadata?: Record<string, { value?: string } | undefined> }[] };
+  async function fetchCategoryFiles(cat: string): Promise<RawPage[]> {
+    const p = new URLSearchParams({
+      action: "query", format: "json", generator: "categorymembers",
+      gcmtitle: cat, gcmtype: "file", gcmlimit: "50",
+      prop: "imageinfo", iiprop: "url|size|mime|extmetadata",
+    });
+    const r = await fetch(`${COMMONS_API}?${p}`, { headers: UA });
+    if (!r.ok) return [];
+    const b = (await r.json()) as { query?: { pages?: Record<string, RawPage> } };
+    return Object.values(b.query?.pages ?? {});
+  }
+  async function fetchSearchFiles(q: string): Promise<RawPage[]> {
+    const p = new URLSearchParams({
+      action: "query", format: "json", generator: "search",
+      gsrsearch: `${q} filetype:bitmap`, gsrnamespace: "6", gsrlimit: "40",
+      prop: "imageinfo", iiprop: "url|size|mime|extmetadata",
+    });
+    const r = await fetch(`${COMMONS_API}?${p}`, { headers: UA });
+    if (!r.ok) return [];
+    const b = (await r.json()) as { query?: { pages?: Record<string, RawPage> } };
+    return Object.values(b.query?.pages ?? {});
+  }
+
+  const PORTRAIT_SPECS: Record<string, { cats: string[]; searches: string[]; reqRe: RegExp; rejectRe: RegExp }> = {
+    "IDENTITY:edwin hubble": {
+      cats: ["Category:Edwin Hubble", "Category:Edwin Powell Hubble"],
+      searches: ["Edwin Hubble", "Edwin Powell Hubble", "Edwin P. Hubble"],
+      reqRe: /\bhubble\b/i,
+      rejectRe: /\b(house|home|telescope|nebula|memorial|bridge|street|plaque|grave|replica|space\s+telescope|heritage|aldrin|apollo|galaxy|deep\s+field|diagram|graph|velocity|relation|constant|stamp|coin|bust|statue|painting|drawing|caricature|chart|plot|map|book|signature|letter|manuscript|note|observatory|building|dome|lawn|garden)\b/i,
+    },
+    "IDENTITY:vera rubin": {
+      cats: ["Category:Vera Rubin", "Category:Vera C. Rubin"],
+      searches: ["Vera Rubin", "Vera C. Rubin", "Vera Cooper Rubin", "Vera Rubin Medal"],
+      reqRe: /\brubin\b/i,
+      rejectRe: /\b(observatory|telescope|snow|building|site|dome|construction|aerial|ridge|summit|mashpee|accounts|dpla|diagram|graph|curve|rotation|galaxy|plaque|stamp|coin|poster|logo|award\s+list|chart|plot|cerro|pachon|chile|lsst|mirror|camera|construction)\b/i,
+    },
   };
 
   let idx = 0;
@@ -1201,52 +1259,68 @@ async function modePrepareCuration(supabase: SupabaseClient) {
     idx++;
     const label = req.contract.kind === "IDENTITY" ? req.contract.name : req.contract.proposition.slice(0, 70);
     const existingProposals = file.proposals.filter((p) => contractKey(p.contract) === key).length;
-    const exactTitles = EXACT_PORTRAIT_FILES[key];
-    if (!exactTitles) {
+    const spec = PORTRAIT_SPECS[key];
+    if (!spec) {
       reportItems.push({ idx, kind: req.contract.kind, label, shotCount: req.shotIds.length, approved: approvedKeys.has(key), existingProposals, addedProposals: 0, queriesTried: [], rejectedSample: [], error: null });
       continue;
     }
 
     let added = 0;
     const rejectedSample: string[] = [];
-    let queryError: string | null = null;
-    try {
-      const params = new URLSearchParams({
-        action: "query", format: "json", redirects: "1",
-        titles: exactTitles.join("|"),
-        prop: "imageinfo", iiprop: "url|size|mime|extmetadata",
-      });
-      const res = await fetch(`${COMMONS_API}?${params}`, { headers: { "User-Agent": "Atomivid/1.0 (documentary research; https://atomivid.com)" } });
-      if (!res.ok) throw new Error(`Commons HTTP ${res.status}`);
-      const body = (await res.json()) as { query?: { pages?: Record<string, { title: string; missing?: string; imageinfo?: { url?: string; descriptionurl?: string; width?: number; height?: number; mime?: string; extmetadata?: Record<string, { value?: string } | undefined> }[] }> } };
-      for (const page of Object.values(body.query?.pages ?? {})) {
-        if ("missing" in page) { exactDiag.push({ k: key, t: page.title.slice(0, 38), r: "missing" }); continue; }
-        const pOut = proposalFromCommonsPage(page);
-        if (!("proposal" in pOut)) { exactDiag.push({ k: key, t: page.title.slice(0, 38), r: pOut.rejected.slice(0, 50) }); rejectedSample.push(`${page.title}: ${pOut.rejected}`); continue; }
-        const prop = pOut.proposal;
-        const converted = assetFromProposal(prop);
-        if (!("asset" in converted)) { exactDiag.push({ k: key, t: page.title.slice(0, 38), r: "convert_fail" }); continue; }
-        const cred = (converted.asset.creditText || converted.asset.creator || "").trim();
-        if (file.proposals.some((p) => p.assetId === converted.asset.id && contractKey(p.contract) === key)) continue;
-        const out = proposeAsset(file, { asset: converted.asset, contractKey: key, origin: "commons", now: new Date().toISOString() }, requested);
-        if ("file" in out && out.file.proposals.length > file.proposals.length) {
-          file = out.file;
-          added++;
-          totalAdded++;
-          addedList.push({
-            k: key.slice(0, 26),
-            file: prop.title.replace(/^File:/, "").slice(0, 48),
-            lic: converted.asset.rights.kind,
-            wh: `${converted.asset.width}x${converted.asset.height}`,
-            cred: cred.replace(/[\r\n]+/g, " ").replace(/https?:\/\/\S+/g, "").slice(0, 44),
-          });
-        }
-      }
-    } catch (e) {
-      queryError = e instanceof Error ? e.message.slice(0, 120) : "lookup failed";
+    const seenTitles = new Set<string>();
+    const pages: RawPage[] = [];
+    for (const c of spec.cats) {
+      const got = await fetchCategoryFiles(c).catch(() => []);
+      for (const pg of got) if (!seenTitles.has(pg.title)) { seenTitles.add(pg.title); pages.push(pg); }
+      await new Promise((r) => setTimeout(r, 200));
     }
-    if (added === 0) exactDiag.push({ k: key, t: "fallback", r: `added=0 err=${queryError ?? "none"}` });
-    reportItems.push({ idx, kind: req.contract.kind, label, shotCount: req.shotIds.length, approved: approvedKeys.has(key), existingProposals, addedProposals: added, queriesTried: exactTitles, rejectedSample: rejectedSample.slice(0, 3), error: queryError });
+    for (const s of spec.searches) {
+      const got = await fetchSearchFiles(s).catch(() => []);
+      for (const pg of got) if (!seenTitles.has(pg.title)) { seenTitles.add(pg.title); pages.push(pg); }
+      await new Promise((r) => setTimeout(r, 200));
+    }
+
+    // Track best candidates including any rejected by size/license so we report exact Commons availability.
+    const nearMisses: string[] = [];
+    for (const page of pages) {
+      const info = page.imageinfo?.[0];
+      const em = info?.extmetadata ?? {};
+      const desc = (em.ImageDescription?.value ?? "").replace(/<[^>]*>/g, " ").slice(0, 120);
+      const hay = `${page.title} ${desc}`;
+      if (!spec.reqRe.test(hay) || spec.rejectRe.test(hay)) continue;
+      // Extra guard for Vera Rubin: require "vera" somewhere in title or description.
+      if (key === "IDENTITY:vera rubin" && !/\bvera\b/i.test(hay)) continue;
+      // Extra guard for Edwin Hubble: require "edwin" or "e. p." or "e.p." in title or description.
+      if (key === "IDENTITY:edwin hubble" && !/\b(edwin|e\.\s*p\.?)\b/i.test(hay)) continue;
+
+      const pOut = proposalFromCommonsPage(page);
+      if (!("proposal" in pOut)) {
+        if (nearMisses.length < 4) nearMisses.push(`${page.title.replace(/^File:/, "").slice(0, 32)} (${info?.width ?? 0}x${info?.height ?? 0}: ${pOut.rejected.slice(0, 28)})`);
+        rejectedSample.push(`${page.title}: ${pOut.rejected}`);
+        continue;
+      }
+      if (added >= 3) continue;
+      const prop = pOut.proposal;
+      const converted = assetFromProposal(prop);
+      if (!("asset" in converted)) continue;
+      if (file.proposals.some((p) => p.assetId === converted.asset.id && contractKey(p.contract) === key)) continue;
+      const out = proposeAsset(file, { asset: converted.asset, contractKey: key, origin: "commons", now: new Date().toISOString() }, requested);
+      if ("file" in out && out.file.proposals.length > file.proposals.length) {
+        file = out.file;
+        added++;
+        totalAdded++;
+        const cred = (converted.asset.creditText || converted.asset.creator || "").replace(/[\r\n]+/g, " ").replace(/https?:\/\/\S+/g, "").slice(0, 44);
+        addedList.push({
+          k: key.slice(0, 24),
+          file: prop.title.replace(/^File:/, "").slice(0, 44),
+          lic: converted.asset.rights.kind,
+          wh: `${converted.asset.width}x${converted.asset.height}`,
+          cred,
+        });
+      }
+    }
+    exactDiag.push({ k: key, scanned: pages.length, added, nearMisses });
+    reportItems.push({ idx, kind: req.contract.kind, label, shotCount: req.shotIds.length, approved: approvedKeys.has(key), existingProposals, addedProposals: added, queriesTried: [...spec.cats, ...spec.searches], rejectedSample: rejectedSample.slice(0, 3), error: null });
   }
 
   if (writeProposals && (totalAdded > 0 || prunedCount > 0)) {
@@ -1260,7 +1334,7 @@ async function modePrepareCuration(supabase: SupabaseClient) {
   const summary = {
     requestId,
     writeProposals,
-    savedToStorage: writeProposals && totalAdded > 0,
+    savedToStorage: writeProposals && (totalAdded > 0 || prunedCount > 0),
     totalContracts: reportItems.length,
     alreadyApproved: reportItems.filter((i) => i.approved).length,
     withCandidates: reportItems.filter((i) => !i.approved && i.existingProposals + i.addedProposals > 0).length,
@@ -1269,22 +1343,24 @@ async function modePrepareCuration(supabase: SupabaseClient) {
     totalProposalsInFile: file.proposals.length,
     totalDecisionsInFile: file.decisions.length,
   };
-  await fs.writeFile(path.join(outDir, "curation-prep.json"), JSON.stringify({ summary, addedList, items: reportItems }, null, 2));
-  console.log("CERT_CURATION_PREP", JSON.stringify({ summary, addedList, items: reportItems }, null, 2));
+  await fs.writeFile(path.join(outDir, "curation-prep.json"), JSON.stringify({ summary, metaNotes, addedList, exactDiag, items: reportItems }, null, 2));
+  console.log("CERT_CURATION_PREP", JSON.stringify({ summary, metaNotes, addedList, exactDiag }, null, 2));
 
   const annot = (title: string, data: unknown) => {
     const clean = JSON.stringify(data).replace(/[\r\n]+/g, " ").replace(/https?:\/\/\S+/g, "[url]").slice(0, 950);
     console.log(`::notice title=${title}::${clean}`);
   };
   annot("v6-curation-summary", { ...summary, prunedCount });
-  for (let i = 0; i < addedList.length; i += 4) {
-    annot(`v6-new-candidates-${i + 1}`, addedList.slice(i, i + 4));
+  for (let i = 0; i < addedList.length; i += 3) {
+    annot(`v6-new-portraits-${i + 1}`, addedList.slice(i, i + 3));
   }
-  if (exactDiag.length > 0) annot("v6-exact-diag", exactDiag.slice(0, 8));
+  if (exactDiag.length > 0) annot("v6-portrait-scan", exactDiag);
+  if (metaNotes.length > 0) annot("v6-credit-meta", metaNotes);
 }
 
 async function modeBootstrapRecraftStyle(supabase: SupabaseClient) {
   const requestId = reqEnv("CERT_REQUEST_ID");
+  const createFullBleedV2 = process.env.CERT_EXECUTE === "true";
   const { data: row, error } = await supabase
     .from("video_requests")
     .select("id,reel_image_source,reel_recraft_style_id")
@@ -1292,8 +1368,163 @@ async function modeBootstrapRecraftStyle(supabase: SupabaseClient) {
     .single();
   if (error || !row) throw new Error(`Could not read video_requests ${requestId}: ${error?.message}`);
   if (row.reel_image_source !== "recraft") throw new Error(`Request is not recraft (${row.reel_image_source})`);
-  if (row.reel_recraft_style_id && isValidStyleId(row.reel_recraft_style_id)) {
+  if (row.reel_recraft_style_id && isValidStyleId(row.reel_recraft_style_id) && !createFullBleedV2) {
     console.log(`::notice title=v6-recraft-style::${JSON.stringify({ requestId, alreadySet: true, styleId: row.reel_recraft_style_id, costUsd: 0 })}`);
+    return;
+  }
+
+  // Idempotent V2 full-bleed style + 3 real sample checks (never touches immutable DB column reel_recraft_style_id).
+  const manifestPath = `${requestId}/recraft-style-v2/manifest.json`;
+  if (createFullBleedV2) {
+    const existing = await supabase.storage.from("videos").download(manifestPath);
+    if (!existing.error && existing.data) {
+      const m = JSON.parse(await existing.data.text()) as Record<string, unknown>;
+      console.log(`::notice title=v6-style-v2::${JSON.stringify({ cached: true, ...m }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
+      return;
+    }
+
+    const sharp = (await import("sharp")).default;
+    const { dhash256Image, hammingHex } = await import("../src/lib/video/long-form/asset-identity");
+    const { checkGeneratedImage } = await import("../src/lib/video/long-form/generated-image-qc");
+    const { COMMONS_API } = await import("../src/lib/providers/footage/commons");
+    const UA = { "User-Agent": "Atomivid/1.0 (documentary style v2; https://atomivid.com)" };
+
+    // Pick a FULL-BLEED astronomical photo (never CMB oval!) by measuring its 4 corners directly.
+    const refCandidates = [
+      "File:Swirling Star Trails Over Yepun.jpg",
+      "File:Antennae galaxies xl.jpg",
+      "File:Antennae Galaxies reloaded.jpg",
+    ];
+    let chosenBuf: Buffer | null = null;
+    let chosenTitle = "";
+    let chosenCorner = 0;
+    const p = new URLSearchParams({ action: "query", format: "json", redirects: "1", titles: refCandidates.join("|"), prop: "imageinfo", iiprop: "url|size|mime" });
+    const mr = await fetch(`${COMMONS_API}?${p}`, { headers: UA });
+    if (!mr.ok) throw new Error(`Commons HTTP ${mr.status}`);
+    const mb = (await mr.json()) as { query?: { pages?: Record<string, { title: string; imageinfo?: { url?: string; width?: number; height?: number; mime?: string }[] }> } };
+    const pages = Object.values(mb.query?.pages ?? {});
+    for (const title of refCandidates) {
+      const pg = pages.find((x) => x.title === title);
+      const url = pg?.imageinfo?.[0]?.url;
+      if (!url) continue;
+      const ir = await fetch(url, { headers: UA, signal: AbortSignal.timeout(30_000) });
+      if (!ir.ok) continue;
+      const rawBuf = Buffer.from(await ir.arrayBuffer());
+      // Downscale slightly if > 4.5 MB to satisfy Recraft 5 MB reference limit.
+      const refBuf = rawBuf.byteLength > 4_000_000
+        ? await sharp(rawBuf).resize({ width: 1920, withoutEnlargement: true }).jpeg({ quality: 90 }).toBuffer()
+        : rawBuf;
+      const rgb = await sharp(refBuf).resize(32, 18, { fit: "fill" }).removeAlpha().raw().toBuffer();
+      const lum = (x: number, y: number) => { const idx = (y * 32 + x) * 3; return (rgb[idx] + rgb[idx + 1] + rgb[idx + 2]) / 3; };
+      const cMean = (lum(0, 0) + lum(31, 0) + lum(0, 17) + lum(31, 17)) / 4;
+      chosenBuf = refBuf;
+      chosenTitle = title;
+      chosenCorner = +cMean.toFixed(1);
+      // Prefer Swirling Star Trails Over Yepun (true full-bleed night sky photo over deep-space black crop).
+      if (/Yepun/i.test(title)) break;
+    }
+    if (!chosenBuf) throw new Error("No full-bleed cosmic reference image could be downloaded.");
+    const dims = imageDimensions(chosenBuf);
+    if (!dims) throw new Error("Full-bleed reference image header unreadable.");
+
+    const refExt = dims.type === "image/png" ? "png" : dims.type === "image/webp" ? "webp" : "jpg";
+    const refPath = `${requestId}/recraft-style-v2/ref-0.${refExt}`;
+    const { error: upErr } = await supabase.storage.from("videos").upload(refPath, chosenBuf, { contentType: dims.type, upsert: true });
+    if (upErr) throw new Error(`Failed uploading v2 style ref: ${upErr.message}`);
+    const { data: signed, error: signErr } = await supabase.storage.from("videos").createSignedUrl(refPath, 3600);
+    if (signErr || !signed?.signedUrl) throw new Error(`Failed signing v2 style ref: ${signErr?.message}`);
+
+    // 1. Create the new full-bleed Recraft V4 style (~USD 0.04).
+    const styleCall = await recraftImageProvider.generateImage({
+      prompt: "Wide full-bleed 16:9 photorealistic astronomical documentary cinematography, deep galaxy cluster glowing across the entire frame edge to edge, natural filmic lighting, rich depth, zero borders, zero oval framing, zero vignette mask, zero text, zero labels, zero watermark",
+      aspectRatio: "16:9",
+      maxCostUsd: 0.05,
+      style: { referenceImageUrls: [signed.signedUrl], match: "flexible" },
+    });
+    if (!styleCall.styleId || !isValidStyleId(styleCall.styleId)) {
+      throw new Error(`Recraft V2 completed without valid style_id (job=${styleCall.providerJobId ?? "?"}, cost=${styleCall.costUsd})`);
+    }
+    const newStyleId = styleCall.styleId;
+    await supabase.storage.from("videos").upload(`${requestId}/recraft-style-v2/bootstrap.${styleCall.extension}`, styleCall.buffer, { contentType: styleCall.mimeType, upsert: true }).catch(() => undefined);
+
+    // 2. Generate 3 REAL diverse documentary sample images (~3 × USD 0.035 = USD 0.105) to verify quality BEFORE bulk fill.
+    const samplePrompts = [
+      "Full-bleed widescreen photorealistic space observatory dome under a rich Milky Way night sky in the Atacama desert, stars reaching every edge and corner of the frame, documentary film look, zero text, zero watermark, zero oval frame",
+      "Full-bleed widescreen photorealistic close-up of golden and blue cosmic dust pillars inside a star-forming nebula filling the entire 16:9 frame edge to edge, rich contrast, deep space documentary photography, zero text, zero watermark, zero borders",
+      "Full-bleed widescreen photorealistic deep-field view of luminous spiral and elliptical galaxies distributed evenly edge to edge across the entire 16:9 frame, astronomical observatory cinematography, zero text, zero watermark, zero vignette mask",
+    ];
+    const samples: Array<Record<string, unknown>> = [];
+    const sampleHashes: string[] = [];
+    const sampleRgbs: Buffer[] = [];
+    let totalUsd = styleCall.costUsd;
+
+    const inspectImg = async (buf: Buffer, mimeType: string, ext: string, costUsd: number, jobId: string | undefined, label: string) => {
+      const rgb32 = await sharp(buf).resize(32, 18, { fit: "fill" }).removeAlpha().raw().toBuffer();
+      const lum = (x: number, y: number) => { const idx = (y * 32 + x) * 3; return (rgb32[idx] + rgb32[idx + 1] + rgb32[idx + 2]) / 3; };
+      const cornerMean = +(((lum(0, 0) + lum(31, 0) + lum(0, 17) + lum(31, 17)) / 4).toFixed(1));
+      const centerMean = +(((lum(15, 8) + lum(16, 8) + lum(15, 9) + lum(16, 9)) / 4).toFixed(1));
+      const h256 = await dhash256Image(buf);
+      const d = imageDimensions(buf);
+      const qc = await checkGeneratedImage({ buffer: buf, width: d?.width, height: d?.height }, "16:9");
+      sampleHashes.push(h256);
+      sampleRgbs.push(rgb32);
+      samples.push({
+        label,
+        jobId: jobId ?? null,
+        costUsd,
+        wh: d ? `${d.width}x${d.height}` : "?",
+        bytes: buf.byteLength,
+        cornerMean,
+        centerMean,
+        ovalFlag: cornerMean < 20 && centerMean > 80,
+        qcOk: qc.passed,
+      });
+    };
+
+    await inspectImg(styleCall.buffer, styleCall.mimeType, styleCall.extension, styleCall.costUsd, styleCall.providerJobId, "bootstrap");
+
+    for (let i = 0; i < samplePrompts.length; i++) {
+      const res = await recraftImageProvider.generateImage({
+        prompt: samplePrompts[i],
+        aspectRatio: "16:9",
+        maxCostUsd: 0.04,
+        style: { styleId: newStyleId, referenceImageUrls: [], match: "flexible" },
+      });
+      totalUsd += res.costUsd;
+      await supabase.storage.from("videos").upload(`${requestId}/recraft-style-v2/sample-${i + 1}.${res.extension}`, res.buffer, { contentType: res.mimeType, upsert: true });
+      await inspectImg(res.buffer, res.mimeType, res.extension, res.costUsd, res.providerJobId, `sample-${i + 1}`);
+    }
+
+    let minPairD256 = 256;
+    const madPairs: number[] = [];
+    for (let a = 0; a < sampleHashes.length; a++) {
+      for (let b = a + 1; b < sampleHashes.length; b++) {
+        const d = hammingHex(sampleHashes[a], sampleHashes[b]);
+        if (d < minPairD256) minPairD256 = d;
+        let s = 0;
+        for (let q = 0; q < sampleRgbs[a].length; q++) s += Math.abs(sampleRgbs[a][q] - sampleRgbs[b][q]);
+        madPairs.push(+(s / sampleRgbs[a].length).toFixed(1));
+      }
+    }
+
+    const manifest = {
+      requestId,
+      createdAt: new Date().toISOString(),
+      newStyleId,
+      refTitle: chosenTitle,
+      refDims: `${dims.width}x${dims.height}`,
+      refCornerMean: chosenCorner,
+      totalUsd: +totalUsd.toFixed(4),
+      minPairD256,
+      madPairs,
+      ovalCount: samples.filter((s) => s.ovalFlag).length,
+      qcPassCount: samples.filter((s) => s.qcOk).length,
+      samples,
+    };
+    await supabase.storage.from("videos").upload(manifestPath, Buffer.from(JSON.stringify(manifest, null, 2)), { contentType: "application/json", cacheControl: "0", upsert: true });
+    console.log("CERT_STYLE_V2", JSON.stringify(manifest, null, 2));
+    console.log(`::notice title=v6-style-v2::${JSON.stringify({ newStyleId, refTitle: chosenTitle, refCornerMean: chosenCorner, totalUsd: manifest.totalUsd, minPairD256, madPairs, ovalCount: manifest.ovalCount, qcPassCount: manifest.qcPassCount }).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
+    console.log(`::notice title=v6-style-v2-samples::${JSON.stringify(samples).replace(/[\r\n]+/g, " ").slice(0, 950)}`);
     return;
   }
 
@@ -1307,7 +1538,6 @@ async function modeBootstrapRecraftStyle(supabase: SupabaseClient) {
     .filter((a): a is NonNullable<typeof a> => Boolean(a && ["image/jpeg", "image/png", "image/webp"].includes(a.mime.toLowerCase())));
   if (candidates.length === 0) throw new Error("No approved bitmap EVIDENCE asset found for Recraft style reference.");
 
-  // Pick a cosmic image (prefer JWST / infrared / CMB / galaxy / nebula over graphs/diagrams).
   const refAsset =
     candidates.find((a) => /nebula|galaxy|jwst|infrared|cosmos|star|webb|cmb|planck/i.test(`${a.id} ${a.description ?? ""}`)) ??
     candidates[0];
@@ -1341,7 +1571,6 @@ async function modeBootstrapRecraftStyle(supabase: SupabaseClient) {
     throw new Error(`Recraft completed (job=${result.providerJobId ?? "?"}) without returning a valid style_id; USD ${result.costUsd}.`);
   }
   await persistReelStyleId(supabase, requestId, result.styleId);
-  // Save preview output inside request storage (best effort).
   await supabase.storage
     .from("videos")
     .upload(`${requestId}/recraft-style/bootstrap-preview.${result.extension}`, result.buffer, { contentType: result.mimeType, upsert: true })

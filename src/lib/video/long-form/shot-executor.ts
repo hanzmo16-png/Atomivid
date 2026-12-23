@@ -199,7 +199,7 @@ export type ShotExecutionDeps = {
   /** V6: tono emocional por beatId para modular dirección de fotografía. */
   beatEmotionalTone?: Record<string, string>;
   /** Explicit single-request owner-authorized Recraft V4 gap fill for unverified recreation-eligible scenes. */
-  gapFill?: { reserve(shotId: string): Promise<boolean>; release(shotId: string): Promise<void> };
+  gapFill?: { reserve(shotId: string): Promise<boolean>; release(shotId: string): Promise<void>; styleId?: string };
 };
 
 /** Qué recurso ocupa la escena y por qué (insumo del informe previo al render). */
@@ -482,8 +482,10 @@ async function resolveAiImage(shot: AllocatedShot, deps: ShotExecutionDeps, opts
   if (strict && existing?.status === "QC_REJECTED" && qcRejections > MAX_QC_REGENERATIONS) {
     throw new ChosenImageProviderError(shot.id, "la imagen generada no pasó el control automático tras regenerarla", false, false, false);
   }
-  // Read BEFORE reserving: a poisoned style context stops here without holding a budget slot.
-  const style = strict?.current();
+  const baseStyle = strict?.current();
+  const style = opts?.gapFill && deps.gapFill?.styleId
+    ? { styleId: deps.gapFill.styleId, referenceImageUrls: [], match: baseStyle?.match ?? "flexible" }
+    : baseStyle;
   const realUsd = Math.max(deps.units.imageUsd, deps.conservativeImageUsd ?? deps.units.imageUsd);
   const usingGapFill = Boolean(opts?.gapFill && deps.gapFill);
   if (!resuming) {

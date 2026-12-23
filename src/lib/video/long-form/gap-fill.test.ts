@@ -32,8 +32,14 @@ test("GapFillBudget is idempotent per shot, enforces maxExtraImages, never widen
   await b.release("shot-2");
   assert.equal(await b.reserve("shot-3"), true, "slot freed only after zero-charge release");
 
-  const reopened = await GapFillBudget.open(store, { ...cfg, maxExtraImages: 50, maxTotalUsd: 30 });
+  const reopened = await GapFillBudget.open(store, { ...cfg, maxExtraImages: 50, maxTotalUsd: 30, styleId: "fullbleed-style-1234" });
   assert.equal(reopened.snapshot().maxExtraImages, 2, "never widens existing cap");
   assert.equal(reopened.snapshot().maxTotalUsd, 26, "never widens existing total USD ceiling");
+  assert.equal(reopened.styleId, "fullbleed-style-1234");
   assert.equal(await reopened.reserve("shot-4"), false);
+
+  const withStyle = parseScopedGapFill(`${REQ_A}:164:27:0.18:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee`, REQ_A);
+  assert.equal(withStyle?.styleId, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+  assert.equal(withStyle?.externalFixedUsd, 0.18);
+  assert.equal(withStyle?.maxTotalUsd, 27);
 });

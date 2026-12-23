@@ -20,19 +20,22 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { MAX_SCOPED_REQUEST_BUDGET_USD } from "./cost";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const STYLE_ID_RE = /^[A-Za-z0-9-]{8,64}$/;
 const MAX_ALLOWED_EXTRA_IMAGES = 250;
 
 export type ScopedGapFillConfig = {
   requestId: string;
   maxExtraImages: number;
   maxTotalUsd: number;
-  /** Non-ledger spend already incurred for this request (e.g. Recraft style bootstrap USD 0.04). */
+  /** Non-ledger spend already incurred for this request (e.g. Recraft style bootstrap + sample checks). */
   externalFixedUsd: number;
+  /** Optional replacement full-bleed Recraft style_id used strictly for gap-fill shots (never mutates DB trigger column). */
+  styleId?: string;
 };
 
 /**
  * Parses `LONG_FORM_RECRAFT_GAP_FILL`:
- *   "<uuid>:<maxExtraImages>:<maxTotalUsd>[:<externalFixedUsd>]"
+ *   "<uuid>:<maxExtraImages>:<maxTotalUsd>[:<externalFixedUsd>[:<styleId>]]"
  * Comma/semicolon separated for multiple independent requests.
  */
 export function parseScopedGapFill(
@@ -45,13 +48,14 @@ export function parseScopedGapFill(
     const trimmed = entry.trim();
     if (!trimmed) continue;
     const match = trimmed.match(
-      /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s*[:=]\s*(\d+)\s*:\s*(\d+(?:\.\d+)?)(?:\s*:\s*(\d+(?:\.\d+)?))?$/i,
+      /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s*[:=]\s*(\d+)\s*:\s*(\d+(?:\.\d+)?)(?:\s*:\s*(\d+(?:\.\d+)?)(?:\s*:\s*([A-Za-z0-9-]{8,64}))?)?$/i,
     );
     if (!match) continue;
     if (match[1].toLowerCase() !== target) continue;
     const maxExtraImages = Number(match[2]);
     const maxTotalUsd = Number(match[3]);
     const externalFixedUsd = match[4] !== undefined ? Number(match[4]) : 0;
+    const styleId = match[5] && STYLE_ID_RE.test(match[5]) ? match[5] : undefined;
     if (
       Number.isInteger(maxExtraImages) &&
       maxExtraImages > 0 &&
@@ -63,7 +67,7 @@ export function parseScopedGapFill(
       externalFixedUsd >= 0 &&
       externalFixedUsd < maxTotalUsd
     ) {
-      return { requestId: target, maxExtraImages, maxTotalUsd, externalFixedUsd };
+      return { requestId: target, maxExtraImages, maxTotalUsd, externalFixedUsd, ...(styleId ? { styleId } : {}) };
     }
   }
   return null;
@@ -74,6 +78,7 @@ export type GapFillState = {
   requestId: string;
   maxExtraImages: number;
   maxTotalUsd: number;
+  styleId?: string;
   reservedShotIds: string[];
   updatedAtIso: string;
 };
@@ -132,6 +137,7 @@ export class GapFillBudget {
           ...existing,
           maxExtraImages: Math.min(existing.maxExtraImages, config.maxExtraImages),
           maxTotalUsd: Math.min(existing.maxTotalUsd, config.maxTotalUsd),
+          ...(existing.styleId || config.styleId ? { styleId: existing.styleId ?? config.styleId } : {}),
           updatedAtIso: now,
         }
       : {
@@ -139,11 +145,16 @@ export class GapFillBudget {
           requestId: config.requestId,
           maxExtraImages: config.maxExtraImages,
           maxTotalUsd: config.maxTotalUsd,
+          ...(config.styleId ? { styleId: config.styleId } : {}),
           reservedShotIds: [],
           updatedAtIso: now,
         };
     await store.save(state);
     return new GapFillBudget(store, state);
+  }
+
+  get styleId(): string | undefined {
+    return this.state.styleId;
   }
 
   snapshot(): GapFillState {
