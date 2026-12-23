@@ -19,8 +19,8 @@ import path from "node:path";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { providerConfigSignature, PROVIDER_CONFIG_PATH } from "../src/lib/ops/provider-config";
 import { cinematicV6Enabled } from "../src/lib/video/long-form/cinematic-v6-access";
-import { canCurateAssets, CURATION_FILE_PATH, parseCurationFile, proposeAsset, requestedContracts, activeApprovals } from "../src/lib/video/long-form/asset-curation";
-import { assetFromProposal, contractKey } from "../src/lib/video/long-form/verified-assets";
+import { canCurateAssets, CURATION_FILE_PATH, decideLink, nextReview, parseCurationFile, proposeAsset, requestedContracts, activeApprovals } from "../src/lib/video/long-form/asset-curation";
+import { assetFingerprint, assetFromProposal, contractKey } from "../src/lib/video/long-form/verified-assets";
 import { curationPlanShots } from "../src/lib/video/long-form/curation-plan";
 import { searchCommonsProposals } from "../src/lib/providers/footage/commons";
 import { enqueueScriptJob, retryScriptJob, documentaryLedgerScopeFor } from "../src/lib/video/long-form/script-jobs";
@@ -956,14 +956,58 @@ async function modePrepareCuration(supabase: SupabaseClient) {
     totalProposalsInFile: file.proposals.length,
     totalDecisionsInFile: file.decisions.length,
   };
-  await fs.writeFile(path.join(outDir, "curation-prep.json"), JSON.stringify({ summary, items: reportItems }, null, 2));
-  console.log("CERT_CURATION_PREP", JSON.stringify({ summary, items: reportItems }, null, 2));
+  // Dry-run ONLY (never saves): verify whether the Curator UI's balanced plan matches cinematic contracts
+  // and whether decideLink() passes or fails on the first pending review (and across all 33 proposals).
+  const balancedPlan = productPlan({
+    beats,
+    topic,
+    strategy: "balanced",
+    providers: getRealLongFormProviderNames(),
+    requestedDurationSeconds: row.duration_seconds ?? 1800,
+    cinematicV6: true,
+  });
+  const reqBalanced = requestedContracts(curationPlanShots(beats, topic, balancedPlan.plan));
+  const missingInBalanced = [...requested.keys()].filter((k) => !reqBalanced.has(k));
+  const missingInCinematic = [...reqBalanced.keys()].filter((k) => !requested.has(k));
+  const nextBal = nextReview(file, reqBalanced);
+  const dryRunErrs: Array<{ pid: string; err: string }> = [];
+  for (const prop of file.proposals) {
+    const asset = file.assets.find((a) => a.id === prop.assetId);
+    if (!asset) { dryRunErrs.push({ pid: prop.id, err: "asset missing" }); continue; }
+    const fp = assetFingerprint(asset);
+    const out = decideLink(
+      file,
+      { proposalId: prop.id, verdict: "APPROVED", curator: "dryrun@invalid.local", now: new Date().toISOString(), expectedFingerprint: fp, creditText: "CC BY 4.0 dryrun" },
+      reqBalanced,
+    );
+    if ("error" in out) dryRunErrs.push({ pid: prop.id, err: out.error });
+  }
+  const dryRunDiag = {
+    balEngine: balancedPlan.engine,
+    balCount: reqBalanced.size,
+    cinCount: requested.size,
+    missingInBalanced: missingInBalanced.slice(0, 4),
+    missingInCinematic: missingInCinematic.slice(0, 4),
+    nextPid: nextBal?.proposal.id ?? null,
+    nextRights: nextBal?.asset.rights.kind ?? null,
+    nextBlockers: nextBal?.approvalBlockers ?? null,
+    nextCreditLen: nextBal?.asset.creditText?.length ?? 0,
+    nextDescLen: nextBal?.asset.description?.length ?? 0,
+    nextFpPrefix: nextBal?.fingerprint.slice(0, 12) ?? null,
+    dryRunErrCount: dryRunErrs.length,
+    dryRunErrSample: dryRunErrs.slice(0, 3),
+    fileBytes: Buffer.byteLength(JSON.stringify(file, null, 1)),
+    curationPath: CURATION_FILE_PATH(requestId),
+  };
+  await fs.writeFile(path.join(outDir, "curation-prep.json"), JSON.stringify({ summary, dryRunDiag, items: reportItems }, null, 2));
+  console.log("CERT_CURATION_PREP", JSON.stringify({ summary, dryRunDiag, items: reportItems }, null, 2));
 
   const annot = (title: string, data: unknown) => {
     const clean = JSON.stringify(data).replace(/[\r\n]+/g, " ").replace(/https?:\/\/\S+/g, "[url]").slice(0, 900);
     console.log(`::notice title=${title}::${clean}`);
   };
   annot("v6-curation-summary", summary);
+  annot("v6-curation-dryrun", dryRunDiag);
   // Compact per-contract annotations so we can inspect every single contract without needing raw logs.
   for (let i = 0; i < reportItems.length; i += 4) {
     const chunk = reportItems.slice(i, i + 4).map((x) => ({
