@@ -803,7 +803,15 @@ function evidenceQueriesFor(proposition: string, shotVisuals: Record<string, unk
   }
   const pLower = proposition.toLowerCase();
   if (/desi/.test(pLower) || queries.some((q) => /\bdesi\b/i.test(q))) {
-    queries.push("Dark Energy Spectroscopic Instrument", "Mayall Telescope Kitt Peak", "DESI focal plane");
+    queries.push(
+      "Kitt Peak National Observatory",
+      "Mayall telescope",
+      "Nicholas U. Mayall",
+      "Dark Energy Spectroscopic Instrument",
+      "NOIRLab Kitt Peak",
+      "KPNO 4-meter",
+      "DESI survey",
+    );
   }
   if (/tensi[oó]n de hubble|hubble/.test(pLower) || queries.some((q) => /research paper/i.test(q))) {
     queries.push("Hubble constant", "Hubble diagram", "James Webb Space Telescope Cepheid", "Planck satellite CMB");
@@ -821,7 +829,7 @@ function evidenceQueriesFor(proposition: string, shotVisuals: Record<string, unk
     .slice(0, 4)
     .join(" ");
   if (kw) queries.push(kw);
-  return [...new Set(queries)].slice(0, 6);
+  return [...new Set(queries)].slice(0, 10);
 }
 
 async function modePrepareCuration(supabase: SupabaseClient) {
