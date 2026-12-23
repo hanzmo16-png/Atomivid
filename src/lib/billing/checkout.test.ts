@@ -964,7 +964,15 @@ test("commercial lifecycle: full 12-step Reels journey preserves Starter $19/15,
       from: (table: string) => {
         if (table === "marketing_events") return { upsert: async () => ({ error: null }) };
         if (table === "video_requests") {
-          const q = { select: () => q, eq: () => q, in: () => q, or: () => q, neq: async () => ({ count: state.monthlyReelsUsed, error: null }) };
+          const q = {
+            select: () => q,
+            eq: () => q,
+            in: () => q,
+            or: () => q,
+            neq: () => q,
+            then: (resolve: (value: { count: number; error: null }) => unknown) =>
+              Promise.resolve({ count: state.monthlyReelsUsed, error: null }).then(resolve),
+          };
           return q;
         }
         return {
