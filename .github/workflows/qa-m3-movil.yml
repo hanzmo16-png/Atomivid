@@ -40,6 +40,13 @@ jobs:
         with: { node-version: 22, cache: npm }
       - name: Dependencias del sistema
         run: |
+          # This disposable job installs only Ubuntu/PGDG packages. The hosted
+          # image's unrelated Microsoft repository currently returns HTTP 403.
+          # Preserve its file, without weakening apt signature/error checks.
+          ms=/etc/apt/sources.list.d/microsoft-prod.list
+          if [ -f "$ms" ] && grep -q 'packages.microsoft.com/ubuntu/' "$ms"; then
+            sudo mv "$ms" "$RUNNER_TEMP/microsoft-prod.list.unused"
+          fi
           sudo apt-get update -q
           sudo apt-get install -yq postgresql-common
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y

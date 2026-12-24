@@ -77,10 +77,22 @@ if [ ! -f "$PGDATA/PG_VERSION" ]; then
   KNOWN="20261011020000_pilot_scheduler.sql 20261014183400_finished_podcast_image_slot.sql"
   for f in $(ls "$REPO"/supabase/migrations/*.sql | sort); do
     b=$(basename "$f"); [ "$b" \> "0019_long_form_production_plan.sql" ] && [ ! -f "$PGDATA/.0023.done" ] && { $PSQL -d atomivid -f "$E2E_HOME/run/0023.sql"; touch "$PGDATA/.0023.done"; }
+    # The deployed Audio contract depends on the accounting proposals below.
+    [ "$b" = 20261127050646_audio_supply_authorization_contract.sql ] && continue
     if ! $PSQL -d atomivid -f "$f" > "$E2E_HOME/logs/mig-$b.log" 2>&1; then
       case " $KNOWN " in *" $b "*) echo "AVISO migración conocida no aplicable en local: $b";; *) echo "FALLO migración $b"; cat "$E2E_HOME/logs/mig-$b.log"; exit 1;; esac
     fi
   done
+  # Same deployed accounting order exercised by audio-supply-db.sh. No proposal
+  # is omitted: install legacy accounting first, then Audio, then documentary.
+  for n in 20261024000000_spend_authorizations 20261024120000_resume_authorization_ref_match 20261024130000_spend_authorization_baseline_fix 20261024140000_podcast_v3_studio 20261028100000_pi_supply_spend_committed; do
+    $PSQL -d atomivid -f "$REPO/supabase/proposals/$n.sql" > "$E2E_HOME/logs/accounting-$n.log" 2>&1
+  done
+  $PSQL -d atomivid -f "$REPO/supabase/migrations/20261127050646_audio_supply_authorization_contract.sql" > "$E2E_HOME/logs/accounting-audio.log" 2>&1
+  # Production uses funded documentary admission. Apply its explicitly prepared
+  # proposal to this DISPOSABLE database too; never bypass Supply Guard in E2E.
+  $PSQL -d atomivid -f "$REPO/supabase/proposals/20261212031000_documentary_funded_capacity.sql" > "$E2E_HOME/logs/documentary-funded-capacity.log" 2>&1
+  touch "$E2E_HOME/.accounting-proposals.done"
   node -e 'for (const u of require(process.argv[1])) console.log(`insert into auth.users(id,email,email_confirmed_at) values (${"\x27"+u.id+"\x27"},${"\x27"+u.email+"\x27"},now()) on conflict do nothing;`)' "$HERE/users.json" | $PSQL -d atomivid
   $PSQL -d atomivid -f "$HERE/seed-config.sql"
 fi
