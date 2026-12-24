@@ -224,7 +224,7 @@ export function LongFormDoc({
       {soundCues?.map((cue) => {
         const from = Math.round(cue.startSeconds * fps);
         return <Sequence key={cue.id} from={from} durationInFrames={Math.max(1, Math.round(cue.endSeconds * fps) - from)}>
-          <Audio src={cue.src} loopVolumeCurveBehavior="extend" loop={cue.loop ?? false} trimBefore={Math.round((cue.sourceStartSeconds ?? 0) * fps)}
+          <Audio src={cue.src} loopVolumeCurveBehavior="extend" loop={cue.loop ?? false} trimBefore={Math.max(0, Math.round((cue.sourceStartSeconds ?? 0) * fps))}
             volume={(frame) => soundCueVolume(cue, (from + frame) / fps, soundCues, narrationGaps)} />
         </Sequence>;
       })}

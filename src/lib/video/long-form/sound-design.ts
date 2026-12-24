@@ -63,6 +63,8 @@ function clampGain(v: number): number {
 export function buildDocumentarySoundCues(input: {
   musicUrl: string;
   durationSeconds: number;
+  /** Real duration of the music source file (measured with ffprobe); wraps offsets safely inside the track. */
+  sourceDurationSeconds?: number;
   beats: SoundDesignBeat[];
   topic: string;
   niche?: DocumentaryNiche | null;
@@ -159,8 +161,19 @@ export function buildDocumentarySoundCues(input: {
 
     const fadeIn = Math.min(i === 0 ? Math.min(1.4, baseCrossfade) : inCrossfade, span / 3);
     const fadeOut = Math.min(i === arcs.length - 1 ? Math.min(2.0, baseCrossfade) : outCrossfade, span / 3);
-    // Desplaza el punto de entrada en la pista con paso amplio (37 s mod 120) para evitar repetición mecánica.
-    const sourceStartSeconds = (i * 37) % 120;
+    // Desplaza el punto de entrada en la pista con paso amplio (37 s), siempre acotado a la duración REAL
+    // del archivo de audio con margen >= min(10 s, 20%) para que Remotion <Audio loop trimBefore> nunca
+    // reciba un <Loop durationInFrames <= 0>. Si sourceDurationSeconds se pasa inválido/0, usa 0 seguro.
+    let sourceStartSeconds: number;
+    if (input.sourceDurationSeconds === undefined) {
+      sourceStartSeconds = (i * 37) % 120;
+    } else if (!Number.isFinite(input.sourceDurationSeconds) || input.sourceDurationSeconds <= 0) {
+      sourceStartSeconds = 0;
+    } else {
+      const reserveTail = Math.min(10, input.sourceDurationSeconds * 0.2);
+      const safeWindow = Math.max(0, input.sourceDurationSeconds - reserveTail);
+      sourceStartSeconds = safeWindow > 1 ? round3((i * 37) % safeWindow) : 0;
+    }
 
     cues.push({
       id: `score-arc-${i + 1}`,

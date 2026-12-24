@@ -704,3 +704,56 @@ test("groupRepeats complete-linkage blocks transitive perceptual A~B~C chaining,
   });
   assert.equal(darkReport.summary.repeatedAssets[0].perceptualAudit?.lowEntropyWarning, true);
 });
+
+test("buildDocumentarySoundCues bounds sourceStartSeconds to real track length (prevents Remotion negative <Loop durationInFrames />)", () => {
+  // Exact production failure on run 51661547907: 82.035063s track with i=3 sourceStart=111s => (82.035063 - 111) * 30 = -868.94811 frames.
+  const trackSeconds = 82.035063;
+  const fps = 30;
+  const beats = Array.from({ length: 12 }, (_, idx) => ({
+    id: `b${idx + 1}`,
+    startSeconds: idx * 150,
+    endSeconds: (idx + 1) * 150,
+    type: idx === 0 ? "hook" : idx === 11 ? "payoff" : idx % 2 === 0 ? "twist" : "context",
+    emotionalTone: idx % 2 === 0 ? "dramatic" : "calm",
+    tension: idx % 2 === 0 ? ("rise" as const) : ("reflection" as const),
+  }));
+
+  const cues = buildDocumentarySoundCues({
+    musicUrl: "https://example.test/score-82s.mp3",
+    durationSeconds: 1800,
+    sourceDurationSeconds: trackSeconds,
+    topic: "Los grandes misterios del universo",
+    niche: "science_universe",
+    beats,
+  });
+  assert.ok(cues.length >= 6, `expected >= 6 arcs, got ${cues.length}`);
+  for (const cue of cues) {
+    const start = cue.sourceStartSeconds ?? 0;
+    const remainingFrames = (trackSeconds - start) * fps;
+    assert.ok(start >= 0, `negative sourceStartSeconds on ${cue.id}: ${start}`);
+    assert.ok(remainingFrames >= 300, `insufficient loop tail on ${cue.id}: start=${start}s, remainingFrames=${remainingFrames}`);
+  }
+
+  // Unknown/failed ffprobe (0 or NaN) MUST safely clamp sourceStartSeconds to 0.
+  const safeZero = buildDocumentarySoundCues({
+    musicUrl: "https://example.test/unknown.mp3",
+    durationSeconds: 1800,
+    sourceDurationSeconds: 0,
+    topic: "Los grandes misterios del universo",
+    niche: "science_universe",
+    beats,
+  });
+  assert.ok(safeZero.every((c) => c.sourceStartSeconds === 0));
+
+  // Very short track (8 s) still keeps a positive >= 20% loop tail.
+  const shortTrack = buildDocumentarySoundCues({
+    musicUrl: "https://example.test/short.mp3",
+    durationSeconds: 1800,
+    sourceDurationSeconds: 8,
+    topic: "Los grandes misterios del universo",
+    niche: "science_universe",
+    beats,
+  });
+  assert.ok(shortTrack.every((c) => (c.sourceStartSeconds ?? 0) >= 0 && 8 - (c.sourceStartSeconds ?? 0) >= 1.6));
+});
+

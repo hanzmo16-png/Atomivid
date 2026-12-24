@@ -48,7 +48,7 @@ import { getRecraftImageProvider, getFluxImageProvider } from "@/lib/providers/i
 import { allocateWithImagePriority, RECRAFT_PRIORITY_VERSION } from "./image-priority";
 import type { BeatType } from "./types";
 import { getVoiceProvider } from "@/lib/providers/voice";
-import { buildLongFormTimeline, type BeatSynthesizer } from "./timeline";
+import { buildLongFormTimeline, measureAudioSeconds, type BeatSynthesizer } from "./timeline";
 import { shotsForSpan } from "./shots";
 import { assertOpeningValid, CoverValidationError, renderLongFormDoc, renderLongFormThumbnail, type RenderLongFormDocInput } from "./render";
 import { canonicalSubtitlePath, canonicalThumbnailPath, toCoverSpec } from "./packaging";
@@ -918,8 +918,13 @@ export async function generateLongFormVideoFromScript({
     console.warn(`[atomivid:long-form:produce] ${requestId} — no se pudo obtener música, el documental se genera sin ella:`, musicFallbackReason);
   }
   let musicUrl: string | undefined;
+  let musicSourceDurationSeconds = 0;
   if (music) {
     storageBytes += music.audioBuffer.byteLength;
+    musicSourceDurationSeconds = measureAudioSeconds(music.audioBuffer, music.extension) ?? 0;
+    console.info(
+      `[atomivid:long-form:produce] ${requestId} — música medida: ${musicSourceDurationSeconds > 0 ? `${musicSourceDurationSeconds.toFixed(3)}s` : "desconocida (offsets fijados a 0s)"}`,
+    );
     musicUrl = (await uploadArtifact(`${artifactPrefix}/music.${music.extension}`, music.audioBuffer, music.mimeType)).url;
   }
   const resolvedSoundCues =
@@ -928,6 +933,7 @@ export async function generateLongFormVideoFromScript({
       ? buildDocumentarySoundCues({
           musicUrl,
           durationSeconds: finalDurationSeconds,
+          sourceDurationSeconds: musicSourceDurationSeconds,
           topic,
           beats: timeline.beats.map((tb) => {
             const rawTension = (tb as { tension?: unknown }).tension;
