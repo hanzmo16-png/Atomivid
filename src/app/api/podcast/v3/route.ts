@@ -9,6 +9,7 @@ import { dispatchPodcastJob } from "@/lib/podcast/video-jobs";
 import { heygenToday, studioRecraftBlocker } from "@/lib/podcast/v3/readiness";
 import { studioGenerationEnabled } from "@/lib/podcast/v3/studio";
 import { failureEventFor, recordCustomerFailure } from "@/lib/customer-watcher/record";
+import { isQuotaExempt } from "@/lib/billing/podcast-quota";
 
 // Cada petición hace como mucho UNA llamada al modelo (escaleta o un bloque de ~10 min, 40–90 s); 300 s como las demás
 // rutas largas del proyecto deja margen ante un proveedor lento.
@@ -43,6 +44,9 @@ async function handlePost(user: Exclude<Awaited<ReturnType<typeof podcastUser>>,
     const { data, error } = await service.storage.from("videos").createSignedUploadUrl(path);
     return error || !data ? { status: 500, body: { error: "No se pudo preparar la subida.", code: "SUBIDA_FALLO" } } : { status: 200, body: { path, token: data.token } };
   }
+  // Cuenta exenta (dueño): sin topes/cuotas DIARIOS (guion con IA y HeyGen del día); tope por episodio y saldo siguen.
+  let exempt: Promise<boolean> | null = null;
+  const quotaExempt = () => (exempt ??= isQuotaExempt(service, user));
   const out = await studioAction({
     userId: user.id, viewer: user, voices: () => listAccountVoices(), enabled: studioGenerationEnabled(user),
     // El LLM solo se usa si el dueño lo habilita (PODCAST_V3_LLM=1): pasa por el libro de gastos de Anthropic. El guion se
@@ -71,7 +75,8 @@ async function handlePost(user: Exclude<Awaited<ReturnType<typeof podcastUser>>,
     },
     load: async () => null, authorize: async () => false, dispatch: (id) => dispatchPodcastJob(id, "studio"),
     recraftBlocker: () => studioRecraftBlocker(service),
-    heygenToday: () => heygenToday(service),
+    heygenToday: async () => heygenToday(service, { exempt: await quotaExempt() }),
+    quotaExempt,
   }, body);
   return { status: out.status, body: out.body };
 }

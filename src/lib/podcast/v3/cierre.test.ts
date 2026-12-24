@@ -14,18 +14,20 @@ import type { AccountVoice } from "@/lib/podcast/voices";
 
 const needs = (o: Partial<{ ttsChars: number; ttsUsd: number; avatarUsd: number; imagesUsd: number }> = {}) => ({ ttsChars: 9000, ttsUsd: 0.9, avatarUsd: 0, imagesUsd: 0, ...o });
 
-test("saldo y topes previos: la demanda del estudio usa la regla de producción e incluye lo gastado por el estudio en 24 h", () => {
+test("saldo y topes previos: la demanda del estudio usa la regla de producción y es solo lo de este episodio (D1: pi_supply_spend ya incluye el estudio)", () => {
   assert.deepEqual(studioSupplyDemands(needs(), {}), [{ provider: "elevenlabs", unit: "character", units: 9000, usd: 0.9 }]);
   const d = studioSupplyDemands(needs({ avatarUsd: 7.7 }), studioSpendByProvider([
     { provider: "heygen", state: "settled", reserved_usd: 0.5, actual_usd: 0.4 }, { provider: "heygen", state: "uncertain", reserved_usd: 0.3, actual_usd: null },
     { provider: "heygen", state: "released", reserved_usd: 9, actual_usd: 0 }, { provider: "elevenlabs", state: "reserved", reserved_usd: 0.2, actual_usd: null }]));
-  assert.deepEqual(d.find((x) => x.provider === "heygen"), { provider: "heygen", unit: "usd", units: 8.4, usd: 8.4 }, "liquidado al real + incierto al reservado; liberado no cuenta");
-  assert.equal(d.find((x) => x.provider === "elevenlabs")!.usd, 1.1);
+  assert.deepEqual(d.find((x) => x.provider === "heygen"), { provider: "heygen", unit: "usd", units: 7.7, usd: 7.7 }, "lo ya gastado no se suma otra vez (escala 2026-12-13, D1)");
+  assert.equal(d.find((x) => x.provider === "elevenlabs")!.usd, 0.9);
+  assert.deepEqual(studioSpendByProvider([{ provider: "heygen", state: "settled", reserved_usd: 0.5, actual_usd: 0.4 }, { provider: "heygen", state: "uncertain", reserved_usd: 0.3, actual_usd: null },
+    { provider: "heygen", state: "released", reserved_usd: 9, actual_usd: 0 }]), { heygen: 0.7 }, "liquidado al real + incierto al reservado; liberado no cuenta");
   assert.equal(unsupportedSpend(needs({ imagesUsd: 0.4 }), false)?.includes("no está conectado"), true);
   assert.equal(unsupportedSpend(needs({ imagesUsd: 0.4 }), true), null, "con Recraft conectado, las ilustraciones son una demanda más");
   assert.equal(unsupportedSpend(needs()), null);
   const rc = studioSupplyDemands({ ...needs({ imagesUsd: 0.7 }), imagesCalls: 20 }, { recraft: 0.1 }).find((x) => x.provider === "recraft");
-  assert.deepEqual(rc, { provider: "recraft", unit: "usd", units: 0.8, usd: 0.8, calls: 20 }, "Recraft pasa por saldo, topes y cuota de llamadas");
+  assert.deepEqual(rc, { provider: "recraft", unit: "usd", units: 0.7, usd: 0.7, calls: 20 }, "Recraft pasa por saldo, topes y cuota de llamadas");
   // Daily call quotas: the calls still to make travel with the demand (only when there are any).
   const withCalls = studioSupplyDemands({ ...needs({ avatarUsd: 2 }), ttsCalls: 8, avatarCalls: 0 }, {});
   assert.equal(withCalls.find((x) => x.provider === "elevenlabs")!.calls, 8);
@@ -216,5 +218,6 @@ test("worker readiness counts native Studio spend once and still refuses exhaust
  assert.equal((await ensureJobSupplyReady(service(6) as never,pending,{refresh:false})).ready,true,"native historical spend3 plus pending2 is5, not8");
  assert.equal((await ensureJobSupplyReady(service(4) as never,pending,{refresh:false})).ready,false,"actual spend remains subject to funded caps");
  const double=studioSupplyDemands(needs({ttsChars:0,ttsUsd:0,avatarUsd:2}),{heygen:3});
- assert.equal((await ensureJobSupplyReady(service(6) as never,double,{refresh:false})).ready,false,"regression oracle reproduces old double counting");
+ assert.deepEqual(double,pending,"escala 2026-12-13 (D1): pasar gasto anterior ya no lo cuenta dos veces");
+ assert.equal((await ensureJobSupplyReady(service(6) as never,double,{refresh:false})).ready,true,"3 + 2 = 5 ≤ 6");
 });

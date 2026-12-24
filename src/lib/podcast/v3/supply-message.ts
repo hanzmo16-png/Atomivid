@@ -51,6 +51,12 @@ export function supplyBlockMessage(reason: string, policy: SupplyPolicyInfo | nu
     const scope = reason === "global funded spend ceiling" ? "de toda la plataforma" : "de este proveedor de IA";
     return { error: `La IA no pudo empezar: se alcanzó un tope de gasto de IA ${scope}. Puede ser el tope diario o el mensual, y este aviso no indica cuál. Si es el diario, se restablece a las 00:00 hora de ${zone} (${hhmmUtc(day)} UTC); si es el mensual, el ${month.toISOString().slice(0, 10)} a las 00:00 hora de ${zone}. ${keep}: pulsa «Continuar la conversación» más tarde; si sigue bloqueado tras la medianoche, es el tope mensual y lo resuelve el operador de la plataforma.`, resetAt: null };
   }
+  if (reason === "daily anomaly fuse" || reason === "global daily anomaly fuse") {
+    // Escala 2026-12-13: ya no es una cuota diaria normal sino un fusible alto contra consumos anómalos.
+    const at = nextLocalMidnight(tz, now);
+    const scope = reason === "global daily anomaly fuse" ? "de toda la plataforma" : "de este proveedor de IA";
+    return { error: `La IA no pudo empezar: se activó el fusible de seguridad de gasto diario ${scope} (protección contra consumos anómalos; se avisa al operador). Se restablece a las 00:00 hora de ${zone} (${hhmmUtc(at)} UTC, dentro de ${until(at, now)}). ${keep}: pulsa «Continuar la conversación» después de esa hora; no se repetirá lo ya pagado.`, resetAt: at.toISOString() };
+  }
   if (reason === "concurrency") return { error: `La IA no pudo empezar: otra llamada de IA de la plataforma está en curso (solo se admite una a la vez; cada llamada dura como máximo 5 minutos). ${keep}: pulsa «Continuar la conversación» cuando termine.`, resetAt: null };
   return { error: `La IA no pudo empezar: el control de gasto no admitió la llamada (${reason || "motivo no informado"}). No hay una hora fija de restablecimiento: lo resuelve el operador de la plataforma. ${keep}.`, resetAt: null };
 }
