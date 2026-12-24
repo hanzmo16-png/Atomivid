@@ -363,3 +363,26 @@ test("microajuste: documentales de economía (inflación, PIB, banco central) de
   assert.deepEqual(validEcon, []);
 });
 
+test("IDENTITY: científico real cuya descripción menciona una enfermedad no es falso homónimo médico", () => {
+  const hawking = validateSemanticContractMatch(
+    assetOf(
+      "manual:stephen-hawking-nasa-zerog-credit-clean",
+      "Physicist Stephen Hawking experiencing zero gravity aboard NASA aircraft despite motor neuron disease",
+    ),
+    { kind: "IDENTITY", name: "Stephen Hawking" },
+    { topicContext: COSMO_TOPIC },
+  );
+  assert.deepEqual(hawking, []);
+
+  // Control negativo: médico/enfermedad sin confirmación científica sigue bloqueado.
+  const badMedicalPerson = validateSemanticContractMatch(
+    assetOf(
+      "commons:File:Stephen_Hawking_colorectal_endoscopy.jpg",
+      "Clinical colonoscopy and carcinoma biopsy etiology study",
+    ),
+    { kind: "IDENTITY", name: "Stephen Hawking" },
+    { topicContext: COSMO_TOPIC },
+  );
+  assert.ok(badMedicalPerson.some((r) => /homónimo.*medicine_health/.test(r)), JSON.stringify(badMedicalPerson));
+});
+

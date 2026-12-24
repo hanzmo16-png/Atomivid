@@ -427,15 +427,23 @@ export function validateSemanticContractMatch(
     }
 
     // 5. Generalized domain/profession homonym disambiguation (e.g., athlete vs cosmologist).
-    for (const ctxDomain of contextDomains) {
-      const conflicts = CONFLICTING_DOMAINS[ctxDomain];
-      for (const aDomain of assetDomains) {
-        if (conflicts.has(aDomain) && !contextDomains.has(aDomain)) {
-          reasons.push(`semántica IDENTITY: posible homónimo — dominio del recurso (${aDomain}) incompatible con el documental (${ctxDomain})`);
-          break;
+    // If the asset explicitly confirms the documentary's own domain (or science_research for
+    // science_astronomy), an incidental secondary mention (e.g. a physicist's illness in a
+    // NASA photo caption) is NOT a homonym.
+    const assetMatchesContextDomain =
+      [...contextDomains].some((d) => assetDomains.has(d)) ||
+      (contextDomains.has("science_astronomy") && assetDomains.has("science_research"));
+    if (!assetMatchesContextDomain) {
+      for (const ctxDomain of contextDomains) {
+        const conflicts = CONFLICTING_DOMAINS[ctxDomain];
+        for (const aDomain of assetDomains) {
+          if (conflicts.has(aDomain) && !contextDomains.has(aDomain)) {
+            reasons.push(`semántica IDENTITY: posible homónimo — dominio del recurso (${aDomain}) incompatible con el documental (${ctxDomain})`);
+            break;
+          }
         }
+        if (reasons.some((r) => r.includes("homónimo"))) break;
       }
-      if (reasons.some((r) => r.includes("homónimo"))) break;
     }
 
     return reasons;
