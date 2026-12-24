@@ -311,3 +311,55 @@ test("ranking: prioriza el retrato auténtico sobre coincidencias débiles al se
   );
   assert.ok(best > weak, `expected ${best} > ${weak}`);
 });
+
+test("microajuste: científica trabajando dentro de un observatorio pasa cuando la descripción muestra presencia humana (el exterior sigue rechazado)", () => {
+  assert.deepEqual(
+    validateSemanticContractMatch(
+      assetOf(
+        "commons:File:Vera_Rubin_at_Kitt_Peak_Observatory.jpg",
+        "Astronomer Vera Rubin working at the telescope control room",
+      ),
+      RUBIN_CONTRACT,
+      { topicContext: COSMO_TOPIC },
+    ),
+    [],
+  );
+  // House still requires depiction cue in the title itself.
+  const house = validateSemanticContractMatch(
+    assetOf(
+      "commons:File:Edwin_Hubble_House.jpg",
+      "Historic residence where Edwin Hubble was working",
+    ),
+    HUBBLE_CONTRACT,
+    { topicContext: COSMO_TOPIC },
+  );
+  assert.ok(house.some((r) => /lugar\/edificio\/objeto/.test(r)), JSON.stringify(house));
+  // Observatory exterior without human depiction stays strictly rejected.
+  const exterior = validateSemanticContractMatch(
+    assetOf(
+      "commons:File:Vera_C_Rubin_Observatory_in_the_Snow.jpg",
+      "Night view of the dome and snow around the observatory",
+    ),
+    RUBIN_CONTRACT,
+    { topicContext: COSMO_TOPIC },
+  );
+  assert.ok(exterior.some((r) => /lugar\/edificio\/objeto/.test(r)), JSON.stringify(exterior));
+});
+
+test("microajuste: documentales de economía (inflación, PIB, banco central) desambiguan homónimos deportivos", () => {
+  const econTopic = "Historia de la inflación, los bancos centrales y la recesión económica";
+  const badAthlete = validateSemanticContractMatch(
+    assetOf("commons:File:Carlos_Gomez_NFL_Playoffs.jpg", "Running back Carlos Gomez during NFL playoffs"),
+    { kind: "IDENTITY", name: "Carlos Gomez" },
+    { topicContext: econTopic },
+  );
+  assert.ok(badAthlete.some((r) => /homónimo.*sports/.test(badAthlete.join("; "))), JSON.stringify(badAthlete));
+
+  const validEcon = validateSemanticContractMatch(
+    assetOf("commons:File:Inflation_rate_chart_1970_2025.png", "Historical inflation and central bank interest rate chart"),
+    { kind: "EVIDENCE", sourceIds: ["econ-1"], proposition: "evolución de la inflación y tasa de interés del banco central" },
+    { topicContext: econTopic },
+  );
+  assert.deepEqual(validEcon, []);
+});
+

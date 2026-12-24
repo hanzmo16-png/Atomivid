@@ -182,7 +182,7 @@ const DOMAIN_PATTERNS: ReadonlyArray<{ domain: SemanticDomain; strong: RegExp; w
   {
     domain: "finance_business",
     strong:
-      /\b(?:corporate debt|deuda corporativa|stock market|bolsa|share purchase|acquisition|merger|fusion|bankruptcy|quiebra|hedge fund|dividend|earnings|quarterly report|balance sheet|investment bank|shareholder|accionista|fiscal year|ipo|bond yield)\b/i,
+      /\b(?:corporate debt|deuda corporativa|stock market|bolsa|share purchase|acquisition|merger|fusion|bankruptcy|quiebra|hedge fund|dividend|earnings|quarterly report|balance sheet|investment bank|shareholder|accionista|fiscal year|ipo|bond yield|economy|economia|economic|economica|macroeconom\w*|inflation|inflacion|gdp|pib|central bank|banco central|recession|recesion|monetary policy|politica monetaria|interest rate|tasa de interes|unemployment|desempleo)\b/i,
   },
   {
     domain: "history_military",
@@ -233,7 +233,7 @@ const UNRELATED_DOCUMENT_TERMS =
  * aircraft).
  */
 const PERSON_DEPICTION_CUES =
-  /\b(?:portrait|headshot|selfie|measuring|speaking|lecture|lecturing|interview|conference|ceremony|smiling|seated|standing|posing|photograph\s+of|photo\s+of|pic\s+of|in\s+zero\s+gravity|zero\s+g|wedding|press\s+conference|at\s+work|in\s+his\s+office|in\s+her\s+office|in\s+the\s+lab|with\s+students|with\s+colleagues|retrato|hablando|midiendo|conferencia|entrevista|boda|sonriendo|sentado|sentada)\b/i;
+  /\b(?:portrait|headshot|selfie|measuring|working|operating|adjusting|checking|speaking|lecture|lecturing|interview|conference|ceremony|smiling|seated|standing|posing|photograph\s+of|photo\s+of|pic\s+of|in\s+zero\s+gravity|zero\s+g|wedding|press\s+conference|at\s+work|at\s+the\s+telescope|control\s+room|in\s+his\s+office|in\s+her\s+office|in\s+the\s+lab|with\s+students|with\s+colleagues|retrato|hablando|midiendo|trabajando|operando|en\s+el\s+telescopio|conferencia|entrevista|boda|sonriendo|sentado|sentada)\b/i;
 
 const GENERIC_CHART_TERMS =
   /\b(?:pie\s+charts?|bar\s+charts?|line\s+charts?|flowcharts?|charts?\s+of|graphs?\s+of|diagrams?\s+of|tables?\s+of|components?\s+chart|research\s+components|grafico\s+de|diagrama\s+de|tabla\s+de)\b/i;
@@ -401,12 +401,16 @@ export function validateSemanticContractMatch(
     }
 
     // 2. Non-person object/building/observatory/monument named after the person.
-    //    Allowed only if there is an explicit depiction of the person present AND the filename does
-    //    not solely denote a house/observatory/statue/monument/building.
+    //    Houses/monuments/statues/graves require a depiction cue in the title itself.
+    //    Workplaces (observatory/laboratory/university/campus) also accept an explicit
+    //    person-depiction cue in the description (e.g., "Vera Rubin working at Kitt Peak Observatory").
     const titleHasObject = NON_PERSON_OBJECT_TERMS.test(titleNorm);
-    const hasPersonDepiction = PERSON_DEPICTION_CUES.test(titleNorm) || PERSON_DEPICTION_CUES.test(descNorm);
-    const isHouseOrMonumentTitle = /\b(?:house|home|residence|mansion|estate|birthplace|grave|tomb|cemetery|memorial|monument|statue|plaque|marker|observatory|telescope|museum|building|school|bridge|street|avenue|park|observatorio|casa|residencia|estatua|monumento)\b/i.test(titleNorm);
-    if (titleHasObject && (!hasPersonDepiction || (isHouseOrMonumentTitle && !PERSON_DEPICTION_CUES.test(titleNorm)))) {
+    const titleHasDepiction = PERSON_DEPICTION_CUES.test(titleNorm);
+    const descHasDepiction = PERSON_DEPICTION_CUES.test(descNorm);
+    const isStrictStructureTitle = /\b(?:house|home|residence|mansion|estate|birthplace|grave|tomb|cemetery|memorial|monument|statue|plaque|marker|museum|building|school|bridge|street|avenue|park|casa|residencia|estatua|monumento)\b/i.test(titleNorm);
+    const isWorkplaceTitle = /\b(?:observatory|telescope|laboratory|institute|university|college|campus|center|centre|facility|observatorio)\b/i.test(titleNorm);
+    const allowedWorkplacePortrait = isWorkplaceTitle && !isStrictStructureTitle && descHasDepiction;
+    if (titleHasObject && !titleHasDepiction && !allowedWorkplacePortrait) {
       reasons.push(`semántica IDENTITY: el recurso parece ser un lugar/edificio/objeto, no la persona ${contract.name}`);
     }
 

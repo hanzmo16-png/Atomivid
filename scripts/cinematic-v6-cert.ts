@@ -1027,6 +1027,7 @@ async function modeAuditOutput(supabase: SupabaseClient) {
       "src/lib/video/long-form/asset-identity-video.test.ts",
       "src/lib/video/long-form/verified-assets.test.ts",
       "src/lib/video/long-form/asset-semantics.test.ts",
+      "src/lib/video/long-form/vision-asset-review.test.ts",
     ], { encoding: "utf8", maxBuffer: 25 * 1024 * 1024, env: testEnv });
     const allLines = `${testRes.stdout ?? ""}\n${testRes.stderr ?? ""}`.split("\n");
     const fails = allLines.filter((l) => /not ok|AssertionError|TypeError|ReferenceError|SyntaxError|✖|error:/i.test(l)).slice(0, 8);
