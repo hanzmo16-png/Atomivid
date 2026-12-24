@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "preflight | start-script | inspect-and-confirm | prepare-curation | bootstrap-recraft-style | audit-output"
+        description: "preflight | start-script | inspect-and-confirm | prepare-curation | bootstrap-recraft-style | audit-output | revoke-flagged"
         required: true
         type: choice
         options:
@@ -17,6 +17,7 @@ on:
           - prepare-curation
           - bootstrap-recraft-style
           - audit-output
+          - revoke-flagged
       job_id:
         description: "documentary_script_jobs.id (for inspect-and-confirm)"
         required: false
@@ -93,7 +94,185 @@ jobs:
             chmod +x node_modules/@ffprobe-installer/linux-x64/ffprobe
             echo "$PWD/node_modules/@ffprobe-installer/linux-x64" >> "$GITHUB_PATH"
           fi
+      - name: Run owner-authorized revoke-flagged (2039d475 only)
+        if: inputs.mode == 'revoke-flagged'
+        env:
+          CERT_REQUEST_ID: ${{ inputs.request_id }}
+          CERT_EXECUTE: ${{ inputs.execute }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          ASSET_CURATOR_EMAILS: ${{ secrets.ASSET_CURATOR_EMAILS }}
+        run: |
+          node --input-type=module -e '
+            import fs from "node:fs";
+            fs.writeFileSync("/tmp/revoke-flagged.ts", `
+              import { createHash } from "node:crypto";
+              import { createClient } from "@supabase/supabase-js";
+              import {
+                CURATION_FILE_PATH,
+                activeApprovals,
+                curationOperational,
+                flaggedActiveApprovals,
+                parseCurationFile,
+                pendingReviews,
+                requestedContracts,
+                revokeDecision,
+              } from "${process.cwd()}/src/lib/video/long-form/asset-curation";
+              import { curationPlanShots } from "${process.cwd()}/src/lib/video/long-form/curation-plan";
+              import { validateAsset, VerifiedAssetRegistry } from "${process.cwd()}/src/lib/video/long-form/verified-assets";
+              import { isLongFormScriptJson } from "${process.cwd()}/src/lib/video/long-form/script-json";
+
+              const ALLOWED_REQ = "2039d475-ab8a-496d-9d4d-51d48f1dc044";
+              const requestId = (process.env.CERT_REQUEST_ID || "").trim();
+              if (requestId !== ALLOWED_REQ) throw new Error("Refused: revoke-flagged pinned to " + ALLOWED_REQ);
+              if (!curationOperational()) throw new Error("Refused: ASSET_CURATOR_EMAILS not configured");
+              const execute = process.env.CERT_EXECUTE === "true";
+              const curatorEmail = (process.env.ASSET_CURATOR_EMAILS || "").split(",").map(s => s.trim().toLowerCase()).filter(Boolean)[0];
+              const actor = curatorEmail + " (owner-authorized-2026-12-24)";
+              const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } });
+              const storagePath = CURATION_FILE_PATH(requestId);
+              const notice = (t: string, v: unknown) => console.log("::notice title=" + t + "::" + JSON.stringify(v).replace(/[\\r\\n]+/g, " ").slice(0, 950));
+              const sha256 = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+
+              async function readFresh(): Promise<{ text: string; raw: unknown; via: string }> {
+                const { data: signed } = await supabase.storage.from("videos").createSignedUrl(storagePath, 60);
+                if (signed?.signedUrl) {
+                  const sep = signed.signedUrl.includes("?") ? "&" : "?";
+                  const res = await fetch(signed.signedUrl + sep + "_cb=" + Date.now(), { cache: "no-store" });
+                  if (res.ok) {
+                    const text = await res.text();
+                    return { text, raw: JSON.parse(text), via: "signed-nocache" };
+                  }
+                }
+                const dl = await supabase.storage.from("videos").download(storagePath);
+                if (dl.error || !dl.data) throw new Error("Cannot read curation.json: " + (dl.error?.message || "empty"));
+                const text = await dl.data.text();
+                return { text, raw: JSON.parse(text), via: "download" };
+              }
+
+              async function main() {
+                const { data: row, error: rowErr } = await supabase.from("video_requests").select("id,script_json,long_form_production_plan").eq("id", requestId).single();
+                if (rowErr || !row || !isLongFormScriptJson(row.script_json) || !row.long_form_production_plan) throw new Error("Missing request/script/plan");
+                const topicContext = row.script_json.topic;
+                const requested = requestedContracts(curationPlanShots(row.script_json.beats, topicContext, row.long_form_production_plan as any));
+
+                const before = await readFresh();
+                const beforeBuf = Buffer.from(before.text, "utf8");
+                const beforeSha = sha256(beforeBuf);
+                const cFile = parseCurationFile(before.raw, requestId);
+                const activeBefore = activeApprovals(cFile);
+                const flaggedBefore = flaggedActiveApprovals(cFile, { topicContext });
+                const flaggedIds = new Set(flaggedBefore.map(f => f.decision.id));
+                const validBeforeIds = activeBefore.filter(d => !flaggedIds.has(d.id)).map(d => d.id);
+                const revokedBeforeCount = cFile.decisions.filter(d => d.status === "REVOKED").length;
+
+                // Backup BEFORE any mutation.
+                const ts = new Date().toISOString().replace(/[:.]/g, "-");
+                const backupPath = requestId + "/state/backups/curation-backup-" + ts + ".json";
+                const upBak = await supabase.storage.from("videos").upload(backupPath, beforeBuf, { contentType: "application/json", cacheControl: "0", upsert: false });
+                if (upBak.error) throw new Error("Backup failed: " + upBak.error.message);
+                notice("v6-curation-backup", { backupPath, bytes: beforeBuf.byteLength, sha256: beforeSha, via: before.via, activeBefore: activeBefore.length, revokedBefore: revokedBeforeCount, flaggedCount: flaggedBefore.length, validCount: validBeforeIds.length });
+
+                // Diagnose p-47 (Hawking) without approving it.
+                const p47 = cFile.proposals.find(p => p.id === "p-47");
+                const a47 = p47 ? cFile.assets.find(a => a.id === p47.assetId) : undefined;
+                const pending = pendingReviews(cFile, requested, { topicContext });
+                const inPending = pending.some(r => r.proposal.id === "p-47");
+                const valBasic = a47 ? validateAsset(a47, { forApproval: true }) : ["missing-asset"];
+                const valFull = a47 && p47 ? validateAsset(a47, { forApproval: true, contract: p47.contract, topicContext }) : ["missing-asset"];
+                let imgProbe: unknown = null;
+                let mirrorPath: string | null = null;
+                if (a47?.mediaUrl) {
+                  try {
+                    const r = await fetch(a47.mediaUrl, { headers: { "User-Agent": "Atomivid/1.0 (curation diagnostic)" }, signal: AbortSignal.timeout(15000) });
+                    const ct = r.headers.get("content-type");
+                    const buf = r.ok ? Buffer.from(await r.arrayBuffer()) : Buffer.alloc(0);
+                    imgProbe = { status: r.status, contentType: ct, bytes: buf.byteLength, finalUrl: r.url.slice(0, 120) };
+                    if (r.ok && buf.byteLength > 0 && (ct || "").startsWith("image/")) {
+                      const ext = (ct || "").includes("png") ? "png" : (ct || "").includes("webp") ? "webp" : "jpg";
+                      mirrorPath = requestId + "/state/p47-hawking-preview." + ext;
+                      await supabase.storage.from("videos").upload(mirrorPath, buf, { contentType: ct || "image/jpeg", cacheControl: "0", upsert: true });
+                    }
+                  } catch (e: any) {
+                    imgProbe = { error: String(e?.message || e).slice(0, 120) };
+                  }
+                }
+                notice("v6-p47-diag", { exists: !!p47, assetId: p47?.assetId, inPending, pendingCount: pending.length, firstPending: pending[0]?.proposal.id || null, mediaUrl: a47?.mediaUrl?.slice(0, 180) || null, sourceUrl: a47?.sourceUrl?.slice(0, 140) || null, credit: a47?.creditText?.slice(0, 80) || null, valBasic, valFull, imgProbe, mirrorPath });
+                // Emit signed preview URL metadata separately without leaking secret keys (short-lived 24h read-only URL of the public NASA photo copy).
+                if (mirrorPath) {
+                  const { data: ms } = await supabase.storage.from("videos").createSignedUrl(mirrorPath, 86400);
+                  if (ms?.signedUrl) {
+                    // Split across two lines? No, check length <= 900.
+                    notice("v6-p47-preview", { url: ms.signedUrl, note: "24h read-only NASA Zero-G preview for owner visual inspection" });
+                  }
+                }
+
+                // Log exact list of flagged active approvals (chunked so nothing truncates).
+                const items = flaggedBefore.map(f => ({ p: f.decision.proposalId, d: f.decision.id, a: f.decision.assetId.slice(0, 34), r: (f.reasons[0] || "bad").slice(0, 26) }));
+                for (let i = 0; i < items.length; i += 5) {
+                  notice("v6-flagged-" + (Math.floor(i / 5) + 1), items.slice(i, i + 5));
+                }
+
+                if (!execute) return;
+
+                // Execute exact authorized revocations using production revokeDecision().
+                let nextFile = cFile;
+                const nowIso = new Date().toISOString();
+                const revokedLog: string[] = [];
+                for (const f of flaggedBefore) {
+                  const out = revokeDecision(nextFile, { decisionId: f.decision.id, curator: actor, now: nowIso });
+                  if ("error" in out) throw new Error("revokeDecision failed for " + f.decision.id + ": " + out.error);
+                  nextFile = out.file;
+                  revokedLog.push(f.decision.proposalId + ":" + f.decision.id);
+                }
+                const nextText = JSON.stringify(nextFile, null, 1);
+                const nextBuf = Buffer.from(nextText, "utf8");
+                const nextSha = sha256(nextBuf);
+                const up = await supabase.storage.from("videos").upload(storagePath, nextBuf, { contentType: "application/json", cacheControl: "0", upsert: true });
+                if (up.error) throw new Error("Upload curation.json failed: " + up.error.message);
+
+                // Fresh signed-nocache verification read.
+                const after = await readFresh();
+                const afterFile = parseCurationFile(after.raw, requestId);
+                const activeAfter = activeApprovals(afterFile);
+                const activeAfterIds = new Set(activeAfter.map(d => d.id));
+                const flaggedAfter = flaggedActiveApprovals(afterFile, { topicContext });
+                const missingValid = validBeforeIds.filter(id => !activeAfterIds.has(id));
+                const p47ApprovedAfter = activeAfter.some(d => d.proposalId === "p-47");
+                const rehyd = VerifiedAssetRegistry.rehydrate(after.raw, {
+                  requestId,
+                  isAuthorizedCurator: (e) => curatorEmail === e.trim().toLowerCase() || (process.env.ASSET_CURATOR_EMAILS || "").split(",").map(s => s.trim().toLowerCase()).includes(e.trim().toLowerCase()),
+                  topicContext,
+                });
+                const revokedAfterCount = afterFile.decisions.filter(d => d.status === "REVOKED").length;
+                const targets = ["p-36", "p-37", "p-40", "p-41", "p-44", "p-45", "p-46", "p-47"];
+                const targetStatus = Object.fromEntries(targets.map(t => [t, activeAfter.some(d => d.proposalId === t) ? "APPROVED" : "pending"]));
+
+                notice("v6-revoke-verify", {
+                  via: after.via,
+                  revokedThisRun: revokedLog.length,
+                  revokedCountAfter: revokedAfterCount,
+                  activeCountAfter: activeAfter.length,
+                  preservedValid: validBeforeIds.length - missingValid.length,
+                  missingValid,
+                  activeBadAfter: flaggedAfter.map(f => f.decision.proposalId),
+                  rehydratedAfter: rehyd.size,
+                  rejectedIncludesRevoked: rehyd.rejected.length,
+                  p47ApprovedAfter,
+                  targets: targetStatus,
+                  newSha256: nextSha,
+                });
+
+                if (flaggedAfter.length > 0) throw new Error("Post-verify failed: activeBadAfter non-empty");
+                if (missingValid.length > 0) throw new Error("Post-verify failed: valid approval lost");
+                if (p47ApprovedAfter) throw new Error("Post-verify failed: p-47 must NOT be auto-approved");
+              }
+              main().catch(e => { console.log("::error title=v6-revoke-err::" + String(e?.message || e).slice(0, 800)); process.exit(1); });
+            `);
+          '
+          npx tsx /tmp/revoke-flagged.ts
       - name: Run certification step (${{ inputs.mode }})
+        if: inputs.mode != 'revoke-flagged'
         run: npx tsx scripts/cinematic-v6-cert.ts
         env:
           ATOMIVID_RUNTIME: production
