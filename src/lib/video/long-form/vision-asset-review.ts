@@ -258,6 +258,14 @@ export interface AtomicVisionBudgetStore {
     nowIso?: string;
   }): Promise<VisionReserveDecision>;
   settle(input: { requestId: string; cacheKey: string; actualUsd: number; nowIso?: string }): Promise<boolean>;
+  /** Single-transaction atomic settle + verdict cache write (cross-process safe in PostgreSQL). */
+  settleAndCache?(input: {
+    requestId: string;
+    cacheKey: string;
+    actualUsd: number;
+    record: VisionReviewRecord;
+    nowIso?: string;
+  }): Promise<boolean>;
   releaseUnbilled(input: { requestId: string; cacheKey: string; errorKind: string; nowIso?: string }): Promise<boolean>;
   markUncertain(input: { requestId: string; cacheKey: string; errorKind: string; nowIso?: string }): Promise<boolean>;
   reclaimAbandoned(input: { requestId: string; nowIso?: string }): Promise<number>;
@@ -987,13 +995,23 @@ export async function reviewAssetPixelsWithVision(
         reviewedAt: now(),
       };
 
-      if (deps.cache.merge) {
-        await deps.cache.merge(key, record);
+      if (deps.budgetStore.settleAndCache) {
+        await deps.budgetStore.settleAndCache({
+          requestId: deps.requestId,
+          cacheKey: key,
+          actualUsd: actualCostUsd,
+          record,
+          nowIso: now(),
+        });
       } else {
-        const freshMap = await deps.cache.load();
-        await deps.cache.save({ ...freshMap, [key]: record });
+        if (deps.cache.merge) {
+          await deps.cache.merge(key, record);
+        } else {
+          const freshMap = await deps.cache.load();
+          await deps.cache.save({ ...freshMap, [key]: record });
+        }
+        await deps.budgetStore.settle({ requestId: deps.requestId, cacheKey: key, actualUsd: actualCostUsd, nowIso: now() });
       }
-      await deps.budgetStore.settle({ requestId: deps.requestId, cacheKey: key, actualUsd: actualCostUsd, nowIso: now() });
 
       return {
         status: "REVIEWED",
@@ -1229,5 +1247,39 @@ export function summarizeVisionCost(
     savedByCacheUsd: Number((avgCost * cacheHits).toFixed(6)),
     withinTargetUsd: roundedTotal <= targetCostUsd,
     targetCostUsd,
+  };
+}
+
+/** Pure profitability projection proving whether a 30-min documentary stays within target/cap before spending. */
+export function projectDocumentaryVisionCost(input: {
+  contractedImages: number;
+  cacheHitRate?: number;
+  avgInputTokens?: number;
+  avgOutputTokens?: number;
+  rates?: VisionPricingRates;
+  targetCostUsd?: number;
+  safetyCapUsd?: number;
+}): {
+  freshCalls: number;
+  perImageUsd: number;
+  projectedTotalUsd: number;
+  withinTargetUsd: boolean;
+  withinSafetyCapUsd: boolean;
+} {
+  const hitRate = Math.min(1, Math.max(0, input.cacheHitRate ?? 0));
+  const freshCalls = Math.ceil(Math.max(0, input.contractedImages) * (1 - hitRate));
+  const perImageUsd = estimateVisionReviewCostUsd(
+    { inputTokens: input.avgInputTokens ?? 900, outputTokens: input.avgOutputTokens ?? 130 },
+    input.rates ?? DEFAULT_VISION_PRICING,
+  );
+  const projectedTotalUsd = Number((freshCalls * perImageUsd).toFixed(6));
+  const target = input.targetCostUsd ?? VISION_TARGET_COST_PER_DOC_USD;
+  const cap = input.safetyCapUsd ?? DEFAULT_VISION_BUDGET.maxTotalVisionUsd;
+  return {
+    freshCalls,
+    perImageUsd,
+    projectedTotalUsd,
+    withinTargetUsd: projectedTotalUsd <= target,
+    withinSafetyCapUsd: projectedTotalUsd <= cap,
   };
 }

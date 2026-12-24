@@ -90,6 +90,56 @@ export function supabaseVisionReviewCacheStore(
 }
 
 /**
+ * Cross-process atomic cache backed by `public.pi_vision_review_cache`
+ * (local migration 20261224050000_vision_review_budget.sql — opt-in only via
+ * `VISION_CACHE_BACKEND=postgres` after owner approves and applies migration).
+ */
+export function supabasePostgresVisionReviewCacheStore(
+  supabase: SupabaseClient,
+  requestId: string,
+): VisionReviewCacheStore {
+  return {
+    async load() {
+      const { data, error } = await supabase.rpc("pi_vision_cache_get_all", {
+        p_request_id: requestId,
+      });
+      if (error || !data || typeof data !== "object" || Array.isArray(data)) return {};
+      return data as Record<string, VisionReviewRecord>;
+    },
+    async save(records) {
+      for (const [k, rec] of Object.entries(records)) {
+        const { error } = await supabase.rpc("pi_vision_cache_upsert", {
+          p_request_id: requestId,
+          p_cache_key: k,
+          p_outcome: rec.outcome,
+          p_record: rec,
+        });
+        if (error) throw new Error(`Postgres vision cache upsert failed ("${k}"): ${error.message}`);
+      }
+    },
+    async merge(key, record) {
+      const { error } = await supabase.rpc("pi_vision_cache_upsert", {
+        p_request_id: requestId,
+        p_cache_key: key,
+        p_outcome: record.outcome,
+        p_record: record,
+      });
+      if (error) throw new Error(`Postgres vision cache merge failed ("${key}"): ${error.message}`);
+    },
+  };
+}
+
+export function defaultVisionReviewCacheStore(
+  supabase: SupabaseClient,
+  requestId: string,
+  env: Record<string, string | undefined> = process.env,
+): VisionReviewCacheStore {
+  return env.VISION_CACHE_BACKEND === "postgres"
+    ? supabasePostgresVisionReviewCacheStore(supabase, requestId)
+    : supabaseVisionReviewCacheStore(supabase, requestId);
+}
+
+/**
  * Atomic PostgreSQL-backed budget store (migration 20261224050000_vision_review_budget.sql).
  * Serializes concurrent workers evaluating different images via `pg_advisory_xact_lock`.
  */
@@ -119,6 +169,17 @@ export function supabaseAtomicVisionBudgetStore(supabase: SupabaseClient): Atomi
         p_actual_usd: input.actualUsd,
       });
       if (error) throw new Error(`Atomic vision budget settle failed: ${error.message}`);
+      return Boolean((data as { ok?: boolean } | null)?.ok);
+    },
+    async settleAndCache(input): Promise<boolean> {
+      const { data, error } = await supabase.rpc("pi_vision_budget_settle_and_cache", {
+        p_request_id: input.requestId,
+        p_cache_key: input.cacheKey,
+        p_actual_usd: input.actualUsd,
+        p_outcome: input.record.outcome,
+        p_record: input.record,
+      });
+      if (error) throw new Error(`Atomic vision budget settle_and_cache failed: ${error.message}`);
       return Boolean((data as { ok?: boolean } | null)?.ok);
     },
     async releaseUnbilled(input): Promise<boolean> {
@@ -207,7 +268,7 @@ export function createPipelineVisionReviewer(
   },
 ): PipelineVisionReviewer {
   const ledger = supabaseLedgerStore(supabase);
-  const cache = input.cache ?? supabaseVisionReviewCacheStore(supabase, input.requestId);
+  const cache = input.cache ?? defaultVisionReviewCacheStore(supabase, input.requestId);
   const budgetStore = input.budgetStore ?? supabaseAtomicVisionBudgetStore(supabase);
   const budgetConfig = resolveVisionBudgetConfig(process.env, input.budgetConfig);
   const providers = input.providers ?? defaultVisionProviders();
@@ -294,7 +355,7 @@ export async function curateContractWithVision(
   },
 ): Promise<VisionSubstitutionResult> {
   const ledger = supabaseLedgerStore(supabase);
-  const cache = supabaseVisionReviewCacheStore(supabase, input.requestId);
+  const cache = defaultVisionReviewCacheStore(supabase, input.requestId);
   const budgetStore = supabaseAtomicVisionBudgetStore(supabase);
   const budgetConfig = resolveVisionBudgetConfig(process.env, input.budgetConfig);
   const providers = input.providers ?? defaultVisionProviders();
@@ -323,6 +384,6 @@ export async function loadVisionCostSummary(
   requestId: string,
   cacheHits = 0,
 ): Promise<VisionCostSummary> {
-  const map = await supabaseVisionReviewCacheStore(supabase, requestId).load();
+  const map = await defaultVisionReviewCacheStore(supabase, requestId).load();
   return summarizeVisionCost(Object.values(map), cacheHits);
 }

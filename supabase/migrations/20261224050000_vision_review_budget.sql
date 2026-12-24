@@ -302,3 +302,128 @@ grant execute on function public.pi_vision_budget_release(uuid,text,text) to ser
 grant execute on function public.pi_vision_budget_mark_uncertain(uuid,text,text) to service_role;
 grant execute on function public.pi_vision_budget_reclaim_abandoned(uuid) to service_role;
 grant execute on function public.pi_vision_budget_snapshot(uuid) to service_role;
+
+-- Cross-process atomic multimodal review cache (eliminates lost updates across
+-- separate worker containers and closes the crash window between settling cost
+-- and persisting the verdict JSON).
+create table if not exists public.pi_vision_review_cache (
+  request_id uuid not null,
+  cache_key text not null check (char_length(cache_key) = 64),
+  outcome text not null check (outcome in ('RECOMMEND_APPROVE_HUMAN_REQUIRED', 'REJECT_AND_REPLACE', 'NEEDS_HUMAN_REVIEW', 'UNVERIFIED')),
+  record jsonb not null,
+  updated_at timestamptz not null default now(),
+  primary key (request_id, cache_key)
+);
+
+alter table public.pi_vision_review_cache enable row level security;
+revoke all on public.pi_vision_review_cache from anon, authenticated;
+grant all on public.pi_vision_review_cache to service_role;
+
+comment on table public.pi_vision_review_cache is
+  'Cross-process atomic cache of Cinematic V6 multimodal vision verdicts. Paired with pi_vision_review_reservations in single-transaction settle_and_cache.';
+
+-- Single-transaction settle + verdict persistence: either BOTH the committed cost
+-- and the cached verdict land atomically, or neither does (no orphan charges).
+create or replace function public.pi_vision_budget_settle_and_cache(
+  p_request_id uuid,
+  p_cache_key text,
+  p_actual_usd numeric,
+  p_outcome text,
+  p_record jsonb
+) returns jsonb
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_rows integer;
+begin
+  if p_request_id is null
+     or p_cache_key is null or char_length(p_cache_key) <> 64
+     or p_actual_usd is null or p_actual_usd < 0 or p_actual_usd > 1
+     or p_outcome not in ('RECOMMEND_APPROVE_HUMAN_REQUIRED', 'REJECT_AND_REPLACE', 'NEEDS_HUMAN_REVIEW', 'UNVERIFIED')
+     or p_record is null or jsonb_typeof(p_record) <> 'object' then
+    return jsonb_build_object('ok', false, 'reason', 'INVALID_INPUT');
+  end if;
+
+  update public.pi_vision_review_reservations
+     set status = 'COMMITTED',
+         committed_usd = p_actual_usd,
+         error_kind = null,
+         lease_expires_at = null,
+         updated_at = now()
+   where request_id = p_request_id
+     and cache_key = p_cache_key
+     and status in ('RESERVED', 'UNCERTAIN', 'ABANDONED_UNCERTAIN');
+  get diagnostics v_rows = row_count;
+  if v_rows <> 1 then
+    return jsonb_build_object('ok', false, 'reason', 'RESERVATION_NOT_SETTLEABLE', 'updated', v_rows);
+  end if;
+
+  insert into public.pi_vision_review_cache(request_id, cache_key, outcome, record, updated_at)
+  values (p_request_id, p_cache_key, p_outcome, p_record, now())
+  on conflict (request_id, cache_key)
+  do update set
+    outcome = excluded.outcome,
+    record = excluded.record,
+    updated_at = now();
+
+  return jsonb_build_object('ok', true, 'updated', v_rows);
+end;
+$$;
+
+create or replace function public.pi_vision_cache_get_all(
+  p_request_id uuid
+) returns jsonb
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_map jsonb;
+begin
+  select coalesce(jsonb_object_agg(cache_key, record), '{}'::jsonb)
+    into v_map
+    from public.pi_vision_review_cache
+   where request_id = p_request_id;
+  return v_map;
+end;
+$$;
+
+create or replace function public.pi_vision_cache_upsert(
+  p_request_id uuid,
+  p_cache_key text,
+  p_outcome text,
+  p_record jsonb
+) returns jsonb
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+begin
+  if p_request_id is null
+     or p_cache_key is null or char_length(p_cache_key) <> 64
+     or p_outcome not in ('RECOMMEND_APPROVE_HUMAN_REQUIRED', 'REJECT_AND_REPLACE', 'NEEDS_HUMAN_REVIEW', 'UNVERIFIED')
+     or p_record is null or jsonb_typeof(p_record) <> 'object' then
+    return jsonb_build_object('ok', false, 'reason', 'INVALID_INPUT');
+  end if;
+
+  insert into public.pi_vision_review_cache(request_id, cache_key, outcome, record, updated_at)
+  values (p_request_id, p_cache_key, p_outcome, p_record, now())
+  on conflict (request_id, cache_key)
+  do update set
+    outcome = excluded.outcome,
+    record = excluded.record,
+    updated_at = now();
+
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+revoke all on function public.pi_vision_budget_settle_and_cache(uuid,text,numeric,text,jsonb) from public, anon, authenticated;
+revoke all on function public.pi_vision_cache_get_all(uuid) from public, anon, authenticated;
+revoke all on function public.pi_vision_cache_upsert(uuid,text,text,jsonb) from public, anon, authenticated;
+
+grant execute on function public.pi_vision_budget_settle_and_cache(uuid,text,numeric,text,jsonb) to service_role;
+grant execute on function public.pi_vision_cache_get_all(uuid) to service_role;
+grant execute on function public.pi_vision_cache_upsert(uuid,text,text,jsonb) to service_role;

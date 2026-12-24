@@ -17,13 +17,16 @@ import assert from "node:assert/strict";
 import {
   memoryAtomicVisionBudgetStore,
   memoryVisionReviewCacheStore,
+  projectDocumentaryVisionCost,
   reviewAssetPixelsWithVision,
+  VISION_TARGET_COST_PER_DOC_USD,
   type VisionReviewCacheStore,
   type VisionReviewProvider,
   type VisionReviewRecord,
 } from "./vision-asset-review";
-import { directSequenceScenes } from "./sequence-direction";
-import { buildDocumentarySoundCues } from "./sound-design";
+import { cinematicQa, tierSeconds, type CinematicQaScene } from "./cinematic-director";
+import { directSequenceScenes, sequenceDirectionFindings } from "./sequence-direction";
+import { buildDocumentarySoundCues, buildSoundDesignDiagnostics } from "./sound-design";
 import { buildVisualReport } from "./visual-report";
 import type { Shot } from "./types";
 import type { ShotExecution } from "./shot-executor";
@@ -273,4 +276,190 @@ test("buildVisualReport surfaces multimodal visionReview summary and updates lim
   });
   assert.match(withVision.limitations[0], /Revisión visual multimodal ejecutada en 2 escena\(s\)/);
   assert.match(withVision.limitations[0], /aprobación automática desactivada/i);
+  assert.deepEqual(withVision.summary.measurementBasis, {
+    timing: "executed_shots",
+    visionEvaluatedShots: 2,
+    lexicalOnlyShots: 1,
+    cardShots: 0,
+  });
+});
+
+test("cinematicQa computes exact TRUE_MOTION/PRESENTATION_MOTION/STATIC breakdown, pacing stats, and cross-provenance camera monotony", () => {
+  const mkQa = (
+    shotId: string,
+    startSec: number,
+    endSec: number,
+    motionClass: CinematicQaScene["motionClass"],
+    camera: CinematicQaScene["camera"],
+    provenance: CinematicQaScene["provenance"],
+  ): CinematicQaScene => ({
+    shotId,
+    tier: startSec < 120 ? "HERO" : startSec < 180 ? "PREMIUM" : "STANDARD",
+    tierSeconds: tierSeconds(startSec, endSec),
+    camera,
+    motionClass,
+    era: "contemporary",
+    grade: "neutral",
+    provenance,
+    identityRequired: false,
+    verifiedIdentity: false,
+    evidenceRequired: false,
+    verifiedEvidence: false,
+    reconstruction: provenance === "ai_recreation",
+    schematic: false,
+    costClass: provenance === "ai_recreation" ? "GENERATIVE_COST" : "ZERO_COST",
+    executed: [],
+    unsupported: [],
+    why: "test",
+    startSec,
+    endSec,
+    durationSec: endSec - startSec,
+    executedType: motionClass === "TRUE_MOTION" ? "stock_video" : provenance === "text_card" ? "text" : "ken_burns_image",
+    display: motionClass === "TRUE_MOTION" ? "video" : provenance === "text_card" ? "card" : "image",
+    relevance: "keyword_match",
+  });
+
+  // 4 consecutive "push" shots alternating provenance -> MUST trigger REPETITIVE_TREATMENT!
+  const monotonous = [
+    mkQa("m1", 0, 10, "TRUE_MOTION", "still", "stock_illustrative"),
+    mkQa("m2", 10, 15, "PRESENTATION_MOTION", "push", "stock_illustrative"),
+    mkQa("m3", 15, 20, "PRESENTATION_MOTION", "push", "ai_recreation"),
+    mkQa("m4", 20, 26, "PRESENTATION_MOTION", "push", "stock_illustrative"),
+    mkQa("m5", 26, 32, "PRESENTATION_MOTION", "push", "ai_recreation"),
+    mkQa("m6", 32, 36, "STATIC", "still", "text_card"),
+  ];
+  const qaMono = cinematicQa(monotonous);
+  assert.equal(qaMono.motionMix.trueMotionSeconds, 10);
+  assert.equal(qaMono.motionMix.presentationMotionSeconds, 22);
+  assert.equal(qaMono.motionMix.staticSeconds, 4);
+  assert.equal(qaMono.motionMix.totalSeconds, 36);
+  assert.equal(qaMono.pacing.shotCount, 6);
+  assert.equal(qaMono.pacing.minShotSec, 4);
+  assert.equal(qaMono.pacing.maxShotSec, 10);
+  assert.equal(qaMono.pacing.avgShotSec, 6);
+  assert.ok(
+    qaMono.findings.some((f) => f.code === "REPETITIVE_TREATMENT" && /monotonía de cámara/.test(f.detail)),
+    "4 consecutive push shots across provenances must be flagged",
+  );
+
+  // Alternating cameras -> ZERO camera monotony finding.
+  const varied = [
+    mkQa("v1", 0, 10, "TRUE_MOTION", "still", "stock_illustrative"),
+    mkQa("v2", 10, 15, "PRESENTATION_MOTION", "push", "stock_illustrative"),
+    mkQa("v3", 15, 20, "PRESENTATION_MOTION", "left", "ai_recreation"),
+    mkQa("v4", 20, 26, "PRESENTATION_MOTION", "pull", "stock_illustrative"),
+    mkQa("v5", 26, 32, "PRESENTATION_MOTION", "right", "ai_recreation"),
+  ];
+  const qaVaried = cinematicQa(varied);
+  assert.equal(qaVaried.findings.filter((f) => f.code === "REPETITIVE_TREATMENT").length, 0);
+});
+
+test("sequenceDirectionFindings catches 3+ consecutive sequences opening with the same scale", () => {
+  const mkScene = (id: string, scale: "WIDE" | "MEDIUM") => ({
+    id,
+    startSeconds: 0,
+    endSeconds: 5,
+    asset: { kind: "media" as const, mediaType: "image" as const, url: "https://example.test/a.jpg" },
+    motion: "static" as const,
+    direction: { shot: { role: "CONTEXT" as const, scale } },
+  });
+  const mkSlot = (sequenceId: string, scale: "WIDE" | "MEDIUM") => ({
+    sequenceSlot: { sequenceId, sequenceIndex: 0, index: 0, role: "CONTEXT" as const, scale, scaleReason: "t", status: "FILL" as const, opensSequence: true },
+  });
+
+  const flat = sequenceDirectionFindings(
+    [mkScene("s1", "WIDE"), mkScene("s2", "WIDE"), mkScene("s3", "WIDE")],
+    [mkSlot("seq-1", "WIDE"), mkSlot("seq-2", "WIDE"), mkSlot("seq-3", "WIDE")],
+  );
+  assert.ok(flat.some((f) => f.code === "MONOTONOUS_OPENING_SCALE"));
+
+  const contrasted = sequenceDirectionFindings(
+    [mkScene("s1", "WIDE"), mkScene("s2", "MEDIUM"), mkScene("s3", "WIDE")],
+    [mkSlot("seq-1", "WIDE"), mkSlot("seq-2", "MEDIUM"), mkSlot("seq-3", "WIDE")],
+  );
+  assert.equal(contrasted.filter((f) => f.code === "MONOTONOUS_OPENING_SCALE").length, 0);
+});
+
+test("sound design widens crossfade on large emotional pivots (climax -> reflection) and reports zero abrupt pivots", () => {
+  const durationSeconds = 360;
+  const cues = buildDocumentarySoundCues({
+    musicUrl: "https://example.test/score.mp3",
+    durationSeconds,
+    topic: "Los grandes misterios del universo",
+    niche: "science_universe",
+    beats: [
+      { id: "b1", startSeconds: 0, endSeconds: 120, type: "twist", emotionalTone: "dramatic", tension: "rise" }, // 1.30
+      { id: "b2", startSeconds: 120, endSeconds: 240, type: "setup", emotionalTone: "calm", tension: "reflection" }, // 0.85 (delta = 0.45!)
+      { id: "b3", startSeconds: 240, endSeconds: 360, type: "payoff", emotionalTone: "wonder", tension: "rise" }, // 1.248
+    ],
+  });
+  const diag = buildSoundDesignDiagnostics(cues, durationSeconds);
+  assert.equal(diag.continuousCoverage, true);
+  assert.equal(diag.uncoveredGapSeconds, 0);
+  assert.equal(diag.abruptPivotCount, 0);
+  assert.ok(diag.maxGainDelta >= 0.35);
+  assert.ok(diag.maxFadeInSeconds > 2.4, `large emotional pivot must widen crossfade beyond 2.4 s, got ${diag.maxFadeInSeconds}`);
+  assert.equal(diag.distinctSourceStarts, cues.length);
+});
+
+test("atomic settleAndCache closes crash window in a single call & 30-min documentary projection meets USD 0.15 target", async () => {
+  const baseStore = memoryAtomicVisionBudgetStore();
+  let atomicCalls = 0;
+  let separateSettleCalls = 0;
+  let separateSaveCalls = 0;
+  const atomicBudget = {
+    ...baseStore,
+    async settle(input: Parameters<typeof baseStore.settle>[0]) {
+      separateSettleCalls++;
+      return baseStore.settle(input);
+    },
+    async settleAndCache(input: { requestId: string; cacheKey: string; actualUsd: number; record: VisionReviewRecord }) {
+      atomicCalls++;
+      return baseStore.settle({ requestId: input.requestId, cacheKey: input.cacheKey, actualUsd: input.actualUsd });
+    },
+  };
+  const cacheStore: VisionReviewCacheStore = {
+    async load() { return {}; },
+    async save() { separateSaveCalls++; },
+  };
+  const provider: VisionReviewProvider = {
+    name: "anthropic",
+    model: "claude-sonnet-5",
+    isAvailable: () => true,
+    async reviewImage() {
+      return {
+        rawText: JSON.stringify({
+          matchesContract: true,
+          depictedEntityType: "person",
+          visibleSubject: "Portrait",
+          confidence: 0.95,
+          detectedWatermarkOrStockLogo: false,
+          detectedLegitimateText: false,
+          groupPhotoMatchesIdentity: false,
+          issues: [],
+          reason: "Valid",
+        }),
+        usage: { inputTokens: 900, outputTokens: 130 },
+        model: "claude-sonnet-5",
+        costUsd: 0.0031,
+      };
+    },
+  };
+
+  const res = await reviewAssetPixelsWithVision(
+    { assetId: "atomic-1", buffer: Buffer.from("atomic-img"), mimeType: "image/jpeg", contract: { kind: "IDENTITY", name: "Edwin Hubble" } },
+    { requestId: "req-atomic-1", providers: [provider], cache: cacheStore, budgetStore: atomicBudget, enabled: true },
+  );
+  assert.equal(res.status, "REVIEWED");
+  assert.equal(atomicCalls, 1, "must persist verdict and settle cost in ONE atomic call");
+  assert.equal(separateSettleCalls, 0);
+  assert.equal(separateSaveCalls, 0);
+
+  // Confirmed claude-sonnet-5 $2/M in, $10/M out -> 30 contracted images with 0% cache hits = $0.093 < $0.15 target!
+  const proj = projectDocumentaryVisionCost({ contractedImages: 30, cacheHitRate: 0, avgInputTokens: 900, avgOutputTokens: 130 });
+  assert.equal(proj.perImageUsd, 0.0031);
+  assert.equal(proj.projectedTotalUsd, 0.093);
+  assert.ok(proj.projectedTotalUsd <= VISION_TARGET_COST_PER_DOC_USD);
+  assert.equal(proj.withinTargetUsd, true);
+  assert.equal(proj.withinSafetyCapUsd, true);
 });

@@ -217,11 +217,16 @@ export function directSequenceScenes(
   });
 }
 
-export type SequenceDirectionFinding = { code: "IDENTICAL_PUSH_RUN" | "NO_SCALE_CONTRAST"; detail: string; scenes: string[] };
+export type SequenceDirectionFinding = {
+  code: "IDENTICAL_PUSH_RUN" | "NO_SCALE_CONTRAST" | "MONOTONOUS_OPENING_SCALE";
+  detail: string;
+  scenes: string[];
+};
 
 /**
- * Lo que mira un humano al pausar: tres empujes idénticos seguidos, o una
- * secuencia con varias imágenes y ninguna corte entre escalas distintas.
+ * Lo que mira un humano al pausar: tres empujes idénticos seguidos, una
+ * secuencia con varias imágenes sin corte entre escalas distintas, o tres+
+ * secuencias consecutivas abriendo con la misma escala.
  * Diagnóstico (no una cuota): la escala sigue a la narración, no a la variedad.
  */
 export function sequenceDirectionFindings(scenes: LongFormShotScene[], shots: Pick<Shot, "sequenceSlot">[]): SequenceDirectionFinding[] {
@@ -250,9 +255,12 @@ export function sequenceDirectionFindings(scenes: LongFormShotScene[], shots: Pi
   }
   flush();
   const bySequence = new Map<string, LongFormShotScene[]>();
+  const sequenceOrder: string[] = [];
   scenes.forEach((s, i) => {
     const seq = shots[i]?.sequenceSlot?.sequenceId;
-    if (seq) bySequence.set(seq, [...(bySequence.get(seq) ?? []), s]);
+    if (!seq) return;
+    if (!bySequence.has(seq)) sequenceOrder.push(seq);
+    bySequence.set(seq, [...(bySequence.get(seq) ?? []), s]);
   });
   for (const [seq, list] of bySequence) {
     const media = list.filter((s) => s.asset.kind === "media" || (s.asset.kind === "graphic" && s.asset.graphic.kind === "curated_svg"));
@@ -260,6 +268,32 @@ export function sequenceDirectionFindings(scenes: LongFormShotScene[], shots: Pi
     const contrast = media.some((s, k) => k > 0 && s.direction?.shot?.scale !== media[k - 1].direction?.shot?.scale && s.direction?.transition?.type !== "dissolve");
     if (!contrast) findings.push({ code: "NO_SCALE_CONTRAST", detail: `${seq}: ningún corte entre escalas distintas`, scenes: media.map((s) => s.id) });
   }
+  // Contraste de escala ENTRE secuencias: 3+ secuencias seguidas abriendo en la misma escala.
+  let openRun: { seq: string; sceneId: string; scale: string }[] = [];
+  const flushOpen = () => {
+    if (openRun.length >= 3) {
+      findings.push({
+        code: "MONOTONOUS_OPENING_SCALE",
+        detail: `${openRun.length} secuencias consecutivas abren con escala ${openRun[0].scale}`,
+        scenes: openRun.map((o) => o.sceneId),
+      });
+    }
+    openRun = [];
+  };
+  for (const seq of sequenceOrder) {
+    const firstMedia = (bySequence.get(seq) ?? []).find((s) => s.asset.kind === "media" && s.direction?.shot?.scale);
+    const scale = firstMedia?.direction?.shot?.scale;
+    if (!firstMedia || !scale) {
+      flushOpen();
+      continue;
+    }
+    if (openRun.length === 0 || openRun[0].scale === scale) openRun.push({ seq, sceneId: firstMedia.id, scale });
+    else {
+      flushOpen();
+      openRun = [{ seq, sceneId: firstMedia.id, scale }];
+    }
+  }
+  flushOpen();
   return findings;
 }
 

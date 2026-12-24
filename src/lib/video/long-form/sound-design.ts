@@ -136,19 +136,29 @@ export function buildDocumentarySoundCues(input: {
     arcs[arcs.length - 1].endSeconds = totalDuration;
   }
 
-  const crossfade = Math.min(2.4, Math.max(0.8, profile.music.crossfadeSeconds));
+  const baseCrossfade = Math.min(2.4, Math.max(0.8, profile.music.crossfadeSeconds));
   const cues: SoundCue[] = [];
 
   for (let i = 0; i < arcs.length; i++) {
     const arc = arcs[i];
-    const overlapHalf = arcs.length > 1 ? crossfade / 2 : 0;
-    const startSeconds = i === 0 ? 0 : Math.max(0, arc.startSeconds - overlapHalf);
-    const endSeconds = i === arcs.length - 1 ? totalDuration : Math.min(totalDuration, arc.endSeconds + overlapHalf);
+    const prevArc = i > 0 ? arcs[i - 1] : undefined;
+    const nextArc = i < arcs.length - 1 ? arcs[i + 1] : undefined;
+    const crossfadeForDelta = (other: ChapterArc | undefined) => {
+      if (!other) return baseCrossfade;
+      const delta = Math.abs(arc.gain - other.gain);
+      // Pivotes emocionales fuertes (p. ej. clímax → reflexión, delta >= 0.35) usan fundido más largo y orgánico.
+      const factor = delta >= 0.35 ? 1.65 : delta >= 0.2 ? 1.25 : 1.0;
+      return Math.min(4.0, baseCrossfade * factor);
+    };
+    const inCrossfade = crossfadeForDelta(prevArc);
+    const outCrossfade = crossfadeForDelta(nextArc);
+    const startSeconds = i === 0 ? 0 : Math.max(0, arc.startSeconds - inCrossfade / 2);
+    const endSeconds = i === arcs.length - 1 ? totalDuration : Math.min(totalDuration, arc.endSeconds + outCrossfade / 2);
     const span = endSeconds - startSeconds;
     if (span <= 0.1) continue;
 
-    const fadeIn = Math.min(i === 0 ? Math.min(1.4, crossfade) : crossfade, span / 3);
-    const fadeOut = Math.min(i === arcs.length - 1 ? Math.min(2.0, crossfade) : crossfade, span / 3);
+    const fadeIn = Math.min(i === 0 ? Math.min(1.4, baseCrossfade) : inCrossfade, span / 3);
+    const fadeOut = Math.min(i === arcs.length - 1 ? Math.min(2.0, baseCrossfade) : outCrossfade, span / 3);
     // Desplaza el punto de entrada en la pista con paso amplio (37 s mod 120) para evitar repetición mecánica.
     const sourceStartSeconds = (i * 37) % 120;
 
@@ -167,6 +177,63 @@ export function buildDocumentarySoundCues(input: {
   }
 
   return cues;
+}
+
+export type SoundDesignDiagnostics = {
+  arcCount: number;
+  minArcSeconds: number;
+  maxArcSeconds: number;
+  maxGainDelta: number;
+  maxFadeInSeconds: number;
+  maxFadeOutSeconds: number;
+  distinctSourceStarts: number;
+  continuousCoverage: boolean;
+  uncoveredGapSeconds: number;
+  abruptPivotCount: number;
+};
+
+/** Métricas objetivas de continuidad musical y suavidad de transiciones emocionales. */
+export function buildSoundDesignDiagnostics(cues: SoundCue[], durationSeconds: number): SoundDesignDiagnostics {
+  if (cues.length === 0) {
+    return {
+      arcCount: 0,
+      minArcSeconds: 0,
+      maxArcSeconds: 0,
+      maxGainDelta: 0,
+      maxFadeInSeconds: 0,
+      maxFadeOutSeconds: 0,
+      distinctSourceStarts: 0,
+      continuousCoverage: false,
+      uncoveredGapSeconds: round3(Math.max(0, durationSeconds)),
+      abruptPivotCount: 0,
+    };
+  }
+  const spans = cues.map((c) => Math.max(0, c.endSeconds - c.startSeconds));
+  let maxGainDelta = 0;
+  let uncoveredGapSeconds = 0;
+  if (cues[0].startSeconds > 0.05) uncoveredGapSeconds += cues[0].startSeconds;
+  if (durationSeconds - cues[cues.length - 1].endSeconds > 0.05) uncoveredGapSeconds += durationSeconds - cues[cues.length - 1].endSeconds;
+  let abruptPivotCount = 0;
+  for (let i = 1; i < cues.length; i++) {
+    const delta = Math.abs(cues[i].gain - cues[i - 1].gain);
+    maxGainDelta = Math.max(maxGainDelta, delta);
+    const gap = cues[i].startSeconds - cues[i - 1].endSeconds;
+    if (gap > 0.05) uncoveredGapSeconds += gap;
+    const minTransitionFade = Math.min(cues[i].fadeInSeconds, cues[i - 1].fadeOutSeconds);
+    if (delta >= 0.35 && minTransitionFade < 2.5) abruptPivotCount += 1;
+  }
+  return {
+    arcCount: cues.length,
+    minArcSeconds: round3(Math.min(...spans)),
+    maxArcSeconds: round3(Math.max(...spans)),
+    maxGainDelta: round3(maxGainDelta),
+    maxFadeInSeconds: round3(Math.max(...cues.map((c) => c.fadeInSeconds))),
+    maxFadeOutSeconds: round3(Math.max(...cues.map((c) => c.fadeOutSeconds))),
+    distinctSourceStarts: new Set(cues.map((c) => c.sourceStartSeconds ?? 0)).size,
+    continuousCoverage: uncoveredGapSeconds <= 0.05,
+    uncoveredGapSeconds: round3(uncoveredGapSeconds),
+    abruptPivotCount,
+  };
 }
 
 function round3(n: number): number {

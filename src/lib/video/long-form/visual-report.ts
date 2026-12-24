@@ -86,6 +86,13 @@ export type VisualReport = {
     openingWindow: { seconds: number; scenes: number; repeatedScenes: string[]; titleCards: string[]; uncertainScenes: string[]; gaps: string[] };
     /** Resumen agregado de validación visual multimodal (presente solo si algún shot registró traza). */
     visionReview?: VisualReportVisionSummary;
+    /** Distingue con precisión datos medidos en ejecución frente a escenas evaluadas solo léxicamente. */
+    measurementBasis: {
+      timing: "executed_shots";
+      visionEvaluatedShots: number;
+      lexicalOnlyShots: number;
+      cardShots: number;
+    };
   };
   limitations: string[];
   /** Solo planes v4: decisión del Cinematic Director por escena y su QA (mide; nunca cambia un recurso ni gasta). */
@@ -305,6 +312,12 @@ export function buildVisualReport(input: {
         gaps: gaps.filter((g) => openingIds.has(g.shotId)).map((g) => g.shotId),
       },
       ...(visionSummary ? { visionReview: visionSummary } : {}),
+      measurementBasis: {
+        timing: "executed_shots",
+        visionEvaluatedShots: visionSummary?.evaluated ?? 0,
+        lexicalOnlyShots: Math.max(0, media.length - (visionSummary?.evaluated ?? 0)),
+        cardShots: scenes.length - media.length,
+      },
     },
     limitations,
   };

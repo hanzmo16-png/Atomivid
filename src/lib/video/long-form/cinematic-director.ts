@@ -423,12 +423,32 @@ export type CinematicQaScene = CinematicDecision & {
   substitutesPerson?: boolean;
 };
 
+export type MotionMix = {
+  totalSeconds: number;
+  trueMotionSeconds: number;
+  trueMotionShare: number;
+  presentationMotionSeconds: number;
+  presentationMotionShare: number;
+  staticSeconds: number;
+  staticShare: number;
+};
+
+export type PacingStats = {
+  shotCount: number;
+  totalSeconds: number;
+  avgShotSec: number;
+  minShotSec: number;
+  maxShotSec: number;
+  p90ShotSec: number;
+};
+
 export type CinematicWindow = {
   tier: CinematicTier;
   seconds: number;
   motionSeconds: number;
   density: number;
   target: number | null;
+  motionMix: MotionMix;
   reconstructionSeconds: number;
   reconstructionShare: number;
   /** Segundos quietos que la verdad impone (ausencias de identidad/prueba, retratos verificados, esquemas sin datos). */
@@ -440,6 +460,10 @@ export type CinematicQa = {
   verdict: "PASS" | "FAIL" | "BLOCK";
   /** BLOCKED_CINEMATIC_QUALITY: lo único que falla lo impone la verdad (alcanzarlo exigiría mentir). */
   status: "PASS" | "LOW_MOTION_DENSITY" | "BLOCKED_CINEMATIC_QUALITY" | "FAIL" | "BLOCK";
+  /** Desglose objetivo por tiempo efectivo en pantalla en todo el documental. */
+  motionMix: MotionMix;
+  /** Estadísticas de ritmo de corte en todo el documental (avg/min/max/p90). */
+  pacing: PacingStats;
   windows: CinematicWindow[];
   findings: CinematicFinding[];
   /**
@@ -456,14 +480,60 @@ function truthLocked(s: CinematicQaScene): boolean {
 
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
 
+function buildMotionMix(trueMotion: number, presentationMotion: number, staticSec: number): MotionMix {
+  const total = trueMotion + presentationMotion + staticSec;
+  const share = (v: number) => (total > 0 ? round3(v / total) : 0);
+  return {
+    totalSeconds: round3(total),
+    trueMotionSeconds: round3(trueMotion),
+    trueMotionShare: share(trueMotion),
+    presentationMotionSeconds: round3(presentationMotion),
+    presentationMotionShare: share(presentationMotion),
+    staticSeconds: round3(staticSec),
+    staticShare: share(staticSec),
+  };
+}
+
+function buildPacingStats(scenes: CinematicQaScene[]): PacingStats {
+  if (scenes.length === 0) {
+    return { shotCount: 0, totalSeconds: 0, avgShotSec: 0, minShotSec: 0, maxShotSec: 0, p90ShotSec: 0 };
+  }
+  const durs = scenes.map((s) => Math.max(0, s.durationSec)).sort((a, b) => a - b);
+  const total = durs.reduce((a, b) => a + b, 0);
+  const p90Idx = Math.min(durs.length - 1, Math.floor((durs.length - 1) * 0.9));
+  return {
+    shotCount: durs.length,
+    totalSeconds: round3(total),
+    avgShotSec: round3(total / durs.length),
+    minShotSec: round3(durs[0]),
+    maxShotSec: round3(durs[durs.length - 1]),
+    p90ShotSec: round3(durs[p90Idx]),
+  };
+}
+
 export function cinematicQa(scenes: CinematicQaScene[]): CinematicQa {
   const findings: CinematicFinding[] = [];
   const add = (code: CinematicReasonCode, shots: string[], detail: string, extra: Partial<CinematicFinding> = {}) =>
     findings.push({ code, severity: DELIVERY_POLICY[code] === "BLOCK" ? "BLOCK" : "FAIL", shots, detail, ...extra });
   const end = scenes.reduce((m, s) => Math.max(m, s.endSec), 0);
+  let docTrueMotion = 0;
+  let docPresentationMotion = 0;
+  let docStatic = 0;
+  for (const s of scenes) {
+    const dur = Math.max(0, s.durationSec);
+    if (s.motionClass === "TRUE_MOTION") docTrueMotion += dur;
+    else if (s.motionClass === "PRESENTATION_MOTION") docPresentationMotion += dur;
+    else docStatic += dur;
+  }
+  const motionMix = buildMotionMix(docTrueMotion, docPresentationMotion, docStatic);
+  const pacing = buildPacingStats(scenes);
+
   const windows: CinematicWindow[] = CINEMATIC_TIERS.map((tier) => {
     const seconds = overlap(0, end, WINDOWS[tier]);
     let motionSeconds = 0;
+    let trueMotionSeconds = 0;
+    let presentationMotionSeconds = 0;
+    let staticSeconds = 0;
     let reconstructionSeconds = 0;
     let truthLockedStaticSeconds = 0;
     const outsideRhythm: string[] = [];
@@ -471,7 +541,15 @@ export function cinematicQa(scenes: CinematicQaScene[]): CinematicQa {
     for (const s of scenes) {
       const inside = s.tierSeconds[tier];
       if (inside <= 0) continue;
-      if (s.motionClass !== "STATIC") motionSeconds += inside;
+      if (s.motionClass === "TRUE_MOTION") {
+        trueMotionSeconds += inside;
+        motionSeconds += inside;
+      } else if (s.motionClass === "PRESENTATION_MOTION") {
+        presentationMotionSeconds += inside;
+        motionSeconds += inside;
+      } else {
+        staticSeconds += inside;
+      }
       if (s.reconstruction) reconstructionSeconds += inside;
       if (truthLocked(s)) truthLockedStaticSeconds += inside;
       if (rhythm && s.tier === tier && (s.durationSec < rhythm[0] || s.durationSec > rhythm[1])) outsideRhythm.push(s.shotId);
@@ -482,6 +560,7 @@ export function cinematicQa(scenes: CinematicQaScene[]): CinematicQa {
       motionSeconds: round3(motionSeconds),
       density: seconds > 0 ? round3(motionSeconds / seconds) : 0,
       target: MOTION_DENSITY_TARGET[tier],
+      motionMix: buildMotionMix(trueMotionSeconds, presentationMotionSeconds, staticSeconds),
       reconstructionSeconds: round3(reconstructionSeconds),
       reconstructionShare: seconds > 0 ? round3(reconstructionSeconds / seconds) : 0,
       truthLockedStaticSeconds: round3(truthLockedStaticSeconds),
@@ -539,12 +618,29 @@ export function cinematicQa(scenes: CinematicQaScene[]): CinematicQa {
   flushCards();
 
   // Monotonía real: 3+ escenas seguidas con el mismo tratamiento (clase, cámara, procedencia).
+  const flaggedShots = new Set<string>();
   for (let i = 0; i + 2 < scenes.length; i++) {
     const key = (s: CinematicQaScene) => `${s.motionClass}|${s.camera}|${s.provenance}`;
     if (key(scenes[i]) === key(scenes[i + 1]) && key(scenes[i]) === key(scenes[i + 2])) {
       let j = i + 2;
       while (j + 1 < scenes.length && key(scenes[j + 1]) === key(scenes[i])) j++;
-      add("REPETITIVE_TREATMENT", scenes.slice(i, j + 1).map((s) => s.shotId), `mismo tratamiento ${key(scenes[i])}`);
+      const batch = scenes.slice(i, j + 1).map((s) => s.shotId);
+      batch.forEach((id) => flaggedShots.add(id));
+      add("REPETITIVE_TREATMENT", batch, `mismo tratamiento ${key(scenes[i])}`);
+      i = j;
+    }
+  }
+  // Monotonía de cámara entre distintas procedencias (p. ej. 4+ empujes "push" seguidos mezclando stock + IA).
+  for (let i = 0; i + 3 < scenes.length; i++) {
+    const cam = scenes[i].camera;
+    if (cam === "still") continue;
+    if (scenes[i + 1].camera === cam && scenes[i + 2].camera === cam && scenes[i + 3].camera === cam) {
+      let j = i + 3;
+      while (j + 1 < scenes.length && scenes[j + 1].camera === cam) j++;
+      const batch = scenes.slice(i, j + 1).map((s) => s.shotId);
+      if (!batch.every((id) => flaggedShots.has(id))) {
+        add("REPETITIVE_TREATMENT", batch, `monotonía de cámara entre procedencias: ${batch.length} planos seguidos con '${cam}'`);
+      }
       i = j;
     }
   }
@@ -613,6 +709,8 @@ export function cinematicQa(scenes: CinematicQaScene[]): CinematicQa {
   return {
     verdict,
     status,
+    motionMix,
+    pacing,
     windows,
     findings,
     // Una carencia visible («Material pendiente») nunca es entregable, aunque el veredicto sea PASS:
