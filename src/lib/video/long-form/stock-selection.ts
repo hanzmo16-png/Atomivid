@@ -397,6 +397,8 @@ export type StockSelection = {
   evidenceLink?: TrustedEvidenceLink;
   /** Presente si el recurso ya ocupa otra escena: reutilización verificada y justificada. */
   reuse?: SelectionReuse;
+  /** Resultado de la evaluación multimodal sobre los píxeles (autoApproved siempre false). */
+  visionReview?: import("./durable-shot-assets").AssetSelectionTrace["visionReview"];
   candidatesConsidered: number;
   rejected: RejectedCandidate[];
 };
@@ -431,6 +433,19 @@ export type StockSelectionDeps = {
    * en pruebas; por defecto sharp (imagen) y ffmpeg + sharp (video). null = no computable: no se rechaza por ello.
    */
   inspectSignal?: (buffer: Buffer, candidate: FootageCandidate) => Promise<VisualSignal | null>;
+  /**
+   * Evaluación multimodal opcional sobre los píxeles del candidato descargado.
+   * Si devuelve `allow: false`, el candidato se rechaza y selectStockForShot busca la siguiente alternativa.
+   */
+  verifyPixels?: (
+    candidate: FootageCandidate,
+    buffer: Buffer,
+    visual: BeatVisual,
+  ) => Promise<{
+    allow: boolean;
+    reason?: string;
+    visionReview?: import("./durable-shot-assets").AssetSelectionTrace["visionReview"];
+  }>;
 };
 
 /** Luminancia de los fotogramas muestreados (0 = negro, 1 = blanco) y su desviación típica (0 = imagen plana). */
@@ -654,6 +669,15 @@ export async function selectStockForShot(
         }
         reuse ??= { of: contentDup.shotId, justification: verifiedReuse };
       }
+      let visionReview: StockSelection["visionReview"];
+      if (deps.verifyPixels && candidate.mediaType === "image") {
+        const px = await deps.verifyPixels(candidate, buffer, input.visual);
+        if (!px.allow) {
+          rejected.push({ sourceId: reference.sourceId, query, reason: `visión multimodal: ${px.reason ?? "imagen rechazada"}` });
+          continue;
+        }
+        visionReview = px.visionReview;
+      }
       return {
         status: "selected",
         candidate,
@@ -665,6 +689,7 @@ export async function selectStockForShot(
         ...(identity.link ? { entityLink: identity.link } : {}),
         ...(evidence.link ? { evidenceLink: evidence.link } : {}),
         ...(reuse ? { reuse } : {}),
+        ...(visionReview ? { visionReview } : {}),
         candidatesConsidered: considered,
         rejected,
       };

@@ -102,6 +102,8 @@ import { getLongFormBudget, LONG_FORM_RENDER_JOB_TIMEOUT_MIN, longFormRenderCeil
 import { conservativeUnits, conservativeWorstCaseUsd, loadObservedMax, productionHardCap, type ObservedMax } from "./spend-cap";
 import { supabaseShotAssetStore, type ShotAssetStore } from "./durable-shot-assets";
 import { createFixedProviderContext, createImageStyleContext, executeShot, isCachedAiImageStillValid, isCachedStockStillValid, type ImageStyleContext, type ShotExecution } from "./shot-executor";
+import { isVisionReviewEnabled } from "./vision-asset-review";
+import { createPipelineVisionReviewer, type PipelineVisionReviewer } from "./vision-curation-bridge";
 import { type LongFormStage } from "./stages";
 import {
   finalizeLongFormOutput,
@@ -216,6 +218,12 @@ export type LongFormRuntime = {
    * exactly when the confirmed plan pins image provider "flux"; AI images then use FLUX strictly (no fallback).
    */
   fluxImages?: boolean;
+  /**
+   * V6: revisor visual multimodal inyectable en pruebas; `null` lo desactiva.
+   * Por omisión se activa SOLO en ejecución real (`!replayOnly && anchored && isVisionReviewEnabled()`).
+   * Los preflights, estimaciones y auditorías de solo lectura nunca lo invocan.
+   */
+  visionReview?: PipelineVisionReviewer | null;
 };
 
 export class LongFormReplayError extends Error {
@@ -679,6 +687,12 @@ export async function generateLongFormVideoFromScript({
     const tone = (b as { emotionalTone?: unknown }).emotionalTone;
     if (typeof tone === "string" && tone.trim()) beatEmotionalTone[b.id] = tone.trim();
   }
+  const visionReview =
+    runtime.visionReview !== undefined
+      ? (runtime.visionReview ?? undefined)
+      : !replayOnly && anchored && isVisionReviewEnabled()
+        ? createPipelineVisionReviewer(supabase, { requestId, topicContext: topic })
+        : undefined;
   const executions: ShotExecution[] = [];
   for (const [index, shot] of allocated.shots.entries()) {
     const execution = await executeShot(
@@ -705,6 +719,7 @@ export async function generateLongFormVideoFromScript({
         verifiedAssets,
         ...(visualBible ? { visualBible, beatEmotionalTone } : {}),
         ...(gapFillBudget ? { gapFill: gapFillBudget } : {}),
+        ...(visionReview ? { visionReview } : {}),
       },
       aiVideoLedger,
     );

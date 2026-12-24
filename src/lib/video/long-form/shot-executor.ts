@@ -26,7 +26,7 @@ import { recordAiVideoSpend, type AiVideoCostConfig, type AiVideoLedgerState } f
 import type { AssetProvenance, AssetSelectionTrace, ShotAssetKind, ShotAssetStore } from "./durable-shot-assets";
 import { contentIdentity, type DocumentAssetRegistry, type AssetIdentity } from "./asset-identity";
 import { selectStockForShot, type StockSelectionDeps } from "./stock-selection";
-import { creditFor, type VerifiedAssetRegistry } from "./verified-assets";
+import { contractForVisual, creditFor, type VerifiedAssetRegistry } from "./verified-assets";
 import { clip, salientFact } from "./scene-anchoring";
 import type { ProductionBudget } from "./production-budget";
 import type { AllocatedShot, GenerativeUnitCosts } from "./production-plan";
@@ -205,6 +205,8 @@ export type ShotExecutionDeps = {
     styleId?: string;
     shouldReplace?(shotId: string): boolean;
   };
+  /** V6: revisión visual multimodal sobre píxeles (aprobación automática siempre desactivada). */
+  visionReview?: import("./vision-curation-bridge").PipelineVisionReviewer;
 };
 
 /** Qué recurso ocupa la escena y por qué (insumo del informe previo al render). */
@@ -359,11 +361,68 @@ async function persistMedia(
  */
 async function resolveStockAnchored(shot: AllocatedShot, deps: ShotExecutionDeps, preferVideo: boolean): Promise<MediaOutcome | GapOutcome | null> {
   const visual = shot.anchoredVisual ?? { description: shot.visualIntent, motion: false };
+  const contract = contractForVisual(shot.anchoredVisual);
+  const toVisionTrace = (
+    px: Awaited<ReturnType<NonNullable<ShotExecutionDeps["visionReview"]>["review"]>>,
+  ): NonNullable<AssetSelectionTrace["visionReview"]> => ({
+    status: px.status,
+    autoApproved: false,
+    ...(px.cacheKey ? { cacheKey: px.cacheKey } : {}),
+    ...(px.promptVersion ? { promptVersion: px.promptVersion } : {}),
+    ...(px.evaluatorVersion ? { evaluatorVersion: px.evaluatorVersion } : {}),
+    ...(px.processingVersion ? { processingVersion: px.processingVersion } : {}),
+    ...(px.provider ? { provider: px.provider } : {}),
+    ...(px.model ? { model: px.model } : {}),
+    costUsd: px.costUsd,
+    cacheHit: px.cacheHit,
+    ...(px.reason ? { reason: px.reason } : {}),
+  });
+
   const priorRecord = await deps.store.read(shot.id, "stock");
   if (priorRecord?.status === "COMPLETED" && priorRecord.objectPath) {
     if (isCachedStockStillValid(priorRecord, shot.anchoredVisual, deps.verifiedAssets)) {
-      const cached = await reuseCompleted(deps, shot.id, "stock");
-      if (cached) return cached;
+      let legacyRejected = false;
+      let updatedSelection = priorRecord.selection;
+      if (
+        !deps.replayOnly &&
+        deps.visionReview &&
+        contract &&
+        priorRecord.mediaType !== "video" &&
+        !deps.visionReview.isTraceCurrent(priorRecord.selection?.visionReview)
+      ) {
+        const cachedBytes = await deps.store.getObject?.(priorRecord.objectPath).catch(() => null);
+        if (cachedBytes && cachedBytes.byteLength > 0) {
+          const px = await deps.visionReview.review({
+            assetId: priorRecord.identity?.sourceId ?? priorRecord.objectPath,
+            buffer: cachedBytes,
+            mimeType: priorRecord.contentType ?? "image/jpeg",
+            contract,
+            assetTitle: priorRecord.selection?.candidateDescription,
+          });
+          const trace = toVisionTrace(px);
+          if (!px.allow) {
+            legacyRejected = true;
+          } else {
+            updatedSelection = {
+              ...(priorRecord.selection ?? { relevance: "unverified" as const }),
+              visionReview: trace,
+            };
+            await deps.store.write({
+              ...priorRecord,
+              selection: updatedSelection,
+              updatedAtIso: new Date().toISOString(),
+            });
+          }
+        }
+      }
+      if (!legacyRejected) {
+        const cached = await reuseCompleted(deps, shot.id, "stock");
+        if (cached) {
+          return updatedSelection && cached.meta
+            ? { ...cached, meta: { ...cached.meta, selection: updatedSelection } }
+            : cached;
+        }
+      }
     } else if (deps.replayOnly) {
       throw new ShotReplayError(shot.id, "el recurso curado en caché ya no coincide con la curaduría vigente");
     }
@@ -380,6 +439,20 @@ async function resolveStockAnchored(shot: AllocatedShot, deps: ShotExecutionDeps
       verifyEntityLink: deps.verifiedAssets?.verifyEntityLink ?? deps.verifyEntityLink,
       verifyEvidenceLink: deps.verifiedAssets?.verifyEvidenceLink ?? deps.verifyEvidenceLink,
       ...(deps.verifiedAssets ? { verifyContent: deps.verifiedAssets.verifyContent } : {}),
+      ...(deps.visionReview && contract
+        ? {
+            verifyPixels: async (candidate, buffer) => {
+              const px = await deps.visionReview!.review({
+                assetId: candidate.id || candidate.pageUrl || candidate.url,
+                buffer,
+                mimeType: candidate.mimeType,
+                contract,
+                assetTitle: candidate.description,
+              });
+              return { allow: px.allow, reason: px.reason, visionReview: toVisionTrace(px) };
+            },
+          }
+        : {}),
     },
   );
   if (outcome.status === "gap") {
@@ -418,6 +491,7 @@ async function resolveStockAnchored(shot: AllocatedShot, deps: ShotExecutionDeps
     ...(outcome.entityLink ? { entityLink: outcome.entityLink } : {}),
     ...(outcome.evidenceLink ? { evidenceLink: outcome.evidenceLink } : {}),
     ...(outcome.reuse ? { reuse: outcome.reuse } : {}),
+    ...(outcome.visionReview ? { visionReview: outcome.visionReview } : {}),
   };
   const url = await persistMedia(deps, shot.id, "stock", outcome.buffer, candidate.mimeType, candidate.extension, candidate.mediaType, deps.footageProvider.name, 0, {
     identity: outcome.identity,

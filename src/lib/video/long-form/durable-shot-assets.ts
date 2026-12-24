@@ -58,6 +58,20 @@ export type AssetSelectionTrace = {
   review?: { status: "pendiente_revision_humana"; qc: { name: string; ok: boolean; detail: string }[] };
   /** Reutilización verificada y justificada de un recurso que ya ocupa otra escena. */
   reuse?: { of: string; justification: "verified_identity_reuse" | "verified_evidence_reuse" };
+  /** Pixel-level multimodal vision review trace (autoApproved is always false). */
+  visionReview?: {
+    status: string;
+    autoApproved: false;
+    cacheKey?: string;
+    promptVersion?: string;
+    evaluatorVersion?: string;
+    processingVersion?: string;
+    provider?: string;
+    model?: string;
+    costUsd?: number;
+    cacheHit?: boolean;
+    reason?: string;
+  };
 };
 
 export type ShotAssetRecord = {
@@ -88,6 +102,8 @@ export interface ShotAssetStore {
   read(shotId: string, kind: ShotAssetKind): Promise<ShotAssetRecord | null>;
   write(record: ShotAssetRecord): Promise<void>;
   putObject(objectPath: string, buffer: Buffer, contentType: string): Promise<void>;
+  /** Lectura opcional de bytes en caché (usada para revisión visual multimodal de aprobaciones heredadas). */
+  getObject?(objectPath: string): Promise<Buffer | null>;
   signedUrl(objectPath: string): Promise<string>;
   objectPathFor(shotId: string, kind: ShotAssetKind, extension: string): string;
 }
@@ -116,6 +132,11 @@ export function supabaseShotAssetStore(supabase: SupabaseClient, requestId: stri
       const { error } = await supabase.storage.from(bucket).upload(objectPath, buffer, { contentType, upsert: true });
       if (error) throw new Error(`No se pudo subir ${objectPath}: ${error.message}`);
     },
+    async getObject(objectPath) {
+      const { data, error } = await supabase.storage.from(bucket).download(objectPath);
+      if (error || !data) return null;
+      return Buffer.from(await data.arrayBuffer());
+    },
     async signedUrl(objectPath) {
       const { data, error } = await supabase.storage.from(bucket).createSignedUrl(objectPath, SIGNED_URL_TTL_SECONDS);
       if (error || !data) throw new Error(`No se pudo firmar la URL de ${objectPath}: ${error?.message ?? "desconocido"}`);
@@ -142,6 +163,10 @@ export function memoryShotAssetStore(opts: { failPutObject?: (path: string) => b
     async putObject(objectPath, buffer) {
       if (opts.failPutObject?.(objectPath)) throw new Error(`storage caído: ${objectPath}`);
       objects.set(objectPath, Buffer.from(buffer));
+    },
+    async getObject(objectPath) {
+      const buf = objects.get(objectPath);
+      return buf ? Buffer.from(buf) : null;
     },
     async signedUrl(objectPath) {
       if (!objects.has(objectPath)) throw new Error(`no existe ${objectPath}`);
