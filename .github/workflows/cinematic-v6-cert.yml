@@ -103,9 +103,10 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           ASSET_CURATOR_EMAILS: ${{ secrets.ASSET_CURATOR_EMAILS }}
         run: |
+          trap 'rm -f .tmp-revoke-flagged.ts' EXIT
           node --input-type=module -e '
             import fs from "node:fs";
-            fs.writeFileSync("/tmp/revoke-flagged.ts", `
+            fs.writeFileSync(".tmp-revoke-flagged.ts", `
               import { createHash } from "node:crypto";
               import { createClient } from "@supabase/supabase-js";
               import {
@@ -117,10 +118,10 @@ jobs:
                 pendingReviews,
                 requestedContracts,
                 revokeDecision,
-              } from "${process.cwd()}/src/lib/video/long-form/asset-curation";
-              import { curationPlanShots } from "${process.cwd()}/src/lib/video/long-form/curation-plan";
-              import { validateAsset, VerifiedAssetRegistry } from "${process.cwd()}/src/lib/video/long-form/verified-assets";
-              import { isLongFormScriptJson } from "${process.cwd()}/src/lib/video/long-form/script-json";
+              } from "./src/lib/video/long-form/asset-curation";
+              import { curationPlanShots } from "./src/lib/video/long-form/curation-plan";
+              import { validateAsset, VerifiedAssetRegistry } from "./src/lib/video/long-form/verified-assets";
+              import { isLongFormScriptJson } from "./src/lib/video/long-form/script-json";
 
               const ALLOWED_REQ = "2039d475-ab8a-496d-9d4d-51d48f1dc044";
               const requestId = (process.env.CERT_REQUEST_ID || "").trim();
@@ -198,11 +199,9 @@ jobs:
                   }
                 }
                 notice("v6-p47-diag", { exists: !!p47, assetId: p47?.assetId, inPending, pendingCount: pending.length, firstPending: pending[0]?.proposal.id || null, mediaUrl: a47?.mediaUrl?.slice(0, 180) || null, sourceUrl: a47?.sourceUrl?.slice(0, 140) || null, credit: a47?.creditText?.slice(0, 80) || null, valBasic, valFull, imgProbe, mirrorPath });
-                // Emit signed preview URL metadata separately without leaking secret keys (short-lived 24h read-only URL of the public NASA photo copy).
                 if (mirrorPath) {
                   const { data: ms } = await supabase.storage.from("videos").createSignedUrl(mirrorPath, 86400);
                   if (ms?.signedUrl) {
-                    // Split across two lines? No, check length <= 900.
                     notice("v6-p47-preview", { url: ms.signedUrl, note: "24h read-only NASA Zero-G preview for owner visual inspection" });
                   }
                 }
@@ -270,7 +269,7 @@ jobs:
               main().catch(e => { console.log("::error title=v6-revoke-err::" + String(e?.message || e).slice(0, 800)); process.exit(1); });
             `);
           '
-          npx tsx /tmp/revoke-flagged.ts
+          npx tsx .tmp-revoke-flagged.ts
       - name: Run certification step (${{ inputs.mode }})
         if: inputs.mode != 'revoke-flagged'
         run: npx tsx scripts/cinematic-v6-cert.ts
