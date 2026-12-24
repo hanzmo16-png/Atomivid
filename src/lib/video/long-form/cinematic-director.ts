@@ -371,6 +371,47 @@ export function directCinematic(scenes: DirectorInput[]): CinematicDecision[] {
   });
 }
 
+/**
+ * Deterministic, bounded monotony correction run BEFORE rendering:
+ * Breaks preventable runs of 3+ consecutive identical non-`still` camera moves
+ * strictly on unlocked `PRESENTATION_MOTION` images (never touches verified
+ * portraits, verified evidence, curated document animations, videos, cards,
+ * assets, or budget). Returns a cloned list plus the count of adjusted scenes.
+ */
+export function mitigateCameraMonotony<
+  T extends Pick<
+    CinematicDecision,
+    "camera" | "motionClass" | "verifiedIdentity" | "verifiedEvidence" | "document" | "era" | "why"
+  >,
+>(decisions: T[]): { decisions: T[]; mitigatedCount: number } {
+  const out = decisions.map((d) => ({ ...d }));
+  let mitigatedCount = 0;
+  for (let i = 2; i < out.length; i++) {
+    const cur = out[i];
+    if (cur.motionClass !== "PRESENTATION_MOTION" || cur.camera === "still") continue;
+    if (cur.verifiedIdentity || cur.verifiedEvidence || cur.document) continue;
+    const prev1 = out[i - 1];
+    const prev2 = out[i - 2];
+    if (prev1.camera === cur.camera && prev2.camera === cur.camera) {
+      const palette =
+        cur.era === "ancient" || cur.era === "pre_photographic" || cur.era === "early_photographic"
+          ? ARCHIVAL_MOVES
+          : CONTEMPORARY_MOVES;
+      const idx = palette.indexOf(cur.camera);
+      const nextCam = palette[(idx >= 0 ? idx + 1 : 0) % palette.length];
+      if (nextCam !== cur.camera) {
+        out[i] = {
+          ...cur,
+          camera: nextCam,
+          why: `${cur.why}; monotonía mitigada (${cur.camera}→${nextCam})`,
+        };
+        mitigatedCount += 1;
+      }
+    }
+  }
+  return { decisions: out, mitigatedCount };
+}
+
 // --------------------------------------------------------------------------
 // Política de entrega CONGELADA y QA cinematográfico (nunca gasta, nunca cambia un recurso)
 // --------------------------------------------------------------------------

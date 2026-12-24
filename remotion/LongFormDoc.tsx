@@ -294,7 +294,14 @@ function SceneRenderer({
   if (shot) {
     return (
       <AbsoluteFill style={{ overflow: "hidden", opacity, backgroundColor: "#050505" }}>
-        <DirectedShot scene={scene} shot={shot} progress={progress} filter={look.filter} vignette={look.vignette} />
+        <DirectedShot
+          scene={scene}
+          shot={shot}
+          progress={progress}
+          filter={look.filter}
+          vignette={look.vignette}
+          reframe={scene.direction?.look}
+        />
         <DirectedLabels scene={scene} shot={shot} />
       </AbsoluteFill>
     );
@@ -362,7 +369,21 @@ function DocumentSequence({ url, document, progress, filter }: { url: string; do
 
 // --- Plan v5: dirección por rol (escala/encuadre), una sola familia tipográfica ---
 
-function DirectedShot({ scene, shot, progress, filter, vignette = 0 }: { scene: LongFormShotScene; shot: ShotDirection; progress: number; filter?: string; vignette?: number }) {
+function DirectedShot({
+  scene,
+  shot,
+  progress,
+  filter,
+  vignette = 0,
+  reframe,
+}: {
+  scene: LongFormShotScene;
+  shot: ShotDirection;
+  progress: number;
+  filter?: string;
+  vignette?: number;
+  reframe?: SceneDirection["look"];
+}) {
   const { width, height, fps } = useVideoConfig();
   if (scene.asset.kind === "graphic") {
     if (scene.asset.graphic.kind === "curated_svg") {
@@ -449,18 +470,50 @@ function DirectedShot({ scene, shot, progress, filter, vignette = 0 }: { scene: 
           : "pull"
         : undefined;
     const bleedCamera = activeCam ? cameraTransform(activeCam, progress, true) : undefined;
+    const reframeScale =
+      asset.mediaType === "image" && reframe?.scale && reframe.scale !== 1 ? `scale(${reframe.scale})` : "";
+    const combinedTransform = [bleedCamera && bleedCamera !== "none" ? bleedCamera : "", reframeScale]
+      .filter(Boolean)
+      .join(" ");
+    const transformOrigin =
+      reframe?.originX !== undefined || reframe?.originY !== undefined
+        ? `${(reframe.originX ?? 0.5) * 100}% ${(reframe.originY ?? 0.5) * 100}%`
+        : undefined;
     return (
       <AbsoluteFill>
-        {media({ width: "100%", height: "100%", objectFit: "cover", ...(bleedCamera && bleedCamera !== "none" ? { transform: bleedCamera } : {}) })}
+        {media({
+          width: "100%",
+          height: "100%",
+          objectFit: "cover",
+          ...(combinedTransform ? { transform: combinedTransform } : {}),
+          ...(transformOrigin ? { transformOrigin } : {}),
+        })}
         {vignetteLayer}
       </AbsoluteFill>
     );
   }
-  // WIDE "field": la imagen completa, quieta, en un campo negro diseñado.
+  // v5/v6: si el plano general tiene regiones curadas del registro verificado, ejecuta la animación documental real.
+  if (asset.mediaType === "image" && scene.direction?.document) {
+    return (
+      <AbsoluteFill>
+        <DocumentSequence url={asset.url} document={scene.direction.document} progress={progress} filter={filter} />
+      </AbsoluteFill>
+    );
+  }
+  // WIDE "field": la imagen completa, quieta, en un campo negro diseñado (conserva reencuadre verificado si aplica).
   const box = wideFieldBox(width, height);
+  const fieldReframeStyle =
+    asset.mediaType === "image" && reframe?.scale && reframe.scale !== 1
+      ? {
+          transform: `scale(${reframe.scale})`,
+          transformOrigin: `${(reframe.originX ?? 0.5) * 100}% ${(reframe.originY ?? 0.5) * 100}%`,
+        }
+      : {};
   return (
     <AbsoluteFill>
-      <div style={{ position: "absolute", left: box.x, top: box.y, width: box.w, height: box.h }}>{media({ width: "100%", height: "100%", objectFit: "contain" })}</div>
+      <div style={{ position: "absolute", left: box.x, top: box.y, width: box.w, height: box.h, overflow: "hidden" }}>
+        {media({ width: "100%", height: "100%", objectFit: "contain", ...fieldReframeStyle })}
+      </div>
     </AbsoluteFill>
   );
 }

@@ -95,7 +95,8 @@ import type { ExecutableSequence } from "./sequence-intent";
 import { directSequenceScenes, sequenceDirectionFindings, sequenceShotsForSpan } from "./sequence-direction";
 import { directImpactScenes, hookStatus } from "./impact-direction";
 import { buildDocumentaryVisualBible } from "./niche-profiles";
-import { buildDocumentarySoundCues, selectNicheMusicStyle } from "./sound-design";
+import { buildDocumentarySoundCues, buildSoundDesignDiagnostics, selectNicheMusicStyle } from "./sound-design";
+import { mitigateCameraMonotony } from "./cinematic-director";
 import { ProductionBudget, supabaseBudgetStore, type BudgetStore } from "./production-budget";
 import { getPricingConfig } from "@/lib/billing/pricing";
 import { getLongFormBudget, LONG_FORM_RENDER_JOB_TIMEOUT_MIN, longFormRenderCeilingUsd } from "./cost";
@@ -815,7 +816,17 @@ export async function generateLongFormVideoFromScript({
   // v3: cortes alineados a la voz real, dirección de montaje editorial,
   // procedencia visible y carencias marcadas (nunca pasan por terminadas).
   // v1/v2 y la recuperación de planes anteriores: sin cambios.
-  const anchoredScenes = anchored ? directAnchoredScenes(baseScenes, executions, timeline.words, visualReport.cinematic?.scenes) : baseScenes;
+  const cinematicForRender = visualReport.cinematic?.scenes
+    ? mitigateCameraMonotony(visualReport.cinematic.scenes)
+    : undefined;
+  if (cinematicForRender && cinematicForRender.mitigatedCount > 0) {
+    console.info(
+      `[atomivid:long-form:produce] ${requestId} — monotonía de cámara mitigada en ${cinematicForRender.mitigatedCount} plano(s) antes del render`,
+    );
+  }
+  const anchoredScenes = anchored
+    ? directAnchoredScenes(baseScenes, executions, timeline.words, cinematicForRender?.decisions)
+    : baseScenes;
   // v5: escala y encuadre por ROL sobre escenas que ya pasaron por la verdad (mismo recurso, procedencia y crédito).
   const geography = new Map<number, LongFormCuratedSvgGraphic>();
   if (sequences && verifiedAssets && runtime.curatedSvgMarkup) {
@@ -909,15 +920,35 @@ export async function generateLongFormVideoFromScript({
           musicUrl,
           durationSeconds: finalDurationSeconds,
           topic,
-          beats: timeline.beats.map((tb) => ({
-            id: tb.id,
-            startSeconds: tb.startTargetSec,
-            endSeconds: tb.endTargetSec,
-            type: tb.type,
-            emotionalTone: tb.emotionalTone,
-          })),
+          beats: timeline.beats.map((tb) => {
+            const rawTension = (tb as { tension?: unknown }).tension;
+            const tension =
+              rawTension === "rise" || rawTension === "release" || rawTension === "reflection"
+                ? rawTension
+                : undefined;
+            return {
+              id: tb.id,
+              startSeconds: tb.startTargetSec,
+              endSeconds: tb.endTargetSec,
+              type: tb.type,
+              emotionalTone: tb.emotionalTone,
+              ...(tension ? { tension } : {}),
+            };
+          }),
         })
       : undefined);
+  if (resolvedSoundCues && resolvedSoundCues.length > 0) {
+    const soundDiag = buildSoundDesignDiagnostics(resolvedSoundCues, finalDurationSeconds);
+    if (!soundDiag.continuousCoverage || soundDiag.abruptPivotCount > 0) {
+      console.warn(
+        `[atomivid:long-form:produce] ${requestId} — diagnóstico sonoro: cobertura=${soundDiag.continuousCoverage}, huecos=${soundDiag.uncoveredGapSeconds}s, pivotesAbruptos=${soundDiag.abruptPivotCount}`,
+      );
+    } else {
+      console.info(
+        `[atomivid:long-form:produce] ${requestId} — diseño sonoro verificado: ${soundDiag.arcCount} arcos, deltaMax=${soundDiag.maxGainDelta}, startsUnicos=${soundDiag.distinctSourceStarts}`,
+      );
+    }
+  }
 
   storageBytes += timeline.audioBuffer.byteLength;
   const audioUpload = await uploadArtifact(`${artifactPrefix}/voice.${timeline.extension}`, timeline.audioBuffer, timeline.mimeType);

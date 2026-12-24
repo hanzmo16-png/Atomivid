@@ -14,6 +14,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   memoryAtomicVisionBudgetStore,
   memoryVisionReviewCacheStore,
@@ -24,7 +25,7 @@ import {
   type VisionReviewProvider,
   type VisionReviewRecord,
 } from "./vision-asset-review";
-import { cinematicQa, tierSeconds, type CinematicQaScene } from "./cinematic-director";
+import { cinematicQa, mitigateCameraMonotony, tierSeconds, type CinematicQaScene } from "./cinematic-director";
 import { directSequenceScenes, sequenceDirectionFindings } from "./sequence-direction";
 import { buildDocumentarySoundCues, buildSoundDesignDiagnostics } from "./sound-design";
 import { buildVisualReport } from "./visual-report";
@@ -462,4 +463,91 @@ test("atomic settleAndCache closes crash window in a single call & 30-min docume
   assert.ok(proj.projectedTotalUsd <= VISION_TARGET_COST_PER_DOC_USD);
   assert.equal(proj.withinTargetUsd, true);
   assert.equal(proj.withinSafetyCapUsd, true);
+});
+
+test("mitigateCameraMonotony fixes preventable 4-push runs while leaving portraits, documents, videos, and cards untouched", () => {
+  const mk = (
+    shotId: string,
+    startSec: number,
+    endSec: number,
+    motionClass: CinematicQaScene["motionClass"],
+    camera: CinematicQaScene["camera"],
+    provenance: CinematicQaScene["provenance"],
+    overrides: Partial<CinematicQaScene> = {},
+  ): CinematicQaScene => ({
+    shotId,
+    tier: "HERO",
+    tierSeconds: tierSeconds(startSec, endSec),
+    camera,
+    motionClass,
+    era: "contemporary",
+    grade: "neutral",
+    provenance,
+    identityRequired: false,
+    verifiedIdentity: false,
+    evidenceRequired: false,
+    verifiedEvidence: false,
+    reconstruction: provenance === "ai_recreation",
+    schematic: false,
+    costClass: "ZERO_COST",
+    executed: [],
+    unsupported: [],
+    why: "test",
+    startSec,
+    endSec,
+    durationSec: endSec - startSec,
+    executedType: motionClass === "TRUE_MOTION" ? "stock_video" : provenance === "text_card" ? "text" : "ken_burns_image",
+    display: motionClass === "TRUE_MOTION" ? "video" : provenance === "text_card" ? "card" : "image",
+    relevance: "keyword_match",
+    ...overrides,
+  });
+
+  const doc = { regions: [{ label: "headline" as const, x: 0.1, y: 0.2, w: 0.5, h: 0.1 }], sourceWidth: 1920, sourceHeight: 1080 };
+  const beforeScenes = [
+    mk("s1", 0, 5, "PRESENTATION_MOTION", "push", "stock_illustrative"),
+    mk("s2", 5, 10, "PRESENTATION_MOTION", "push", "ai_recreation"),
+    mk("s3", 10, 15, "PRESENTATION_MOTION", "push", "stock_illustrative"),
+    mk("s4", 15, 20, "PRESENTATION_MOTION", "push", "ai_recreation"),
+    // Protected scenes: must NEVER be mutated
+    mk("doc-1", 20, 26, "PRESENTATION_MOTION", "push", "archival_documentary", { verifiedEvidence: true, document: doc }),
+    mk("doc-2", 26, 32, "PRESENTATION_MOTION", "push", "archival_documentary", { verifiedEvidence: true, document: doc }),
+    mk("doc-3", 32, 38, "PRESENTATION_MOTION", "push", "archival_documentary", { verifiedEvidence: true, document: doc }),
+    mk("port", 38, 44, "STATIC", "still", "archival_documentary", { verifiedIdentity: true, identityRequired: true }),
+    mk("vid", 44, 50, "TRUE_MOTION", "still", "stock_illustrative"),
+  ];
+
+  // BEFORE: preventable 4-push run triggers REPETITIVE_TREATMENT.
+  const qaBefore = cinematicQa(beforeScenes);
+  assert.ok(qaBefore.findings.some((f) => f.code === "REPETITIVE_TREATMENT" && f.shots.includes("s3")));
+
+  // AFTER: mitigateCameraMonotony resolves s3 deterministically without touching protected scenes.
+  const { decisions: afterScenes, mitigatedCount } = mitigateCameraMonotony(beforeScenes);
+  assert.equal(mitigatedCount, 1);
+  assert.notEqual(afterScenes[2].camera, "push");
+  assert.equal(afterScenes[4].camera, "push", "curated doc-1 must stay untouched");
+  assert.equal(afterScenes[5].camera, "push", "curated doc-2 must stay untouched");
+  assert.equal(afterScenes[6].camera, "push", "curated doc-3 must stay untouched");
+  assert.equal(afterScenes[7].camera, "still", "verified portrait must stay untouched");
+  assert.equal(afterScenes[8].camera, "still", "TRUE_MOTION video must stay untouched");
+  const qaAfter = cinematicQa(afterScenes);
+  assert.equal(
+    qaAfter.findings.filter(
+      (f) => f.code === "REPETITIVE_TREATMENT" && f.shots.some((id) => id === "s1" || id === "s2" || id === "s3"),
+    ).length,
+    0,
+    "preventable s1-s4 monotony run must be eliminated after mitigation",
+  );
+});
+
+test("pipeline wiring contracts: produce.ts connects monotony mitigation & sound diagnostics; LongFormDoc.tsx renders WIDE DocumentSequence & reframe", () => {
+  const produceSrc = readFileSync("src/lib/video/long-form/produce.ts", "utf8");
+  assert.match(produceSrc, /mitigateCameraMonotony\(visualReport\.cinematic\.scenes\)/);
+  assert.match(produceSrc, /buildSoundDesignDiagnostics\(resolvedSoundCues,\s*finalDurationSeconds\)/);
+  assert.match(produceSrc, /rawTension === "rise"/);
+
+  const docSrc = readFileSync("remotion/LongFormDoc.tsx", "utf8");
+  assert.match(docSrc, /const eased = scene\.direction\?\.shot !== undefined;/, "must preserve existing v5/v6 eased contract");
+  assert.match(docSrc, /reframe=\{scene\.direction\?\.look\}/);
+  assert.match(docSrc, /<DocumentSequence url=\{asset\.url\} document=\{scene\.direction\.document\}/);
+  assert.match(docSrc, /fieldReframeStyle/);
 });
