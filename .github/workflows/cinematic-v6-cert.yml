@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "preflight | start-script | inspect-and-confirm | prepare-curation | bootstrap-recraft-style | audit-output | revoke-flagged"
+        description: "preflight | start-script | inspect-and-confirm | prepare-curation | bootstrap-recraft-style | audit-output | revoke-flagged | recover-3to4"
         required: true
         type: choice
         options:
@@ -18,6 +18,7 @@ on:
           - bootstrap-recraft-style
           - audit-output
           - revoke-flagged
+          - recover-3to4
       job_id:
         description: "documentary_script_jobs.id (for inspect-and-confirm)"
         required: false
@@ -270,8 +271,157 @@ jobs:
             `);
           '
           npx tsx .tmp-revoke-flagged.ts
+      - name: Run scoped recover-3to4 (2039d475 only)
+        if: inputs.mode == 'recover-3to4'
+        env:
+          CERT_REQUEST_ID: ${{ inputs.request_id }}
+          CERT_EXECUTE: ${{ inputs.execute }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          FAL_KEY: ${{ secrets.FAL_KEY }}
+          FAL_ADMIN_KEY: ${{ secrets.FAL_ADMIN_KEY }}
+          ASSET_CURATOR_EMAILS: ${{ secrets.ASSET_CURATOR_EMAILS }}
+        run: |
+          trap 'rm -f .tmp-recover-3to4.ts' EXIT
+          node --input-type=module -e '
+            import fs from "node:fs";
+            fs.writeFileSync(".tmp-recover-3to4.ts", `
+              import { createClient } from "@supabase/supabase-js";
+              import { createHash } from "node:crypto";
+              const ALLOWED_REQ = "2039d475-ab8a-496d-9d4d-51d48f1dc044";
+              const V2_STYLE = "e695e161-21a0-4c9c-9180-1a0e5d064dd1";
+              const requestId = (process.env.CERT_REQUEST_ID || "").trim();
+              if (requestId !== ALLOWED_REQ) throw new Error("Refused: recover-3to4 pinned to " + ALLOWED_REQ);
+              const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } });
+              const notice = (t: string, v: unknown) => console.log("::notice title=" + t + "::" + JSON.stringify(v).replace(/[\\r\\n]+/g, " ").slice(0, 950));
+              const sha8 = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 8);
+
+              async function readJson(path: string): Promise<any> {
+                const { data: s } = await sb.storage.from("videos").createSignedUrl(path, 60);
+                if (s?.signedUrl) {
+                  const sep = s.signedUrl.includes("?") ? "&" : "?";
+                  const r = await fetch(s.signedUrl + sep + "_cb=" + Date.now(), { cache: "no-store" });
+                  if (r.ok) return await r.json();
+                }
+                const dl = await sb.storage.from("videos").download(path);
+                if (dl.error || !dl.data) return null;
+                return JSON.parse(await dl.data.text());
+              }
+
+              async function main() {
+                // 1. Request row state
+                const { data: row } = await sb.from("video_requests").select("id,status,render_attempts,render_started_at,error_message,long_form_confirmed_at,long_form_stage,long_form_progress,duration_seconds").eq("id", requestId).single();
+                notice("v6-rec-row", { status: row?.status, attempts: row?.render_attempts, startedAt: row?.render_started_at, stage: row?.long_form_stage, dur: row?.duration_seconds, err: String(row?.error_message || "").slice(0, 260) });
+
+                // 2. All pi_paid_operations for this request
+                const { data: ops, error: opsErr } = await sb.from("pi_paid_operations").select("idempotency_key,shot_id,provider,model,method,attempt_kind,reserved_usd,committed_usd,status,provider_job_id,result_ref,updated_at").eq("project_id", requestId).order("updated_at", { ascending: false });
+                if (opsErr) throw new Error("ops query failed: " + opsErr.message);
+                const byStatus: Record<string, { n: number; res: number; com: number }> = {};
+                for (const o of ops || []) {
+                  const k = String(o.status);
+                  byStatus[k] = byStatus[k] || { n: 0, res: 0, com: 0 };
+                  byStatus[k].n += 1;
+                  byStatus[k].res = +(byStatus[k].res + Number(o.reserved_usd || 0)).toFixed(4);
+                  byStatus[k].com = +(byStatus[k].com + Number(o.committed_usd || 0)).toFixed(4);
+                }
+                const nonCommitted = (ops || []).filter(o => o.status !== "COMMITTED" && o.status !== "REFUNDED");
+                notice("v6-rec-ops-summary", { totalOps: (ops || []).length, byStatus, nonCommittedCount: nonCommitted.length });
+                for (let i = 0; i < Math.min(nonCommitted.length, 6); i++) {
+                  const o = nonCommitted[i];
+                  const keyHash = sha8(String(o.idempotency_key));
+                  notice("v6-rec-op-" + (i + 1), { keyLen: String(o.idempotency_key).length, keyPrefix: String(o.idempotency_key).slice(0, 24), keySuffix: String(o.idempotency_key).slice(-16), keyHash, shot: o.shot_id, prov: o.provider, status: o.status, resUsd: o.reserved_usd, comUsd: o.committed_usd, jobId: o.provider_job_id, resultRef: String(o.result_ref || "").slice(0, 80), updatedAt: o.updated_at });
+                  // Check fal.ai queue GET (read-only, USD 0) if provider_job_id exists!
+                  if (o.provider === "recraft" && o.provider_job_id && process.env.FAL_KEY) {
+                    try {
+                      const base = "https://queue.fal.run/recraft/v4/requests/" + encodeURIComponent(o.provider_job_id);
+                      const stRes = await fetch(base + "/status", { headers: { Authorization: "Key " + process.env.FAL_KEY }, signal: AbortSignal.timeout(15000) });
+                      const stBody = await stRes.text();
+                      notice("v6-rec-fal-st-" + (i + 1), { http: stRes.status, body: stBody.slice(0, 450) });
+                    } catch (e: any) {
+                      notice("v6-rec-fal-st-" + (i + 1), { err: String(e?.message || e).slice(0, 140) });
+                    }
+                  }
+                }
+
+                // 3. Also check recent fal.ai usage/billing via FAL_ADMIN_KEY (GET only, USD 0) if available
+                const adminKey = process.env.FAL_ADMIN_KEY || process.env.FAL_KEY;
+                if (adminKey) {
+                  try {
+                    const r = await fetch("https://rest.alpha.fal.ai/users/me", { headers: { Authorization: "Key " + adminKey }, signal: AbortSignal.timeout(10000) });
+                    const b = await r.text();
+                    notice("v6-rec-fal-bal", { http: r.status, body: b.slice(0, 300) });
+                  } catch (e: any) {
+                    notice("v6-rec-fal-bal", { err: String(e?.message || e).slice(0, 120) });
+                  }
+                }
+
+                // 4. Budget JSON files
+                const reqBudget = await readJson(requestId + "/state/request-budget.json");
+                const prodBudget = await readJson(requestId + "/state/production-budget.json");
+                const gapBudget = await readJson(requestId + "/state/gap-fill-budget.json");
+                notice("v6-rec-budgets", {
+                  reqCeiling: reqBudget?.ceilingUsd,
+                  reqHardMax: reqBudget?.hardMaxUsd,
+                  reqRender: reqBudget?.stageCeilings?.render,
+                  reqImages: reqBudget?.stageCeilings?.images,
+                  prodUsed: prodBudget?.used,
+                  prodAlloc: prodBudget?.allocation,
+                  gapMaxExtra: gapBudget?.maxExtraImages,
+                  gapMaxTotal: gapBudget?.maxTotalUsd,
+                  gapStyle: gapBudget?.styleId,
+                  gapReplaceCount: (gapBudget?.replaceShotIds || []).length,
+                  gapReservedCount: (gapBudget?.reservedShotIds || []).length,
+                });
+
+                // 5. Inspect durable shot records under state/shots/
+                const allFiles: string[] = [];
+                for (let offset = 0; offset < 2000; offset += 500) {
+                  const { data: list } = await sb.storage.from("videos").list(requestId + "/state/shots", { limit: 500, offset });
+                  if (!list || list.length === 0) break;
+                  for (const item of list) allFiles.push(item.name);
+                  if (list.length < 500) break;
+                }
+                const aiFiles = allFiles.filter(n => n.endsWith(".ai_image.json"));
+                const stockFiles = allFiles.filter(n => n.endsWith(".stock.json"));
+                const videoFiles = allFiles.filter(n => n.endsWith(".ai_video.json"));
+                const aiStats = { completedV2: 0, completedV1: 0, completedNoStyle: 0, started: 0, failedNoCharge: 0, other: 0 };
+                const startedShots: any[] = [];
+                const replaceSet = new Set<string>(gapBudget?.replaceShotIds || []);
+                let v2ReplacementsDone = 0;
+                let v2GapsDone = 0;
+                for (let i = 0; i < aiFiles.length; i += 16) {
+                  await Promise.all(aiFiles.slice(i, i + 16).map(async (name) => {
+                    const rec = await readJson(requestId + "/state/shots/" + name);
+                    if (!rec) return;
+                    if (rec.status === "COMPLETED") {
+                      if (rec.styleId === V2_STYLE) {
+                        aiStats.completedV2++;
+                        if (replaceSet.has(rec.shotId)) v2ReplacementsDone++;
+                        else v2GapsDone++;
+                      } else if (rec.styleId) aiStats.completedV1++;
+                      else aiStats.completedNoStyle++;
+                    } else if (rec.status === "STARTED") {
+                      aiStats.started++;
+                      startedShots.push({ shotId: rec.shotId, styleId: rec.styleId || null, providerJobId: rec.providerJobId || null, noChargeFailures: rec.noChargeFailures || 0, qcRejections: rec.qcRejections || 0, updatedAt: rec.updatedAtIso });
+                    } else if (rec.status === "FAILED_NO_CHARGE") aiStats.failedNoCharge++;
+                    else aiStats.other++;
+                  }));
+                }
+                notice("v6-rec-shots", { totalFiles: allFiles.length, aiFiles: aiFiles.length, stockFiles: stockFiles.length, videoFiles: videoFiles.length, aiStats, v2ReplacementsDone, v2GapsDone, startedCount: startedShots.length });
+                for (let i = 0; i < Math.min(startedShots.length, 4); i++) {
+                  notice("v6-rec-started-" + (i + 1), startedShots[i]);
+                }
+
+                // 6. Check supply reservation rows for this job if readable
+                const { data: supRes } = await sb.from("pi_job_supply_reservations").select("provider,render_attempt,status,reserved_usd,consumed_usd").eq("project_id", requestId).order("render_attempt", { ascending: false }).limit(12);
+                if (supRes) notice("v6-rec-supply-res", supRes.slice(0, 8));
+              }
+              main().catch(e => { console.log("::error title=v6-rec-err::" + String(e?.message || e).slice(0, 800)); process.exit(1); });
+            `);
+          '
+          npx tsx .tmp-recover-3to4.ts
       - name: Run certification step (${{ inputs.mode }})
-        if: inputs.mode != 'revoke-flagged'
+        if: inputs.mode != 'revoke-flagged' && inputs.mode != 'recover-3to4'
         run: npx tsx scripts/cinematic-v6-cert.ts
         env:
           ATOMIVID_RUNTIME: production
