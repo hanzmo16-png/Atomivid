@@ -412,9 +412,31 @@ jobs:
                   notice("v6-rec-started-" + (i + 1), startedShots[i]);
                 }
 
-                // 6. Check supply reservation rows for this job if readable
+                // 6. Check supply reservation rows and live supply policies/state/spend!
                 const { data: supRes } = await sb.from("pi_job_supply_reservations").select("provider,render_attempt,status,reserved_usd,consumed_usd").eq("project_id", requestId).order("render_attempt", { ascending: false }).limit(12);
                 if (supRes) notice("v6-rec-supply-res", supRes.slice(0, 8));
+                const { data: pols } = await sb.from("pi_supply_policies").select("provider,enabled,daily_cap_usd,monthly_cap_usd,max_daily_calls,free_daily_cap_usd,timezone").in("provider", ["__global__", "recraft", "elevenlabs"]);
+                const { data: recState } = await sb.rpc("pi_supply_state", { p_provider: "recraft" });
+                const now = new Date();
+                const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 5, 0, 0));
+                if (dayStart > now) dayStart.setUTCDate(dayStart.getUTCDate() - 1);
+                const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 5, 0, 0));
+                const { data: recDay } = await sb.rpc("pi_supply_spend", { p_provider: "recraft", p_start: dayStart.toISOString() });
+                const { data: recMonth } = await sb.rpc("pi_supply_spend", { p_provider: "recraft", p_start: monthStart.toISOString() });
+                const { data: gloDay } = await sb.rpc("pi_supply_spend", { p_provider: null, p_start: dayStart.toISOString() });
+                const { data: gloMonth } = await sb.rpc("pi_supply_spend", { p_provider: null, p_start: monthStart.toISOString() });
+                notice("v6-rec-supply-pol", { pols, recState, recDay, recMonth, gloDay, gloMonth });
+                // Count exact recraft ops for THIS project by status + verify submit reason with NO mutation via dry-read of op
+                const recOps = (ops || []).filter(o => o.provider === "recraft");
+                const recByHour: Record<string, number> = {};
+                for (const o of recOps) {
+                  const h = String(o.updated_at).slice(0, 13);
+                  recByHour[h] = (recByHour[h] || 0) + 1;
+                }
+                notice("v6-rec-recraft-hours", { totalRecOps: recOps.length, recByHour });
+                // Also inspect the exact error text / code on op_cc34bd2ed0692f4aeaaa8397abd89173 via pi_supply_events if present
+                const { data: supEvt } = await sb.from("pi_supply_events").select("*").order("created_at", { ascending: false }).limit(5);
+                if (supEvt && supEvt.length) notice("v6-rec-sup-evts", supEvt.map((e: any) => ({ p: e.provider, k: e.kind || e.event_type, l: e.level, r: String(e.reason || e.message || "").slice(0, 80), at: e.created_at })));
               }
               main().catch(e => { console.log("::error title=v6-rec-err::" + String(e?.message || e).slice(0, 800)); process.exit(1); });
             `);
