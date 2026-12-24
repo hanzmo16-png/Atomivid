@@ -18,6 +18,7 @@ import type { FootageCandidate, FootageProvider } from "@/lib/providers/types";
 import type { BeatVisual } from "./visual-intents";
 import { requiresEvidence, requiresIdentity } from "./visual-intents";
 import { OPENING_CARD_RUN_MAX, OPENING_CARD_WINDOW_SEC, requiresSchematic, tierSeconds } from "./cinematic-director";
+import { validateCreditText, validateSemanticContractMatch } from "./asset-semantics";
 
 // --------------------------------------------------------------------------
 // LEGAL — política de licencias V1 (cerrada)
@@ -146,6 +147,9 @@ export type CuratableAsset = {
   svgReveal?: { pathId: string; labelId: string };
   /** SHA-256 del contenido, si se conoce: el selector lo exige tras la descarga (mutación del recurso). */
   contentSha256?: string;
+  /** Optional source metadata (e.g., Commons categories / depicts) used for semantic disambiguation only — never grants trust. */
+  categories?: string[];
+  depicts?: string[];
 };
 
 /** El contrato EXACTO que pidió el recurso: una persona o una proposición. El curador solo puede aprobarlo o rechazarlo. */
@@ -254,7 +258,10 @@ function matchesPinnedHistoricalException(asset: CuratableAsset): boolean {
  * ¿Puede este recurso llegar a aprobación? LEGAL + QUALITY + derechos. Con
  * `forApproval`, además el crédito CC BY (del recurso o aprobado por el curador).
  */
-export function validateAsset(asset: CuratableAsset, opts: { forApproval?: boolean; creditText?: string } = {}): string[] {
+export function validateAsset(
+  asset: CuratableAsset,
+  opts: { forApproval?: boolean; creditText?: string; contract?: LinkContract; topicContext?: string } = {},
+): string[] {
   const reasons: string[] = [];
   if (!asset || typeof asset !== "object") return ["no es un recurso"];
   if (!asset.id?.trim() || !asset.sourceUrl?.trim() || !asset.mediaUrl?.trim()) reasons.push("identificación incompleta (id/sourceUrl/mediaUrl)");
@@ -279,7 +286,17 @@ export function validateAsset(asset: CuratableAsset, opts: { forApproval?: boole
   for (const r of asset.regions ?? []) {
     if (![r.x, r.y, r.w, r.h].every((v) => Number.isFinite(v) && v >= 0 && v <= 1) || r.x + r.w > 1 + 1e-9 || r.y + r.h > 1 + 1e-9) reasons.push(`región fuera de 0–1 (${r.label})`);
   }
-  if (opts.forApproval && rights?.kind === "CC_BY" && !(opts.creditText ?? asset.creditText)?.trim()) reasons.push("CC BY exige crédito visible (atribución)");
+  const effectiveCredit = opts.creditText ?? asset.creditText;
+  if (opts.forApproval && rights?.kind === "CC_BY") {
+    const creditCheck = validateCreditText(effectiveCredit);
+    if (!creditCheck.valid) reasons.push(`CC BY exige crédito visible (atribución válida: ${creditCheck.reason})`);
+  } else if (opts.forApproval && effectiveCredit !== undefined && effectiveCredit.trim() !== "") {
+    const creditCheck = validateCreditText(effectiveCredit);
+    if (!creditCheck.valid) reasons.push(`crédito inválido (${creditCheck.reason})`);
+  }
+  if (opts.contract) {
+    reasons.push(...validateSemanticContractMatch(asset, opts.contract, { topicContext: opts.topicContext }));
+  }
   return reasons;
 }
 
@@ -326,6 +343,8 @@ export type RehydrationPolicy = {
   isAuthorizedCurator: (decidedBy: string) => boolean;
   /** Contratos que el plan pide; una decisión sobre otro contrato no se rehidrata. */
   requestedContracts?: ReadonlySet<string>;
+  /** Documentary topic context used to disambiguate homonyms and domain-incompatible assets on rehydration. */
+  topicContext?: string;
 };
 
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
@@ -421,7 +440,12 @@ export class VerifiedAssetRegistry {
       else {
         const approved = obj(decision.approved);
         const credit = typeof approved?.creditText === "string" ? approved.creditText : undefined;
-        reasons.push(...validateAsset(asset, { forApproval: true, creditText: credit }));
+        reasons.push(...validateAsset(asset, {
+          forApproval: true,
+          creditText: credit,
+          contract: proposal?.contract ?? undefined,
+          topicContext: policy.topicContext,
+        }));
         if (reasons.length === 0 && assetFingerprint(asset) !== decision.assetFingerprint) reasons.push("el recurso cambió desde la aprobación (huella distinta)");
       }
       if (reasons.length > 0 || !asset || !proposal) {
@@ -586,6 +610,8 @@ export function assetFromProposal(proposal: AssetProposal): { asset: CuratableAs
       ? { creditText: proposal.attribution || `${proposal.creator} · CC BY · Wikimedia Commons` }
       : {}),
     ...(proposal.description ? { description: proposal.description } : {}),
+    ...(proposal.categories?.length ? { categories: [...proposal.categories] } : {}),
+    ...(proposal.depicts?.length ? { depicts: [...proposal.depicts] } : {}),
   };
   const reasons = validateAsset(asset);
   return reasons.length ? { rejected: reasons.join("; ") } : { asset };

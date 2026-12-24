@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { activeApprovals, canCurateAssets, curationOperational, contractSentence, nextReview, pendingReviews } from "@/lib/video/long-form/asset-curation";
+import { activeApprovals, canCurateAssets, curationOperational, contractSentence, flaggedActiveApprovals, nextReview, pendingReviews } from "@/lib/video/long-form/asset-curation";
 import { contractKey } from "@/lib/video/long-form/verified-assets";
 import { proposeManualAction, revokeAction, searchCommonsAction } from "./actions";
 import { loadCurationContext } from "./store";
@@ -32,11 +32,12 @@ export default async function AssetCurationPage({
   const ctx = await loadCurationContext(requestId);
   if (!ctx) notFound();
 
-  const pending = pendingReviews(ctx.file, ctx.requested);
-  const review = (requestedProposalId ? pending.find((r) => r.proposal.id === requestedProposalId) : undefined) ?? nextReview(ctx.file, ctx.requested);
+  const pending = pendingReviews(ctx.file, ctx.requested, { topicContext: ctx.topic });
+  const review = (requestedProposalId ? pending.find((r) => r.proposal.id === requestedProposalId) : undefined) ?? nextReview(ctx.file, ctx.requested, { topicContext: ctx.topic });
   const remaining = pending.length;
   const approvals = activeApprovals(ctx.file);
-  const approvedKeys = new Set(approvals.map((d) => d.contractKey));
+  const flaggedMap = new Map(flaggedActiveApprovals(ctx.file, { topicContext: ctx.topic }).map((f) => [f.decision.id, f.reasons]));
+  const approvedKeys = new Set(approvals.filter((d) => !flaggedMap.has(d.id)).map((d) => d.contractKey));
   const totalContracts = ctx.requested.size;
   const approvedContracts = [...ctx.requested.keys()].filter((k) => approvedKeys.has(k)).length;
   const label = "block text-xs font-semibold uppercase text-ink-muted";
@@ -144,16 +145,26 @@ export default async function AssetCurationPage({
       <section className="space-y-2">
         <h2 className="text-lg font-semibold text-ink">Aprobaciones vigentes</h2>
         {approvals.length === 0 && <p className="text-sm text-ink-muted">Ninguna.</p>}
-        {approvals.map((d) => (
-          <form key={d.id} action={revokeAction.bind(null, requestId, d.id)} className="flex items-center justify-between gap-3 rounded border border-border-strong p-2 text-sm">
-            <span>
-              {d.assetId} → {contractSentence(d.contract)} ({d.curatorEmail}, {d.decidedAt}){contractKey(d.contract) !== d.contractKey ? " [contrato incoherente]" : ""}
-            </span>
-            <button type="submit" className="rounded border border-red-700 px-3 py-1 text-red-700">
-              Revocar
-            </button>
-          </form>
-        ))}
+        {approvals.map((d) => {
+          const asset = ctx.file.assets.find((a) => a.id === d.assetId);
+          const credit = (d.approved?.creditText ?? asset?.creditText ?? "").trim();
+          const reasons = flaggedMap.get(d.id);
+          return (
+            <form key={d.id} action={revokeAction.bind(null, requestId, d.id)} className={`flex flex-wrap items-center justify-between gap-3 rounded border p-2 text-sm ${reasons ? "border-red-700/60 bg-red-950/20" : "border-border-strong"}`}>
+              <span className="min-w-0 flex-1 break-words">
+                <strong className="mr-1 font-mono text-xs">[{d.proposalId}]</strong>
+                {d.assetId} → {contractSentence(d.contract)}
+                {credit ? ` · crédito: "${credit.slice(0, 80)}"` : " · sin crédito"}
+                {` (${d.curatorEmail}, ${d.decidedAt})`}
+                {contractKey(d.contract) !== d.contractKey ? " [contrato incoherente]" : ""}
+                {reasons ? <span className="mt-1 block text-xs font-semibold text-red-400">Bloqueada por las reglas actuales: {reasons.join("; ")}</span> : null}
+              </span>
+              <button type="submit" className="shrink-0 rounded border border-red-700 px-3 py-1 text-red-700">
+                Revocar
+              </button>
+            </form>
+          );
+        })}
       </section>
     </div>
   );

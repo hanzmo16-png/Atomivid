@@ -470,3 +470,128 @@ test("Excepción histórica puntual Edwin Hubble (846×1068, PD, SHA-256 fijo) n
   assert.ok(validateAsset({ ...base, sourceUrl: "https://commons.wikimedia.org/wiki/File:Otro.jpg" }).some((r) => r.includes("1280")), "otro archivo 846x1068 se rechaza");
   assert.ok(validateAsset({ ...base, rights: { kind: "CC_BY" as const } }).some((r) => r.includes("1280")), "otra licencia se rechaza");
 });
+
+test("rehydrate y flaggedActiveApprovals bloquean aprobaciones heredadas contaminadas (sin contaminar producciones futuras)", async () => {
+  const { flaggedActiveApprovals } = await import("./asset-curation");
+  const { filterAndRankCommonsProposals } = await import("@/lib/providers/footage/commons");
+  const REQ_ID = "req-legacy-guard";
+  const CURATOR = "curator@atomivid.test";
+  const TOPIC = "Los grandes misterios del universo que la ciencia todavía no puede explicar";
+  const badAssets: Array<{ asset: CuratableAsset; contract: { kind: "IDENTITY"; name: string } | { kind: "EVIDENCE"; sourceIds: string[]; proposition: string }; creditText?: string }> = [
+    {
+      asset: {
+        id: "commons:File:Hubble,_Edwin,_House_(8722418078).jpg",
+        source: "commons",
+        sourceUrl: "https://commons.wikimedia.org/wiki/File:Hubble,_Edwin,_House_(8722418078).jpg",
+        mediaUrl: "https://upload.wikimedia.org/hubble-house.jpg",
+        mediaType: "image",
+        mime: "image/jpeg",
+        width: 4000,
+        height: 3000,
+        rights: { kind: "CC_BY" },
+        licenseEvidence: { code: "cc-by-4.0", shortName: "CC BY 4.0" },
+        creditText: "Hubble, Edwin, House",
+        description: "Historic house of Edwin Hubble",
+      },
+      contract: { kind: "IDENTITY", name: "Edwin Hubble" },
+    },
+    {
+      asset: {
+        id: "commons:File:Michael_Turner_2013_Playoffs.jpg",
+        source: "commons",
+        sourceUrl: "https://commons.wikimedia.org/wiki/File:Michael_Turner_2013_Playoffs.jpg",
+        mediaUrl: "https://upload.wikimedia.org/mt-nfl.jpg",
+        mediaType: "image",
+        mime: "image/jpeg",
+        width: 2400,
+        height: 1600,
+        rights: { kind: "CC_BY" },
+        licenseEvidence: { code: "cc-by-4.0", shortName: "CC BY 4.0" },
+        creditText: "Sports Photographer",
+        description: "Atlanta Falcons running back Michael Turner during the 2013 NFL playoffs",
+      },
+      contract: { kind: "IDENTITY", name: "Michael Turner" },
+    },
+    {
+      asset: {
+        id: "commons:File:Physicist_Stephen_Hawking_in_Zero_Gravity_NASA.jpg",
+        source: "commons",
+        sourceUrl: "https://commons.wikimedia.org/wiki/File:Physicist_Stephen_Hawking_in_Zero_Gravity_NASA.jpg",
+        mediaUrl: "https://upload.wikimedia.org/hawking.jpg",
+        mediaType: "image",
+        mime: "image/jpeg",
+        width: 3990,
+        height: 2660,
+        rights: { kind: "CC_BY" },
+        licenseEvidence: { code: "cc-by-3.0", shortName: "CC BY 3.0" },
+        creditText: "/",
+        description: "Stephen Hawking experiencing zero gravity",
+      },
+      contract: { kind: "IDENTITY", name: "Stephen Hawking" },
+      creditText: "/",
+    },
+    {
+      asset: {
+        id: "commons:File:Pie_chart_of_colorectal_polyp_etiologies.png",
+        source: "commons",
+        sourceUrl: "https://commons.wikimedia.org/wiki/File:Pie_chart_of_colorectal_polyp_etiologies.png",
+        mediaUrl: "https://upload.wikimedia.org/polyp.png",
+        mediaType: "image",
+        mime: "image/png",
+        width: 2417,
+        height: 1651,
+        rights: { kind: "CC0" },
+        licenseEvidence: { code: "cc0", shortName: "CC0" },
+        creditText: "edit Own work References [ edit ]",
+        description: "Colorectal polyp etiologies",
+      },
+      contract: { kind: "EVIDENCE", sourceIds: ["web-1", "web-6"], proposition: "expansión del universo" },
+    },
+  ];
+  const { assetFingerprint } = await import("./verified-assets");
+  const legacyFile = {
+    version: 1 as const,
+    requestId: REQ_ID,
+    assets: badAssets.map((b) => b.asset),
+    proposals: badAssets.map((b, i) => ({ id: `p-${i + 1}`, assetId: b.asset.id, contract: b.contract, origin: "commons" as const, proposedAt: "2026-12-20T00:00:00Z" })),
+    decisions: badAssets.map((b, i) => ({
+      id: `d-${i + 1}`,
+      proposalId: `p-${i + 1}`,
+      assetId: b.asset.id,
+      assetFingerprint: assetFingerprint(b.asset),
+      contractKey: contractKey(b.contract),
+      contract: b.contract,
+      requestId: REQ_ID,
+      verdict: "APPROVED" as const,
+      status: "ACTIVE" as const,
+      curatorEmail: CURATOR,
+      decidedBy: CURATOR,
+      decidedAt: "2026-12-20T00:00:00Z",
+      version: 1,
+      ...(b.creditText ? { approved: { creditText: b.creditText } } : {}),
+    })),
+  };
+  const rehydrated = VerifiedAssetRegistry.rehydrate(legacyFile, {
+    requestId: REQ_ID,
+    isAuthorizedCurator: (e) => e === CURATOR,
+    topicContext: TOPIC,
+  });
+  assert.equal(rehydrated.size, 0, "ninguna aprobación contaminada heredada puede rehidratarse");
+  assert.equal(rehydrated.rejected.length, badAssets.length);
+  const flagged = flaggedActiveApprovals(legacyFile, { topicContext: TOPIC });
+  assert.equal(flagged.length, badAssets.length);
+
+  // Commons filtering drops the bad house/athlete and preserves the authentic portrait.
+  const ranked = filterAndRankCommonsProposals(
+    [
+      { source: "commons", title: "File:Hubble,_Edwin,_House_(8722418078).jpg", sourceUrl: "https://commons.wikimedia.org/wiki/File:House.jpg", mediaUrl: "https://upload.wikimedia.org/h.jpg", mime: "image/jpeg", width: 4000, height: 3000, license: { code: "cc-by-4.0" }, description: "House of Edwin Hubble" },
+      { source: "commons", title: "File:Studio_portrait_photograph_of_Edwin_Powell_Hubble_(cropped).JPG", sourceUrl: "https://commons.wikimedia.org/wiki/File:Hubble.jpg", mediaUrl: "https://upload.wikimedia.org/p.jpg", mime: "image/jpeg", width: 846, height: 1068, license: { code: "pd" }, attribution: "Johan Hagemeyer / Huntington Library", description: "Studio portrait of Edwin Powell Hubble" },
+    ],
+    { kind: "IDENTITY", name: "Edwin Hubble" },
+    { topicContext: TOPIC },
+  );
+  assert.equal(ranked.accepted.length, 1);
+  assert.equal(ranked.rejected.length, 1);
+  assert.match(ranked.accepted[0].title, /Studio_portrait_photograph_of_Edwin_Powell_Hubble/);
+});
+

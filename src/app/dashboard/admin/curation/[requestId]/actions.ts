@@ -77,7 +77,7 @@ export async function decideLinkAction(
 
     const out = decideLink(
       ctx.file,
-      { proposalId, verdict: input.verdict, curator: by, now: new Date().toISOString(), expectedFingerprint, creditText },
+      { proposalId, verdict: input.verdict, curator: by, now: new Date().toISOString(), expectedFingerprint, creditText, topicContext: ctx.topic },
       ctx.requested,
     );
     if ("error" in out) return { ok: false, error: out.error };
@@ -133,24 +133,25 @@ export async function proposeManualAction(requestId: string, contractKey: string
     ...(str(formData, "description") ? { description: str(formData, "description") } : {}),
     ...(/^[0-9a-f]{64}$/.test(str(formData, "contentSha256")) ? { contentSha256: str(formData, "contentSha256") } : {}),
   };
-  const out = proposeAsset(ctx.file, { asset, contractKey, origin: "manual", now: new Date().toISOString() }, ctx.requested);
+  const out = proposeAsset(ctx.file, { asset, contractKey, origin: "manual", now: new Date().toISOString(), topicContext: ctx.topic }, ctx.requested);
   if ("error" in out) throw new Error(out.error);
   await saveCurationFile(out.file);
   refresh(requestId);
 }
 
-/** Commons → propuestas filtradas (licencia, calidad, restricciones) para ESTE contrato. Nunca aprueba nada. */
+/** Commons → propuestas filtradas (licencia, calidad, restricciones, semántica) para ESTE contrato. Nunca aprueba nada. */
 export async function searchCommonsAction(requestId: string, contractKey: string, formData: FormData): Promise<void> {
   await curator();
   const ctx = await context(requestId);
   const query = str(formData, "query");
-  if (!query || !ctx.requested.has(contractKey)) throw new Error("Consulta o contrato inválidos.");
-  const { proposals } = await searchCommonsProposals(query, { limit: 10 });
+  const req = ctx.requested.get(contractKey);
+  if (!query || !req) throw new Error("Consulta o contrato inválidos.");
+  const { proposals } = await searchCommonsProposals(query, { limit: 15, contract: req.contract, topicContext: ctx.topic });
   let file = ctx.file;
   for (const proposal of proposals) {
     const candidate = assetFromProposal(proposal);
     if (!("asset" in candidate)) continue;
-    const out = proposeAsset(file, { asset: candidate.asset, contractKey, origin: "commons", now: new Date().toISOString() }, ctx.requested);
+    const out = proposeAsset(file, { asset: candidate.asset, contractKey, origin: "commons", now: new Date().toISOString(), topicContext: ctx.topic }, ctx.requested);
     if ("file" in out) file = out.file;
   }
   await saveCurationFile(file);

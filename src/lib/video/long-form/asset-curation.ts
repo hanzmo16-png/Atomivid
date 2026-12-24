@@ -79,12 +79,12 @@ type Result = { file: CurationFile } | { error: string };
  */
 export function proposeAsset(
   file: CurationFile,
-  input: { asset: CuratableAsset; contractKey: string; origin: "commons" | "manual"; now: string },
+  input: { asset: CuratableAsset; contractKey: string; origin: "commons" | "manual"; now: string; topicContext?: string },
   requested: Map<string, RequestedContract>,
 ): Result {
   const req = requested.get(input.contractKey);
   if (!req) return { error: "contrato que el plan no pide" };
-  const reasons = validateAsset(input.asset);
+  const reasons = validateAsset(input.asset, { contract: req.contract, topicContext: input.topicContext });
   if (reasons.length) return { error: reasons.join("; ") };
   const existing = file.assets.find((a) => a.id === input.asset.id);
   if (existing && assetFingerprint(existing) !== assetFingerprint(input.asset)) return { error: "ya existe un recurso con ese id y otro contenido/metadata: usa un id nuevo" };
@@ -109,23 +109,39 @@ function effectiveDecision(file: CurationFile, assetId: string, key: string): Cu
 }
 
 /** Pares pendientes de decisión que pasan los filtros, en orden de propuesta. */
-export function pendingReviews(file: CurationFile, requested: Map<string, RequestedContract>): CuratorReview[] {
+export function pendingReviews(
+  file: CurationFile,
+  requested: Map<string, RequestedContract>,
+  opts: { topicContext?: string } = {},
+): CuratorReview[] {
   const out: CuratorReview[] = [];
   for (const proposal of file.proposals) {
     const key = contractKey(proposal.contract);
     if (!requested.has(key)) continue;
     const asset = file.assets.find((a) => a.id === proposal.assetId);
-    if (!asset || validateAsset(asset).length > 0) continue;
+    if (!asset || validateAsset(asset, { contract: proposal.contract, topicContext: opts.topicContext }).length > 0) continue;
     const decided = effectiveDecision(file, asset.id, key);
     if (decided && decided.status === "ACTIVE" && decided.assetFingerprint === assetFingerprint(asset)) continue;
-    out.push({ proposal, asset, contract: proposal.contract, contractKey: key, sentence: contractSentence(proposal.contract), fingerprint: assetFingerprint(asset), approvalBlockers: validateAsset(asset, { forApproval: true }) });
+    out.push({
+      proposal,
+      asset,
+      contract: proposal.contract,
+      contractKey: key,
+      sentence: contractSentence(proposal.contract),
+      fingerprint: assetFingerprint(asset),
+      approvalBlockers: validateAsset(asset, { forApproval: true, contract: proposal.contract, topicContext: opts.topicContext }),
+    });
   }
   return out;
 }
 
 /** El siguiente par a revisar: el curador nunca ve ni decide más de uno a la vez. */
-export function nextReview(file: CurationFile, requested: Map<string, RequestedContract>): CuratorReview | null {
-  return pendingReviews(file, requested)[0] ?? null;
+export function nextReview(
+  file: CurationFile,
+  requested: Map<string, RequestedContract>,
+  opts: { topicContext?: string } = {},
+): CuratorReview | null {
+  return pendingReviews(file, requested, opts)[0] ?? null;
 }
 
 /**
@@ -134,7 +150,7 @@ export function nextReview(file: CurationFile, requested: Map<string, RequestedC
  */
 export function decideLink(
   file: CurationFile,
-  input: { proposalId: string; verdict: "APPROVED" | "REJECTED"; curator: string; now: string; expectedFingerprint: string; creditText?: string },
+  input: { proposalId: string; verdict: "APPROVED" | "REJECTED"; curator: string; now: string; expectedFingerprint: string; creditText?: string; topicContext?: string },
   requested: Map<string, RequestedContract>,
 ): { file: CurationFile; decision: CurationDecisionEntry } | { error: string } {
   const curatorEmail = input.curator.trim().toLowerCase();
@@ -149,7 +165,7 @@ export function decideLink(
   if (fingerprint !== input.expectedFingerprint) return { error: "el recurso cambió desde que se mostró: vuelve a revisarlo" };
   const credit = input.creditText?.trim() || undefined;
   if (input.verdict === "APPROVED") {
-    const reasons = validateAsset(asset, { forApproval: true, creditText: credit });
+    const reasons = validateAsset(asset, { forApproval: true, creditText: credit, contract: proposal.contract, topicContext: input.topicContext });
     if (reasons.length) return { error: reasons.join("; ") };
   }
   const prev = effectiveDecision(file, asset.id, key);
@@ -183,6 +199,25 @@ export function revokeDecision(file: CurationFile, input: { decisionId: string; 
 /** Decisiones aprobadas y vigentes (para listarlas con su botón de revocación). */
 export function activeApprovals(file: CurationFile): CurationDecisionEntry[] {
   return file.decisions.filter((d) => d.verdict === "APPROVED" && d.status === "ACTIVE" && effectiveDecision(file, d.assetId, d.contractKey)?.id === d.id);
+}
+
+/** Audits all active approvals against current legal, quality, credit, and semantic rules. */
+export function flaggedActiveApprovals(
+  file: CurationFile,
+  opts: { topicContext?: string } = {},
+): Array<{ decision: CurationDecisionEntry; asset: CuratableAsset | undefined; reasons: string[] }> {
+  const flagged: Array<{ decision: CurationDecisionEntry; asset: CuratableAsset | undefined; reasons: string[] }> = [];
+  for (const decision of activeApprovals(file)) {
+    const asset = file.assets.find((a) => a.id === decision.assetId);
+    if (!asset) {
+      flagged.push({ decision, asset: undefined, reasons: ["recurso ausente en curation.json"] });
+      continue;
+    }
+    const credit = decision.approved?.creditText ?? asset.creditText;
+    const reasons = validateAsset(asset, { forApproval: true, creditText: credit, contract: decision.contract, topicContext: opts.topicContext });
+    if (reasons.length > 0) flagged.push({ decision, asset, reasons });
+  }
+  return flagged;
 }
 
 const curatorEmails = (env: Record<string, string | undefined>) =>

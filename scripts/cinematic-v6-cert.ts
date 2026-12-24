@@ -1026,6 +1026,7 @@ async function modeAuditOutput(supabase: SupabaseClient) {
       "src/lib/video/long-form/shot-executor.test.ts",
       "src/lib/video/long-form/asset-identity-video.test.ts",
       "src/lib/video/long-form/verified-assets.test.ts",
+      "src/lib/video/long-form/asset-semantics.test.ts",
     ], { encoding: "utf8", maxBuffer: 25 * 1024 * 1024, env: testEnv });
     const allLines = `${testRes.stdout ?? ""}\n${testRes.stderr ?? ""}`.split("\n");
     const fails = allLines.filter((l) => /not ok|AssertionError|TypeError|ReferenceError|SyntaxError|✖|error:/i.test(l)).slice(0, 8);
@@ -1076,7 +1077,6 @@ async function modeAuditOutput(supabase: SupabaseClient) {
     const activeBad: string[] = [];
     const targetProps: Record<string, string> = {};
     const TARGET_IDS = new Set(["p-36", "p-37", "p-40", "p-41", "p-44", "p-45", "p-46", "p-47"]);
-    const BAD_PAT = /colorectal_polyp|Hubble,_Edwin,_House|Hubble, Edwin, House|Observatory_in_the_Snow|Vera C Rubin Observator|\(\s*direct link\s*\)|^\/$|^Own work$|\[ edit \]|edit Own work/i;
     let curTotalProps = 0;
     let curTotalDecs = 0;
     let curRehydrated = 0;
@@ -1128,18 +1128,17 @@ async function modeAuditOutput(supabase: SupabaseClient) {
             targetProps[pid] = blockers.length ? `BLOCKED:${blockers.join("|").slice(0, 32)}` : "pending";
           }
         }
-        for (const dec of active) {
-          const asset = cFile.assets.find((a) => a.id === dec.assetId);
-          const credit = (dec.approved?.creditText || asset?.creditText || "").replace(/[\r\n]+/g, " ").trim();
-          const url = asset?.sourceUrl || "";
-          if (BAD_PAT.test(url) || BAD_PAT.test(credit) || BAD_PAT.test(asset?.id ?? "")) {
-            activeBad.push(`${dec.proposalId}:${credit.slice(0, 16)}`);
-          }
-        }
         const { VerifiedAssetRegistry } = await import("../src/lib/video/long-form/verified-assets");
+        const { flaggedActiveApprovals } = await import("../src/lib/video/long-form/asset-curation");
+        const topicContext = isLongFormScriptJson(row.script_json) ? (row.script_json.topic || row.topic || DEFAULT_TOPIC) : (row.topic || DEFAULT_TOPIC);
+        const flaggedNow = flaggedActiveApprovals(cFile, { topicContext });
+        for (const f of flaggedNow) {
+          activeBad.push(`${f.decision.proposalId}:${f.decision.assetId.slice(0, 24)}:${f.reasons[0]?.slice(0, 24) ?? "bad"}`);
+        }
         const rehyd = VerifiedAssetRegistry.rehydrate(rawCurFresh, {
           requestId,
           isAuthorizedCurator: (e) => canCurateAssets({ email: e, email_confirmed_at: "2026-01-01T00:00:00Z" }),
+          topicContext,
         });
         curRehydrated = rehyd.size;
         curRejected = rehyd.rejected.length;

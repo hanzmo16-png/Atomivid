@@ -32,7 +32,12 @@ export type VisualReleasePreflight = {
  * (license, quality, credit, fingerprint, curator authorized TODAY, state, exact requested contract).
  * Absent or unreadable = empty. Fixture/test material never enters a real request.
  */
-export async function loadVerifiedAssets(supabase: SupabaseClient, requestId: string, contracts: ReadonlySet<string>): Promise<VerifiedAssetRegistry> {
+export async function loadVerifiedAssets(
+  supabase: SupabaseClient,
+  requestId: string,
+  contracts: ReadonlySet<string>,
+  topicContext?: string,
+): Promise<VerifiedAssetRegistry> {
   let raw: unknown = null;
   const storagePath = CURATION_FILE_PATH(requestId);
   try {
@@ -54,7 +59,12 @@ export async function loadVerifiedAssets(supabase: SupabaseClient, requestId: st
     return VerifiedAssetRegistry.empty();
   }
   if (containsFixtureOnlyMaterial(raw)) throw new LongFormVisualQualityError(["FIXTURE_ONLY_MATERIAL: el archivo de curaduría contiene material de prueba; una solicitud real nunca lo usa"]);
-  return VerifiedAssetRegistry.rehydrate(raw, { requestId, isAuthorizedCurator: (by) => isAuthorizedCurator(by), requestedContracts: contracts });
+  return VerifiedAssetRegistry.rehydrate(raw, {
+    requestId,
+    isAuthorizedCurator: (by) => isAuthorizedCurator(by),
+    requestedContracts: contracts,
+    topicContext,
+  });
 }
 
 export async function visualReleasePreflight(input: {
@@ -78,7 +88,7 @@ export async function visualReleasePreflight(input: {
   const estimate = v5
     ? planSequenceShots(beats, resolveSequences(plan.sequences!, PLAN_ESTIMATE_AVAILABILITY)).shots
     : planShotsFromScript(beats, input.topic, plan.strategy).shots;
-  const verifiedAssets = input.verifiedAssets ?? (await loadVerifiedAssets(input.supabase, input.requestId, new Set(requestedContracts(estimate).keys())));
+  const verifiedAssets = input.verifiedAssets ?? (await loadVerifiedAssets(input.supabase, input.requestId, new Set(requestedContracts(estimate).keys()), input.topic));
   const sequences = v5 ? resolveSequences(plan.sequences!, registryAvailability(verifiedAssets)) : undefined;
   const plannedShots = sequences ? planSequenceShots(beats, sequences).shots : estimate;
   const blockers = planReleaseBlockers(plannedShots).map((f) => `${f.code}: ${f.detail} (${f.shots.join(", ")})`);
