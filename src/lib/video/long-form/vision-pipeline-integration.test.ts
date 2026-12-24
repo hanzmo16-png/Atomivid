@@ -167,7 +167,7 @@ function hubbleShot(): AllocatedShot {
     source: "stock",
     assetId: "hubble",
     visualIntent: "Edwin Hubble portrait",
-    motion: "ken_burns_in",
+    motion: "ken_burns",
     captionText: "Edwin Hubble descubrió que el universo se expande.",
     license: "resolved-at-execution",
     attribution: "",

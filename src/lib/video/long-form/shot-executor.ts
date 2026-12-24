@@ -443,7 +443,7 @@ async function resolveStockAnchored(shot: AllocatedShot, deps: ShotExecutionDeps
         ? {
             verifyPixels: async (candidate, buffer) => {
               const px = await deps.visionReview!.review({
-                assetId: candidate.id || candidate.pageUrl || candidate.url,
+                assetId: candidate.sourceId || candidate.pageUrl || candidate.url,
                 buffer,
                 mimeType: candidate.mimeType,
                 contract,

@@ -215,11 +215,11 @@ export function buildSoundDesignDiagnostics(cues: SoundCue[], durationSeconds: n
   if (durationSeconds - cues[cues.length - 1].endSeconds > 0.05) uncoveredGapSeconds += durationSeconds - cues[cues.length - 1].endSeconds;
   let abruptPivotCount = 0;
   for (let i = 1; i < cues.length; i++) {
-    const delta = Math.abs(cues[i].gain - cues[i - 1].gain);
+    const delta = Math.abs((cues[i].gain ?? 1) - (cues[i - 1].gain ?? 1));
     maxGainDelta = Math.max(maxGainDelta, delta);
     const gap = cues[i].startSeconds - cues[i - 1].endSeconds;
     if (gap > 0.05) uncoveredGapSeconds += gap;
-    const minTransitionFade = Math.min(cues[i].fadeInSeconds, cues[i - 1].fadeOutSeconds);
+    const minTransitionFade = Math.min(cues[i].fadeInSeconds ?? 0, cues[i - 1].fadeOutSeconds ?? 0);
     if (delta >= 0.35 && minTransitionFade < 2.5) abruptPivotCount += 1;
   }
   return {
@@ -227,8 +227,8 @@ export function buildSoundDesignDiagnostics(cues: SoundCue[], durationSeconds: n
     minArcSeconds: round3(Math.min(...spans)),
     maxArcSeconds: round3(Math.max(...spans)),
     maxGainDelta: round3(maxGainDelta),
-    maxFadeInSeconds: round3(Math.max(...cues.map((c) => c.fadeInSeconds))),
-    maxFadeOutSeconds: round3(Math.max(...cues.map((c) => c.fadeOutSeconds))),
+    maxFadeInSeconds: round3(Math.max(...cues.map((c) => c.fadeInSeconds ?? 0))),
+    maxFadeOutSeconds: round3(Math.max(...cues.map((c) => c.fadeOutSeconds ?? 0))),
     distinctSourceStarts: new Set(cues.map((c) => c.sourceStartSeconds ?? 0)).size,
     continuousCoverage: uncoveredGapSeconds <= 0.05,
     uncoveredGapSeconds: round3(uncoveredGapSeconds),

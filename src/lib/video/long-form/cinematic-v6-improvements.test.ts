@@ -201,6 +201,7 @@ test("buildDocumentarySoundCues uses duration-weighted energy averaging (short 5
   const expectedWeighted = Math.round(((1.08 * 5 + 0.85 * 115) / 120) * 1000) / 1000; // 0.86
   const unweightedBefore = (1.08 + 0.85) / 2; // 0.965
   assert.equal(weighted[0].gain, expectedWeighted);
+  assert.ok(weighted[0].gain !== undefined && weighted[1].gain !== undefined);
   assert.ok(weighted[0].gain < unweightedBefore - 0.1, `duration-weighted gain (${weighted[0].gain}) must eliminate distortion of unweighted mean (${unweightedBefore})`);
   assert.ok(weighted[0].gain < weighted[1].gain, "reflective arc must remain softer than payoff arc");
 });
@@ -216,7 +217,7 @@ test("buildVisualReport surfaces multimodal visionReview summary and updates lim
     source: "stock",
     assetId: id,
     visualIntent: "astronomer portrait",
-    motion: "ken_burns_in",
+    motion: "ken_burns",
     captionText: "Texto.",
     license: "CC_BY",
     attribution: "Archive",
@@ -233,7 +234,7 @@ test("buildVisualReport surfaces multimodal visionReview summary and updates lim
     providerUsed: "commons",
     reused: false,
     attributedCostUsd: 0,
-    aiVideoLedger: { clipsUsed: 0, secondsUsed: 0, usdSpent: 0 },
+    aiVideoLedger: { usedClips: 0, usedSeconds: 0, spentUsd: 0 },
     assetMeta: {
       objectPath: `req/${shotId}.jpg`,
       provenance: { kind: "archival_documentary", provider: "commons", license: "CC_BY" },
@@ -606,7 +607,7 @@ test("groupRepeats complete-linkage blocks transitive perceptual A~B~C chaining,
     source: "generated",
     assetId: id,
     visualIntent: "cosmic nebula",
-    motion: "ken_burns_in",
+    motion: "ken_burns",
     captionText: "Universo.",
     license: "AI",
     attribution: "",
@@ -623,7 +624,7 @@ test("groupRepeats complete-linkage blocks transitive perceptual A~B~C chaining,
     providerUsed: "recraft",
     reused: false,
     attributedCostUsd: 0.04,
-    aiVideoLedger: { clipsUsed: 0, secondsUsed: 0, usdSpent: 0 },
+    aiVideoLedger: { usedClips: 0, usedSeconds: 0, spentUsd: 0 },
     assetMeta: {
       objectPath: `req/${shotId}.png`,
       identity: { provider: "recraft", sha256: sha, dhash256 },
