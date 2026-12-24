@@ -278,6 +278,8 @@ jobs:
           CERT_EXECUTE: ${{ inputs.execute }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          PRICING_ELEVENLABS_USD_PER_1K_CHARS: '0.2'
           FAL_KEY: ${{ secrets.FAL_KEY }}
           FAL_ADMIN_KEY: ${{ secrets.FAL_ADMIN_KEY }}
           ASSET_CURATOR_EMAILS: ${{ secrets.ASSET_CURATOR_EMAILS }}
@@ -426,7 +428,6 @@ jobs:
                 const { data: gloDay } = await sb.rpc("pi_supply_spend", { p_provider: null, p_start: dayStart.toISOString() });
                 const { data: gloMonth } = await sb.rpc("pi_supply_spend", { p_provider: null, p_start: monthStart.toISOString() });
                 notice("v6-rec-supply-pol", { pols, recState, recDay, recMonth, gloDay, gloMonth });
-                // Count exact recraft ops for THIS project by status + verify submit reason with NO mutation via dry-read of op
                 const recOps = (ops || []).filter(o => o.provider === "recraft");
                 const recByHour: Record<string, number> = {};
                 for (const o of recOps) {
@@ -434,9 +435,55 @@ jobs:
                   recByHour[h] = (recByHour[h] || 0) + 1;
                 }
                 notice("v6-rec-recraft-hours", { totalRecOps: recOps.length, recByHour });
-                // Also inspect the exact error text / code on op_cc34bd2ed0692f4aeaaa8397abd89173 via pi_supply_events if present
-                const { data: supEvt } = await sb.from("pi_supply_events").select("*").order("created_at", { ascending: false }).limit(5);
-                if (supEvt && supEvt.length) notice("v6-rec-sup-evts", supEvt.map((e: any) => ({ p: e.provider, k: e.kind || e.event_type, l: e.level, r: String(e.reason || e.message || "").slice(0, 80), at: e.created_at })));
+
+                // 7. Single-use, owner-authorized 4/3 continuation transition (ONLY when execute=true).
+                if (process.env.CERT_EXECUTE !== "true") return;
+                if (row?.status !== "failed" || row?.render_attempts !== 3) {
+                  throw new Error("CAS guard refused: expected status=failed & render_attempts=3, got " + row?.status + " / " + row?.render_attempts);
+                }
+                // Confirm the single RESERVED row was never submitted (jobId === null) and no STARTED shot file exists.
+                if (nonCommitted.length !== 1 || nonCommitted[0].status !== "RESERVED" || nonCommitted[0].provider_job_id !== null || startedShots.length > 0) {
+                  throw new Error("Recovery guard refused: unexpected nonCommitted/started state");
+                }
+                // Refresh live provider supply and reserve attempt 4 atomically.
+                const { ensureJobSupplyReady, jobSupplyDemands, reserveJobSupply } = await import("./src/lib/supply/server");
+                const { data: fullRow } = await sb.from("video_requests").select("id,mode,duration_seconds,user_id,status,script_json,render_attempts,long_form_confirmed_at,long_form_production_plan,recorded_audio_path").eq("id", requestId).single();
+                if (!fullRow || !fullRow.long_form_production_plan || !fullRow.long_form_confirmed_at) throw new Error("Missing confirmed plan");
+                const voiceProv = (fullRow.long_form_production_plan as any).providers?.voice;
+                const demands = jobSupplyDemands(fullRow as any, voiceProv);
+                const ready = await ensureJobSupplyReady(sb as any, demands, { refresh: true });
+                notice("v6-render4-supply", { ready: ready.ready, providers: ready.providers.map((p: any) => ({ p: p.provider, ok: p.ok, lvl: p.level, f: p.failure, free: p.available ?? p.freeBalance ?? null })) });
+                if (!ready.ready) throw new Error("Supply not ready for attempt 4: " + JSON.stringify(ready.providers.filter((p: any) => !p.ok)));
+                await reserveJobSupply(sb as any, requestId, 4, demands);
+
+                // Atomic single-use CAS transition: failed (3) -> processing (4). History preserved; global MAX_RENDER_ATTEMPTS stays 3.
+                const { data: upd, error: updErr } = await sb
+                  .from("video_requests")
+                  .update({
+                    supply_wait_started_at: null,
+                    supply_not_before: null,
+                    status: "processing",
+                    error_message: null,
+                    progress_stage: "queued",
+                    render_started_at: new Date().toISOString(),
+                    render_attempts: 4,
+                    render_worker: "github-actions",
+                  })
+                  .eq("id", requestId)
+                  .eq("status", "failed")
+                  .eq("render_attempts", 3)
+                  .select("id,status,render_attempts");
+                if (updErr || !upd || upd.length !== 1) throw new Error("CAS 3->4 failed: " + (updErr?.message || "state changed"));
+                notice("v6-render4-ready", {
+                  requestId,
+                  renderAttempt: 4,
+                  status: "processing",
+                  ownerAuthorizedException: true,
+                  globalMaxRenderAttemptsUnchanged: 3,
+                  keptReservedKeyHash: sha8(String(nonCommitted[0].idempotency_key)),
+                  maxTotalUsd: 26,
+                  at: new Date().toISOString(),
+                });
               }
               main().catch(e => { console.log("::error title=v6-rec-err::" + String(e?.message || e).slice(0, 800)); process.exit(1); });
             `);
