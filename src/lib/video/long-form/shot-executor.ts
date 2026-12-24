@@ -1,4 +1,5 @@
 import { SupplyUnavailableError } from "@/lib/supply/policy";
+import { JobEnvelopeExhaustedError, JobEnvelopeMismatchError } from "@/lib/supply/job";
 /**
  * Ejecución de UN shot ya asignado (allocateShotTypes) en la ruta de
  * producto de Long Form — con reuso durable, presupuesto confirmado y
@@ -17,7 +18,7 @@ import type { FootageProvider, GenerativeAsset, ImageGenerationRequest, ImagePro
 import { guardPaidCall, type LedgerStore } from "@/lib/paid-calls/gate";
 import { PaidResultUnavailableError } from "@/lib/paid-calls/errors";
 import { supplyGuardRequired } from "@/lib/supply/server";
-import { memoryLedgerStore } from "@/lib/production-intelligence/ledger";
+import { memoryLedgerStore, ReconciliationRequiredError, SubmissionInFlightError } from "@/lib/production-intelligence/ledger";
 import { GenerativeProviderError } from "@/lib/providers/types";
 import { validateVisualAssetBuffer } from "../visual-asset-validation";
 import type { ResolvedShotAsset } from "./asset-resolver";
@@ -207,6 +208,12 @@ export type ShotExecutionDeps = {
   };
   /** V6: revisión visual multimodal sobre píxeles (aprobación automática siempre desactivada). */
   visionReview?: import("./vision-curation-bridge").PipelineVisionReviewer;
+  /**
+   * When true, an uncertain provider outcome (SubmissionInFlightError / ReconciliationRequiredError)
+   * keeps the ledger row isolated and counted in the budget (NEVER resent) and degrades the shot
+   * to unavailable/card instead of aborting the whole documentary. Default false (fail closed).
+   */
+  allowFallbackOnUncertain?: boolean;
 };
 
 /** Qué recurso ocupa la escena y por qué (insumo del informe previo al render). */
@@ -788,11 +795,16 @@ async function resolveAiImage(shot: AllocatedShot, deps: ShotExecutionDeps, opts
     }
   } catch (err) {
     const releaseSlot = () => usingGapFill ? deps.gapFill!.release(shot.id) : deps.budget.releaseAiImage(deps.units.imageUsd, realUsd);
-    if (err instanceof SupplyUnavailableError) {
+    if (err instanceof SupplyUnavailableError || err instanceof JobEnvelopeExhaustedError || err instanceof JobEnvelopeMismatchError) {
+      // Refused BEFORE any HTTP request reached the provider: release the unstarted slot and preserve the exact error.
       if (!providerStarted && !resuming) await releaseSlot();
       throw err;
     }
     if (err instanceof ChosenImageProviderError || err instanceof RecraftStyleMissingError) throw err;
+    if (deps.allowFallbackOnUncertain && (err instanceof SubmissionInFlightError || err instanceof ReconciliationRequiredError)) {
+      // Keep the uncertain ledger row intact and counted inside the budget (never resent); isolate this shot only.
+      return { unavailable: "operación incierta aislada (no reenviada); se conserva contabilizada en el presupuesto" };
+    }
     if (err instanceof PaidResultUnavailableError) {
       // Nada se envió ni se cobró en este intento: la reserva vuelve al presupuesto.
       if (!resuming) await releaseSlot();
@@ -813,6 +825,9 @@ async function resolveAiImage(shot: AllocatedShot, deps: ShotExecutionDeps, opts
     // Costo incierto: queda STARTED (nunca se regenera) y la reserva queda contada.
     if (strict) {
       const recorded = err instanceof GenerativeProviderError && Boolean(err.providerJobId);
+      if (deps.allowFallbackOnUncertain && !recorded) {
+        return { unavailable: "operación incierta aislada (no reenviada); se conserva contabilizada en el presupuesto" };
+      }
       stop(err instanceof GenerativeProviderError ? err.reason : "resultado no confirmado", !recorded, recorded && err instanceof GenerativeProviderError && err.reason === "timeout");
     }
     return { unavailable: `imagen IA falló (${err instanceof GenerativeProviderError ? err.reason : "error inesperado"})` };

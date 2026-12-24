@@ -16,7 +16,7 @@ import { recraftAllowedForWorker, RecraftAccessError } from "@/lib/video/recraft
 import { ChosenImageProviderError } from "@/lib/video/long-form/shot-executor";
 import { RecraftStyleMissingError } from "@/lib/video/recraft-reel";
 import { GeneratedImageRejectedError } from "@/lib/video/visual-resource-resolver";
-import { jobSupplyDemands, reserveJobSupply, releaseUnusedJobSupply, JobEnvelopeMismatchError, JobEnvelopeExhaustedError } from "@/lib/supply/job";
+import { jobSupplyDemands, longFormGapFillEnvelopeUsd, reserveJobSupply, releaseUnusedJobSupply, JobEnvelopeMismatchError, JobEnvelopeExhaustedError } from "@/lib/supply/job";
 import { withSupplyContext } from "@/lib/supply/anthropic";
 import { SupplyUnavailableError } from "@/lib/supply/policy";
 import { ReelBudgetExceededError } from "@/lib/supply/reel-budget";
@@ -230,9 +230,31 @@ async function runRenderJobWithSupply(requestId: string, expectedAttempt?: numbe
       if (!(await fluxAllowedForWorker(ownerData.user))) throw new FluxAccessError();
       getFluxImageProvider();
     }
+    let gapFillUsd = 0;
+    if (mode === "long_form" && recraft && process.env.LONG_FORM_RECRAFT_GAP_FILL) {
+      const { parseScopedGapFill } = await import("./long-form/gap-fill");
+      const cfg = parseScopedGapFill(process.env.LONG_FORM_RECRAFT_GAP_FILL, requestId);
+      if (cfg) {
+        let completedGapFillCount = 0;
+        const { data: shotFiles } = await service.storage.from("videos").list(`${requestId}/state/shots`, { limit: 1000 });
+        const aiFiles = (shotFiles ?? []).filter((f) => f.name.endsWith(".ai_image.json"));
+        for (let i = 0; i < aiFiles.length; i += 16) {
+          await Promise.all(aiFiles.slice(i, i + 16).map(async (f) => {
+            const { data } = await service.storage.from("videos").download(`${requestId}/state/shots/${f.name}`);
+            if (!data) return;
+            try {
+              const rec = JSON.parse(await data.text()) as { status?: string; styleId?: string };
+              if (rec.status === "COMPLETED" && (!cfg.styleId || rec.styleId === cfg.styleId)) completedGapFillCount += 1;
+            } catch { /* ignore unreadable record */ }
+          }));
+        }
+        gapFillUsd = longFormGapFillEnvelopeUsd(process.env.LONG_FORM_RECRAFT_GAP_FILL, requestId, { completedGapFillCount });
+      }
+    }
     await reserveJobSupply(service, requestId, row.render_attempts, jobSupplyDemands(row, getVoiceProvider().name, undefined, {
       recraftUsd: mode === "visual" ? recraftDemandUsd(recraft, row.script_json) : 0,
-      fluxUsd: mode === "visual" && flux ? fluxReelDemandUsd(row.script_json) : 0 }));
+      fluxUsd: mode === "visual" && flux ? fluxReelDemandUsd(row.script_json) : 0,
+      gapFillUsd }));
     const { videoPath } =
       mode === "avatar"
         ? await generateAvatarVideo({

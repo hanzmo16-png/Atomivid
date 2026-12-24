@@ -42,10 +42,34 @@ export type JobSupplyDemand = { provider: string; unit: "usd" | "character"; uni
   calls?: number };
 export type SupplyJobInput = { mode: string | null; script_json: unknown; recorded_audio_path: string | null; long_form_production_plan: ProductionPlan | null };
 
+/** Conservative Recraft envelope for remaining LONG_FORM_RECRAFT_GAP_FILL shots (never over-reserves already completed ones). */
+export function longFormGapFillEnvelopeUsd(
+  rawGapFillEnv: string | undefined,
+  requestId: string | undefined,
+  opts: { perImageUsd?: number; completedGapFillCount?: number; maxTotalImages?: number } = {},
+): number {
+  if (!rawGapFillEnv || !requestId) return 0;
+  const target = requestId.trim().toLowerCase();
+  const perImageUsd = opts.perImageUsd ?? 0.04;
+  if (!(perImageUsd > 0) || !Number.isFinite(perImageUsd)) return 0;
+  for (const entry of rawGapFillEnv.split(/[;,]/)) {
+    const m = entry.trim().match(/^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s*[:=]\s*(\d+)\s*:\s*(\d+(?:\.\d+)?)/i);
+    if (!m || m[1].toLowerCase() !== target) continue;
+    const maxExtra = Math.min(250, Math.max(0, Number(m[2])));
+    const alreadyDone = Math.max(0, opts.completedGapFillCount ?? 0);
+    const remaining = opts.maxTotalImages !== undefined
+      ? Math.max(0, Math.min(maxExtra - alreadyDone, opts.maxTotalImages))
+      : Math.max(0, maxExtra - alreadyDone);
+    if (remaining <= 0) return 0;
+    return Math.ceil(remaining * perImageUsd * 100 - 1e-9) / 100;
+  }
+  return 0;
+}
+
 /** Conservative envelopes, not an account balance or a quote. Runtime rates must be verified. */
 export function jobSupplyDemands(row: SupplyJobInput, voiceProvider: string, flags: FeatureFlags = getFeatureFlags(),
   /** Anexo C1: new Director material the owner approved for this start (render route only; 0 elsewhere). */
-  opts: { directorMaterialUsd?: number; recraftUsd?: number; fluxUsd?: number } = {}): JobSupplyDemand[] {
+  opts: { directorMaterialUsd?: number; recraftUsd?: number; fluxUsd?: number; gapFillUsd?: number } = {}): JobSupplyDemand[] {
   const demands = new Map<string, JobSupplyDemand>();
   const add = (provider: string, usd: number, units = usd, unit: JobSupplyDemand["unit"] = "usd") => {
     if (provider === "fixture" || provider === "curated-library" || usd === 0) return;
@@ -71,7 +95,12 @@ export function jobSupplyDemands(row: SupplyJobInput, voiceProvider: string, fla
     if (!plan) throw new SupplyUnavailableError("production", "confirmed plan unavailable");
     // Shared generative cap covers reference images, replacements and video clips.
     const cap = plan.allocation?.maxGenerativeUsd ?? Math.max(0, plan.estimatedProviderCostUsd - (plan.estimatedVoiceCostUsd ?? 0));
-    if (plan.allocation?.maxAiImageGenerations || plan.aiImageCount) add(plan.providers.image, cap);
+    const gapFillUsd = (opts.gapFillUsd ?? 0) > 0 ? opts.gapFillUsd! : 0;
+    if (plan.allocation?.maxAiImageGenerations || plan.aiImageCount) {
+      add(plan.providers.image, Math.max(cap, gapFillUsd));
+    } else if (gapFillUsd > 0) {
+      add(plan.providers.image, gapFillUsd);
+    }
     if (plan.allocation?.maxAiVideoClips || plan.aiVideoClipCount) add(plan.providers.aiVideo, cap);
   } else {
     if (flags.imageGenerationEnabled) add(flags.imageProvider, flags.maxVisualCostUsd);
