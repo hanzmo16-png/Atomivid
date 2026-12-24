@@ -22,10 +22,15 @@ export type GeminiVisionOptions = {
   fetchImpl?: typeof fetch;
 };
 
-const DEFAULT_MODEL = "gemini-2.5-flash";
+/**
+ * `gemini-2.5-flash` was deprecated by Google AI Studio on Dec 1, 2026.
+ * Official replacement at identical $0.30/$2.50 per 1M tokens: `gemini-3.5-flash-lite`
+ * (~560 tokens per input image; configurable via `GEMINI_VISION_MODEL`).
+ */
+const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 const DEFAULT_BASE = "https://generativelanguage.googleapis.com/v1beta";
 const DEFAULT_TIMEOUT_MS = 20_000;
-/** Conservative default configurable rates for Gemini Flash multimodal fallback. */
+/** Official standard pricing for `gemini-3.5-flash-lite` (USD 0.30/M in, USD 2.50/M out). */
 export const DEFAULT_GEMINI_VISION_PRICING: VisionPricingRates = {
   inputUsdPer1MTokens: 0.3,
   outputUsdPer1MTokens: 2.5,

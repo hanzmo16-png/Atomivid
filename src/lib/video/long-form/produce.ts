@@ -96,7 +96,7 @@ import { directSequenceScenes, sequenceDirectionFindings, sequenceShotsForSpan }
 import { directImpactScenes, hookStatus } from "./impact-direction";
 import { buildDocumentaryVisualBible } from "./niche-profiles";
 import { buildDocumentarySoundCues, buildSoundDesignDiagnostics, selectNicheMusicStyle } from "./sound-design";
-import { mitigateCameraMonotony } from "./cinematic-director";
+import { mitigateCameraMonotony, mitigatePostDirectionCamera } from "./cinematic-director";
 import { ProductionBudget, supabaseBudgetStore, type BudgetStore } from "./production-budget";
 import { getPricingConfig } from "@/lib/billing/pricing";
 import { getLongFormBudget, LONG_FORM_RENDER_JOB_TIMEOUT_MIN, longFormRenderCeilingUsd } from "./cost";
@@ -844,7 +844,13 @@ export async function generateLongFormVideoFromScript({
   const sequenceScenes = sequences ? directSequenceScenes(anchoredScenes, allocated.shots, executions, { geography: (i) => geography.get(i) ?? null }) : anchoredScenes;
   // v6 (offline): peso del momento DESPUÉS de la verdad — solo presentación de lo ya ejecutado.
   const impactScenes = sequences && usesImpactDirection(plan) ? directImpactScenes(sequenceScenes, allocated.shots, executions) : sequenceScenes;
-  const impactScenesTyped: LongFormShotScene[] = impactScenes as LongFormShotScene[];
+  const postDirected = mitigatePostDirectionCamera(impactScenes as LongFormShotScene[]);
+  if (postDirected.mitigatedCount > 0) {
+    console.info(
+      `[atomivid:long-form:produce] ${requestId} — cámara post-dirección diversificada en ${postDirected.mitigatedCount} plano(s) WIDE bleed`,
+    );
+  }
+  const impactScenesTyped: LongFormShotScene[] = postDirected.scenes;
   // Armonía cromática sutil y cámara con curva sinusoidal (eased) para planos de medios no-archivo:
   // nunca toca `preset` de época ni altera procedencia/créditos/carencias.
   const shotScenes: LongFormShotScene[] = visualBible

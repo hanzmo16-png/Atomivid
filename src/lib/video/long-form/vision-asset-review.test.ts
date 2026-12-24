@@ -399,7 +399,7 @@ test("resilience: HTTP 401/403/429 fall back Anthropic -> Gemini; 5xx/timeout ho
     );
     const fallback = fakeProvider(
       { "img-fb": verdictJson({ reason: "Verified via Gemini fallback" }) },
-      { name: "gemini", model: "gemini-2.5-flash", costUsd: 0.0008 },
+      { name: "gemini", model: "gemini-3.5-flash-lite", costUsd: 0.0008 },
     );
     const budgetStore = memoryAtomicVisionBudgetStore();
     const res = await reviewAssetPixelsWithVision(
@@ -415,7 +415,7 @@ test("resilience: HTTP 401/403/429 fall back Anthropic -> Gemini; 5xx/timeout ho
     );
     assert.equal(res.status, "REVIEWED");
     if (res.status === "REVIEWED") {
-      assert.deepEqual(res.attemptedProviders, ["anthropic:claude-sonnet-5", "gemini:gemini-2.5-flash"]);
+      assert.deepEqual(res.attemptedProviders, ["anthropic:claude-sonnet-5", "gemini:gemini-3.5-flash-lite"]);
       assert.equal(res.record.provider, "gemini");
       assert.equal(res.record.outcome, "RECOMMEND_APPROVE_HUMAN_REQUIRED");
       assert.equal(res.record.autoApproved, false);
@@ -436,7 +436,7 @@ test("resilience: HTTP 401/403/429 fall back Anthropic -> Gemini; 5xx/timeout ho
     );
     const fallback = fakeProvider(
       { "img-unc": verdictJson() },
-      { name: "gemini", model: "gemini-2.5-flash" },
+      { name: "gemini", model: "gemini-3.5-flash-lite" },
     );
     const budgetStore = memoryAtomicVisionBudgetStore();
     const res = await reviewAssetPixelsWithVision(
@@ -616,7 +616,7 @@ test("Anthropic adapter (claude-sonnet-5 $2/$10) & Gemini fallback adapter forma
       capturedGeminiBody = JSON.parse(String(init?.body ?? "{}"));
       return new Response(
         JSON.stringify({
-          modelVersion: "gemini-2.5-flash",
+          modelVersion: "gemini-3.5-flash-lite",
           candidates: [{ content: { parts: [{ text: verdictJson() }] } }],
           usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 120 },
         }),
@@ -625,7 +625,7 @@ test("Anthropic adapter (claude-sonnet-5 $2/$10) & Gemini fallback adapter forma
     }) as typeof fetch,
   });
   const gRes = await okGemini.reviewImage({ image: { buffer: Buffer.from("img-g"), mimeType: "image/jpeg" }, prompt: "verify", maxTokens: 200, maxCostUsd: 0.02 });
-  assert.equal(gRes.model, "gemini-2.5-flash");
+  assert.equal(gRes.model, "gemini-3.5-flash-lite");
   assert.equal(gRes.costUsd, 0.0006);
   const gReq = capturedGeminiBody as { contents: Array<{ parts: Array<{ inline_data?: { mime_type: string; data: string } }> }> };
   assert.equal(gReq.contents[0].parts[0].inline_data?.mime_type, "image/jpeg");

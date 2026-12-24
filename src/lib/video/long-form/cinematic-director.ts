@@ -412,6 +412,81 @@ export function mitigateCameraMonotony<
   return { decisions: out, mitigatedCount };
 }
 
+/**
+ * Post-direction survival pass (runs AFTER `directSequenceScenes` + `directImpactScenes`):
+ * `directSequenceScenes` resets WIDE shots to `camera: "still"`, which causes non-archival
+ * `WIDE "bleed"` images in `LongFormDoc.tsx` to fall back to hardcoded `"pull"`.
+ * When 3+ consecutive non-archival `WIDE "bleed"` images share the same effective camera,
+ * this deterministically rotates ONLY those unlocked bleed scenes across
+ * `["pull", "push", "right", "left"]` — leaving single/paired hooks, archival assets,
+ * verified portraits, curated documents, WIDE "field", videos, and cards untouched.
+ */
+const BLEED_CAMERA_ROTATION: readonly ("pull" | "push" | "right" | "left")[] = ["pull", "push", "right", "left"];
+
+export function mitigatePostDirectionCamera<
+  T extends {
+    asset: { kind: string; mediaType?: string };
+    provenance?: string;
+    direction?: {
+      camera?: "still" | "push" | "pull" | "left" | "right";
+      document?: unknown;
+      shot?: { scale?: string; wide?: string };
+    };
+  },
+>(scenes: T[]): { scenes: T[]; mitigatedCount: number } {
+  const out = scenes.map((s) => (s.direction ? { ...s, direction: { ...s.direction } } : s));
+  let mitigatedCount = 0;
+  let runIndices: number[] = [];
+  let runCam: string | null = null;
+
+  const isEligibleBleed = (s: T): boolean =>
+    s.asset.kind === "media" &&
+    s.asset.mediaType === "image" &&
+    s.provenance !== "archival_documentary" &&
+    !s.direction?.document &&
+    s.direction?.shot?.scale === "WIDE" &&
+    s.direction?.shot?.wide === "bleed";
+
+  const effectiveBleedCam = (s: T): "pull" | "push" | "right" | "left" | "still" =>
+    s.direction?.camera && s.direction.camera !== "still" ? s.direction.camera : "pull";
+
+  const flushRun = () => {
+    if (runIndices.length >= 3) {
+      for (let k = 1; k < runIndices.length; k++) {
+        const idx = runIndices[k];
+        const nextCam = BLEED_CAMERA_ROTATION[k % BLEED_CAMERA_ROTATION.length];
+        if (nextCam !== effectiveBleedCam(out[idx])) {
+          out[idx] = {
+            ...out[idx],
+            direction: { ...out[idx].direction!, camera: nextCam },
+          };
+          mitigatedCount += 1;
+        }
+      }
+    }
+    runIndices = [];
+    runCam = null;
+  };
+
+  for (let i = 0; i < out.length; i++) {
+    if (!isEligibleBleed(out[i])) {
+      flushRun();
+      continue;
+    }
+    const cam = effectiveBleedCam(out[i]);
+    if (runCam === null || runCam === cam) {
+      runCam = cam;
+      runIndices.push(i);
+    } else {
+      flushRun();
+      runCam = cam;
+      runIndices.push(i);
+    }
+  }
+  flushRun();
+  return { scenes: out, mitigatedCount };
+}
+
 // --------------------------------------------------------------------------
 // Política de entrega CONGELADA y QA cinematográfico (nunca gasta, nunca cambia un recurso)
 // --------------------------------------------------------------------------

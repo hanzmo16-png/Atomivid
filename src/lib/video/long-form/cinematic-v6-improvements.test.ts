@@ -25,7 +25,13 @@ import {
   type VisionReviewProvider,
   type VisionReviewRecord,
 } from "./vision-asset-review";
-import { cinematicQa, mitigateCameraMonotony, tierSeconds, type CinematicQaScene } from "./cinematic-director";
+import {
+  cinematicQa,
+  mitigateCameraMonotony,
+  mitigatePostDirectionCamera,
+  tierSeconds,
+  type CinematicQaScene,
+} from "./cinematic-director";
 import { directSequenceScenes, sequenceDirectionFindings } from "./sequence-direction";
 import { buildDocumentarySoundCues, buildSoundDesignDiagnostics } from "./sound-design";
 import { buildVisualReport } from "./visual-report";
@@ -542,6 +548,7 @@ test("mitigateCameraMonotony fixes preventable 4-push runs while leaving portrai
 test("pipeline wiring contracts: produce.ts connects monotony mitigation & sound diagnostics; LongFormDoc.tsx renders WIDE DocumentSequence & reframe", () => {
   const produceSrc = readFileSync("src/lib/video/long-form/produce.ts", "utf8");
   assert.match(produceSrc, /mitigateCameraMonotony\(visualReport\.cinematic\.scenes\)/);
+  assert.match(produceSrc, /mitigatePostDirectionCamera\(impactScenes/);
   assert.match(produceSrc, /buildSoundDesignDiagnostics\(resolvedSoundCues,\s*finalDurationSeconds\)/);
   assert.match(produceSrc, /rawTension === "rise"/);
 
@@ -550,4 +557,39 @@ test("pipeline wiring contracts: produce.ts connects monotony mitigation & sound
   assert.match(docSrc, /reframe=\{scene\.direction\?\.look\}/);
   assert.match(docSrc, /<DocumentSequence url=\{asset\.url\} document=\{scene\.direction\.document\}/);
   assert.match(docSrc, /fieldReframeStyle/);
+});
+
+test("mitigatePostDirectionCamera ensures camera diversity survives directSequenceScenes/directImpactScenes on 3+ consecutive non-archival WIDE bleed shots", () => {
+  const mkBleed = (provenance: string) => ({
+    asset: { kind: "media", mediaType: "image" },
+    provenance,
+    direction: { camera: "still" as const, shot: { scale: "WIDE", wide: "bleed" } },
+  });
+
+  // Single opening hook MUST stay untouched ("still", preserving cinematic-v6-premium contract!).
+  const singleHook = mitigatePostDirectionCamera([mkBleed("stock_illustrative")]);
+  assert.equal(singleHook.mitigatedCount, 0);
+  assert.equal(singleHook.scenes[0].direction?.camera, "still");
+
+  // 4 consecutive non-archival WIDE bleed shots (all defaulting to "pull") MUST be rotated!
+  const run4 = mitigatePostDirectionCamera([
+    mkBleed("stock_illustrative"),
+    mkBleed("ai_recreation"),
+    mkBleed("stock_illustrative"),
+    mkBleed("ai_recreation"),
+  ]);
+  assert.equal(run4.mitigatedCount, 3);
+  assert.deepEqual(
+    run4.scenes.map((s) => (s.direction?.camera === "still" ? "pull" : s.direction?.camera)),
+    ["pull", "push", "right", "left"],
+  );
+
+  // Archival WIDE bleed shots MUST remain untouched.
+  const archivalRun = mitigatePostDirectionCamera([
+    mkBleed("archival_documentary"),
+    mkBleed("archival_documentary"),
+    mkBleed("archival_documentary"),
+  ]);
+  assert.equal(archivalRun.mitigatedCount, 0);
+  assert.ok(archivalRun.scenes.every((s) => s.direction?.camera === "still"));
 });
