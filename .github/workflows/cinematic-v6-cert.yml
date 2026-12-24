@@ -446,7 +446,8 @@ jobs:
                   throw new Error("Recovery guard refused: unexpected nonCommitted/started state");
                 }
                 // Refresh live provider supply and reserve attempt 4 atomically.
-                const { ensureJobSupplyReady, jobSupplyDemands, reserveJobSupply } = await import("./src/lib/supply/server");
+                const { jobSupplyDemands, reserveJobSupply } = await import("./src/lib/supply/job");
+                const { ensureJobSupplyReady } = await import("./src/lib/supply/readiness");
                 const { data: fullRow } = await sb.from("video_requests").select("id,mode,duration_seconds,user_id,status,script_json,render_attempts,long_form_confirmed_at,long_form_production_plan,recorded_audio_path").eq("id", requestId).single();
                 if (!fullRow || !fullRow.long_form_production_plan || !fullRow.long_form_confirmed_at) throw new Error("Missing confirmed plan");
                 const voiceProv = (fullRow.long_form_production_plan as any).providers?.voice;
