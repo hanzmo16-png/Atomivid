@@ -48,28 +48,43 @@ export function supabaseVisionReviewCacheStore(
   bucket = BUCKET,
 ): VisionReviewCacheStore {
   const path = visionReviewsPath(requestId);
+  let writeChain: Promise<void> = Promise.resolve();
+  const loadUnsafe = async (): Promise<Record<string, VisionReviewRecord>> => {
+    const { data, error } = await supabase.storage.from(bucket).download(path);
+    if (error || !data) return {};
+    try {
+      const parsed = JSON.parse(await data.text());
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as Record<string, VisionReviewRecord>)
+        : {};
+    } catch {
+      return {};
+    }
+  };
+  const saveUnsafe = async (records: Record<string, VisionReviewRecord>) => {
+    const { error } = await supabase.storage
+      .from(bucket)
+      .upload(path, Buffer.from(JSON.stringify(records, null, 1)), {
+        contentType: "application/json",
+        cacheControl: "0",
+        upsert: true,
+      });
+    if (error) throw new Error(`No se pudo guardar el caché de visión ("${path}"): ${error.message}`);
+  };
   return {
-    async load() {
-      const { data, error } = await supabase.storage.from(bucket).download(path);
-      if (error || !data) return {};
+    load: loadUnsafe,
+    save: saveUnsafe,
+    async merge(key, record) {
+      const prev = writeChain;
+      let release!: () => void;
+      writeChain = new Promise<void>((res) => { release = res; });
+      await prev;
       try {
-        const parsed = JSON.parse(await data.text());
-        return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-          ? (parsed as Record<string, VisionReviewRecord>)
-          : {};
-      } catch {
-        return {};
+        const fresh = await loadUnsafe();
+        await saveUnsafe({ ...fresh, [key]: record });
+      } finally {
+        release();
       }
-    },
-    async save(records) {
-      const { error } = await supabase.storage
-        .from(bucket)
-        .upload(path, Buffer.from(JSON.stringify(records, null, 1)), {
-          contentType: "application/json",
-          cacheControl: "0",
-          upsert: true,
-        });
-      if (error) throw new Error(`No se pudo guardar el caché de visión ("${path}"): ${error.message}`);
     },
   };
 }

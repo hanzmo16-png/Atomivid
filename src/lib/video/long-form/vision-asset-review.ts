@@ -267,6 +267,11 @@ export interface AtomicVisionBudgetStore {
 export interface VisionReviewCacheStore {
   load(): Promise<Record<string, VisionReviewRecord>>;
   save(records: Record<string, VisionReviewRecord>): Promise<void>;
+  /**
+   * Serialized read-merge-write for a single cache record so concurrent reviews
+   * inside one worker process never overwrite each other (lost-update bug).
+   */
+  merge?(key: string, record: VisionReviewRecord): Promise<void>;
 }
 
 export function isVisionReviewEnabled(env: Record<string, string | undefined> = process.env): boolean {
@@ -736,9 +741,26 @@ export function memoryVisionReviewCacheStore(
   initial: Record<string, VisionReviewRecord> = {},
 ): VisionReviewCacheStore & { all(): Record<string, VisionReviewRecord> } {
   let data: Record<string, VisionReviewRecord> = structuredClone(initial);
+  let chain: Promise<void> = Promise.resolve();
+  const serialize = async <T>(fn: () => Promise<T>): Promise<T> => {
+    const prev = chain;
+    let release!: () => void;
+    chain = new Promise<void>((res) => { release = res; });
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  };
   return {
     async load() { return structuredClone(data); },
-    async save(next) { data = structuredClone(next); },
+    async save(next) { await serialize(async () => { data = structuredClone(next); }); },
+    async merge(key, record) {
+      await serialize(async () => {
+        data = { ...data, [key]: structuredClone(record) };
+      });
+    },
     all() { return structuredClone(data); },
   };
 }
@@ -965,8 +987,12 @@ export async function reviewAssetPixelsWithVision(
         reviewedAt: now(),
       };
 
-      const freshMap = await deps.cache.load();
-      await deps.cache.save({ ...freshMap, [key]: record });
+      if (deps.cache.merge) {
+        await deps.cache.merge(key, record);
+      } else {
+        const freshMap = await deps.cache.load();
+        await deps.cache.save({ ...freshMap, [key]: record });
+      }
       await deps.budgetStore.settle({ requestId: deps.requestId, cacheKey: key, actualUsd: actualCostUsd, nowIso: now() });
 
       return {

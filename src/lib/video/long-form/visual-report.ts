@@ -53,6 +53,20 @@ export type RepeatedAsset = {
   justification?: string;
 };
 
+export type VisualReportVisionSummary = {
+  evaluated: number;
+  recommended: number;
+  rejected: number;
+  needsHuman: number;
+  unverified: number;
+  providerUnavailable: number;
+  budgetExceeded: number;
+  disabled: number;
+  cacheHits: number;
+  totalCostUsd: number;
+  autoApproved: false;
+};
+
 export type VisualReport = {
   version: 1;
   requestId: string;
@@ -70,6 +84,8 @@ export type VisualReport = {
     gaps: { shotId: string; reason: string }[];
     titleCards: string[];
     openingWindow: { seconds: number; scenes: number; repeatedScenes: string[]; titleCards: string[]; uncertainScenes: string[]; gaps: string[] };
+    /** Resumen agregado de validación visual multimodal (presente solo si algún shot registró traza). */
+    visionReview?: VisualReportVisionSummary;
   };
   limitations: string[];
   /** Solo planes v4: decisión del Cinematic Director por escena y su QA (mide; nunca cambia un recurso ni gasta). */
@@ -218,8 +234,43 @@ export function buildVisualReport(input: {
     return inside.length > 1 ? inside.slice(1) : [];
   });
 
+  // Rollup de revisión visual multimodal (Cinematic V6): distingue píxeles revisados de texto léxico.
+  let visionSummary: VisualReportVisionSummary | undefined;
+  const visionTraces = input.executions.map((ex) => ex?.assetMeta?.selection?.visionReview).filter((v): v is NonNullable<typeof v> => Boolean(v));
+  if (visionTraces.length > 0) {
+    visionSummary = {
+      evaluated: 0,
+      recommended: 0,
+      rejected: 0,
+      needsHuman: 0,
+      unverified: 0,
+      providerUnavailable: 0,
+      budgetExceeded: 0,
+      disabled: 0,
+      cacheHits: 0,
+      totalCostUsd: 0,
+      autoApproved: false,
+    };
+    for (const v of visionTraces) {
+      if (v.cacheHit) visionSummary.cacheHits += 1;
+      visionSummary.totalCostUsd += v.costUsd ?? 0;
+      switch (v.status) {
+        case "RECOMMEND_APPROVE_HUMAN_REQUIRED": visionSummary.evaluated += 1; visionSummary.recommended += 1; break;
+        case "REJECT_AND_REPLACE": visionSummary.evaluated += 1; visionSummary.rejected += 1; break;
+        case "NEEDS_HUMAN_REVIEW": visionSummary.evaluated += 1; visionSummary.needsHuman += 1; break;
+        case "UNVERIFIED": visionSummary.evaluated += 1; visionSummary.unverified += 1; break;
+        case "PROVIDER_UNAVAILABLE": visionSummary.providerUnavailable += 1; break;
+        case "BUDGET_EXCEEDED": visionSummary.budgetExceeded += 1; break;
+        case "DISABLED": visionSummary.disabled += 1; break;
+      }
+    }
+    visionSummary.totalCostUsd = Number(visionSummary.totalCostUsd.toFixed(6));
+  }
+
   const limitations = [
-    "La pertinencia es léxica (intención vs. texto del proveedor): no se analiza el contenido visual de la imagen.",
+    visionSummary && visionSummary.evaluated > 0
+      ? `Revisión visual multimodal ejecutada en ${visionSummary.evaluated} escena(s) (aprobación automática desactivada: requiere confirmación humana); el resto se valida únicamente por coincidencia léxica y metadatos.`
+      : "La pertinencia es léxica (intención vs. texto del proveedor): no se analiza el contenido visual de la imagen.",
     "El hash perceptual es de imagen completa (y de un solo fotograma en video): no detecta recortes fuertes, espejados ni el mismo sujeto desde otro ángulo.",
   ];
   if (pipeline === "legacy" && !input.identityOverrides) {
@@ -253,6 +304,7 @@ export function buildVisualReport(input: {
         uncertainScenes: uncertainScenes.filter((id) => openingIds.has(id)),
         gaps: gaps.filter((g) => openingIds.has(g.shotId)).map((g) => g.shotId),
       },
+      ...(visionSummary ? { visionReview: visionSummary } : {}),
     },
     limitations,
   };

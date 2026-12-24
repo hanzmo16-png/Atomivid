@@ -104,24 +104,29 @@ export function buildDocumentarySoundCues(input: {
     startSeconds: number;
     endSeconds: number;
     gain: number;
+    weightedDuration: number;
     chapterIndex: number;
   };
   const arcs: ChapterArc[] = [];
   for (let i = 0; i < validBeats.length; i++) {
     const beat = validBeats[i];
+    const beatDur = Math.max(1, beat.endSeconds - beat.startSeconds);
     const gain = gainForBeat(beat, i, validBeats.length, profile.music);
     const prev = arcs[arcs.length - 1];
     const isBoundary = i === 0 || i === validBeats.length - 1;
     const sameEnergy = prev && Math.abs(prev.gain - gain) < 0.08;
     const prevTooShort = prev && prev.endSeconds - prev.startSeconds < 30;
     if (prev && !isBoundary && (sameEnergy || prevTooShort)) {
+      const totalDur = prev.weightedDuration + beatDur;
+      prev.gain = round3((prev.gain * prev.weightedDuration + gain * beatDur) / totalDur);
+      prev.weightedDuration = totalDur;
       prev.endSeconds = beat.endSeconds;
-      prev.gain = round3((prev.gain + gain) / 2);
     } else {
       arcs.push({
         startSeconds: prev ? prev.endSeconds : 0,
         endSeconds: beat.endSeconds,
         gain,
+        weightedDuration: beatDur,
         chapterIndex: arcs.length,
       });
     }
@@ -144,8 +149,8 @@ export function buildDocumentarySoundCues(input: {
 
     const fadeIn = Math.min(i === 0 ? Math.min(1.4, crossfade) : crossfade, span / 3);
     const fadeOut = Math.min(i === arcs.length - 1 ? Math.min(2.0, crossfade) : crossfade, span / 3);
-    // Desplaza el punto de entrada en la pista en cada arco para evitar la repetición mecánica del compás 1.
-    const sourceStartSeconds = (i * 23) % 90;
+    // Desplaza el punto de entrada en la pista con paso amplio (37 s mod 120) para evitar repetición mecánica.
+    const sourceStartSeconds = (i * 37) % 120;
 
     cues.push({
       id: `score-arc-${i + 1}`,

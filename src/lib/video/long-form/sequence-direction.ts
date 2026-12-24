@@ -164,6 +164,9 @@ export function directSequenceScenes(
     const prevLook = scene.direction?.look;
     const look = prevLook
       ? {
+          ...(prevLook.scale !== undefined ? { scale: prevLook.scale } : {}),
+          ...(prevLook.originX !== undefined ? { originX: prevLook.originX } : {}),
+          ...(prevLook.originY !== undefined ? { originY: prevLook.originY } : {}),
           ...(prevLook.preset ? { preset: prevLook.preset } : {}),
           ...(prevLook.contrast !== undefined ? { contrast: prevLook.contrast } : {}),
           ...(prevLook.saturation !== undefined ? { saturation: prevLook.saturation } : {}),
@@ -171,6 +174,7 @@ export function directSequenceScenes(
         }
       : undefined;
     const keepLook = look && Object.keys(look).length > 0 ? { look } : {};
+    const keepDocument = scene.direction?.document ? { document: scene.direction.document } : {};
     const year = slot.slug?.year ?? /\b(1[5-9]\d\d|20\d\d)\b/.exec(shots[i]?.narrationFragment ?? "")?.[1];
     let shot: ShotDirection;
     let asset = scene.asset;
@@ -201,7 +205,14 @@ export function directSequenceScenes(
       ...scene,
       asset,
       motion: "static",
-      direction: { ...(scene.direction?.mediaStartSeconds !== undefined ? { mediaStartSeconds: scene.direction.mediaStartSeconds } : {}), transition, camera: shot.scale === "MEDIUM" ? "push" : "still", ...keepLook, shot },
+      direction: {
+        ...(scene.direction?.mediaStartSeconds !== undefined ? { mediaStartSeconds: scene.direction.mediaStartSeconds } : {}),
+        transition,
+        camera: shot.scale === "MEDIUM" ? "push" : "still",
+        ...keepLook,
+        ...keepDocument,
+        shot,
+      },
     };
   });
 }
