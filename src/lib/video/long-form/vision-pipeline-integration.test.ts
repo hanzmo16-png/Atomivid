@@ -196,7 +196,7 @@ function makeFootage(bytesById: Record<string, Buffer>): FootageProvider {
   const byUrl = new Map(Object.entries(bytesById).map(([id, b]) => [`https://upload.wikimedia.org/${encodeURIComponent(id)}`, b]));
   return {
     name: "pexels-video-first",
-    async fetchFootage() { return null; },
+    async fetchFootage() { throw new Error("unexpected fetchFootage"); },
     async searchImageCandidates() { return []; },
     async downloadFootage(url) {
       const b = byUrl.get(url);
@@ -215,12 +215,11 @@ test("executeShot reaches visionReview for NEW candidates, auto-substitutes wron
   };
   const verifiedAssets = buildVerifiedRegistry(bytesById);
   const { store } = memoryShotAssetStore();
-  const budget = await ProductionBudget.open(memoryBudgetStore(), REQUEST_ID, {
-    maxTotalUsd: 5,
-    maxAiImages: 0,
-    maxAiVideoClips: 0,
-    maxAiVideoUsd: 0,
-  });
+  const budget = await ProductionBudget.open(
+    memoryBudgetStore(),
+    { maxAiImageGenerations: 0, maxAiVideoClips: 0, maxGenerativeUsd: 0 },
+    { capUsd: 5, fixedUsd: 0 },
+  );
 
   const provider: VisionReviewProvider = {
     name: "anthropic",
@@ -264,7 +263,7 @@ test("executeShot reaches visionReview for NEW candidates, auto-substitutes wron
       visualPipeline: "anchored_v1",
       registry: new DocumentAssetRegistry(),
       verifiedAssets,
-      identify: async (b) => ({ sha256: sha256(b), dhashUnavailable: true }),
+      identify: async (b) => ({ sha256: sha256(b), dhashUnavailable: "fixture" }),
       visionReview: reviewer,
     },
     emptyAiVideoLedgerState(),
@@ -304,7 +303,7 @@ test("executeShot reviews LEGACY cached curated record missing current trace, re
     provider: "pexels-video-first",
     bytes: badBuf.byteLength,
     updatedAtIso: "2026-12-20T00:00:00.000Z",
-    identity: { provider: "commons", sourceId: badId, sha256: sha256(badBuf), dhashUnavailable: true },
+    identity: { provider: "commons", sourceId: badId, sha256: sha256(badBuf), dhashUnavailable: "fixture" },
     provenance: {
       kind: "archival_documentary",
       provider: "commons",
@@ -341,12 +340,11 @@ test("executeShot reviews LEGACY cached curated record missing current trace, re
     },
   };
 
-  const budget = await ProductionBudget.open(memoryBudgetStore(), REQUEST_ID, {
-    maxTotalUsd: 5,
-    maxAiImages: 0,
-    maxAiVideoClips: 0,
-    maxAiVideoUsd: 0,
-  });
+  const budget = await ProductionBudget.open(
+    memoryBudgetStore(),
+    { maxAiImageGenerations: 0, maxAiVideoClips: 0, maxGenerativeUsd: 0 },
+    { capUsd: 5, fixedUsd: 0 },
+  );
 
   // 1. replayOnly MUST NEVER invoke vision review.
   const replayHook = makeReviewer([provider]);
@@ -366,7 +364,7 @@ test("executeShot reviews LEGACY cached curated record missing current trace, re
       visualPipeline: "anchored_v1",
       registry: new DocumentAssetRegistry(),
       verifiedAssets,
-      identify: async (b) => ({ sha256: sha256(b), dhashUnavailable: true }),
+      identify: async (b) => ({ sha256: sha256(b), dhashUnavailable: "fixture" }),
       visionReview: replayHook.reviewer,
     },
     emptyAiVideoLedgerState(),
@@ -391,7 +389,7 @@ test("executeShot reviews LEGACY cached curated record missing current trace, re
       visualPipeline: "anchored_v1",
       registry: new DocumentAssetRegistry(),
       verifiedAssets,
-      identify: async (b) => ({ sha256: sha256(b), dhashUnavailable: true }),
+      identify: async (b) => ({ sha256: sha256(b), dhashUnavailable: "fixture" }),
       visionReview: liveHook.reviewer,
     },
     emptyAiVideoLedgerState(),
@@ -407,12 +405,11 @@ test("executeShot degrades gracefully (never crashes, never marks approved) when
   const bytesById = { "commons:File:Edwin_Hubble_401.png": buf };
   const verifiedAssets = buildVerifiedRegistry(bytesById);
   const { store } = memoryShotAssetStore();
-  const budget = await ProductionBudget.open(memoryBudgetStore(), REQUEST_ID, {
-    maxTotalUsd: 5,
-    maxAiImages: 0,
-    maxAiVideoClips: 0,
-    maxAiVideoUsd: 0,
-  });
+  const budget = await ProductionBudget.open(
+    memoryBudgetStore(),
+    { maxAiImageGenerations: 0, maxAiVideoClips: 0, maxGenerativeUsd: 0 },
+    { capUsd: 5, fixedUsd: 0 },
+  );
 
   const downProvider: VisionReviewProvider = {
     name: "anthropic",
@@ -439,7 +436,7 @@ test("executeShot degrades gracefully (never crashes, never marks approved) when
       visualPipeline: "anchored_v1",
       registry: new DocumentAssetRegistry(),
       verifiedAssets,
-      identify: async (b) => ({ sha256: sha256(b), dhashUnavailable: true }),
+      identify: async (b) => ({ sha256: sha256(b), dhashUnavailable: "fixture" }),
       visionReview: reviewer,
     },
     emptyAiVideoLedgerState(),
