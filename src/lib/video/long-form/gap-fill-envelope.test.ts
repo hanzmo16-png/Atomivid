@@ -81,7 +81,7 @@ function makeShot(index: number): AllocatedShot {
     anchoredVisual: {
       description: `deep space nebula scene ${index}`,
       motion: false,
-      beatClass: "ATMOSPHERE",
+      beatClass: "PLACE",
     },
   };
 }
@@ -145,8 +145,8 @@ function makeRecraftFixture(failUncertainAt: Set<number>, pngCache: Map<number, 
         buffer: buf,
         mimeType: "image/png",
         extension: "png",
+        model: "recraft/v4",
         costUsd: 0.035,
-        provider: "recraft",
         styleId: V2_STYLE,
         width: 1280,
         height: 720,
@@ -201,7 +201,14 @@ test("reproduces exact #51 bug with $2.00 envelope: throws JobEnvelopeExhaustedE
   });
   const pngCache = new Map<number, Buffer>();
   const rec = makeRecraftFixture(new Set(), pngCache);
-  const styleCtx = createImageStyleContext({ match: "flexible", styleNote: "", onMissingStyleId: "same_references" }, V2_STYLE, async () => {});
+  const styleCtx = createImageStyleContext({
+    styleId: V2_STYLE,
+    referenceImageUrls: [],
+    match: "flexible",
+    styleNote: null,
+    onStyleId: async () => {},
+    onMissingStyleId: "same_references",
+  });
 
   for (let i = 1; i <= 50; i++) {
     const res = await executeShot(
@@ -284,7 +291,14 @@ test("110 consecutive operations pass #51 and #102 cleanly, isolate uncertain fa
   const pngCache = new Map<number, Buffer>();
   const uncertainSet = new Set([51, 102]);
   const rec = makeRecraftFixture(uncertainSet, pngCache);
-  const styleCtx = createImageStyleContext({ match: "flexible", styleNote: "", onMissingStyleId: "same_references" }, V2_STYLE, async () => {});
+  const styleCtx = createImageStyleContext({
+    styleId: V2_STYLE,
+    referenceImageUrls: [],
+    match: "flexible",
+    styleNote: null,
+    onStyleId: async () => {},
+    onMissingStyleId: "same_references",
+  });
 
   const runPass = async (allowFallbackOnUncertain: boolean) => {
     const out: string[] = [];

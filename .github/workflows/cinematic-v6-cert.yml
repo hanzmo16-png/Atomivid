@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "preflight | start-script | inspect-and-confirm | prepare-curation | bootstrap-recraft-style | audit-output | revoke-flagged | recover-3to4"
+        description: "preflight | start-script | inspect-and-confirm | prepare-curation | bootstrap-recraft-style | audit-output | revoke-flagged | recover-3to4 | recover-4to5"
         required: true
         type: choice
         options:
@@ -19,6 +19,7 @@ on:
           - audit-output
           - revoke-flagged
           - recover-3to4
+          - recover-4to5
       job_id:
         description: "documentary_script_jobs.id (for inspect-and-confirm)"
         required: false
@@ -490,8 +491,185 @@ jobs:
             `);
           '
           npx tsx .tmp-recover-3to4.ts
+      - name: Run scoped recover-4to5 (2039d475 only)
+        if: inputs.mode == 'recover-4to5'
+        env:
+          CERT_REQUEST_ID: ${{ inputs.request_id }}
+          CERT_EXECUTE: ${{ inputs.execute }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          PRICING_ELEVENLABS_USD_PER_1K_CHARS: '0.2'
+          FAL_KEY: ${{ secrets.FAL_KEY }}
+          FAL_ADMIN_KEY: ${{ secrets.FAL_ADMIN_KEY }}
+          ASSET_CURATOR_EMAILS: ${{ secrets.ASSET_CURATOR_EMAILS }}
+          LONG_FORM_RECRAFT_GAP_FILL: ${{ vars.LONG_FORM_RECRAFT_GAP_FILL }}
+          LONG_FORM_REQUEST_MAX_TOTAL_USD: ${{ vars.LONG_FORM_REQUEST_MAX_TOTAL_USD }}
+        run: |
+          trap 'rm -f .tmp-recover-4to5.ts' EXIT
+          node --input-type=module -e '
+            import fs from "node:fs";
+            fs.writeFileSync(".tmp-recover-4to5.ts", `
+              import { createClient } from "@supabase/supabase-js";
+              import { createHash } from "node:crypto";
+              const ALLOWED_REQ = "2039d475-ab8a-496d-9d4d-51d48f1dc044";
+              const V2_STYLE = "e695e161-21a0-4c9c-9180-1a0e5d064dd1";
+              const RECRAFT_ENVELOPE_USD = 4.5;
+              const requestId = (process.env.CERT_REQUEST_ID || "").trim();
+              if (requestId !== ALLOWED_REQ) throw new Error("Refused: recover-4to5 pinned to " + ALLOWED_REQ);
+              const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } });
+              const notice = (t: string, v: unknown) => console.log("::notice title=" + t + "::" + JSON.stringify(v).replace(/[\\r\\n]+/g, " ").slice(0, 950));
+              const sha8 = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 8);
+
+              async function readJson(path: string): Promise<any> {
+                const { data: s } = await sb.storage.from("videos").createSignedUrl(path, 60);
+                if (s?.signedUrl) {
+                  const sep = s.signedUrl.includes("?") ? "&" : "?";
+                  const r = await fetch(s.signedUrl + sep + "_cb=" + Date.now(), { cache: "no-store" });
+                  if (r.ok) return await r.json();
+                }
+                const dl = await sb.storage.from("videos").download(path);
+                if (dl.error || !dl.data) return null;
+                return JSON.parse(await dl.data.text());
+              }
+
+              async function main() {
+                const { data: row } = await sb.from("video_requests").select("id,mode,duration_seconds,user_id,status,script_json,topic,render_attempts,render_started_at,error_message,long_form_confirmed_at,long_form_production_plan,recorded_audio_path").eq("id", requestId).single();
+                if (!row || !row.long_form_production_plan || !row.long_form_confirmed_at) throw new Error("Missing confirmed plan");
+
+                const { data: ops, error: opsErr } = await sb.from("pi_paid_operations").select("idempotency_key,shot_id,provider,reserved_usd,committed_usd,status,provider_job_id,updated_at").eq("project_id", requestId).order("updated_at", { ascending: false });
+                if (opsErr) throw new Error("ops query failed: " + opsErr.message);
+                const nonCommitted = (ops || []).filter(o => o.status !== "COMMITTED" && o.status !== "REFUNDED");
+                const committedUsd = +((ops || []).filter(o => o.status === "COMMITTED").reduce((s, o) => s + Number(o.committed_usd || 0), 0)).toFixed(4);
+                const pendingUsd = +(nonCommitted.reduce((s, o) => s + Number(o.reserved_usd || 0), 0)).toFixed(4);
+
+                const gapBudget = await readJson(requestId + "/state/gap-fill-budget.json");
+                const allFiles: string[] = [];
+                for (let offset = 0; offset < 2000; offset += 500) {
+                  const { data: list } = await sb.storage.from("videos").list(requestId + "/state/shots", { limit: 500, offset });
+                  if (!list || list.length === 0) break;
+                  for (const item of list) allFiles.push(item.name);
+                  if (list.length < 500) break;
+                }
+                const aiFiles = allFiles.filter(n => n.endsWith(".ai_image.json"));
+                let completedV2 = 0;
+                let completedV1 = 0;
+                let startedCount = 0;
+                for (let i = 0; i < aiFiles.length; i += 16) {
+                  await Promise.all(aiFiles.slice(i, i + 16).map(async (name) => {
+                    const rec = await readJson(requestId + "/state/shots/" + name);
+                    if (!rec) return;
+                    if (rec.status === "COMPLETED") {
+                      if (rec.styleId === V2_STYLE) completedV2++;
+                      else completedV1++;
+                    } else if (rec.status === "STARTED") startedCount++;
+                  }));
+                }
+
+                const rawCur = await readJson(requestId + "/state/curation.json");
+                const { parseCurationFile, flaggedActiveApprovals } = await import("./src/lib/video/long-form/asset-curation");
+                const topicContext = String((row.script_json as any)?.topic || row.topic || "");
+                const activeBad = rawCur ? flaggedActiveApprovals(parseCurationFile(rawCur, requestId), { topicContext }).map(f => f.decision.proposalId) : ["MISSING_CURATION"];
+
+                const reservedCount = Array.isArray(gapBudget?.reservedShotIds) ? gapBudget.reservedShotIds.length : -1;
+                const maxExtra = Number(gapBudget?.maxExtraImages || 0);
+                const freeSlots = maxExtra - reservedCount;
+
+                const { data: pols } = await sb.from("pi_supply_policies").select("provider,enabled,daily_cap_usd,monthly_cap_usd,max_daily_calls").in("provider", ["__global__", "recraft", "elevenlabs"]);
+                const now = new Date();
+                const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 5, 0, 0));
+                if (dayStart > now) dayStart.setUTCDate(dayStart.getUTCDate() - 1);
+                const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 5, 0, 0));
+                const { data: recDay } = await sb.rpc("pi_supply_spend", { p_provider: "recraft", p_start: dayStart.toISOString() });
+                const { data: recMonth } = await sb.rpc("pi_supply_spend", { p_provider: "recraft", p_start: monthStart.toISOString() });
+                const { data: gloDay } = await sb.rpc("pi_supply_spend", { p_provider: null, p_start: dayStart.toISOString() });
+
+                notice("v6-r5-check", {
+                  status: row.status,
+                  attempts: row.render_attempts,
+                  committedUsd,
+                  pendingUsd,
+                  nonCommitted: nonCommitted.map(o => ({ keyHash: sha8(String(o.idempotency_key)), shot: o.shot_id, st: o.status, resUsd: o.reserved_usd, jobId: o.provider_job_id })),
+                  completedV2,
+                  completedV1,
+                  startedCount,
+                  maxExtra,
+                  reservedCount,
+                  freeSlots,
+                  activeBad,
+                  recDay,
+                  recMonth,
+                  gloDay,
+                  pols,
+                });
+
+                if (process.env.CERT_EXECUTE !== "true") return;
+
+                if (row.status !== "failed" || row.render_attempts !== 4) {
+                  throw new Error("CAS guard refused: expected status=failed & render_attempts=4, got " + row.status + " / " + row.render_attempts);
+                }
+                if (nonCommitted.length !== 1 || nonCommitted[0].status !== "RESERVED" || nonCommitted[0].provider_job_id !== null || startedCount !== 0) {
+                  throw new Error("Recovery guard refused: unexpected nonCommitted/started state");
+                }
+                if (maxExtra !== 204 || completedV2 !== 100 || reservedCount !== 101 || freeSlots !== 103) {
+                  throw new Error("Slot invariant refused: expected maxExtra=204, completedV2=100, reserved=101, free=103; got " + JSON.stringify({ maxExtra, completedV2, reservedCount, freeSlots }));
+                }
+                if (activeBad.length > 0) {
+                  throw new Error("Curation guard refused: activeBad=" + JSON.stringify(activeBad));
+                }
+
+                const { jobSupplyDemands, reserveJobSupply } = await import("./src/lib/supply/job");
+                const { ensureJobSupplyReady } = await import("./src/lib/supply/readiness");
+                const voiceProv = (row.long_form_production_plan as any).providers?.voice;
+                const demands = jobSupplyDemands(row as any, voiceProv, undefined, { gapFillUsd: RECRAFT_ENVELOPE_USD });
+                const ready = await ensureJobSupplyReady(sb as any, demands, { refresh: true });
+                notice("v6-render5-supply", {
+                  demands: demands.map(d => ({ p: d.provider, usd: d.usd })),
+                  ready: ready.ready,
+                  providers: ready.providers.map((p: any) => ({ p: p.provider, ok: p.ok, lvl: p.level, f: p.failure, free: p.available ?? p.freeBalance ?? null })),
+                });
+                if (!ready.ready) throw new Error("Supply not ready for attempt 5: " + JSON.stringify(ready.providers.filter((p: any) => !p.ok)));
+                await reserveJobSupply(sb as any, requestId, 5, demands);
+
+                const { data: upd, error: updErr } = await sb
+                  .from("video_requests")
+                  .update({
+                    supply_wait_started_at: null,
+                    supply_not_before: null,
+                    status: "processing",
+                    error_message: null,
+                    progress_stage: "queued",
+                    render_started_at: new Date().toISOString(),
+                    render_attempts: 5,
+                    render_worker: "github-actions",
+                  })
+                  .eq("id", requestId)
+                  .eq("status", "failed")
+                  .eq("render_attempts", 4)
+                  .select("id,status,render_attempts");
+                if (updErr || !upd || upd.length !== 1) throw new Error("CAS 4->5 failed: " + (updErr?.message || "state changed"));
+                notice("v6-render5-ready", {
+                  requestId,
+                  renderAttempt: 5,
+                  status: "processing",
+                  ownerAuthorizedException: true,
+                  globalMaxRenderAttemptsUnchanged: 3,
+                  recraftEnvelopeUsd: RECRAFT_ENVELOPE_USD,
+                  keptReservedKeyHash: sha8(String(nonCommitted[0].idempotency_key)),
+                  maxExtraImages: maxExtra,
+                  completedV2,
+                  reservedSlots: reservedCount,
+                  freeSlots,
+                  maxTotalUsd: 26,
+                  at: new Date().toISOString(),
+                });
+              }
+              main().catch(e => { console.log("::error title=v6-r5-err::" + String(e?.message || e).slice(0, 800)); process.exit(1); });
+            `);
+          '
+          npx tsx .tmp-recover-4to5.ts
       - name: Run certification step (${{ inputs.mode }})
-        if: inputs.mode != 'revoke-flagged' && inputs.mode != 'recover-3to4'
+        if: inputs.mode != 'revoke-flagged' && inputs.mode != 'recover-3to4' && inputs.mode != 'recover-4to5'
         run: npx tsx scripts/cinematic-v6-cert.ts
         env:
           ATOMIVID_RUNTIME: production
