@@ -11,7 +11,7 @@
  *   informe NO puede detectar sus duplicados y lo declara en `limitations`.
  */
 import type { AssetIdentity } from "./asset-identity";
-import { perceptualDuplicate } from "./asset-identity";
+import { perceptualDistance } from "./asset-identity";
 import type { ShotExecution } from "./shot-executor";
 import type { Shot, ShotType } from "./types";
 import { cinematicQa, directCinematic, type CinematicDecision, type CinematicQa } from "./cinematic-director";
@@ -51,6 +51,13 @@ export type RepeatedAsset = {
   matchedBy: string[];
   /** Justificación editorial explícita; ausente = repetición NO intencional. */
   justification?: string;
+  /** Evidencia forense del agrupamiento perceptual (algoritmo, distancia máxima, umbral y aviso de baja entropía). */
+  perceptualAudit?: {
+    algorithm: "dhash256" | "dhash64_legacy" | "mixed";
+    maxDistance: number;
+    threshold: number;
+    lowEntropyWarning: boolean;
+  };
 };
 
 export type VisualReportVisionSummary = {
@@ -103,7 +110,14 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
-/** Agrupa escenas que comparten cualquier clave de identidad (unión-búsqueda). */
+/**
+ * Agrupa escenas repetidas:
+ * 1. Claves EXACTAS (sourceId, canonicalUrl, sha256, objeto): unión-búsqueda transitiva exacta.
+ * 2. Hash perceptual: agrupamiento por **enlace completo** (complete-linkage). Una escena solo
+ *    se agrega a un grupo perceptual si coincide dentro del umbral con TODOS los miembros ya
+ *    presentes — evitando encadenamientos transitivos falsos (A~B, B~C, pero A≁C) típicos de
+ *    imágenes espaciales o de estilo compartido (p. ej. Recraft).
+ */
 function groupRepeats(entries: { shotId: string; identity?: AssetIdentity; assetRef?: string }[]): RepeatedAsset[] {
   const parent = entries.map((_, i) => i);
   const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
@@ -134,19 +148,76 @@ function groupRepeats(entries: { shotId: string; identity?: AssetIdentity; asset
       else union(prev, i, name);
     }
   });
+
+  type PerceptualCluster = { members: number[]; algos: Set<"dhash256" | "dhash64_legacy">; maxDist: number; threshold: number; lowEntropy: boolean };
+  const clusters: PerceptualCluster[] = [];
+
   for (let i = 0; i < entries.length; i++) {
-    for (let j = i + 1; j < entries.length; j++) {
-      const a = entries[i].identity;
-      const b = entries[j].identity;
-      if (a && b && perceptualDuplicate(a, b)) union(i, j, "hash perceptual");
+    const idA = entries[i].identity;
+    if (!idA || (!idA.dhash && !idA.dhash256)) continue;
+    let placed = false;
+    for (const cl of clusters) {
+      // Already connected via exact identity key.
+      if (cl.members.some((m) => find(m) === find(i))) {
+        cl.members.push(i);
+        placed = true;
+        break;
+      }
+      // Complete-linkage check: must match EVERY existing member within threshold!
+      const infos = cl.members.map((m) => (entries[m].identity ? perceptualDistance(idA, entries[m].identity!) : null));
+      if (infos.length > 0 && infos.every((info) => info !== null && info.isDuplicate)) {
+        for (const info of infos) {
+          if (!info) continue;
+          cl.algos.add(info.algorithm);
+          cl.maxDist = Math.max(cl.maxDist, info.distance);
+          cl.threshold = Math.max(cl.threshold, info.threshold);
+          if (info.lowEntropy) cl.lowEntropy = true;
+        }
+        cl.members.push(i);
+        placed = true;
+        break;
+      }
+    }
+    if (!placed) {
+      clusters.push({ members: [i], algos: new Set(), maxDist: 0, threshold: 0, lowEntropy: false });
     }
   }
+
+  const auditByRoot = new Map<number, RepeatedAsset["perceptualAudit"]>();
+  for (const cl of clusters) {
+    if (cl.members.length < 2 || cl.algos.size === 0) continue;
+    const first = cl.members[0];
+    for (let k = 1; k < cl.members.length; k++) {
+      if (find(first) !== find(cl.members[k])) {
+        union(first, cl.members[k], "hash perceptual");
+      }
+    }
+    const root = find(first);
+    const algo = cl.algos.size === 1 ? [...cl.algos][0] : "mixed";
+    const prevAudit = auditByRoot.get(root);
+    auditByRoot.set(root, {
+      algorithm: prevAudit && prevAudit.algorithm !== algo ? "mixed" : algo,
+      maxDistance: Math.max(prevAudit?.maxDistance ?? 0, cl.maxDist),
+      threshold: Math.max(prevAudit?.threshold ?? 0, cl.threshold),
+      lowEntropyWarning: Boolean(prevAudit?.lowEntropyWarning || cl.lowEntropy),
+    });
+  }
+
   const groups = new Map<number, string[]>();
   entries.forEach((e, i) => {
     const r = find(i);
     groups.set(r, [...(groups.get(r) ?? []), e.shotId]);
   });
-  return [...groups.entries()].filter(([, shots]) => shots.length > 1).map(([root, shots]) => ({ shots, matchedBy: [...(reasons.get(root) ?? [])] }));
+  return [...groups.entries()]
+    .filter(([, shots]) => shots.length > 1)
+    .map(([root, shots]) => {
+      const perceptualAudit = auditByRoot.get(root);
+      return {
+        shots,
+        matchedBy: [...(reasons.get(root) ?? [])],
+        ...(perceptualAudit ? { perceptualAudit } : {}),
+      };
+    });
 }
 
 export function buildVisualReport(input: {

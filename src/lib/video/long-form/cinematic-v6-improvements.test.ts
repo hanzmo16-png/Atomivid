@@ -35,6 +35,7 @@ import {
 import { directSequenceScenes, sequenceDirectionFindings } from "./sequence-direction";
 import { buildDocumentarySoundCues, buildSoundDesignDiagnostics } from "./sound-design";
 import { buildVisualReport } from "./visual-report";
+import { isLowEntropyHash, perceptualDistance } from "./asset-identity";
 import type { Shot } from "./types";
 import type { ShotExecution } from "./shot-executor";
 
@@ -592,4 +593,113 @@ test("mitigatePostDirectionCamera ensures camera diversity survives directSequen
   ]);
   assert.equal(archivalRun.mitigatedCount, 0);
   assert.ok(archivalRun.scenes.every((s) => s.direction?.camera === "still"));
+});
+
+test("groupRepeats complete-linkage blocks transitive perceptual A~B~C chaining, catches real duplicate cliques, and flags low-entropy dark hashes", () => {
+  const mkShot = (id: string, startSec: number): Shot => ({
+    id,
+    beatId: "b1",
+    startSec,
+    endSec: startSec + 6,
+    durationSec: 6,
+    type: "generated_placeholder",
+    source: "generated",
+    assetId: id,
+    visualIntent: "cosmic nebula",
+    motion: "ken_burns_in",
+    captionText: "Universo.",
+    license: "AI",
+    attribution: "",
+    dedupKey: id,
+    status: "planned",
+    validationStatus: "pending",
+  });
+  const mkExec = (shotId: string, dhash256: string, sha: string): ShotExecution => ({
+    shotId,
+    asset: { kind: "media", mediaType: "image", url: `https://example.test/${shotId}.png` },
+    executedType: "generated_placeholder",
+    costUsd: 0.04,
+    bufferBytes: 50000,
+    providerUsed: "recraft",
+    reused: false,
+    attributedCostUsd: 0.04,
+    aiVideoLedger: { clipsUsed: 0, secondsUsed: 0, usdSpent: 0 },
+    assetMeta: {
+      objectPath: `req/${shotId}.png`,
+      identity: { provider: "recraft", sha256: sha, dhash256 },
+      provenance: { kind: "ai_recreation", provider: "recraft" },
+      selection: { relevance: "generated_from_intent" },
+    },
+  });
+
+  // Construct a chain of 5 distinct 256-bit hashes (64 hex chars):
+  // each step flips 16 bits (<= 20 threshold), so consecutive pairs match,
+  // BUT shot 0 vs shot 2 is 32 bits (> 20), and shot 0 vs shot 4 is 64 bits (> 20)!
+  // BEFORE (union-find): all 5 collapsed into 1 mega-group!
+  // AFTER (complete-linkage): no unrelated image is chained past threshold.
+  const baseBits = "1".repeat(128) + "0".repeat(128);
+  const flipRange = (bits: string, start: number, count: number) =>
+    bits
+      .split("")
+      .map((ch, idx) => (idx >= start && idx < start + count ? (ch === "1" ? "0" : "1") : ch))
+      .join("");
+  const bitsToHex = (bits: string) => {
+    let hex = "";
+    for (let i = 0; i < bits.length; i += 4) hex += parseInt(bits.slice(i, i + 4), 2).toString(16);
+    return hex;
+  };
+  const chainBits = [
+    baseBits,
+    flipRange(baseBits, 0, 16),
+    flipRange(baseBits, 0, 32),
+    flipRange(baseBits, 0, 48),
+    flipRange(baseBits, 0, 64),
+  ];
+  const chainReport = buildVisualReport({
+    requestId: "r-chain",
+    planVersion: 3,
+    topic: "Universo",
+    shots: chainBits.map((_, i) => mkShot(`c${i}`, i * 6)),
+    executions: chainBits.map((b, i) => mkExec(`c${i}`, bitsToHex(b), `${i}`.repeat(64))),
+    now: () => 0,
+  });
+  for (const g of chainReport.summary.repeatedAssets) {
+    assert.ok(g.shots.length < 5, `complete-linkage must block full 5-shot transitive chain, got ${g.shots.join(",")}`);
+    assert.ok(g.perceptualAudit && g.perceptualAudit.maxDistance <= 20);
+  }
+
+  // Real duplicate clique (3 copies within 4 bits of EVERY other copy) MUST STILL be caught as 1 group of 3!
+  const dup0 = bitsToHex(baseBits);
+  const dup1 = bitsToHex(flipRange(baseBits, 0, 2));
+  const dup2 = bitsToHex(flipRange(baseBits, 2, 2));
+  const dupReport = buildVisualReport({
+    requestId: "r-dup",
+    planVersion: 3,
+    topic: "Universo",
+    shots: [mkShot("d0", 0), mkShot("d1", 6), mkShot("d2", 12)],
+    executions: [
+      mkExec("d0", dup0, "a".repeat(64)),
+      mkExec("d1", dup1, "b".repeat(64)),
+      mkExec("d2", dup2, "c".repeat(64)),
+    ],
+    now: () => 0,
+  });
+  assert.equal(dupReport.summary.repeatedAssets.length, 1);
+  assert.deepEqual(dupReport.summary.repeatedAssets[0].shots, ["d0", "d1", "d2"]);
+  assert.equal(dupReport.summary.repeatedAssets[0].perceptualAudit?.algorithm, "dhash256");
+  assert.equal(dupReport.summary.repeatedAssets[0].perceptualAudit?.lowEntropyWarning, false);
+
+  // Sparse dark/letterboxed hash MUST be flagged lowEntropyWarning: true.
+  const darkHex = "0".repeat(64);
+  assert.equal(isLowEntropyHash(darkHex), true);
+  assert.equal(perceptualDistance({ dhash256: darkHex }, { dhash256: darkHex })?.lowEntropy, true);
+  const darkReport = buildVisualReport({
+    requestId: "r-dark",
+    planVersion: 3,
+    topic: "Universo",
+    shots: [mkShot("k0", 0), mkShot("k1", 6)],
+    executions: [mkExec("k0", darkHex, "d".repeat(64)), mkExec("k1", darkHex, "e".repeat(64))],
+    now: () => 0,
+  });
+  assert.equal(darkReport.summary.repeatedAssets[0].perceptualAudit?.lowEntropyWarning, true);
 });

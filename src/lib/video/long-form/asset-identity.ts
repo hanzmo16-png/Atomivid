@@ -80,15 +80,65 @@ export function hammingHex(a: string, b: string): number {
   return d + Math.abs(a.length - b.length) * 4;
 }
 
-/** Decide si dos identidades son duplicado perceptual: prefiere dHash-256 si ambas lo tienen; si no, usa dHash-64 heredado. */
-export function perceptualDuplicate(a: Pick<AssetIdentity, "dhash" | "dhash256">, b: Pick<AssetIdentity, "dhash" | "dhash256">): boolean {
+export type PerceptualMatchInfo = {
+  algorithm: "dhash256" | "dhash64_legacy";
+  distance: number;
+  threshold: number;
+  isDuplicate: boolean;
+  lowEntropy: boolean;
+};
+
+/**
+ * Detects sparse/low-gradient hashes (e.g. heavily letterboxed, black-framed,
+ * or dark deep-space backgrounds where most horizontal pixel differences are zero).
+ */
+export function isLowEntropyHash(hex: string | undefined): boolean {
+  if (!hex || hex.length === 0) return false;
+  let ones = 0;
+  const totalBits = hex.length * 4;
+  for (let i = 0; i < hex.length; i++) {
+    let v = parseInt(hex[i], 16);
+    if (!Number.isFinite(v)) return false;
+    while (v) {
+      ones += v & 1;
+      v >>= 1;
+    }
+  }
+  const ratio = ones / totalBits;
+  return ratio < 0.12 || ratio > 0.88;
+}
+
+/** Detailed perceptual comparison returning algorithm, Hamming distance, threshold, and low-entropy flag. */
+export function perceptualDistance(
+  a: Pick<AssetIdentity, "dhash" | "dhash256">,
+  b: Pick<AssetIdentity, "dhash" | "dhash256">,
+): PerceptualMatchInfo | null {
   if (a.dhash256 && b.dhash256) {
-    return hammingHex(a.dhash256, b.dhash256) <= PERCEPTUAL_256_DUPLICATE_MAX_DISTANCE;
+    const distance = hammingHex(a.dhash256, b.dhash256);
+    return {
+      algorithm: "dhash256",
+      distance,
+      threshold: PERCEPTUAL_256_DUPLICATE_MAX_DISTANCE,
+      isDuplicate: distance <= PERCEPTUAL_256_DUPLICATE_MAX_DISTANCE,
+      lowEntropy: isLowEntropyHash(a.dhash256) || isLowEntropyHash(b.dhash256),
+    };
   }
   if (a.dhash && b.dhash) {
-    return hammingHex(a.dhash, b.dhash) <= PERCEPTUAL_DUPLICATE_MAX_DISTANCE;
+    const distance = hammingHex(a.dhash, b.dhash);
+    return {
+      algorithm: "dhash64_legacy",
+      distance,
+      threshold: PERCEPTUAL_DUPLICATE_MAX_DISTANCE,
+      isDuplicate: distance <= PERCEPTUAL_DUPLICATE_MAX_DISTANCE,
+      lowEntropy: isLowEntropyHash(a.dhash) || isLowEntropyHash(b.dhash),
+    };
   }
-  return false;
+  return null;
+}
+
+/** Decide si dos identidades son duplicado perceptual: prefiere dHash-256 si ambas lo tienen; si no, usa dHash-64 heredado. */
+export function perceptualDuplicate(a: Pick<AssetIdentity, "dhash" | "dhash256">, b: Pick<AssetIdentity, "dhash" | "dhash256">): boolean {
+  return perceptualDistance(a, b)?.isDuplicate ?? false;
 }
 
 async function computeDhash(buffer: Buffer, width: number, height: number): Promise<string> {

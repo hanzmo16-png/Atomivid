@@ -777,9 +777,12 @@ export async function generateLongFormVideoFromScript({
         const objPath = ex.assetMeta?.objectPath;
         if (!objPath || !ex.assetMeta?.identity) return;
         try {
-          const { data, error } = await supabase.storage.from(STORAGE_BUCKET).download(objPath);
-          if (error || !data) return;
-          const buf = Buffer.from(await data.arrayBuffer());
+          let buf: Buffer | null = (await store.getObject?.(objPath)) ?? null;
+          if (!buf) {
+            const { data, error } = await supabase.storage.from(STORAGE_BUCKET).download(objPath);
+            if (error || !data) return;
+            buf = Buffer.from(await data.arrayBuffer());
+          }
           ex.assetMeta.identity.dhash256 = await dhash256Image(buf);
         } catch {
           // Fail closed: keep legacy dhash comparison when the image cannot be re-hashed.
