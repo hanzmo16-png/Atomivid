@@ -397,17 +397,25 @@ test("V6 entertainment mode is ACTUALLY wired end-to-end across produce.ts, imag
   assert.ok(scriptJobsSrc.includes("styleMode"));
 });
 
-test("cinema mixProfile raises music/ambience/SFX perceptibly while staying in exact parity with remotion/long-form-direction.ts", () => {
+test("cinema mixProfile uses dynamic ducking under speech (cap 0.28) and restores emotional swell in pauses (cap 0.55), in exact parity with remotion/long-form-direction.ts", () => {
   const dirSrc = fs.readFileSync(path.join(THIS_DIR, "../../../../remotion/long-form-direction.ts"), "utf8");
   assert.ok(dirSrc.includes(`musicBase: ${CINEMA_MIX_LEVELS.musicBase}`), "musicBase must match Remotion");
+  assert.ok(dirSrc.includes(`speechMusicGainCap: ${CINEMA_MIX_LEVELS.speechMusicGainCap}`), "speechMusicGainCap must match Remotion");
   assert.ok(dirSrc.includes(`ambienceBase: ${CINEMA_MIX_LEVELS.ambienceBase}`), "ambienceBase must match Remotion");
   assert.ok(dirSrc.includes(`effectBase: ${CINEMA_MIX_LEVELS.effectBase}`), "effectBase must match Remotion");
+  assert.ok(dirSrc.includes(`effectSpeechDuck: ${CINEMA_MIX_LEVELS.effectSpeechDuck}`), "effectSpeechDuck must match Remotion");
   assert.ok(dirSrc.includes(`gapLift: ${CINEMA_MIX_LEVELS.gapLift}`), "gapLift must match Remotion");
+  assert.ok(dirSrc.includes(`ambienceGapLift: ${CINEMA_MIX_LEVELS.ambienceGapLift}`), "ambienceGapLift must match Remotion");
+  assert.ok(dirSrc.includes(`duckAttackSeconds: ${CINEMA_MIX_LEVELS.duckAttackSeconds}`), "duckAttackSeconds must match Remotion");
+  assert.ok(dirSrc.includes(`duckReleaseSeconds: ${CINEMA_MIX_LEVELS.duckReleaseSeconds}`), "duckReleaseSeconds must match Remotion");
+  assert.ok(dirSrc.includes(`speechBusCap: ${CINEMA_MIX_LEVELS.speechBusCap}`), "speechBusCap must match Remotion");
   assert.ok(dirSrc.includes(`busCap: ${CINEMA_MIX_LEVELS.busCap}`), "busCap must match Remotion");
-  assert.ok(dirSrc.includes("const cap = isCinema ? CINEMA_AUDIO_LEVELS.busCap : 0.28"), "legacy documentary cap 0.28 must remain intact");
   assert.ok(dirSrc.includes("const base = c.role === \"music\" ? 0.10"), "legacy documentary music base 0.10 must remain intact");
-  assert.ok(CINEMA_MIX_LEVELS.musicBase > 2 * 0.1, "cinema music MUST be >2x louder under voice than old -20dB mix");
-  assert.ok(CINEMA_MIX_LEVELS.busCap > 0.28, "cinema bus cap must allow music+ambience+SFX without crushing");
+  // Under speech: music stays perceptible (> -17 dB) yet strictly lower than previous overpowering 0.22 mix; pauses swell up cleanly.
+  assert.ok(CINEMA_MIX_LEVELS.musicBase > 0.1 && CINEMA_MIX_LEVELS.musicBase < 0.22, "musicBase balances presence and clarity under Brian");
+  assert.ok(CINEMA_MIX_LEVELS.speechBusCap === 0.28, "speechBusCap guarantees >=10.5 dB clarity margin while Brian speaks");
+  assert.ok(CINEMA_MIX_LEVELS.busCap > CINEMA_MIX_LEVELS.speechBusCap, "pause ceiling unlocks full emotional swell");
+  assert.ok(CINEMA_MIX_LEVELS.effectSpeechDuck < 1, "SFX dynamically ducks during speech");
 });
 
 test("buildEntertainmentSoundScore rotates distinct licensed tracks, adds ambience bed + crescendos + crossfades, and satisfies all Remotion SoundCue invariants", () => {
@@ -456,7 +464,10 @@ test("buildEntertainmentSoundScore rotates distinct licensed tracks, adds ambien
   assert.ok(score.diagnostics.ambienceCoverageShare >= 0.9, `expected ambience >=90%, got ${score.diagnostics.ambienceCoverageShare}`);
   assert.ok(score.diagnostics.crescendoArcCount >= 2, "expected crescendo sub-arcs on hook/twist/payoff");
   assert.ok(score.diagnostics.crossfadeTransitionCount >= 3, "expected fluid crossfades across track changes");
-  assert.ok(score.diagnostics.effectiveMusicDbUnderVoice >= -14.5, `music too quiet under voice: ${score.diagnostics.effectiveMusicDbUnderVoice} dB`);
+  assert.ok(
+    score.diagnostics.effectiveMusicDbUnderVoice >= -17.5 && score.diagnostics.effectiveMusicDbUnderVoice <= -14.0,
+    `under-voice ducked level must sit in broadcast window (-17.5..-14.0 dB), got ${score.diagnostics.effectiveMusicDbUnderVoice} dB`,
+  );
 });
 
 test("direct final-MP4 audio audibility parsers and gate REJECT imperceptible music even when manifest has tracks", () => {

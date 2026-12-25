@@ -399,31 +399,60 @@ export function transitionFrames(direction: SceneDirection | undefined, fps: num
   return Math.max(0, Math.round(Math.min(direction.transition.seconds ?? 0.3, duration / 2) * fps));
 }
 
-/** Non-voice bus mixer. Legacy "documentary" cues keep the conservative 0.10/0.28 cap; "cinema" raises presence so music and atmosphere are unmistakably audible on mobile/laptop speakers without masking narration. */
+/** Non-voice bus mixer. Legacy "documentary" cues keep the conservative 0.10/0.28 cap; "cinema" uses dynamic ducking so music and SFX stay crisp and emotional WITHOUT competing with Brian's voice during suspense peaks. */
 export const CINEMA_AUDIO_LEVELS = {
-  musicBase: 0.22, // ~-12.6 dB relative to 0.94 voice (audible, emotional, clearly subordinate to speech)
-  ambienceBase: 0.10, // ~-19.5 dB relative to voice (subtle spatial depth bed)
-  effectBase: 0.28, // punchy risers/impacts/sub drops
-  gapLift: 0.55, // music swells smoothly to ~0.34 (-8.8 dB) inside real narration pauses
-  busCap: 0.55, // headroom before 2-pass loudnorm (-16 LUFS, TP <= -1.5 dBTP)
+  musicBase: 0.145, // ~-16.2 dB under 0.94 voice (clearly felt, zero vocal masking)
+  speechMusicGainCap: 1.15, // prevents climax/suspense arcs (1.3-1.42x) from overpowering speech
+  ambienceBase: 0.065, // ~-23.2 dB under voice (spatial atmosphere without muddying mids)
+  effectBase: 0.28, // full cinematic punch during pauses/reveals
+  effectSpeechDuck: 0.52, // ducks SFX smoothly to ~0.146 (-16.2 dB) while Brian is talking
+  gapLift: 1.15, // music swells smoothly from 0.145 -> ~0.31-0.38 (-8 to -9.6 dB) in pauses
+  ambienceGapLift: 0.7, // ambience blooms gently from 0.065 -> ~0.11 in pauses
+  duckAttackSeconds: 0.18, // quick look-ahead dip before speech resumes
+  duckReleaseSeconds: 0.45, // silky warm bloom after Brian finishes a phrase (no pumping)
+  speechBusCap: 0.28, // guaranteed >=10.5 dB vocal clarity margin when music+ambience+SFX overlap during speech
+  busCap: 0.55, // full cinematic headroom during narration pauses before loudnorm (-16 LUFS)
 } as const;
 
 export function soundCueVolume(cue: SoundCue, t: number, all: SoundCue[], gaps: {startSeconds: number; endSeconds: number}[]): number {
   const isCinema = all.some((c) => c.mixProfile === "cinema");
-  const cap = isCinema ? CINEMA_AUDIO_LEVELS.busCap : 0.28;
+  // Asymmetric dynamic envelope inside narration gaps (silky release after speech ends, fast look-ahead attack before speech resumes).
+  const cinemaGapFactor = isCinema
+    ? gaps.reduce((peak, g) => {
+        if (t < g.startSeconds || t > g.endSeconds) return peak;
+        const release = clamp((t - g.startSeconds) / CINEMA_AUDIO_LEVELS.duckReleaseSeconds);
+        const attack = clamp((g.endSeconds - t) / CINEMA_AUDIO_LEVELS.duckAttackSeconds);
+        return Math.max(peak, Math.min(release, attack));
+      }, 0)
+    : 0;
+  const cap = isCinema
+    ? CINEMA_AUDIO_LEVELS.speechBusCap + cinemaGapFactor * (CINEMA_AUDIO_LEVELS.busCap - CINEMA_AUDIO_LEVELS.speechBusCap)
+    : 0.28;
   const raw = (c: SoundCue) => {
     if (t < c.startSeconds || t >= c.endSeconds) return 0;
     const cinemaCue = c.mixProfile === "cinema";
     const fadeIn = c.fadeInSeconds ?? (c.role === "effect" ? 0.02 : cinemaCue ? 1.2 : 0.6);
     const fadeOut = c.fadeOutSeconds ?? (c.role === "effect" ? 0.08 : cinemaCue ? 1.2 : 0.6);
     const envelope = Math.min(fadeIn === 0 ? 1 : clamp((t - c.startSeconds) / fadeIn), fadeOut === 0 ? 1 : clamp((c.endSeconds - t) / fadeOut));
+    if (cinemaCue) {
+      const requestedGain = c.gain ?? 1;
+      if (c.role === "music") {
+        // Under speech, cap suspense/climax gain gently; in pauses, unleash full dynamic arc.
+        const speechGain = Math.min(requestedGain, CINEMA_AUDIO_LEVELS.speechMusicGainCap);
+        const effectiveGain = speechGain + cinemaGapFactor * (requestedGain - speechGain);
+        const lift = 1 + cinemaGapFactor * CINEMA_AUDIO_LEVELS.gapLift;
+        return envelope * effectiveGain * CINEMA_AUDIO_LEVELS.musicBase * lift;
+      }
+      if (c.role === "ambience") {
+        const lift = 1 + cinemaGapFactor * CINEMA_AUDIO_LEVELS.ambienceGapLift;
+        return envelope * requestedGain * CINEMA_AUDIO_LEVELS.ambienceBase * lift;
+      }
+      // SFX: duck smoothly while Brian speaks; full impact during pauses/reveals.
+      const sfxScale = CINEMA_AUDIO_LEVELS.effectSpeechDuck + cinemaGapFactor * (1 - CINEMA_AUDIO_LEVELS.effectSpeechDuck);
+      return envelope * requestedGain * CINEMA_AUDIO_LEVELS.effectBase * sfxScale;
+    }
     // Rise only INSIDE a known narration gap; stay ducked as speech resumes.
     const gapFactor = gaps.reduce((peak, g) => Math.max(peak, Math.min(clamp((t - g.startSeconds) / 0.2), clamp((g.endSeconds - t) / 0.2))), 0);
-    if (cinemaCue) {
-      const base = c.role === "music" ? CINEMA_AUDIO_LEVELS.musicBase : c.role === "ambience" ? CINEMA_AUDIO_LEVELS.ambienceBase : CINEMA_AUDIO_LEVELS.effectBase;
-      const lift = c.role === "effect" ? 1 : 1 + gapFactor * CINEMA_AUDIO_LEVELS.gapLift;
-      return envelope * (c.gain ?? 1) * base * lift;
-    }
     const base = c.role === "music" ? 0.10 : c.role === "ambience" ? 0.06 : 0.12;
     return envelope * (c.gain ?? 1) * base * (1 + gapFactor);
   };

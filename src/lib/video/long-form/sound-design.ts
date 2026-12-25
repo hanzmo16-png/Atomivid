@@ -14,10 +14,16 @@ import { getNicheProfile, type DocumentaryNiche } from "./niche-profiles";
 
 /** Debe coincidir exactamente con `CINEMA_AUDIO_LEVELS` en `remotion/long-form-direction.ts`. */
 export const CINEMA_MIX_LEVELS = {
-  musicBase: 0.22,
-  ambienceBase: 0.10,
+  musicBase: 0.145,
+  speechMusicGainCap: 1.15,
+  ambienceBase: 0.065,
   effectBase: 0.28,
-  gapLift: 0.55,
+  effectSpeechDuck: 0.52,
+  gapLift: 1.15,
+  ambienceGapLift: 0.7,
+  duckAttackSeconds: 0.18,
+  duckReleaseSeconds: 0.45,
+  speechBusCap: 0.28,
   busCap: 0.55,
 } as const;
 
@@ -644,9 +650,10 @@ export function buildEntertainmentSoundScore(input: {
   const baseDiag = buildSoundDesignDiagnostics(musicCues, totalDuration);
   const dramaticSilenceSeconds = round3(silenceWindows.reduce((s, w) => s + (w.endSeconds - w.startSeconds), 0));
   const avgGain = totalMusicSeconds > 0 ? weightedGainSum / totalMusicSeconds : 0;
-  // Amplitud lineal bajo voz (~0.22 * avgGain) frente a voz de Brian (0.94) convertida a dB.
+  // Amplitud lineal efectiva bajo voz de Brian (0.145 * min(avgGain, speechMusicGainCap)) frente a voz (0.94).
+  const effectiveSpeechGain = Math.min(avgGain, CINEMA_MIX_LEVELS.speechMusicGainCap);
   const effectiveMusicDbUnderVoice =
-    avgGain > 0 ? Math.round(20 * Math.log10((CINEMA_MIX_LEVELS.musicBase * avgGain) / 0.94) * 10) / 10 : -96;
+    avgGain > 0 ? Math.round(20 * Math.log10((CINEMA_MIX_LEVELS.musicBase * effectiveSpeechGain) / 0.94) * 10) / 10 : -96;
   const nonSilenceDuration = Math.max(1, totalDuration - dramaticSilenceSeconds);
   const ambienceCoverageShare = Math.round(Math.min(1, ambienceSeconds / nonSilenceDuration) * 1000) / 1000;
 
