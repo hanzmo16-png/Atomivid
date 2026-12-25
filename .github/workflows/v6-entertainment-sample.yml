@@ -39,17 +39,38 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Print artifact contents via notice annotation (USD 0)
+      - name: Print artifact contents or inspect Supabase MP4 blackdetect (USD 0)
         env:
           GH_TOKEN: ${{ github.token }}
           ART_ID: ${{ inputs.artifact_id }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
-          gh api "repos/${{ github.repository }}/actions/artifacts/${ART_ID}/zip" > /tmp/art.zip
-          unzip -o /tmp/art.zip -d /tmp/art
-          for f in /tmp/art/*; do
-            [ -f "$f" ] || continue
-            echo "::notice title=$(basename "$f")::$(head -c 3500 "$f" | tr '\r\n' ' ')"
-          done
+          if [[ "$ART_ID" == supabase:* ]]; then
+            OBJ="${ART_ID#supabase:}"
+            SIGNED=$(curl -sS -X POST "${SUPABASE_URL}/storage/v1/object/sign/videos/${OBJ}" \
+              -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
+              -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
+              -H "Content-Type: application/json" \
+              -d '{"expiresIn":600}' | jq -r '.signedURL')
+            curl -sS -L "${SUPABASE_URL}/storage/v1${SIGNED}" -o /tmp/sample.mp4
+            if ! command -v ffmpeg >/dev/null 2>&1; then
+              sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+            fi
+            OUT=$(ffmpeg -i /tmp/sample.mp4 -vf "blackdetect=d=1.0:pix_th=0.10" -an -f null - 2>&1 | grep "black_start:" || true)
+            echo "::notice title=blackdetect-pix010::$(echo "$OUT" | tr '\r\n' ' ' | head -c 3500)"
+            OUT2=$(ffmpeg -i /tmp/sample.mp4 -vf "blackdetect=d=1.0:pix_th=0.05" -an -f null - 2>&1 | grep "black_start:" || echo "NONE")
+            echo "::notice title=blackdetect-pix005::$(echo "$OUT2" | tr '\r\n' ' ' | head -c 3500)"
+            FREEZE=$(ffmpeg -i /tmp/sample.mp4 -vf "freezedetect=n=-60dB:d=2.5" -an -f null - 2>&1 | grep "freeze_" || echo "NONE")
+            echo "::notice title=freezedetect::$(echo "$FREEZE" | tr '\r\n' ' ' | head -c 3500)"
+          else
+            gh api "repos/${{ github.repository }}/actions/artifacts/${ART_ID}/zip" > /tmp/art.zip
+            unzip -o /tmp/art.zip -d /tmp/art
+            for f in /tmp/art/*; do
+              [ -f "$f" ] || continue
+              echo "::notice title=$(basename "$f")::$(head -c 3500 "$f" | tr '\r\n' ' ')"
+            done
+          fi
 
   produce-sample:
     if: inputs.mode != 'inspect-artifact'
