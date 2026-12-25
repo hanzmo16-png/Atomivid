@@ -363,7 +363,7 @@ async function main() {
   for (const q of allQueries) {
     if (videoPool.length >= 42) break;
     try {
-      const cands = await realFootageProvider.searchVideoCandidates(q, 5, "landscape");
+      const cands = (await realFootageProvider.searchVideoCandidates?.(q, 5, "landscape")) ?? [];
       for (const c of cands) {
         const sid = c.sourceId ?? "";
         const w = c.width ?? 0;
