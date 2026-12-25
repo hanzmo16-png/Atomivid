@@ -734,6 +734,24 @@ jobs:
                 const { parseCurationFile, flaggedActiveApprovals } = await import("./src/lib/video/long-form/asset-curation");
                 const topicContext = String((row.script_json as any)?.topic || row.topic || "");
                 const activeBad = rawCur ? flaggedActiveApprovals(parseCurationFile(rawCur, requestId), { topicContext }).map(f => f.decision.proposalId) : ["MISSING_CURATION"];
+                const outState = await readJson(requestId + "/state/output.json");
+                const { data: outList } = await sb.storage.from("videos").list(requestId + "/output", { limit: 100 });
+                const visRep = await readJson(requestId + "/state/visual-report.json");
+                const outVisRep = await readJson(requestId + "/output/visual-report.json");
+                const vr = visRep || outVisRep;
+                notice("v6-output-state", {
+                  status: outState?.status ?? null,
+                  attempt: outState?.attempt ?? null,
+                  delivery: outState?.delivery ?? null,
+                  ceilingBytes: outState?.ceilingBytes ?? null,
+                  rendered: outState?.rendered ? { bytes: outState.rendered.bytes, dur: outState.rendered.durationSeconds, w: outState.rendered.width, h: outState.rendered.height, kbps: outState.rendered.totalKbps, codec: outState.rendered.videoCodec } : null,
+                  delivered: outState?.delivered ? { bytes: outState.delivered.bytes, dur: outState.delivered.durationSeconds } : null,
+                  fit: outState?.fit ?? null,
+                  nativeBlackQc: outState?.nativeBlackQc ?? null,
+                  failure: outState?.failure ?? null,
+                  uploadAttempts: (outState?.uploadAttempts ?? []).slice(-4),
+                });
+                notice("v6-output-files", { files: (outList ?? []).map(f => ({ name: f.name, size: (f.metadata as any)?.size ?? null })), hasVr: Boolean(vr), vrSum: vr?.summary ? { totalShots: vr.summary.totalShots, cards: vr.summary.cards ?? vr.summary.textCards, stock: vr.summary.stock, aiImages: vr.summary.aiImages, repeated: vr.summary.repeatedAssets?.length ?? 0 } : null });
                 notice("v6-r6-check", { status: row.status, attempts: row.render_attempts, committedUsd, nonCommittedCount: nonCommitted.length, completedV2, startedCount, activeBad });
                 if (process.env.CERT_EXECUTE !== "true") return;
                 if (row.status !== "failed" || row.render_attempts !== 5) throw new Error("CAS guard refused: " + row.status + " / " + row.render_attempts);
