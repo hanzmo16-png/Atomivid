@@ -214,6 +214,12 @@ export type ShotExecutionDeps = {
    * to unavailable/card instead of aborting the whole documentary. Default false (fail closed).
    */
   allowFallbackOnUncertain?: boolean;
+  /**
+   * Modo Entretenimiento V6: solicita video real en movimiento primero (Pexels Video)
+   * también para planos `stock_image`/`ken_burns_image` que no sean retratos ni evidencia documental.
+   * Default false para conservar replays/planes legacy.
+   */
+  preferVideoForStock?: boolean;
 };
 
 /** Qué recurso ocupa la escena y por qué (insumo del informe previo al render). */
@@ -935,8 +941,11 @@ export async function executeShot(shot: AllocatedShot, deps: ShotExecutionDeps, 
     case "stock_video":
       return stockOrText(shot, deps, ledger, true);
     case "stock_image":
-    case "ken_burns_image":
-      return stockOrText(shot, deps, ledger, false);
+    case "ken_burns_image": {
+      const cls = shot.anchoredVisual?.beatClass;
+      const archivalLocked = cls === "IDENTITY" || cls === "EVIDENCE";
+      return stockOrText(shot, deps, ledger, Boolean(deps.preferVideoForStock) && !archivalLocked);
+    }
     case "generated_placeholder": {
       const image = await resolveAiImage(shot, deps);
       if ("unavailable" in image) return stockOrText(shot, deps, ledger, false, image.unavailable);

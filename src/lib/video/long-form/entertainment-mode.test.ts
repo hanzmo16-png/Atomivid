@@ -1,0 +1,274 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  buildEntertainmentNarrativeGuidance,
+  ENTERTAINMENT_MODE_TARGETS,
+  estimateEntertainmentProductionCost,
+  evaluateCreativeCommercialGate,
+  resolveDocumentaryVoiceId,
+  selectSceneEditingIntent,
+  THERMOPYLAE_VOICE_REFERENCE,
+} from "./entertainment-mode";
+import { prioritizeOriginalImages } from "./image-priority";
+import { buildEntertainmentSoundScore } from "./sound-design";
+import { memoryShotAssetStore } from "./durable-shot-assets";
+import { DocumentAssetRegistry } from "./asset-identity";
+import { memoryBudgetStore, ProductionBudget } from "./production-budget";
+import { emptyAiVideoLedgerState, getAiVideoCostConfig } from "./ai-video-cost-guard";
+import { executeShot } from "./shot-executor";
+import type { AllocatedShot } from "./production-plan";
+import type { FootageProvider, ImageProvider } from "@/lib/providers/types";
+import type { BeatType, Shot } from "./types";
+
+test("Thermopylae / 300 Spartans voice reference is default and rejects cloned owner voice as default", () => {
+  assert.equal(THERMOPYLAE_VOICE_REFERENCE.voiceId, "cCYjmrGZaI86GUJ7F2Nn");
+  assert.equal(THERMOPYLAE_VOICE_REFERENCE.label, "David - Audiobook & Documentary");
+  assert.equal(THERMOPYLAE_VOICE_REFERENCE.clonedVoiceForbiddenAsDefault, "CeFSZuaHs4SxcBxb9nCr");
+
+  const def = resolveDocumentaryVoiceId();
+  assert.equal(def.voiceId, "cCYjmrGZaI86GUJ7F2Nn");
+  assert.equal(def.source, "thermopylae_reference");
+  assert.equal(def.isClonedOwnerVoice, false);
+
+  const cloned = resolveDocumentaryVoiceId("CeFSZuaHs4SxcBxb9nCr");
+  assert.equal(cloned.isClonedOwnerVoice, true);
+  assert.equal(cloned.source, "explicit_override");
+});
+
+test("evaluateCreativeCommercialGate REJECTS the real 2039d475 static slideshow profile even with technicalPass=true", () => {
+  const res = evaluateCreativeCommercialGate({
+    technicalPass: true,
+    durationSeconds: 1891.56,
+    trueMotionSeconds: 0, // 0 real video clips!
+    presentationMotionSeconds: 1879.6, // 214 Recraft stills + 74 ken_burns_image (DOES NOT count!)
+    staticSeconds: 11.25,
+    cardSeconds: 11.25,
+    openingTrueMotionSeconds: 0,
+    openingDurationSeconds: 30,
+    uniqueAssetCount: 288,
+    totalVisualSceneCount: 288,
+    openingNarration: "En este video vamos a hablar sobre la astronomía y la expansión del universo.",
+    title: "Los grandes misterios del universo",
+    titleThumbnailHookAligned: false,
+    curiosityEventCount: 6,
+    scenesWithIntentCount: 120,
+    totalSceneCount: 289,
+    voiceId: "CeFSZuaHs4SxcBxb9nCr", // cloned owner voice
+    integratedLufs: -16.02,
+    truePeakDbtp: -2.07,
+    effectCueCount: 0,
+    dramaticSilenceCount: 0,
+  });
+
+  assert.equal(res.technicalPass, true);
+  assert.equal(res.creativeCommercialPass, false);
+  assert.equal(res.approvedForCommercialRelease, false);
+  assert.equal(res.verdict, "REJECTED_CREATIVE");
+  assert.equal(res.metrics.trueMotionShare, 0);
+  assert.ok(res.blockers.some((b) => b.includes("TRUE_MOTION=0.0%")));
+  assert.ok(res.blockers.some((b) => b.includes("Voz clonada del propietario")));
+  assert.ok(res.blockers.some((b) => b.includes("Diseño sonoro plano")));
+  assert.ok(res.blockers.some((b) => b.includes("académico")));
+});
+
+test("evaluateCreativeCommercialGate APPROVES a high-retention entertainment production meeting all 7 criteria", () => {
+  const res = evaluateCreativeCommercialGate({
+    technicalPass: true,
+    durationSeconds: 180,
+    trueMotionSeconds: 126, // 70% real moving video!
+    presentationMotionSeconds: 48,
+    staticSeconds: 4,
+    cardSeconds: 2,
+    openingTrueMotionSeconds: 25, // 83.3% in first 30 s!
+    openingDurationSeconds: 30,
+    uniqueAssetCount: 34,
+    totalVisualSceneCount: 36,
+    openingNarration: "¿Y si la primera señal de una civilización extraterrestre ya hubiera pasado frente a nosotros y nadie hubiera sabido reconocerla?",
+    title: "¿Ya Nos Contactaron? La Señal Que Nadie Supo Leer",
+    titleThumbnailHookAligned: true,
+    curiosityEventCount: 5, // ~1.67 loops/min (every ~36 s!)
+    scenesWithIntentCount: 35,
+    totalSceneCount: 36,
+    voiceId: THERMOPYLAE_VOICE_REFERENCE.voiceId,
+    integratedLufs: -16.0,
+    truePeakDbtp: -1.6,
+    effectCueCount: 6,
+    dramaticSilenceCount: 3,
+  });
+
+  assert.equal(res.approvedForCommercialRelease, true);
+  assert.equal(res.verdict, "APPROVED");
+  assert.equal(res.blockers.length, 0);
+  assert.ok(res.metrics.trueMotionShare >= ENTERTAINMENT_MODE_TARGETS.minTrueMotionShare);
+  assert.ok(res.metrics.openingTrueMotionShare >= ENTERTAINMENT_MODE_TARGETS.openingMinTrueMotionShare);
+});
+
+test("prioritizeOriginalImages preserves stock_video shots when preserveMovingVideo=true", () => {
+  const shots: Shot[] = [
+    { id: "s1", beatId: "b1", startSec: 0, endSec: 6, durationSec: 6, type: "stock_video", source: "stock", assetId: "a1", visualIntent: "moving nebula", motion: "none", captionText: "", license: "", attribution: "", dedupKey: "k1", status: "planned", validationStatus: "pending", anchoredVisual: { description: "moving deep space nebula", motion: false, beatClass: "PLACE" } },
+    { id: "s2", beatId: "b2", startSec: 40, endSec: 46, durationSec: 6, type: "ken_burns_image", source: "stock", assetId: "a2", visualIntent: "radio telescope", motion: "ken_burns", captionText: "", license: "", attribution: "", dedupKey: "k2", status: "planned", validationStatus: "pending", anchoredVisual: { description: "radio telescope dish under stars", motion: false, beatClass: "PLACE" } },
+  ];
+  const beatTypes = new Map<string, BeatType>([["b1", "hook"], ["b2", "context"]]);
+
+  const legacy = prioritizeOriginalImages(shots, beatTypes, 1);
+  assert.equal(legacy.shots[0].type, "generated_placeholder", "legacy behavior unchanged");
+
+  const videoFirst = prioritizeOriginalImages(shots, beatTypes, 1, new Set(), { preserveMovingVideo: true });
+  assert.equal(videoFirst.shots[0].type, "stock_video", "moving video MUST remain stock_video");
+  assert.equal(videoFirst.shots[1].type, "generated_placeholder", "non-video slot gets the AI illustration");
+});
+
+test("executeShot with preferVideoForStock=true requests real moving video first on non-archival scenes", async () => {
+  let videoSearched = 0;
+  let imageSearched = 0;
+  const fakeFootage: FootageProvider = {
+    name: "pexels-video-first",
+    async fetchFootage() {
+      throw new Error("unexpected fetchFootage");
+    },
+    async searchVideoCandidates() {
+      videoSearched += 1;
+      return [{
+        url: "https://example.test/space.mp4",
+        sourceId: "vid-1",
+        width: 1920,
+        height: 1080,
+        durationSeconds: 12,
+        description: "deep space nebula moving cosmic clouds",
+        mediaType: "video",
+        mimeType: "video/mp4",
+        extension: "mp4",
+      }];
+    },
+    async searchImageCandidates() {
+      imageSearched += 1;
+      return [];
+    },
+    async downloadFootage() {
+      return Buffer.from("00000018ftypmp42" + "x".repeat(2048));
+    },
+  };
+  const noopImage: ImageProvider = {
+    name: "fixture",
+    capabilities: { id: "fixture", models: ["fixture"], formats: ["image/png"], aspectRatios: ["16:9"], timeoutMs: 1000, maxRetries: 0 },
+    isAvailable: () => false,
+    async generateImage() {
+      throw new Error("unused");
+    },
+  };
+
+  const shot: AllocatedShot = {
+    id: "v-shot-1",
+    beatId: "b1",
+    startSec: 0,
+    endSec: 5,
+    durationSec: 5,
+    type: "ken_burns_image",
+    plannedType: "ken_burns_image",
+    source: "stock",
+    assetId: "a1",
+    visualIntent: "deep space nebula moving cosmic clouds",
+    motion: "ken_burns",
+    captionText: "¿Y si ya nos observaron?",
+    license: "resolved-at-execution",
+    attribution: "",
+    dedupKey: "dk1",
+    status: "planned",
+    validationStatus: "pending",
+    anchoredVisual: { description: "deep space nebula moving cosmic clouds", motion: true, beatClass: "PLACE" },
+  };
+
+  const { store } = memoryShotAssetStore();
+  const budget = await ProductionBudget.open(memoryBudgetStore(), { maxAiImageGenerations: 0, maxAiVideoClips: 0, maxGenerativeUsd: 0 });
+  const res = await executeShot(
+    shot,
+    {
+      topic: "Señal extraterrestre",
+      footageProvider: fakeFootage,
+      imageProvider: noopImage,
+      store,
+      budget,
+      units: { imageUsd: 0.04, veoClipUsd: 0, veoBilledSeconds: 0 },
+      aiVideoCostConfig: getAiVideoCostConfig(),
+      totalDurationSec: 180,
+      requireReal: false,
+      visualPipeline: "anchored_v1",
+      registry: new DocumentAssetRegistry(),
+      preferVideoForStock: true,
+      identify: async () => ({ sha256: "a".repeat(64) }),
+      uploadAsset: async (path) => ({ url: `https://storage.test/${path}`, objectPath: path }),
+      checkVisual: async () => ({ valid: true }),
+    } as never,
+    emptyAiVideoLedgerState(),
+  );
+
+  assert.ok(videoSearched >= 1, "must query video catalog first when preferVideoForStock=true");
+  assert.equal(res.executedType, "stock_video");
+  assert.equal(imageSearched >= 0, true);
+});
+
+test("buildEntertainmentSoundScore inserts dramatic silence dips before twists/payoffs and emits valid SFX cues", () => {
+  const score = buildEntertainmentSoundScore({
+    musicUrl: "https://example.test/score.mp3",
+    durationSeconds: 180,
+    sourceDurationSeconds: 82.035063,
+    topic: "¿Ya nos enviaron una señal?",
+    niche: "mystery",
+    beats: [
+      { id: "b1", startSeconds: 0, endSeconds: 30, type: "hook", emotionalTone: "tense", tension: "rise" },
+      { id: "b2", startSeconds: 30, endSeconds: 75, type: "context", emotionalTone: "mysterious" },
+      { id: "b3", startSeconds: 75, endSeconds: 120, type: "twist", emotionalTone: "dramatic", tension: "rise" },
+      { id: "b4", startSeconds: 120, endSeconds: 155, type: "insight", emotionalTone: "wonder", tension: "reflection" },
+      { id: "b5", startSeconds: 155, endSeconds: 180, type: "payoff", emotionalTone: "dramatic", tension: "rise" },
+    ],
+    sfxUrls: {
+      sub_drop: "https://example.test/sfx/sub-drop.mp3",
+      riser: "https://example.test/sfx/riser.mp3",
+      impact: "https://example.test/sfx/impact.mp3",
+      whoosh: "https://example.test/sfx/whoosh.mp3",
+      mystery_pulse: "https://example.test/sfx/pulse.mp3",
+    },
+  });
+
+  assert.ok(score.diagnostics.dramaticSilenceCount >= 2);
+  assert.ok(score.diagnostics.effectCueCount >= 4);
+  for (const cue of score.cues) {
+    assert.ok(cue.startSeconds >= 0 && cue.endSeconds > cue.startSeconds && cue.endSeconds <= 180);
+    if (cue.role === "music") {
+      assert.ok((cue.sourceStartSeconds ?? 0) < 72.1, "music offset stays safely inside 82s track");
+    }
+  }
+});
+
+test("selectSceneEditingIntent, narrative guidance, and cost estimator reflect entertainment targets", () => {
+  const guidance = buildEntertainmentNarrativeGuidance("El enigma de la señal Wow!", 3);
+  assert.ok(guidance.includes("0–5 s"));
+  assert.ok(guidance.includes("30–60 s"));
+  assert.ok(guidance.includes("hipótesis"));
+
+  const opening = selectSceneEditingIntent(
+    { id: "o1", beatId: "b1", startSec: 2, endSec: 6, type: "stock_video", anchoredVisual: { description: "radar dish", motion: true, beatClass: "PLACE" } },
+    "hook",
+    0,
+  );
+  assert.equal(opening.intent, "accelerate");
+  assert.equal(opening.preferVideo, true);
+
+  const evidence = selectSceneEditingIntent(
+    { id: "e1", beatId: "b2", startSec: 50, endSec: 56, type: "ken_burns_image", anchoredVisual: { description: "original printout", motion: false, beatClass: "EVIDENCE" } },
+    "context",
+    5,
+  );
+  assert.equal(evidence.intent, "detail");
+  assert.equal(evidence.preferVideo, false);
+
+  const pilot3m = estimateEntertainmentProductionCost({
+    durationMinutes: 3,
+    label: "Muestra 3 min (stock video + voz Termópilas + 2 clips IA)",
+    includeScript: true,
+    aiVideoClipsCount: 2,
+    recraftHeroStillsCount: 4,
+  });
+  assert.ok(pilot3m.totalEstimatedUsd > 1.5 && pilot3m.totalEstimatedUsd < 2.2);
+  assert.equal(pilot3m.stockVideoPexelsUsd, 0);
+});

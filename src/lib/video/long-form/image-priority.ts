@@ -76,10 +76,17 @@ function priorityOf(shot: Shot, beatType: BeatType | undefined): number {
  */
 export function prioritizeOriginalImages<T extends Shot>(shots: T[], beatTypes: ReadonlyMap<string, BeatType>, maxImages: number,
   /** Scenes the allocator already refused to generate (e.g. the Director's HERO reconstruction cap): never re-selected. */
-  excluded: ReadonlySet<string> = new Set()):
+  excluded: ReadonlySet<string> = new Set(),
+  opts: { preserveMovingVideo?: boolean } = {}):
   { shots: T[]; selected: number; opening: number; keyMoments: number; protectedScenes: number } {
+  const preserveVideo = opts.preserveMovingVideo === true;
   const ranked = shots
-    .map((shot, index) => ({ shot, index, eligible: recreationEligible(shot) && !excluded.has(shot.id), score: priorityOf(shot, beatTypes.get(shot.beatId)) }))
+    .map((shot, index) => ({
+      shot,
+      index,
+      eligible: recreationEligible(shot) && !excluded.has(shot.id) && !(preserveVideo && shot.type === "stock_video"),
+      score: priorityOf(shot, beatTypes.get(shot.beatId)),
+    }))
     .filter((c) => c.eligible)
     .sort((a, b) => b.score - a.score || a.index - b.index);
   const chosen = new Set(ranked.slice(0, Math.max(0, maxImages)).map((c) => c.index));

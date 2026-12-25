@@ -249,6 +249,165 @@ export function buildSoundDesignDiagnostics(cues: SoundCue[], durationSeconds: n
   };
 }
 
+export type EntertainmentSfxMap = Partial<Record<"riser" | "impact" | "sub_drop" | "whoosh" | "mystery_pulse", string>>;
+
+export type DramaticSilenceWindow = {
+  id: string;
+  startSeconds: number;
+  endSeconds: number;
+  beforeBeatId: string;
+  reason: string;
+};
+
+export type EntertainmentSoundScore = {
+  cues: SoundCue[];
+  silenceWindows: DramaticSilenceWindow[];
+  diagnostics: SoundDesignDiagnostics & {
+    effectCueCount: number;
+    dramaticSilenceCount: number;
+    dramaticSilenceSeconds: number;
+  };
+};
+
+/**
+ * Partitura de entretenimiento y suspenso sobre el contrato existente `SoundCue[]` de Remotion:
+ * - Construye los arcos musicales acotados a `sourceDurationSeconds`.
+ * - Inserta silencios dramáticos (caída breve 0.8–1.6 s) justo antes de giros/revelaciones clave
+ *   (`twist`, `payoff`, `insight`) para amplificar tensión y sorpresa.
+ * - Añade cues `role: "effect"` únicamente para los SFX licenciados provistos en `sfxUrls`
+ *   (nunca inventa URLs rotas ni agrega costos).
+ */
+export function buildEntertainmentSoundScore(input: {
+  musicUrl: string;
+  durationSeconds: number;
+  sourceDurationSeconds?: number;
+  beats: SoundDesignBeat[];
+  topic: string;
+  niche?: DocumentaryNiche | null;
+  sfxUrls?: EntertainmentSfxMap;
+}): EntertainmentSoundScore {
+  const baseMusic = buildDocumentarySoundCues({
+    musicUrl: input.musicUrl,
+    durationSeconds: input.durationSeconds,
+    sourceDurationSeconds: input.sourceDurationSeconds,
+    beats: input.beats,
+    topic: input.topic,
+    niche: input.niche,
+  });
+
+  const totalDuration = Math.max(0, input.durationSeconds);
+  const silenceWindows: DramaticSilenceWindow[] = [];
+  const musicCues: SoundCue[] = [];
+  const eventTypes = new Set(["twist", "payoff", "insight"]);
+
+  for (let i = 1; i < input.beats.length; i++) {
+    const b = input.beats[i];
+    if (!b.type || !eventTypes.has(b.type)) continue;
+    const pivot = Math.max(0, Math.min(totalDuration, b.startSeconds));
+    const silenceLen = b.type === "payoff" ? 1.4 : 1.0;
+    if (pivot < silenceLen + 2) continue;
+    const start = round3(pivot - silenceLen);
+    const end = round3(pivot);
+    const last = silenceWindows[silenceWindows.length - 1];
+    if (last && start - last.endSeconds < 20) continue; // espaciar silencios dramáticos >= 20 s
+    silenceWindows.push({
+      id: `silence-${i + 1}`,
+      startSeconds: start,
+      endSeconds: end,
+      beforeBeatId: b.id,
+      reason: `pausa dramática previa a ${b.type}`,
+    });
+  }
+
+  // Tallar las ventanas de silencio sobre los arcos musicales existentes para que Remotion baje la música a 0.
+  let musicIdx = 0;
+  for (const cue of baseMusic) {
+    let segments: Array<{ start: number; end: number; first: boolean; last: boolean }> = [
+      { start: cue.startSeconds, end: cue.endSeconds, first: true, last: true },
+    ];
+    for (const sw of silenceWindows) {
+      const next: typeof segments = [];
+      for (const seg of segments) {
+        if (sw.endSeconds <= seg.start || sw.startSeconds >= seg.end) {
+          next.push(seg);
+          continue;
+        }
+        if (sw.startSeconds - seg.start > 0.25) {
+          next.push({ start: seg.start, end: sw.startSeconds, first: seg.first, last: false });
+        }
+        if (seg.end - sw.endSeconds > 0.25) {
+          next.push({ start: sw.endSeconds, end: seg.end, first: false, last: seg.last });
+        }
+      }
+      segments = next;
+    }
+    for (const seg of segments) {
+      musicIdx += 1;
+      const span = seg.end - seg.start;
+      musicCues.push({
+        ...cue,
+        id: segments.length === 1 ? cue.id : `${cue.id}-p${musicIdx}`,
+        startSeconds: round3(seg.start),
+        endSeconds: round3(seg.end),
+        fadeInSeconds: round3(Math.min(seg.first ? (cue.fadeInSeconds ?? 1.2) : 0.18, span / 3)),
+        fadeOutSeconds: round3(Math.min(seg.last ? (cue.fadeOutSeconds ?? 1.2) : 0.32, span / 3)),
+      });
+    }
+  }
+
+  // Efectos sonoros (SFX) vinculados únicamente a eventos clave y URLs reales provistas.
+  const effectCues: SoundCue[] = [];
+  const sfx = input.sfxUrls ?? {};
+  const addSfx = (key: keyof EntertainmentSfxMap, id: string, start: number, dur: number, gain: number) => {
+    const src = sfx[key]?.trim();
+    if (!src) return;
+    const s = round3(Math.max(0, start));
+    const e = round3(Math.min(totalDuration, s + dur));
+    if (e - s <= 0.1) return;
+    effectCues.push({
+      id,
+      src,
+      role: "effect",
+      startSeconds: s,
+      endSeconds: e,
+      gain: round3(Math.min(1.6, Math.max(0.2, gain))),
+      fadeInSeconds: 0.02,
+      fadeOutSeconds: 0.12,
+      loop: false,
+    });
+  };
+
+  if (input.beats.length > 0) {
+    // Golpe de apertura en los primeros 5 s (gancho cinematográfico).
+    addSfx("sub_drop", "sfx-hook-open", 0.2, 2.2, 0.95);
+    addSfx("mystery_pulse", "sfx-hook-pulse", 3.5, 2.5, 0.7);
+  }
+  for (const sw of silenceWindows) {
+    addSfx("riser", `sfx-riser-${sw.id}`, Math.max(0, sw.startSeconds - 2.2), 2.2, 0.85);
+    addSfx("impact", `sfx-impact-${sw.id}`, sw.endSeconds, 1.8, 1.0);
+  }
+  for (let i = 1; i < input.beats.length; i++) {
+    const b = input.beats[i];
+    if (b.type === "context" || b.type === "setup") {
+      if (i % 3 === 0) addSfx("whoosh", `sfx-whoosh-${i + 1}`, b.startSeconds - 0.3, 0.9, 0.65);
+    }
+  }
+
+  const baseDiag = buildSoundDesignDiagnostics(baseMusic, input.durationSeconds);
+  const dramaticSilenceSeconds = round3(silenceWindows.reduce((s, w) => s + (w.endSeconds - w.startSeconds), 0));
+
+  return {
+    cues: [...musicCues, ...effectCues],
+    silenceWindows,
+    diagnostics: {
+      ...baseDiag,
+      effectCueCount: effectCues.length,
+      dramaticSilenceCount: silenceWindows.length,
+      dramaticSilenceSeconds,
+    },
+  };
+}
+
 function round3(n: number): number {
   return Math.round(n * 1000) / 1000;
 }

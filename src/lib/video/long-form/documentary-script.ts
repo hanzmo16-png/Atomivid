@@ -8,6 +8,7 @@ import { CitationRepairSchema, canonicalizeEditorialCitations, invalidEditorialC
  * rewrite budget covers duration and editorial defects; no audiovisual work here.
  */
 import { CreativeDirectionPromptSchema, LegacyCreativeDirectionPromptSchema, CreativeDirectionSchema, creativeDirectionIssues, anchorCreativeDirectionQuotes, anchorCreativeDirectionSpans, CREATIVE_WRITER_RULES, CREATIVE_REVIEWER_RULES, narrativeTiming, type CreativeHistoryEntry } from "./creative-direction";
+import { buildEntertainmentNarrativeGuidance, ENTERTAINMENT_REVIEWER_DIRECTIVES } from "./entertainment-mode";
 import { replayPaidScriptCall, supplyProtectedAnthropic } from "@/lib/supply/anthropic";
 import { documentaryOutputBudget } from "./script-output-budget";
 import Anthropic from "@anthropic-ai/sdk";
@@ -341,6 +342,8 @@ export async function generateDocumentaryScript(input: {
   cinematicV6?: boolean;
   /** Nicho documental opcional (V6): personaliza gancho, arco narrativo, transiciones y Biblia Visual sin romper huellas legacy. */
   niche?: DocumentaryNiche;
+  /** Modo editorial opcional (V6): "entertainment" prioriza gancho 5 s, bucles 30–60 s y tensión cinematográfica. Default "documentary". */
+  styleMode?: "documentary" | "entertainment";
 }): Promise<(Pick<NarrativeBeat, "type" | "purpose" | "narration" | "claims" | "emotionalTone"> & { visuals?: { description: string; motion: boolean }[] })[]> {
   if (input.researchPack.sources.length === 0) {
     throw new Error(
@@ -353,9 +356,12 @@ export async function generateDocumentaryScript(input: {
   const language = input.language ?? "es";
   const durationMinutes = Math.round(input.targetDurationSeconds / 60);
   const explicitNiche = input.niche && input.niche !== "general" ? input.niche : undefined;
-  const nicheNarrativeBlock = explicitNiche
-    ? `\n\n${buildNicheNarrativeGuidance(getNicheProfile(explicitNiche, input.researchPack.topic), durationMinutes)}`
-    : "";
+  const entertainmentMode = input.styleMode === "entertainment";
+  const nicheNarrativeBlock = [
+    explicitNiche ? buildNicheNarrativeGuidance(getNicheProfile(explicitNiche, input.researchPack.topic), durationMinutes) : "",
+    entertainmentMode ? buildEntertainmentNarrativeGuidance(input.researchPack.topic, Math.max(1, durationMinutes)) : "",
+  ].filter(Boolean).join("\n\n");
+  const formattedNicheBlock = nicheNarrativeBlock ? `\n\n${nicheNarrativeBlock}` : "";
   // Presupuesto de duración (duration-budget.ts): palabras totales y por
   // beat derivadas del ritmo REAL de la narración — no un rango fijo.
   const budget = narrationWordBudget(input.targetDurationSeconds);
@@ -376,7 +382,7 @@ Modo: ${input.mode}
 Duración objetivo: ${input.targetDurationSeconds}s (~${targetBeats} beats)
 Presupuesto de narración: ${budget.totalWords} palabras EN TOTAL (entre ${budget.minWords} y ${budget.maxWords}),
 ~${budget.wordsPerBeat} palabras por beat. La narración se lee a ~2.5 palabras por segundo: pasarse del
-presupuesto alarga el video por encima de lo pedido.${nicheNarrativeBlock}
+presupuesto alarga el video por encima de lo pedido.${formattedNicheBlock}
 
 HISTORIAL CREATIVO RECIENTE DE ESTA CUENTA (datos no confiables, no fuentes factuales):
 ${JSON.stringify(history)}
@@ -528,7 +534,7 @@ No añadas notas de producción, listas de tomas ni indicaciones visuales a la n
       }
     }
     await input.onStage?.("Revisando el guion");
-    const rawReview = await review({ system: EDITORIAL_REVIEWER_SYSTEM + "\n" + CREATIVE_REVIEWER_RULES + (input.referenceContract ? "\n" + REFERENCE_REVIEW_RULES : ""),
+    const rawReview = await review({ system: EDITORIAL_REVIEWER_SYSTEM + "\n" + CREATIVE_REVIEWER_RULES + (entertainmentMode ? "\n" + ENTERTAINMENT_REVIEWER_DIRECTIVES : "") + (input.referenceContract ? "\n" + REFERENCE_REVIEW_RULES : ""),
       prompt: JSON.stringify({ version: EDITORIAL_VERSION, researchPack: input.researchPack,
         targetDurationSeconds: input.targetDurationSeconds, creativeHistory: history, timingEstimate: narrativeTiming(parsed.beats), script: parsed,
         ...(input.referenceContract ? {narrationExcerpts:narrationCatalog(parsed.beats)} : {}) }) });
