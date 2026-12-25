@@ -751,17 +751,34 @@ jobs:
                   failure: outState?.failure ?? null,
                   uploadAttempts: (outState?.uploadAttempts ?? []).slice(-4),
                 });
-                const vrShots = Array.isArray(vr?.shots) ? vr.shots : Array.isArray(vr?.timeline) ? vr.timeline : [];
+                const vrShots = Array.isArray(vr?.scenes) ? vr.scenes : [];
                 const hit = (s: any, a: number, b: number) => {
                   const st = Number(s?.startSec ?? s?.startSeconds ?? -1);
                   const en = Number(s?.endSec ?? s?.endSeconds ?? -1);
                   return st < b && en > a;
                 };
-                const blk1 = vrShots.filter((s: any) => hit(s, 728, 745)).map((s: any) => ({ id: s.id ?? s.shotId, st: s.startSec ?? s.startSeconds, en: s.endSec ?? s.endSeconds, type: s.executedType ?? s.type, src: s.source ?? s.provenance, asset: String(s.assetRef ?? s.assetId ?? "").slice(0, 60), url: String(s.url ?? "").slice(0, 60), desc: String(s.visualIntent ?? s.description ?? "").slice(0, 80), fallback: s.fallbackReason ?? s.reason ?? null }));
-                const blk2 = vrShots.filter((s: any) => hit(s, 797, 807)).map((s: any) => ({ id: s.id ?? s.shotId, st: s.startSec ?? s.startSeconds, en: s.endSec ?? s.endSeconds, type: s.executedType ?? s.type, src: s.source ?? s.provenance, asset: String(s.assetRef ?? s.assetId ?? "").slice(0, 60), url: String(s.url ?? "").slice(0, 60), desc: String(s.visualIntent ?? s.description ?? "").slice(0, 80), fallback: s.fallbackReason ?? s.reason ?? null }));
-                notice("v6-black-shots-1", blk1);
-                notice("v6-black-shots-2", blk2);
-                notice("v6-vr-meta", { keys: vr ? Object.keys(vr) : [], shotCount: vrShots.length, summary: vr?.summary ? { byType: vr.summary.byType ?? vr.summary.counts, cardSec: vr.summary.cardSeconds, cardPct: vr.summary.cardPct, repeated: (vr.summary.repeatedAssets ?? []).slice(0, 8) } : null });
+                const compact = (s: any) => ({
+                  id: s.id ?? s.shotId,
+                  st: s.startSec ?? s.startSeconds,
+                  en: s.endSec ?? s.endSeconds,
+                  type: s.executedType ?? s.type,
+                  src: s.source ?? s.provenance ?? s.assetSource,
+                  ref: String(s.assetRef ?? s.assetId ?? "").slice(0, 64),
+                  desc: String(s.visualIntent ?? s.description ?? "").slice(0, 70),
+                  card: s.executedType === "text" || s.type === "text" ? String(s.captionText ?? "").slice(0, 40) : undefined,
+                  cls: s.beatClass ?? null,
+                });
+                notice("v6-black-shots-1", vrShots.filter((s: any) => hit(s, 728, 745)).map(compact));
+                notice("v6-black-shots-2", vrShots.filter((s: any) => hit(s, 797, 807)).map(compact));
+                const typeCounts: Record<string, { n: number; sec: number }> = {};
+                for (const s of vrShots) {
+                  const t = String(s.executedType ?? s.type ?? "unknown");
+                  const d = Math.max(0, Number(s.endSec ?? s.endSeconds ?? 0) - Number(s.startSec ?? s.startSeconds ?? 0));
+                  typeCounts[t] = typeCounts[t] || { n: 0, sec: 0 };
+                  typeCounts[t].n += 1;
+                  typeCounts[t].sec = +(typeCounts[t].sec + d).toFixed(2);
+                }
+                notice("v6-vr-meta", { shotCount: vrShots.length, typeCounts, cinematic: vr?.cinematic ?? null, summaryNoRep: vr?.summary ? { ...vr.summary, repeatedAssets: (vr.summary.repeatedAssets ?? []).length } : null });
                 notice("v6-output-files", { files: (outList ?? []).map(f => ({ name: f.name, size: (f.metadata as any)?.size ?? null })), hasVr: Boolean(vr) });
                 notice("v6-r6-check", { status: row.status, attempts: row.render_attempts, committedUsd, nonCommittedCount: nonCommitted.length, completedV2, startedCount, activeBad });
                 if (process.env.CERT_EXECUTE !== "true") return;
