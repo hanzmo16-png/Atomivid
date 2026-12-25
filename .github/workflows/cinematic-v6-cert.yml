@@ -751,7 +751,18 @@ jobs:
                   failure: outState?.failure ?? null,
                   uploadAttempts: (outState?.uploadAttempts ?? []).slice(-4),
                 });
-                notice("v6-output-files", { files: (outList ?? []).map(f => ({ name: f.name, size: (f.metadata as any)?.size ?? null })), hasVr: Boolean(vr), vrSum: vr?.summary ? { totalShots: vr.summary.totalShots, cards: vr.summary.cards ?? vr.summary.textCards, stock: vr.summary.stock, aiImages: vr.summary.aiImages, repeated: vr.summary.repeatedAssets?.length ?? 0 } : null });
+                const vrShots = Array.isArray(vr?.shots) ? vr.shots : Array.isArray(vr?.timeline) ? vr.timeline : [];
+                const hit = (s: any, a: number, b: number) => {
+                  const st = Number(s?.startSec ?? s?.startSeconds ?? -1);
+                  const en = Number(s?.endSec ?? s?.endSeconds ?? -1);
+                  return st < b && en > a;
+                };
+                const blk1 = vrShots.filter((s: any) => hit(s, 728, 745)).map((s: any) => ({ id: s.id ?? s.shotId, st: s.startSec ?? s.startSeconds, en: s.endSec ?? s.endSeconds, type: s.executedType ?? s.type, src: s.source ?? s.provenance, asset: String(s.assetRef ?? s.assetId ?? "").slice(0, 60), url: String(s.url ?? "").slice(0, 60), desc: String(s.visualIntent ?? s.description ?? "").slice(0, 80), fallback: s.fallbackReason ?? s.reason ?? null }));
+                const blk2 = vrShots.filter((s: any) => hit(s, 797, 807)).map((s: any) => ({ id: s.id ?? s.shotId, st: s.startSec ?? s.startSeconds, en: s.endSec ?? s.endSeconds, type: s.executedType ?? s.type, src: s.source ?? s.provenance, asset: String(s.assetRef ?? s.assetId ?? "").slice(0, 60), url: String(s.url ?? "").slice(0, 60), desc: String(s.visualIntent ?? s.description ?? "").slice(0, 80), fallback: s.fallbackReason ?? s.reason ?? null }));
+                notice("v6-black-shots-1", blk1);
+                notice("v6-black-shots-2", blk2);
+                notice("v6-vr-meta", { keys: vr ? Object.keys(vr) : [], shotCount: vrShots.length, summary: vr?.summary ? { byType: vr.summary.byType ?? vr.summary.counts, cardSec: vr.summary.cardSeconds, cardPct: vr.summary.cardPct, repeated: (vr.summary.repeatedAssets ?? []).slice(0, 8) } : null });
+                notice("v6-output-files", { files: (outList ?? []).map(f => ({ name: f.name, size: (f.metadata as any)?.size ?? null })), hasVr: Boolean(vr) });
                 notice("v6-r6-check", { status: row.status, attempts: row.render_attempts, committedUsd, nonCommittedCount: nonCommitted.length, completedV2, startedCount, activeBad });
                 if (process.env.CERT_EXECUTE !== "true") return;
                 if (row.status !== "failed" || row.render_attempts !== 5) throw new Error("CAS guard refused: " + row.status + " / " + row.render_attempts);
