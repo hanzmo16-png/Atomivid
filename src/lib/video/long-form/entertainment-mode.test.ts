@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import {
+  BRIAN_VOICE_REFERENCE,
   buildEntertainmentNarrativeGuidance,
   ENTERTAINMENT_MODE_TARGETS,
   estimateEntertainmentProductionCost,
@@ -9,8 +13,9 @@ import {
   selectSceneEditingIntent,
   THERMOPYLAE_VOICE_REFERENCE,
 } from "./entertainment-mode";
-import { prioritizeOriginalImages } from "./image-priority";
+import { allocateWithImagePriority, prioritizeOriginalImages } from "./image-priority";
 import { buildEntertainmentSoundScore } from "./sound-design";
+import { buildVisualReport } from "./visual-report";
 import { memoryShotAssetStore } from "./durable-shot-assets";
 import { DocumentAssetRegistry } from "./asset-identity";
 import { memoryBudgetStore, ProductionBudget } from "./production-budget";
@@ -20,19 +25,27 @@ import type { AllocatedShot } from "./production-plan";
 import type { FootageProvider, ImageProvider } from "@/lib/providers/types";
 import type { BeatType, Shot } from "./types";
 
-test("Thermopylae / 300 Spartans voice reference is default and rejects cloned owner voice as default", () => {
-  assert.equal(THERMOPYLAE_VOICE_REFERENCE.voiceId, "cCYjmrGZaI86GUJ7F2Nn");
-  assert.equal(THERMOPYLAE_VOICE_REFERENCE.label, "David - Audiobook & Documentary");
-  assert.equal(THERMOPYLAE_VOICE_REFERENCE.clonedVoiceForbiddenAsDefault, "CeFSZuaHs4SxcBxb9nCr");
+const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
+
+test("Brian (nPczCjzI2devNBz1zQrb) is default voice, NOT David and NOT cloned owner voice", () => {
+  assert.equal(BRIAN_VOICE_REFERENCE.voiceId, "nPczCjzI2devNBz1zQrb");
+  assert.equal(BRIAN_VOICE_REFERENCE.label, "Brian");
+  assert.equal(BRIAN_VOICE_REFERENCE.clonedVoiceForbiddenAsDefault, "CeFSZuaHs4SxcBxb9nCr");
+  assert.notEqual(BRIAN_VOICE_REFERENCE.voiceId, THERMOPYLAE_VOICE_REFERENCE.voiceId);
 
   const def = resolveDocumentaryVoiceId();
-  assert.equal(def.voiceId, "cCYjmrGZaI86GUJ7F2Nn");
-  assert.equal(def.source, "thermopylae_reference");
+  assert.equal(def.voiceId, "nPczCjzI2devNBz1zQrb");
+  assert.equal(def.source, "brian_reference");
   assert.equal(def.isClonedOwnerVoice, false);
 
   const cloned = resolveDocumentaryVoiceId("CeFSZuaHs4SxcBxb9nCr");
   assert.equal(cloned.isClonedOwnerVoice, true);
   assert.equal(cloned.source, "explicit_override");
+
+  assert.throws(
+    () => resolveDocumentaryVoiceId("CeFSZuaHs4SxcBxb9nCr", { forbidClonedOwnerVoice: true }),
+    /voz clonada del propietario/i,
+  );
 });
 
 test("evaluateCreativeCommercialGate REJECTS the real 2039d475 static slideshow profile even with technicalPass=true", () => {
@@ -89,7 +102,7 @@ test("evaluateCreativeCommercialGate APPROVES a high-retention entertainment pro
     curiosityEventCount: 5, // ~1.67 loops/min (every ~36 s!)
     scenesWithIntentCount: 35,
     totalSceneCount: 36,
-    voiceId: THERMOPYLAE_VOICE_REFERENCE.voiceId,
+    voiceId: BRIAN_VOICE_REFERENCE.voiceId,
     integratedLufs: -16.0,
     truePeakDbtp: -1.6,
     effectCueCount: 6,
@@ -262,13 +275,107 @@ test("selectSceneEditingIntent, narrative guidance, and cost estimator reflect e
   assert.equal(evidence.intent, "detail");
   assert.equal(evidence.preferVideo, false);
 
-  const pilot3m = estimateEntertainmentProductionCost({
+  const pilot3mRunway = estimateEntertainmentProductionCost({
     durationMinutes: 3,
-    label: "Muestra 3 min (stock video + voz Termópilas + 2 clips IA)",
+    label: "Muestra 3 min (stock video + Brian + 2 clips Runway)",
     includeScript: true,
     aiVideoClipsCount: 2,
+    aiVideoClipUsd: 0.5,
     recraftHeroStillsCount: 4,
   });
-  assert.ok(pilot3m.totalEstimatedUsd > 1.5 && pilot3m.totalEstimatedUsd < 2.2);
-  assert.equal(pilot3m.stockVideoPexelsUsd, 0);
+  assert.ok(pilot3mRunway.renderInfraUsd > 0, "must include real render compute cost");
+  assert.ok(pilot3mRunway.renderTimeoutCeilingUsd >= pilot3mRunway.renderInfraUsd);
+  assert.ok(pilot3mRunway.contingencyUsd > 0);
+  assert.equal(pilot3mRunway.totalWithContingencyUsd, Math.round((pilot3mRunway.totalEstimatedUsd + pilot3mRunway.contingencyUsd) * 10000) / 10000);
+  assert.ok(pilot3mRunway.totalEstimatedUsd > 1.75 && pilot3mRunway.totalEstimatedUsd < 2.15);
+  assert.equal(pilot3mRunway.stockVideoPexelsUsd, 0);
+
+  const pilot3mVeo = estimateEntertainmentProductionCost({
+    durationMinutes: 3,
+    label: "Muestra 3 min (stock video + Brian + 2 clips Veo)",
+    includeScript: true,
+    aiVideoClipsCount: 2,
+    aiVideoClipUsd: 0.96,
+    recraftHeroStillsCount: 4,
+  });
+  assert.ok(pilot3mVeo.totalEstimatedUsd > pilot3mRunway.totalEstimatedUsd + 0.8);
+});
+
+test("allocateWithImagePriority forwards preserveMovingVideo across rounds", () => {
+  const shots: Shot[] = [
+    { id: "v1", beatId: "b1", startSec: 0, endSec: 6, durationSec: 6, type: "stock_video", source: "stock", assetId: "a1", visualIntent: "moving nebula", motion: "none", captionText: "", license: "", attribution: "", dedupKey: "k1", status: "planned", validationStatus: "pending", anchoredVisual: { description: "moving deep space nebula", motion: true, beatClass: "PLACE" } },
+    { id: "i1", beatId: "b2", startSec: 40, endSec: 46, durationSec: 6, type: "ken_burns_image", source: "stock", assetId: "a2", visualIntent: "radio dish", motion: "ken_burns", captionText: "", license: "", attribution: "", dedupKey: "k2", status: "planned", validationStatus: "pending", anchoredVisual: { description: "radio telescope dish", motion: false, beatClass: "PLACE" } },
+  ];
+  const beatTypes = new Map<string, BeatType>([["b1", "hook"], ["b2", "context"]]);
+
+  const legacy = allocateWithImagePriority(shots, beatTypes, 1, (s) => ({ shots: s }));
+  assert.equal(legacy.allocation.shots[0].type, "generated_placeholder");
+
+  const videoFirst = allocateWithImagePriority(shots, beatTypes, 1, (s) => ({ shots: s }), { preserveMovingVideo: true });
+  assert.equal(videoFirst.allocation.shots[0].type, "stock_video");
+  assert.equal(videoFirst.allocation.shots[1].type, "generated_placeholder");
+});
+
+test("buildVisualReport persists creativeGate separately from technical summary", () => {
+  const gate = evaluateCreativeCommercialGate({
+    technicalPass: true,
+    durationSeconds: 180,
+    trueMotionSeconds: 0,
+    presentationMotionSeconds: 180,
+    staticSeconds: 0,
+    cardSeconds: 0,
+    openingTrueMotionSeconds: 0,
+    openingDurationSeconds: 30,
+    uniqueAssetCount: 1,
+    totalVisualSceneCount: 1,
+    openingNarration: "En este video vamos a explicar la señal.",
+    title: "Señal misteriosa",
+    titleThumbnailHookAligned: false,
+    curiosityEventCount: 0,
+    scenesWithIntentCount: 0,
+    totalSceneCount: 1,
+    voiceId: BRIAN_VOICE_REFERENCE.voiceId,
+    integratedLufs: null,
+    truePeakDbtp: null,
+    effectCueCount: 0,
+    dramaticSilenceCount: 0,
+  });
+
+  const report = buildVisualReport({
+    requestId: "req-test",
+    planVersion: 4,
+    topic: "Señal misteriosa",
+    shots: [],
+    executions: [],
+    creativeGate: gate,
+  });
+  assert.equal(report.creativeGate?.verdict, "REJECTED_CREATIVE");
+  assert.equal(report.creativeGate?.approvedForCommercialRelease, false);
+});
+
+test("V6 entertainment mode is ACTUALLY wired end-to-end across produce.ts, image-priority.ts, documentary-script.ts, and script-jobs.ts", () => {
+  const produceSrc = fs.readFileSync(path.join(THIS_DIR, "produce.ts"), "utf8");
+  const scriptSrc = fs.readFileSync(path.join(THIS_DIR, "documentary-script.ts"), "utf8");
+  const scriptJobsSrc = fs.readFileSync(path.join(THIS_DIR, "script-jobs.ts"), "utf8");
+  const imgPrioritySrc = fs.readFileSync(path.join(THIS_DIR, "image-priority.ts"), "utf8");
+
+  // produce.ts wiring
+  assert.ok(produceSrc.includes("resolveDocumentaryVoiceId(runtime.voiceId, { forbidClonedOwnerVoice: true })"));
+  assert.ok(produceSrc.includes("withChosenVoice(providers ?? resolveLongFormProviders(\"real\"), effectiveVoiceId"));
+  assert.ok(produceSrc.includes("getVoiceIdentity(lang === \"en\" ? \"en\" : \"es\", effectiveVoiceId)"));
+  assert.ok(produceSrc.includes("{ preserveMovingVideo: entertainmentMode }"));
+  assert.ok(produceSrc.includes("selectSceneEditingIntent(s, beatTypeById.get(s.beatId), idx)"));
+  assert.ok(produceSrc.includes("preferVideoForStock: true"));
+  assert.ok(produceSrc.includes("buildEntertainmentSoundScore({"));
+  assert.ok(produceSrc.includes("evaluateCreativeCommercialGate({"));
+  assert.ok(produceSrc.includes("integratedLufs: mastering.after.integratedLufs"));
+  assert.ok(produceSrc.includes("visualReport.creativeGate = creativeGate"));
+
+  // image-priority.ts forwarding
+  assert.ok(imgPrioritySrc.includes("prioritizeOriginalImages(shots, beatTypes, maxImages, excluded, opts)"));
+
+  // script generator + script jobs wiring
+  assert.ok(scriptSrc.includes("buildEntertainmentNarrativeGuidance("));
+  assert.ok(scriptSrc.includes("ENTERTAINMENT_REVIEWER_DIRECTIVES"));
+  assert.ok(scriptJobsSrc.includes("styleMode"));
 });

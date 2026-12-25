@@ -95,7 +95,8 @@ import type { ExecutableSequence } from "./sequence-intent";
 import { directSequenceScenes, sequenceDirectionFindings, sequenceShotsForSpan } from "./sequence-direction";
 import { directImpactScenes, hookStatus } from "./impact-direction";
 import { buildDocumentaryVisualBible } from "./niche-profiles";
-import { buildDocumentarySoundCues, buildSoundDesignDiagnostics, selectNicheMusicStyle } from "./sound-design";
+import { buildDocumentarySoundCues, buildEntertainmentSoundScore, buildSoundDesignDiagnostics, selectNicheMusicStyle, type EntertainmentSfxMap, type EntertainmentSoundScore } from "./sound-design";
+import { ENTERTAINMENT_MODE_TARGETS, evaluateCreativeCommercialGate, resolveDocumentaryVoiceId, selectSceneEditingIntent, type CreativeCommercialGateResult } from "./entertainment-mode";
 import { mitigateCameraMonotony, mitigatePostDirectionCamera } from "./cinematic-director";
 import { ProductionBudget, supabaseBudgetStore, type BudgetStore } from "./production-budget";
 import { getPricingConfig } from "@/lib/billing/pricing";
@@ -225,6 +226,17 @@ export type LongFormRuntime = {
    * Los preflights, estimaciones y auditorías de solo lectura nunca lo invocan.
    */
   visionReview?: PipelineVisionReviewer | null;
+  /**
+   * V6 Modo Entretenimiento & Cine (opt-in, default false):
+   * - Fuerza voz por defecto Brian (`nPczCjzI2devNBz1zQrb`) sin sustitución silenciosa ni voz clonada.
+   * - Protege `stock_video` frente a sobrescritura por imágenes y busca video real primero en `executeShot`.
+   * - Aplica `selectSceneEditingIntent`, `buildEntertainmentSoundScore` y `evaluateCreativeCommercialGate`.
+   */
+  entertainmentMode?: boolean;
+  /** URLs licenciadas opcionales para SFX (`riser`, `impact`, `sub_drop`, `whoosh`, `mystery_pulse`). */
+  sfxUrls?: EntertainmentSfxMap;
+  /** Confirma si título, miniatura y hook comparten la misma promesa narrativa (evaluado en el gate creativo). */
+  titleThumbnailHookAligned?: boolean;
 };
 
 export class LongFormReplayError extends Error {
@@ -320,7 +332,11 @@ export async function generateLongFormVideoFromScript({
   /** Snapshot CONFIRMADO (long_form_production_plan) — el worker ejecuta exactamente su estrategia y nunca excede su allocation. */
   plan: ProductionPlan;
   runtime?: LongFormRuntime;
-}): Promise<{ videoPath: string; deviations: number; spentUsd: number; reconciled: boolean; output: LongFormOutputState | null; thumbnailPath?: string; subtitlePath?: string }> {
+}): Promise<{ videoPath: string; deviations: number; spentUsd: number; reconciled: boolean; output: LongFormOutputState | null; thumbnailPath?: string; subtitlePath?: string; creativeGate?: CreativeCommercialGateResult }> {
+  const entertainmentMode = runtime.entertainmentMode === true;
+  const effectiveVoiceId = entertainmentMode
+    ? resolveDocumentaryVoiceId(runtime.voiceId, { forbidClonedOwnerVoice: true }).voiceId
+    : runtime.voiceId;
   const voiceCharacters = beats.reduce((sum, b) => sum + b.narration.length, 0);
   if (voiceCharacters !== plan.voiceCharacters) throw new LongFormScriptChangedError();
 
@@ -368,7 +384,7 @@ export async function generateLongFormVideoFromScript({
   if (!replayOnly && chosenFlux !== Boolean(runtime.fluxImages)) {
     throw new Error("La elección de imágenes de este documental no coincide con su plan confirmado. No se ha iniciado la generación.");
   }
-  const baseProviders = withChosenVoice(providers ?? resolveLongFormProviders("real"), runtime.voiceId, Boolean(providers));
+  const baseProviders = withChosenVoice(providers ?? resolveLongFormProviders("real"), effectiveVoiceId, Boolean(providers));
   // The plan pins Recraft or FLUX: the per-video provider replaces the environment's image provider (FAL_KEY checked
   // here, before narration or any reservation). Injected test providers must already carry that name.
   const chosenImage = chosenRecraft ? "recraft" : chosenFlux ? "flux" : null;
@@ -505,14 +521,14 @@ export async function generateLongFormVideoFromScript({
       ? (voiceProvider, beat, lang) =>
           loadProductionCachedBeatNarration(supabase, voiceProvider.name, beat, lang, {
             videoId: requestId,
-            voiceIdentity: getVoiceIdentity(lang === "en" ? "en" : "es", runtime.voiceId),
+            voiceIdentity: getVoiceIdentity(lang === "en" ? "en" : "es", effectiveVoiceId),
           })
       : null) ??
     ((voiceProvider, beat, lang) =>
       synthesizeBeatNarrationProductionCached(supabase, voiceProvider, beat, lang, {
         ledger: paidCalls.ledger,
         videoId: requestId,
-        voiceIdentity: getVoiceIdentity(lang === "en" ? "en" : "es", runtime.voiceId),
+        voiceIdentity: getVoiceIdentity(lang === "en" ? "en" : "es", effectiveVoiceId),
         ...(ttsBudgetGuard ? { costGuard: ttsBudgetGuard } : {}),
       }));
   let synthesized = 0;
@@ -579,12 +595,22 @@ export async function generateLongFormVideoFromScript({
     ...(materialTextShots ? { promoteToText: materialTextShots } : {}),
   };
   const allShots = timeline.beats.flatMap((b) => b.shots);
+  const beatTypeById = new Map(beats.map((b) => [b.id, b.type as BeatType]));
   // Recraft-first plans (image-priority.ts): the worker re-applies the SAME prioritization to the real-duration shots,
   // capped at the images the plan confirmed. Plans without `imagePriority` keep the strategy cycle exactly as before.
   const allocated = plan.imagePriority?.version === RECRAFT_PRIORITY_VERSION
-    ? allocateWithImagePriority(allShots, new Map(beats.map((b) => [b.id, b.type as BeatType])), plan.imagePriority.plannedImages,
-      (s) => allocateShotTypes(s, timeline.durationSeconds, limits)).allocation
+    ? allocateWithImagePriority(allShots, beatTypeById, plan.imagePriority.plannedImages,
+      (s) => allocateShotTypes(s, timeline.durationSeconds, limits),
+      { preserveMovingVideo: entertainmentMode }).allocation
     : allocateShotTypes(allShots, timeline.durationSeconds, limits);
+  const editingPlans = entertainmentMode
+    ? allocated.shots.map((s, idx) => selectSceneEditingIntent(s, beatTypeById.get(s.beatId), idx))
+    : undefined;
+  if (editingPlans) {
+    console.info(
+      `[atomivid:long-form:produce] ${requestId} — modo entretenimiento activo: voz=${effectiveVoiceId}, escenasVideoPreferido=${editingPlans.filter((p) => p.preferVideo).length}/${editingPlans.length}`,
+    );
+  }
   if (plannedShotCounts && allShots.length !== plan.shotCount && !replayOnly) {
     // Nunca en silencio: la duración real narrada no permitió respetar el
     // número de escenas confirmado (queda registrado en el presupuesto).
@@ -721,6 +747,7 @@ export async function generateLongFormVideoFromScript({
         ...(visualBible ? { visualBible, beatEmotionalTone } : {}),
         ...(gapFillBudget ? { gapFill: gapFillBudget } : {}),
         ...(visionReview ? { visionReview } : {}),
+        ...(entertainmentMode && (editingPlans?.[index]?.preferVideo ?? true) ? { preferVideoForStock: true } : {}),
       },
       aiVideoLedger,
     );
@@ -927,32 +954,47 @@ export async function generateLongFormVideoFromScript({
     );
     musicUrl = (await uploadArtifact(`${artifactPrefix}/music.${music.extension}`, music.audioBuffer, music.mimeType)).url;
   }
+  const soundBeats = timeline.beats.map((tb) => {
+    const rawTension = (tb as { tension?: unknown }).tension;
+    const tension =
+      rawTension === "rise" || rawTension === "release" || rawTension === "reflection"
+        ? rawTension
+        : undefined;
+    return {
+      id: tb.id,
+      startSeconds: tb.startTargetSec,
+      endSeconds: tb.endTargetSec,
+      type: tb.type,
+      emotionalTone: tb.emotionalTone,
+      ...(tension ? { tension } : {}),
+    };
+  });
+  let entertainmentSound: EntertainmentSoundScore | undefined;
   const resolvedSoundCues =
     runtime.soundCues ??
     (anchored && musicUrl
-      ? buildDocumentarySoundCues({
-          musicUrl,
-          durationSeconds: finalDurationSeconds,
-          sourceDurationSeconds: musicSourceDurationSeconds,
-          topic,
-          beats: timeline.beats.map((tb) => {
-            const rawTension = (tb as { tension?: unknown }).tension;
-            const tension =
-              rawTension === "rise" || rawTension === "release" || rawTension === "reflection"
-                ? rawTension
-                : undefined;
-            return {
-              id: tb.id,
-              startSeconds: tb.startTargetSec,
-              endSeconds: tb.endTargetSec,
-              type: tb.type,
-              emotionalTone: tb.emotionalTone,
-              ...(tension ? { tension } : {}),
-            };
-          }),
-        })
+      ? entertainmentMode
+        ? (entertainmentSound = buildEntertainmentSoundScore({
+            musicUrl,
+            durationSeconds: finalDurationSeconds,
+            sourceDurationSeconds: musicSourceDurationSeconds,
+            topic,
+            beats: soundBeats,
+            sfxUrls: runtime.sfxUrls,
+          })).cues
+        : buildDocumentarySoundCues({
+            musicUrl,
+            durationSeconds: finalDurationSeconds,
+            sourceDurationSeconds: musicSourceDurationSeconds,
+            topic,
+            beats: soundBeats,
+          })
       : undefined);
-  if (resolvedSoundCues && resolvedSoundCues.length > 0) {
+  if (entertainmentSound) {
+    console.info(
+      `[atomivid:long-form:produce] ${requestId} — partitura entretenimiento: ${entertainmentSound.diagnostics.arcCount} arcos, sfx=${entertainmentSound.diagnostics.effectCueCount}, silencios=${entertainmentSound.diagnostics.dramaticSilenceCount} (${entertainmentSound.diagnostics.dramaticSilenceSeconds}s)`,
+    );
+  } else if (resolvedSoundCues && resolvedSoundCues.length > 0) {
     const soundDiag = buildSoundDesignDiagnostics(resolvedSoundCues, finalDurationSeconds);
     if (!soundDiag.continuousCoverage || soundDiag.abruptPivotCount > 0) {
       console.warn(
@@ -963,6 +1005,76 @@ export async function generateLongFormVideoFromScript({
         `[atomivid:long-form:produce] ${requestId} — diseño sonoro verificado: ${soundDiag.arcCount} arcos, deltaMax=${soundDiag.maxGainDelta}, startsUnicos=${soundDiag.distinctSourceStarts}`,
       );
     }
+  }
+
+  // Gate creativo/comercial V6 (solo modo entretenimiento): separado del PASS técnico.
+  // REGLA INNEGOCIABLE: solo `stock_video`/`ai_video` suman `trueMotionSeconds`;
+  // `ken_burns_image` y `generated_placeholder` suman `presentationMotionSeconds`.
+  const computeCreativeGate = (measuredAudio: { integratedLufs: number | null; truePeakDbtp: number | null }): CreativeCommercialGateResult => {
+    const openingCap = Math.min(ENTERTAINMENT_MODE_TARGETS.openingShowcaseSeconds, finalDurationSeconds);
+    let trueMotionSeconds = 0;
+    let presentationMotionSeconds = 0;
+    let staticSeconds = 0;
+    let cardSeconds = 0;
+    let openingTrueMotionSeconds = 0;
+    for (let i = 0; i < allocated.shots.length; i++) {
+      const sh = allocated.shots[i];
+      const ex = executions[i];
+      const dur = Math.max(0, sh.endSec - sh.startSec);
+      const isVideo = ex?.asset.kind === "media" && ex.asset.mediaType === "video";
+      const isCard = ex?.asset.kind === "graphic";
+      if (isVideo) {
+        trueMotionSeconds += dur;
+        const overlap = Math.max(0, Math.min(sh.endSec, openingCap) - Math.max(sh.startSec, 0));
+        openingTrueMotionSeconds += overlap;
+      } else if (isCard) {
+        cardSeconds += dur;
+        staticSeconds += dur;
+      } else {
+        presentationMotionSeconds += dur;
+      }
+    }
+    const curiosityEventCount = beats.reduce((sum, b) => {
+      const isTurn = b.type === "hook" || b.type === "twist" || b.type === "insight" || b.type === "payoff";
+      const hasQuestion = /[¿?]/.test(b.narration);
+      return sum + (isTurn ? 1 : 0) + (!isTurn && hasQuestion ? 1 : 0);
+    }, 0);
+    const effectCueCount = entertainmentSound?.diagnostics.effectCueCount ?? (resolvedSoundCues?.filter((c) => c.role === "effect").length ?? 0);
+    const dramaticSilenceCount = entertainmentSound?.diagnostics.dramaticSilenceCount ?? 0;
+    return evaluateCreativeCommercialGate({
+      technicalPass: true,
+      durationSeconds: finalDurationSeconds,
+      trueMotionSeconds,
+      presentationMotionSeconds,
+      staticSeconds,
+      cardSeconds,
+      openingTrueMotionSeconds,
+      openingDurationSeconds: openingCap,
+      uniqueAssetCount: visualReport.summary.uniqueAssets,
+      totalVisualSceneCount: visualReport.summary.mediaScenes,
+      openingNarration: (beats[0]?.narration ?? "").slice(0, 220),
+      title: topic,
+      titleThumbnailHookAligned: runtime.titleThumbnailHookAligned ?? false,
+      curiosityEventCount,
+      scenesWithIntentCount: editingPlans?.length ?? 0,
+      totalSceneCount: allocated.shots.length,
+      voiceId: resolvedProviders.voiceProvider.voiceId ?? effectiveVoiceId ?? "",
+      integratedLufs: measuredAudio.integratedLufs,
+      truePeakDbtp: measuredAudio.truePeakDbtp,
+      effectCueCount,
+      dramaticSilenceCount,
+    });
+  };
+  let creativeGate: CreativeCommercialGateResult | undefined;
+  if (entertainmentMode) {
+    creativeGate = computeCreativeGate({ integratedLufs: null, truePeakDbtp: null });
+    visualReport.creativeGate = creativeGate;
+    await saveReport(visualReport).catch((err) => {
+      console.warn(`[atomivid:long-form:produce] ${requestId} — no se pudo actualizar creativeGate pre-render:`, err instanceof Error ? err.message : err);
+    });
+    console.info(
+      `[atomivid:long-form:produce] ${requestId} — gate creativo pre-render: ${creativeGate.verdict} (TRUE_MOTION=${(creativeGate.metrics.trueMotionShare * 100).toFixed(1)}%, apertura=${(creativeGate.metrics.openingTrueMotionShare * 100).toFixed(1)}%)`,
+    );
   }
 
   storageBytes += timeline.audioBuffer.byteLength;
@@ -1031,6 +1143,16 @@ export async function generateLongFormVideoFromScript({
     const mastering = await keepAlive()(() => masterLongFormAudio(rawOutputPath, masteredPath));
     outputPath = masteredPath;
     console.log("[atomivid:long-form:produce] masterización de loudness", JSON.stringify({ requestId, target: LOUDNESS_TARGET, ...mastering }));
+    if (entertainmentMode) {
+      creativeGate = computeCreativeGate({
+        integratedLufs: mastering.after.integratedLufs,
+        truePeakDbtp: mastering.after.truePeakDbtp,
+      });
+      visualReport.creativeGate = creativeGate;
+      await saveReport(visualReport).catch((err) => {
+        console.warn(`[atomivid:long-form:produce] ${requestId} — no se pudo actualizar creativeGate post-master:`, err instanceof Error ? err.message : err);
+      });
+    }
   } catch (err) {
     console.warn(
       `[atomivid:long-form:produce] ${requestId} — no se pudo masterizar el loudness (¿falta ffmpeg?), se sube sin normalizar:`,
@@ -1164,7 +1286,7 @@ export async function generateLongFormVideoFromScript({
       });
   }
 
-  return { videoPath, deviations, spentUsd, reconciled: false, output: outputState, thumbnailPath, subtitlePath };
+  return { videoPath, deviations, spentUsd, reconciled: false, output: outputState, thumbnailPath, subtitlePath, ...(creativeGate ? { creativeGate } : {}) };
 }
 
 /** Mismo patrón que generate-video.ts (Shorts): sube al bucket privado y firma una URL de corta duración para que este mismo proceso (Remotion) pueda leerla. */

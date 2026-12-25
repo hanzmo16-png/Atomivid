@@ -5,27 +5,59 @@
  *   ENTRETENER PRIMERO · INFORMAR COMO COMPLEMENTO · MONETIZAR COMO OBJETIVO COMERCIAL.
  *
  * Qué agrega sin alterar flujos legacy ni planes ya confirmados:
- * 1. Voz oficial de referencia de documentales (`THERMOPYLAE_VOICE_REFERENCE`,
- *    localizada en `DECISIONS.md:362`, `src/lib/video/reel-voices.ts:15` y
- *    `scripts/long-form-voice-meta.ts:3` — "David - Audiobook & Documentary").
- *    Excluye la voz clonada del propietario como default documental.
+ * 1. Voz oficial de referencia en modo entretenimiento: **Brian** (`BRIAN_VOICE_REFERENCE`,
+ *    `nPczCjzI2devNBz1zQrb`, ElevenLabs premade multilingüe — verificada en
+ *    `src/lib/podcast/v3/wizard.ts:154` y `src/lib/audio-studio/model.ts:71,80`).
+ *    Decisión explícita del propietario: **NO** usar David (`THERMOPYLAE_VOICE_REFERENCE`)
+ *    ni la voz clonada del propietario (`CeFSZuaHs4SxcBxb9nCr`) como default documental.
+ *    Nunca sustituye a Brian en silencio.
  * 2. Directrices de guion y revisión orientadas a retención, curiosidad,
- *    tensión, revelaciones cada 30–60 s y alineación título/miniatura/apertura,
+ *    tensión, revelaciones cada 30–60 s y alineación título/miniatura/apertura
+ *    (incorporando patrones de LEMMiNO, Melodysheep, OutlierKit 2026 y VIDITO),
  *    manteniendo honestidad epistémica (especulaciones marcadas como hipótesis,
  *    nunca presentadas como hechos demostrados).
  * 3. Inteligencia de edición (`selectSceneEditingIntent`) por intención narrativa.
  * 4. Gate creativo y comercial (`evaluateCreativeCommercialGate`), separado del
  *    gate técnico: un MP4 técnicamente válido NO queda aprobado comercialmente
  *    si parece una presentación de fotos estáticas (`TRUE_MOTION < 60%`).
- * 5. Estimador transparente de costos para muestra de 3 min y producción de 30 min.
+ * 5. Estimador transparente de costos reales (incluyendo cómputo de render y contingencia)
+ *    para muestra de 3 min y producción de 30 min.
  */
 import type { BeatType, Shot } from "./types";
 
-/** Voz exacta utilizada en el video de los 300 espartanos / Batalla de las Termópilas (`video-004-thermopylae`). */
+/**
+ * Voz oficial elegida por Hans para nuevas producciones de entretenimiento en español:
+ * Brian de ElevenLabs (`premade` multilingüe, base inglesa, timbre profundo y cálido).
+ * Verificada en `src/lib/podcast/v3/wizard.ts:154` (episodio cfe92253) y
+ * `src/lib/audio-studio/model.ts:71,80`.
+ */
+export const BRIAN_VOICE_REFERENCE = {
+  voiceId: "nPczCjzI2devNBz1zQrb",
+  label: "Brian",
+  category: "premade",
+  sourceRef: "src/lib/podcast/v3/wizard.ts:154, src/lib/audio-studio/model.ts:71,80",
+  nativeLanguage: "en",
+  multilingual: true,
+  modelId: "eleven_multilingual_v2",
+  settings: {
+    stability: 0.45,
+    similarity_boost: 0.75,
+    style: 0.2,
+    use_speaker_boost: true,
+    speed: 1.0,
+  },
+  /** Voz clonada del propietario: PROHIBIDA como voz por defecto en nuevos documentales. */
+  clonedVoiceForbiddenAsDefault: "CeFSZuaHs4SxcBxb9nCr",
+} as const;
+
+/**
+ * Nota histórica: voz usada en el video de los 300 espartanos (`video-004-thermopylae`).
+ * NO es el default actual (Hans seleccionó expresamente a **Brian**, `BRIAN_VOICE_REFERENCE`).
+ */
 export const THERMOPYLAE_VOICE_REFERENCE = {
   voiceId: "cCYjmrGZaI86GUJ7F2Nn",
   label: "David - Audiobook & Documentary",
-  sourceRef: "video-004-thermopylae (DECISIONS.md:362, scripts/long-form-voice-meta.ts:3)",
+  sourceRef: "video-004-thermopylae (DECISIONS.md:362, src/lib/video/reel-voices.ts:15)",
   nativeLanguage: "en",
   modelId: "eleven_multilingual_v2",
   settings: {
@@ -35,7 +67,6 @@ export const THERMOPYLAE_VOICE_REFERENCE = {
     use_speaker_boost: true,
     speed: 1.0,
   },
-  /** Voz clonada del propietario: NO usar como voz por defecto en nuevos documentales. */
   clonedVoiceForbiddenAsDefault: "CeFSZuaHs4SxcBxb9nCr",
 } as const;
 
@@ -85,28 +116,29 @@ export type SceneEditingPlan = {
 
 /**
  * Directrices de escritura para modo entretenimiento (`styleMode: "entertainment"`).
- * Reemplaza el tono enciclopédico/académico por narrativa cinematográfica de misterio y retención,
- * manteniendo rigor epistémico: la ciencia y la historia son punto de partida; las hipótesis
- * y escenarios especulativos se marcan claramente como posibilidades, nunca como hechos.
+ * Reemplaza el tono enciclopédico/académico por narrativa cinematográfica de misterio y retención
+ * (patrones verificados de LEMMiNO, Melodysheep, OutlierKit 2026 y VIDITO), manteniendo rigor
+ * epistémico: la ciencia y la historia son punto de partida; las hipótesis y escenarios
+ * especulativos se marcan claramente como posibilidades, nunca como hechos.
  */
 export const ENTERTAINMENT_WRITER_DIRECTIVES = `MODO ENTRETENIMIENTO Y CINE (PRIORIDAD COMERCIAL DE YOUTUBE):
 Objetivo: entretener primero, informar como complemento y maximizar retención, curiosidad, engagement y suscripciones.
 NO escribas una clase académica ni una entrada de enciclopedia. Escribe una experiencia cinematográfica que genere emoción, misterio, tensión y sorpresa.
 
-REGLAS NARRATIVAS OBLIGATORIAS:
-1. GANCHO 0–5 s: abre en frío con una pregunta perturbadora, paradoja o escena intensa que el espectador NECESITE resolver (ej. «¿Y si la primera señal de una civilización extraterrestre ya hubiera pasado frente a nosotros y nadie hubiera sabido reconocerla?»). Prohibidos saludos, definiciones lentas o introducciones de libro de texto.
-2. PROMESA ALINEADA: título, miniatura y primeros 15 segundos responden a la MISMA promesa narrativa.
-3. BUCLES DE CURIOSIDAD CADA 30–60 s: introduce una nueva pregunta, pista, contradicción, revelación parcial o cambio de perspectiva aproximadamente cada 30–60 segundos (cuando la historia lo permita), escalando la tensión sin rellenar ni repetir.
-4. ESCALADA EN ACTOS: abre fuerte → profundiza el misterio con evidencia real → presenta hipótesis rivales → rompe la suposición del espectador con un giro respaldado → entrega un cierre satisfactorio que deje viva la curiosidad hacia el próximo enigma.
+REGLAS NARRATIVAS OBLIGATORIAS (REFERENCIAS: LEMMiNO · Melodysheep · OutlierKit 2026 · VIDITO):
+1. GANCHO 0–5 s (SIN INTRO NI SALUDO): abre en frío con una pregunta perturbadora, paradoja o escena intensa que el espectador NECESITE resolver (ej. «¿Y si la primera señal de una civilización extraterrestre ya hubiera pasado frente a nosotros y nadie hubiera sabido reconocerla?»). Prohibidos saludos, logos, definiciones lentas o introducciones de libro de texto.
+2. PROMESA ALINEADA: título, miniatura y primeros 15 segundos responden a la MISMA promesa narrativa — el pago final debe responder exactamente esa pregunta.
+3. BUCLES DE CURIOSIDAD CADA 30–60 s (ESTRUCTURA NOVELA DE MISTERIO): cada bloque responde una pregunta parcial y abre otra mayor inmediatamente (giro, pista, contradicción o cambio de perspectiva cada 30–60 s). En videos largos (>8 min), inserta un re-hook fuerte alrededor del minuto 3:00 y prepara cortes naturales aptos para mid-rolls.
+4. ESCALADA EN ACTOS: abre fuerte → profundiza el misterio con evidencia real → presenta hipótesis rivales → rompe la suposición del espectador con un giro respaldado → entrega un cierre impactante con 1 CTA específico hacia el próximo enigma del canal (nunca un cierre genérico).
 5. HONESTIDAD EPISTÉMICA SIN ABURRIR: usa ciencia, historia y hechos documentados como trampolín para explorar hipótesis, posibilidades y escenarios especulativos — SIEMPRE distinguiendo con lenguaje natural qué está demostrado y qué es una hipótesis o posibilidad («¿y si...?», «una hipótesis plantea...», «la evidencia aún no confirma...»). Nunca vendas especulación como hecho probado.
-6. RITMO PARA EL OÍDO: alterna frases cortas de impacto con pausas implícitas antes de revelaciones clave. Escribe con energía cinematográfica, nunca monótona ni burocrática.
-7. VISUALES DINÁMICOS: al describir escenas visuales, prioriza acción física real, atmósfera en movimiento, cambios de escala, iluminación dramática y profundidad cinematográfica (evita pedir «una foto fija de...» o «un gráfico aburrido»).`;
+6. RITMO PARA EL OÍDO Y SILENCIOS DRAMÁTICOS: alterna frases cortas de impacto con pausas implícitas antes de revelaciones clave. Escribe con energía cinematográfica, emoción humana y lenguaje directo — nunca monótono ni burocrático.
+7. VISUALES DINÁMICOS (CERO DIAPOSITIVAS): al describir escenas visuales, prioriza acción física real, atmósfera en movimiento, cambios de escala cinematográficos, iluminación dramática y profundidad (evita pedir «una foto fija de...» o «un gráfico aburrido»).`;
 
 export const ENTERTAINMENT_REVIEWER_DIRECTIVES = `CRITERIOS DE REVISIÓN MODO ENTRETENIMIENTO:
 Evalúa contra la NARRACIÓN REAL:
-1. ¿Los primeros 5 segundos abren con curiosidad, misterio o tensión real (sin tono académico ni relleno)?
-2. ¿Existen nuevos ganchos, preguntas, pistas o revelaciones parciales aproximadamente cada 30–60 segundos?
-3. ¿El cierre satisface la pregunta central pero deja una curiosidad abierta que invite a seguir viendo el canal?
+1. ¿Los primeros 5 segundos abren con curiosidad, misterio o tensión real (sin tono académico, saludo ni relleno)?
+2. ¿Existen nuevos ganchos, preguntas, pistas o revelaciones parciales aproximadamente cada 30–60 segundos (y re-hook ~3:00 si dura >= 8 min)?
+3. ¿El cierre satisface la pregunta central pero deja una curiosidad abierta que invite a seguir viendo el canal (con 1 CTA específico)?
 4. ¿Las hipótesis y escenarios especulativos están claramente diferenciados de los hechos documentados (sin falsificar evidencia)?
 5. ¿El título y la promesa del hook coinciden y despiertan clic legítimo (sin clickbait engañoso)?
 Rechaza como blocking un guion que suene a clase universitaria, lista de datos plana o enciclopedia sin tensión narrativa.`;
@@ -123,26 +155,36 @@ export function buildEntertainmentNarrativeGuidance(topic: string, durationMinut
 }
 
 /**
- * Resuelve si una voz es válida como voz por defecto de un nuevo documental.
- * Nunca selecciona silenciosamente la voz clonada del propietario.
+ * Resuelve la voz de un nuevo documental en modo entretenimiento.
+ * - Default innegociable: **Brian** (`BRIAN_VOICE_REFERENCE.voiceId` = `nPczCjzI2devNBz1zQrb`).
+ * - Nunca selecciona silenciosamente la voz clonada del propietario ni sustituye a Brian por otra voz.
  */
-export function resolveDocumentaryVoiceId(requestedVoiceId?: string | null): {
+export function resolveDocumentaryVoiceId(
+  requestedVoiceId?: string | null,
+  opts: { forbidClonedOwnerVoice?: boolean } = {},
+): {
   voiceId: string;
-  source: "thermopylae_reference" | "explicit_override";
+  source: "brian_reference" | "explicit_override";
   isClonedOwnerVoice: boolean;
 } {
   const trimmed = requestedVoiceId?.trim();
   if (!trimmed) {
     return {
-      voiceId: THERMOPYLAE_VOICE_REFERENCE.voiceId,
-      source: "thermopylae_reference",
+      voiceId: BRIAN_VOICE_REFERENCE.voiceId,
+      source: "brian_reference",
       isClonedOwnerVoice: false,
     };
+  }
+  const isClonedOwnerVoice = trimmed === BRIAN_VOICE_REFERENCE.clonedVoiceForbiddenAsDefault;
+  if (isClonedOwnerVoice && opts.forbidClonedOwnerVoice) {
+    throw new Error(
+      `La voz clonada del propietario (${trimmed}) está deshabilitada para modo entretenimiento. Usa Brian (${BRIAN_VOICE_REFERENCE.voiceId}) o elige otra voz explícitamente autorizada.`,
+    );
   }
   return {
     voiceId: trimmed,
     source: "explicit_override",
-    isClonedOwnerVoice: trimmed === THERMOPYLAE_VOICE_REFERENCE.clonedVoiceForbiddenAsDefault,
+    isClonedOwnerVoice,
   };
 }
 
@@ -369,8 +411,8 @@ export function evaluateCreativeCommercialGate(input: CreativeCommercialGateInpu
     blockers.push(`Demasiado tiempo en imágenes completamente estáticas (${(staticShare * 100).toFixed(1)}% > 5%).`);
   }
 
-  // 5. Voz y mezcla de audio (voz Termópilas/externa, LUFS, SFX y silencios dramáticos)
-  const forbiddenCloned = !input.allowClonedOwnerVoice && input.voiceId === THERMOPYLAE_VOICE_REFERENCE.clonedVoiceForbiddenAsDefault;
+  // 5. Voz y mezcla de audio (Brian/externa, LUFS, SFX y silencios dramáticos)
+  const forbiddenCloned = !input.allowClonedOwnerVoice && input.voiceId === BRIAN_VOICE_REFERENCE.clonedVoiceForbiddenAsDefault;
   const lufsOk =
     input.integratedLufs !== null &&
     input.integratedLufs >= ENTERTAINMENT_MODE_TARGETS.targetLufsMin &&
@@ -384,7 +426,7 @@ export function evaluateCreativeCommercialGate(input: CreativeCommercialGateInpu
   if (input.effectCueCount > 0) voiceAudioScore += 20;
   if (input.dramaticSilenceCount > 0) voiceAudioScore += 15;
   if (forbiddenCloned) {
-    blockers.push(`Voz clonada del propietario (${input.voiceId}) usada como default documental; usar referencia Termópilas (${THERMOPYLAE_VOICE_REFERENCE.voiceId}).`);
+    blockers.push(`Voz clonada del propietario (${input.voiceId}) usada como default documental; usar Brian (${BRIAN_VOICE_REFERENCE.voiceId}).`);
   }
   if (!lufsOk || !peakOk) {
     blockers.push(`Mezcla de audio fuera de estándar YouTube (LUFS=${input.integratedLufs ?? "sin medir"}, TP=${input.truePeakDbtp ?? "sin medir"} dBTP).`);
@@ -467,35 +509,55 @@ export type EntertainmentCostEstimate = {
   recraftHeroStillsCount: number;
   recraftStillsUsd: number;
   musicAndSfxUsd: number;
+  /** Cómputo estimado de GitHub Actions Linux para render real (`$0.006`/min). */
   renderInfraUsd: number;
+  /** Techo técnico de render si se agotan 3 intentos completos con timeout máximo de su tramo. */
+  renderTimeoutCeilingUsd: number;
   totalEstimatedUsd: number;
+  contingencyPct: number;
+  contingencyUsd: number;
+  totalWithContingencyUsd: number;
   targetTrueMotionShare: number;
 };
 
-/** Estimador transparente basado en las tarifas reales observadas en `2039d475` y Runway/Veo configurados. */
+/** Estimador transparente basado en las tarifas reales observadas en `2039d475`, `src/lib/billing/pricing.ts` y Runway/Veo configurados. */
 export function estimateEntertainmentProductionCost(input: {
   durationMinutes: number;
   label: string;
   includeScript: boolean;
   aiVideoClipsCount: number;
-  /** Tarifa conservadora por clip de 5 s de Runway/Veo (USD). */
+  /** Tarifa conservadora por clip de 5 s de Runway ($0.50) o 8 s de Veo ($0.96). */
   aiVideoClipUsd?: number;
   recraftHeroStillsCount: number;
-  /** Tarifa real observada de Recraft V4 en fal.ai (USD 0.035/imagen en `2039d475`). */
+  /** Tarifa real observada de Recraft V4 en fal.ai (USD 0.035/imagen en `2039d475`; conservadora USD 0.04). */
   recraftImageUsd?: number;
   /** Tarifa real observada de ElevenLabs (`USD 5.3419` / 31.5 min ≈ `USD 0.17`/min). */
   elevenLabsUsdPerMin?: number;
-  /** Estimado de Anthropic por minuto (~`USD 1.30` / 30 min = `USD 0.043`/min; mín. `USD 0.18` para muestra corta). */
+  /** Tarifa de cómputo de render por minuto (`PRICING_RENDER_USD_PER_MINUTE`, default `$0.006`/min). */
+  renderUsdPerMin?: number;
+  /** Minutos esperados del runner para renderizar (si se omite, `Math.max(12, Math.round(durationMinutes * 5))`). */
+  expectedRenderJobMinutes?: number;
+  /** Contingencia porcentual recomendada (default 25%). */
+  contingencyPct?: number;
   targetTrueMotionShare?: number;
 }): EntertainmentCostEstimate {
   const aiClipUsd = input.aiVideoClipUsd ?? 0.5;
   const imgUsd = input.recraftImageUsd ?? 0.035;
   const elPerMin = input.elevenLabsUsdPerMin ?? 0.17;
+  const renderRate = input.renderUsdPerMin ?? 0.006;
+  const durationSeconds = input.durationMinutes * 60;
+  const jobTimeoutMin = durationSeconds <= 300 ? 45 : durationSeconds <= 600 ? 90 : durationSeconds <= 1200 ? 180 : 330;
+  const expectedJobMin = input.expectedRenderJobMinutes ?? Math.max(12, Math.round(input.durationMinutes * 5));
   const scriptUsd = input.includeScript ? round4(Math.max(0.18, input.durationMinutes * 0.045)) : 0;
   const voiceUsd = round4(input.durationMinutes * elPerMin);
   const aiVideoUsd = round4(input.aiVideoClipsCount * aiClipUsd);
   const stillsUsd = round4(input.recraftHeroStillsCount * imgUsd);
-  const totalEstimatedUsd = round4(scriptUsd + voiceUsd + aiVideoUsd + stillsUsd);
+  const renderInfraUsd = round4(expectedJobMin * renderRate);
+  const renderTimeoutCeilingUsd = round4(3 * jobTimeoutMin * renderRate);
+  const totalEstimatedUsd = round4(scriptUsd + voiceUsd + aiVideoUsd + stillsUsd + renderInfraUsd);
+  const contingencyPct = input.contingencyPct ?? 25;
+  const contingencyUsd = round4(totalEstimatedUsd * (contingencyPct / 100));
+  const totalWithContingencyUsd = round4(totalEstimatedUsd + contingencyUsd);
   return {
     durationMinutes: input.durationMinutes,
     label: input.label,
@@ -507,8 +569,12 @@ export function estimateEntertainmentProductionCost(input: {
     recraftHeroStillsCount: input.recraftHeroStillsCount,
     recraftStillsUsd: stillsUsd,
     musicAndSfxUsd: 0,
-    renderInfraUsd: 0,
+    renderInfraUsd,
+    renderTimeoutCeilingUsd,
     totalEstimatedUsd,
+    contingencyPct,
+    contingencyUsd,
+    totalWithContingencyUsd,
     targetTrueMotionShare: input.targetTrueMotionShare ?? 0.65,
   };
 }

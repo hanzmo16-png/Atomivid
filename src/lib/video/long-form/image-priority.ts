@@ -110,12 +110,12 @@ export function prioritizeOriginalImages<T extends Shot>(shots: T[], beatTypes: 
  * scenes instead of being lost. Bounded and deterministic. Returns the allocator's result and the final counts.
  */
 export function allocateWithImagePriority<T extends Shot, A extends { shots: (T & { type: string })[] }>(shots: T[], beatTypes: ReadonlyMap<string, BeatType>,
-  maxImages: number, allocate: (shots: T[]) => A): { allocation: A; opening: number; keyMoments: number; protectedScenes: number } {
+  maxImages: number, allocate: (shots: T[]) => A, opts: { preserveMovingVideo?: boolean } = {}): { allocation: A; opening: number; keyMoments: number; protectedScenes: number } {
   const excluded = new Set<string>();
-  let result = allocate(prioritizeOriginalImages(shots, beatTypes, maxImages).shots);
-  let protectedScenes = prioritizeOriginalImages(shots, beatTypes, maxImages).protectedScenes;
+  let result = allocate(prioritizeOriginalImages(shots, beatTypes, maxImages, excluded, opts).shots);
+  let protectedScenes = prioritizeOriginalImages(shots, beatTypes, maxImages, excluded, opts).protectedScenes;
   for (let round = 0; round < 5; round++) {
-    const prioritized = prioritizeOriginalImages(shots, beatTypes, maxImages, excluded);
+    const prioritized = prioritizeOriginalImages(shots, beatTypes, maxImages, excluded, opts);
     protectedScenes = prioritized.protectedScenes;
     result = allocate(prioritized.shots);
     const wanted = new Set(prioritized.shots.filter((s) => s.type === "generated_placeholder").map((s) => s.id));

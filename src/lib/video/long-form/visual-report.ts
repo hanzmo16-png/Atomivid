@@ -17,6 +17,7 @@ import type { Shot, ShotType } from "./types";
 import { cinematicQa, directCinematic, type CinematicDecision, type CinematicQa } from "./cinematic-director";
 import { usesVisualIdentity } from "./production-plan-types";
 import { personSubstitute } from "./stock-selection";
+import type { CreativeCommercialGateResult } from "./entertainment-mode";
 
 export const OPENING_WINDOW_SECONDS = 60;
 
@@ -104,6 +105,8 @@ export type VisualReport = {
   limitations: string[];
   /** Solo planes v4: decisión del Cinematic Director por escena y su QA (mide; nunca cambia un recurso ni gasta). */
   cinematic?: { scenes: (CinematicDecision & { shotId: string })[]; qa: CinematicQa };
+  /** Modo entretenimiento V6: dictamen creativo/comercial separado del PASS técnico. */
+  creativeGate?: CreativeCommercialGateResult;
 };
 
 function round2(n: number): number {
@@ -364,6 +367,7 @@ export function buildVisualReport(input: {
     pipeline,
     generatedAtIso: new Date((input.now ?? Date.now)()).toISOString(),
     ...(cinematic ? { cinematic } : {}),
+    ...(input.creativeGate ? { creativeGate: input.creativeGate } : {}),
     scenes,
     summary: {
       scenes: scenes.length,
