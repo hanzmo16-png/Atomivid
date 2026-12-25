@@ -41,7 +41,7 @@ jobs:
             sudo apt-get update && sudo apt-get install -y ffmpeg
           fi
       - name: TypeScript check (full repo)
-        run: npx tsc --noEmit
+        run: npx next typegen && npx tsc --noEmit
       - name: Run 3-minute real sample (Brian + Runway + multi-track cinema soundtrack)
         run: npx tsx scripts/v6-entertainment-sample.ts
         env:
