@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "preflight | start-script | inspect-and-confirm | prepare-curation | bootstrap-recraft-style | audit-output | revoke-flagged | recover-3to4 | recover-4to5 | recover-5to6"
+        description: "preflight | start-script | inspect-and-confirm | prepare-curation | bootstrap-recraft-style | audit-output | revoke-flagged | recover-3to4 | recover-4to5 | recover-5to6 | recover-6to7"
         required: true
         type: choice
         options:
@@ -21,6 +21,7 @@ on:
           - recover-3to4
           - recover-4to5
           - recover-5to6
+          - recover-6to7
       job_id:
         description: "documentary_script_jobs.id (for inspect-and-confirm)"
         required: false
@@ -669,9 +670,10 @@ jobs:
             `);
           '
           npx tsx .tmp-recover-4to5.ts
-      - name: Run scoped recover-5to6 (2039d475 only, USD 0 extra images)
-        if: inputs.mode == 'recover-5to6'
+      - name: Run scoped recover-5to6 / recover-6to7 (2039d475 only, USD 0 extra images)
+        if: inputs.mode == 'recover-5to6' || inputs.mode == 'recover-6to7'
         env:
+          CERT_MODE: ${{ inputs.mode }}
           CERT_REQUEST_ID: ${{ inputs.request_id }}
           CERT_EXECUTE: ${{ inputs.execute }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -808,7 +810,9 @@ jobs:
                 notice("v6-black-detail", { shot813, shot911, rec911: rec911 ? { st: rec911.status, prov: rec911.provider, srcId: rec911.sourceId, url: String(rec911.canonicalUrl || "").slice(0, 80) } : null, lum911 });
                 notice("v6-r6-check", { status: row.status, attempts: row.render_attempts, committedUsd, nonCommittedCount: nonCommitted.length, completedV2, startedCount, activeBad });
                 if (process.env.CERT_EXECUTE !== "true") return;
-                if (row.status !== "failed" || row.render_attempts !== 5) throw new Error("CAS guard refused: " + row.status + " / " + row.render_attempts);
+                const fromAttempt = process.env.CERT_MODE === "recover-6to7" ? 6 : 5;
+                const toAttempt = fromAttempt + 1;
+                if (row.status !== "failed" || row.render_attempts !== fromAttempt) throw new Error("CAS guard refused: " + row.status + " / " + row.render_attempts + " (expected " + fromAttempt + ")");
                 if (nonCommitted.length !== 0 || startedCount !== 0) throw new Error("Ledger/shot guard refused: nonCommitted=" + nonCommitted.length + " started=" + startedCount);
                 if (completedV2 !== 204) throw new Error("Asset guard refused: expected completedV2=204, got " + completedV2);
                 if (activeBad.length > 0) throw new Error("Curation guard refused: activeBad=" + JSON.stringify(activeBad));
@@ -817,9 +821,9 @@ jobs:
                 const voiceProv = (row.long_form_production_plan as any).providers?.voice;
                 const demands = jobSupplyDemands(row as any, voiceProv, undefined, { gapFillUsd: 0 });
                 const ready = await ensureJobSupplyReady(sb as any, demands, { refresh: true });
-                notice("v6-render6-supply", { demands: demands.map(d => ({ p: d.provider, usd: d.usd })), ready: ready.ready });
-                if (!ready.ready) throw new Error("Supply not ready for attempt 6: " + JSON.stringify(ready.providers.filter((p: any) => !p.ok)));
-                await reserveJobSupply(sb as any, requestId, 6, demands);
+                notice("v6-render" + toAttempt + "-supply", { demands: demands.map(d => ({ p: d.provider, usd: d.usd })), ready: ready.ready });
+                if (!ready.ready) throw new Error("Supply not ready for attempt " + toAttempt + ": " + JSON.stringify(ready.providers.filter((p: any) => !p.ok)));
+                await reserveJobSupply(sb as any, requestId, toAttempt, demands);
                 const { data: upd, error: updErr } = await sb.from("video_requests").update({
                   supply_wait_started_at: null,
                   supply_not_before: null,
@@ -827,18 +831,18 @@ jobs:
                   error_message: null,
                   progress_stage: "queued",
                   render_started_at: new Date().toISOString(),
-                  render_attempts: 6,
+                  render_attempts: toAttempt,
                   render_worker: "github-actions",
-                }).eq("id", requestId).eq("status", "failed").eq("render_attempts", 5).select("id,status,render_attempts");
-                if (updErr || !upd || upd.length !== 1) throw new Error("CAS 5->6 failed: " + (updErr?.message || "state changed"));
-                notice("v6-render6-ready", { requestId, renderAttempt: 6, status: "processing", completedV2, extraImageSpendUsd: 0, globalMaxRenderAttemptsUnchanged: 3, maxTotalUsd: 26, at: new Date().toISOString() });
+                }).eq("id", requestId).eq("status", "failed").eq("render_attempts", fromAttempt).select("id,status,render_attempts");
+                if (updErr || !upd || upd.length !== 1) throw new Error("CAS " + fromAttempt + "->" + toAttempt + " failed: " + (updErr?.message || "state changed"));
+                notice("v6-render" + toAttempt + "-ready", { requestId, renderAttempt: toAttempt, status: "processing", completedV2, extraImageSpendUsd: 0, globalMaxRenderAttemptsUnchanged: 3, maxTotalUsd: 26, at: new Date().toISOString() });
               }
               main().catch(e => { console.log("::error title=v6-r6-err::" + String(e?.message || e).slice(0, 800)); process.exit(1); });
             `);
           '
           npx tsx .tmp-recover-5to6.ts
       - name: Run certification step (${{ inputs.mode }})
-        if: inputs.mode != 'revoke-flagged' && inputs.mode != 'recover-3to4' && inputs.mode != 'recover-4to5' && inputs.mode != 'recover-5to6'
+        if: inputs.mode != 'revoke-flagged' && inputs.mode != 'recover-3to4' && inputs.mode != 'recover-4to5' && inputs.mode != 'recover-5to6' && inputs.mode != 'recover-6to7'
         run: npx tsx scripts/cinematic-v6-cert.ts
         env:
           ATOMIVID_RUNTIME: production

@@ -510,7 +510,12 @@ function DirectedShot({
         }
       : {};
   return (
-    <AbsoluteFill>
+    <AbsoluteFill
+      style={{
+        backgroundColor: "#2d364b",
+        backgroundImage: "radial-gradient(circle at 38% 35%, #3a4560 0%, #2d364b 58%, #262e41 100%)",
+      }}
+    >
       <div style={{ position: "absolute", left: box.x, top: box.y, width: box.w, height: box.h, overflow: "hidden" }}>
         {media({ width: "100%", height: "100%", objectFit: "contain", ...fieldReframeStyle })}
       </div>
@@ -518,17 +523,22 @@ function DirectedShot({
   );
 }
 
-/** Ausencia dirigida / transición de tipo: año en serif, pasaje en sans, sobre negro. Sin caja, sin degradado. */
+/** Ausencia dirigida / transición de tipo: año en serif, pasaje en sans, sobre pizarra oscura editorial (evita pantallas negras absolutas). */
 function DirectedCard({ graphic, year }: { graphic: LongFormGraphicAsset["graphic"]; year?: string }) {
   const { width, height } = useVideoConfig();
   const t = typeScale(width, height);
   const box = wideFieldBox(width, height);
   const line = graphic.kind === "text" ? graphic.body || graphic.title : graphic.title;
   return (
-    <AbsoluteFill style={{ backgroundColor: "#050505" }}>
+    <AbsoluteFill
+      style={{
+        backgroundColor: "#2d364b",
+        backgroundImage: "radial-gradient(circle at 30% 25%, #3a4560 0%, #2d364b 58%, #262e41 100%)",
+      }}
+    >
       <div style={{ position: "absolute", left: box.x, top: box.y, width: box.w, height: box.h, display: "flex", flexDirection: "column", justifyContent: "center", gap: Math.round(t.cardLine * 0.8) }}>
         {year && <div style={{ fontFamily: TYPE.serif, fontSize: t.cardYear, lineHeight: 1, color: "#efe9dd" }}>{year}</div>}
-        <div style={{ fontFamily: TYPE.sans, fontSize: t.cardLine, lineHeight: 1.35, color: "#d9d4ca", maxWidth: Math.min(box.w, t.cardLine * 26) }}>{line}</div>
+        <div style={{ fontFamily: TYPE.sans, fontSize: t.cardLine, lineHeight: 1.35, color: "#e8e3d9", maxWidth: Math.min(box.w, t.cardLine * 26) }}>{line}</div>
       </div>
     </AbsoluteFill>
   );
