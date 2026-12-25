@@ -808,6 +808,18 @@ jobs:
                   }
                 }
                 notice("v6-black-detail", { shot813, shot911, rec911: rec911 ? { st: rec911.status, prov: rec911.provider, srcId: rec911.sourceId, url: String(rec911.canonicalUrl || "").slice(0, 80) } : null, lum911 });
+                const { data: swRow } = await sb.from("video_requests").select("supply_wait_started_at,supply_not_before,error_message,status,render_attempts").eq("id", requestId).single();
+                const { data: pols } = await sb.from("pi_supply_policies").select("provider,enabled,daily_cap_usd,monthly_cap_usd,max_daily_calls").in("provider", ["__global__", "recraft", "elevenlabs"]);
+                const { data: recSt } = await sb.rpc("pi_supply_state", { p_provider: "recraft" });
+                const { data: elSt } = await sb.rpc("pi_supply_state", { p_provider: "elevenlabs" });
+                const now = new Date();
+                const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 5, 0, 0));
+                if (dayStart > now) dayStart.setUTCDate(dayStart.getUTCDate() - 1);
+                const { data: recDay } = await sb.rpc("pi_supply_spend", { p_provider: "recraft", p_start: dayStart.toISOString() });
+                const { data: elDay } = await sb.rpc("pi_supply_spend", { p_provider: "elevenlabs", p_start: dayStart.toISOString() });
+                const { data: gloDay } = await sb.rpc("pi_supply_spend", { p_provider: null, p_start: dayStart.toISOString() });
+                const { data: supRes } = await sb.from("pi_job_supply_reservations").select("provider,render_attempt,status,reserved_usd,consumed_usd").eq("project_id", requestId).eq("render_attempt", 7);
+                notice("v6-supply-wait", { swRow, recDay, elDay, gloDay, dayStart: dayStart.toISOString(), supRes, recSt, elSt, pols });
                 notice("v6-r6-check", { status: row.status, attempts: row.render_attempts, committedUsd, nonCommittedCount: nonCommitted.length, completedV2, startedCount, activeBad });
                 if (process.env.CERT_EXECUTE !== "true") return;
                 const fromAttempt = process.env.CERT_MODE === "recover-6to7" ? 6 : 5;
