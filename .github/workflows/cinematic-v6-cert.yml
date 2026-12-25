@@ -780,6 +780,32 @@ jobs:
                 }
                 notice("v6-vr-meta", { shotCount: vrShots.length, typeCounts, cinematic: vr?.cinematic ?? null, summaryNoRep: vr?.summary ? { ...vr.summary, repeatedAssets: (vr.summary.repeatedAssets ?? []).length } : null });
                 notice("v6-output-files", { files: (outList ?? []).map(f => ({ name: f.name, size: (f.metadata as any)?.size ?? null })), hasVr: Boolean(vr) });
+                // Inspect the exact 2 shots flagged by ffmpeg blackdetect
+                const shot813 = allFiles.filter(n => n.includes("beat-8-seq-beat-8-13"));
+                const shot911 = allFiles.filter(n => n.includes("beat-9-seq-beat-9-11"));
+                const rec911 = shot911.length ? await readJson(requestId + "/state/shots/" + shot911[0]) : null;
+                let lum911: any = null;
+                const { data: assetList } = await sb.storage.from("videos").list(requestId + "/assets", { limit: 100, search: "beat-9-seq-beat-9-11" });
+                const assetObj = (assetList ?? []).find(f => f.name.includes("beat-9-seq-beat-9-11"));
+                if (assetObj) {
+                  const dl = await sb.storage.from("videos").download(requestId + "/assets/" + assetObj.name);
+                  if (dl.data) {
+                    const buf = Buffer.from(await dl.data.arrayBuffer());
+                    const sharp = (await import("sharp")).default;
+                    const meta = await sharp(buf).metadata();
+                    const { data: raw } = await sharp(buf).resize(160, 90, { fit: "fill" }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+                    let sum = 0, lt26 = 0, maxY = 0;
+                    const px = 160 * 90;
+                    for (let i = 0; i < raw.length; i += 3) {
+                      const y = 0.2126 * raw[i] + 0.7152 * raw[i + 1] + 0.0722 * raw[i + 2];
+                      sum += y;
+                      if (y < 26) lt26++;
+                      if (y > maxY) maxY = y;
+                    }
+                    lum911 = { name: assetObj.name, w: meta.width, h: meta.height, bytes: buf.length, meanY: +(sum / px).toFixed(2), maxY: +maxY.toFixed(1), fracLt10Pct: +(lt26 / px).toFixed(4) };
+                  }
+                }
+                notice("v6-black-detail", { shot813, shot911, rec911: rec911 ? { st: rec911.status, prov: rec911.provider, srcId: rec911.sourceId, url: String(rec911.canonicalUrl || "").slice(0, 80) } : null, lum911 });
                 notice("v6-r6-check", { status: row.status, attempts: row.render_attempts, committedUsd, nonCommittedCount: nonCommitted.length, completedV2, startedCount, activeBad });
                 if (process.env.CERT_EXECUTE !== "true") return;
                 if (row.status !== "failed" || row.render_attempts !== 5) throw new Error("CAS guard refused: " + row.status + " / " + row.render_attempts);
