@@ -178,14 +178,14 @@ async function main() {
     "observatory night sky bright stars",
     "planet earth sunrise orbit space",
   ];
-  const replacements: { idx: number; oldName: string; url: string; sourceId: string; yavg: number }[] = [];
+  const replacements: { idx: number; oldName: string; url: string; sourceId: string; yavg: number; sizeMb: number }[] = [];
   const targetBad = [
     { idx: 13, oldName: "stock-vid-13-pexels-video-2611250.mp4" },
     { idx: 16, oldName: "stock-vid-16-pexels-video-12751033.mp4" },
   ];
   let qCursor = 0;
   for (const t of targetBad) {
-    let found: { url: string; sourceId: string; yavg: number } | null = null;
+    let found: { url: string; sourceId: string; yavg: number; sizeMb: number } | null = null;
     for (let tries = 0; tries < replacementQueries.length && !found; tries++) {
       const q = replacementQueries[(qCursor + tries) % replacementQueries.length];
       const cands = (await realFootageProvider.searchVideoCandidates?.(q, 6, "landscape")) ?? [];
@@ -193,24 +193,47 @@ async function main() {
         const rawId = (c.sourceId ?? "").replace(/^pexels-video-/, "");
         if (!c.url || !rawId || usedIds.has(rawId)) continue;
         if ((c.width ?? 0) < (c.height ?? 0) || (c.width ?? 0) < 1280) continue;
+        if ((c.durationSeconds ?? 0) > 45) {
+          console.log(`[v2-prefilter] shot ${t.idx} skip oversized ${rawId} (${c.durationSeconds}s)`);
+          continue;
+        }
         const buf = await realFootageProvider.downloadFootage(c.url);
-        const fp = path.join(tmp, `cand-${t.idx}-${rawId}.mp4`);
-        await fs.writeFile(fp, buf);
-        const stats = await checkClipBrightness(fp);
-        console.log(`[v2-prefilter] shot ${t.idx} cand ${rawId} (${q}): dur=${stats.duration.toFixed(1)}s, YAVG=${stats.yavg.toFixed(1)}, YMIN=${stats.yavgMin.toFixed(1)}, black=${stats.blackIntervals}`);
+        const rawFp = path.join(tmp, `cand-${t.idx}-${rawId}.mp4`);
+        await fs.writeFile(rawFp, buf);
+        const stats = await checkClipBrightness(rawFp);
+        console.log(`[v2-prefilter] shot ${t.idx} cand ${rawId} (${q}): dur=${stats.duration.toFixed(1)}s, rawMb=${(buf.byteLength / 1e6).toFixed(1)}, YAVG=${stats.yavg.toFixed(1)}, YMIN=${stats.yavgMin.toFixed(1)}, black=${stats.blackIntervals}`);
         if (stats.duration >= 6.0 && stats.yavg >= 32 && stats.yavgMin >= 25 && stats.blackIntervals === 0) {
-          usedIds.add(rawId);
-          const up = await uploadV2(`replacement-${t.idx}-pexels-${rawId}.mp4`, buf, "video/mp4", 7200);
-          found = { url: up.url, sourceId: rawId, yavg: stats.yavg };
-          break;
+          const trimFp = path.join(tmp, `trim-${t.idx}-${rawId}.mp4`);
+          const trimDur = Math.min(7.0, Math.max(6.0, stats.duration - 0.5));
+          const trimStart = stats.duration > trimDur + 0.6 ? 0.5 : 0;
+          await runCmd("ffmpeg", [
+            "-y",
+            "-ss", trimStart.toFixed(2),
+            "-i", rawFp,
+            "-t", trimDur.toFixed(2),
+            "-vf", "scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,fps=30",
+            "-c:v", "libx264", "-preset", "fast", "-crf", "22", "-pix_fmt", "yuv420p",
+            "-movflags", "+faststart", "-an",
+            trimFp,
+          ]);
+          const trimBuf = await fs.readFile(trimFp);
+          const trimStats = await checkClipBrightness(trimFp);
+          const sizeMb = +(trimBuf.byteLength / 1e6).toFixed(2);
+          console.log(`[v2-trimmed] shot ${t.idx} cand ${rawId}: dur=${trimStats.duration.toFixed(1)}s, sizeMb=${sizeMb}, YAVG=${trimStats.yavg.toFixed(1)}, YMIN=${trimStats.yavgMin.toFixed(1)}, black=${trimStats.blackIntervals}`);
+          if (trimStats.blackIntervals === 0 && trimStats.yavg >= 32 && trimStats.yavgMin >= 25 && trimBuf.byteLength <= 15_000_000) {
+            usedIds.add(rawId);
+            const up = await uploadV2(`replacement-${t.idx}-pexels-${rawId}-trim.mp4`, trimBuf, "video/mp4", 7200);
+            found = { url: up.url, sourceId: rawId, yavg: trimStats.yavg, sizeMb };
+            break;
+          }
         }
       }
     }
     qCursor += 1;
-    if (!found) throw new Error(`Could not find bright non-black Pexels replacement for shot ${t.idx}`);
+    if (!found) throw new Error(`Could not find bright lightweight non-black Pexels replacement for shot ${t.idx}`);
     replacements.push({ ...t, ...found });
   }
-  console.log("[v2] Verified replacements:", JSON.stringify(replacements.map((r) => ({ idx: r.idx, id: r.sourceId, yavg: +r.yavg.toFixed(1) }))));
+  console.log("[v2] Verified replacements:", JSON.stringify(replacements.map((r) => ({ idx: r.idx, id: r.sourceId, yavg: +r.yavg.toFixed(1), sizeMb: r.sizeMb }))));
 
   // 6. Map ALL existing scene indices cleanly (preserving Runway #0, Runway #1, Hero #2, Hero #3, and 30 clean Pexels clips!)
   const stockByIdx = new Map<number, string>();
@@ -280,7 +303,7 @@ async function main() {
         asset: { kind: "media", mediaType: "video", url: rep.url },
         motion: "cut",
         provenance: "stock_illustrative",
-        direction: { camera: cam, eased: true, mediaStartSeconds: 0.5, transition: { type: "dissolve", seconds: 0.3 }, look: { contrast: 1.05, saturation: 1.04, vignette: 0.16 } },
+        direction: { camera: cam, eased: true, mediaStartSeconds: 0, transition: { type: "dissolve", seconds: 0.3 }, look: { contrast: 1.05, saturation: 1.04, vignette: 0.16 } },
       });
       trueMotionSeconds += d;
       openingTrueMotionSeconds += Math.max(0, Math.min(en, openingCap) - Math.max(st, 0));
