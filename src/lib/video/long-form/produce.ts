@@ -1028,7 +1028,7 @@ export async function generateLongFormVideoFromScript({
   }
   const soundBeats = timeline.beats.map((tb) => {
     const rawTension = (tb as { tension?: unknown }).tension;
-    const tension =
+    const tension: "rise" | "release" | "reflection" | undefined =
       rawTension === "rise" || rawTension === "release" || rawTension === "reflection"
         ? rawTension
         : undefined;

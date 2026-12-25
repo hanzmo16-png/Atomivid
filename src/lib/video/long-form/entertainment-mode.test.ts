@@ -131,10 +131,10 @@ test("evaluateCreativeCommercialGate APPROVES a high-retention entertainment pro
 
 test("prioritizeOriginalImages preserves stock_video shots when preserveMovingVideo=true", () => {
   const shots: Shot[] = [
-    { id: "s1", beatId: "b1", startSec: 0, endSec: 6, durationSec: 6, type: "stock_video", source: "stock", assetId: "a1", visualIntent: "moving nebula", motion: "none", captionText: "", license: "", attribution: "", dedupKey: "k1", status: "planned", validationStatus: "pending", anchoredVisual: { description: "moving deep space nebula", motion: false, beatClass: "PLACE" } },
+    { id: "s1", beatId: "b1", startSec: 0, endSec: 6, durationSec: 6, type: "stock_video", source: "stock", assetId: "a1", visualIntent: "moving nebula", motion: "cut", captionText: "", license: "", attribution: "", dedupKey: "k1", status: "planned", validationStatus: "pending", anchoredVisual: { description: "moving deep space nebula", motion: false, beatClass: "PLACE" } },
     { id: "s2", beatId: "b2", startSec: 40, endSec: 46, durationSec: 6, type: "ken_burns_image", source: "stock", assetId: "a2", visualIntent: "radio telescope", motion: "ken_burns", captionText: "", license: "", attribution: "", dedupKey: "k2", status: "planned", validationStatus: "pending", anchoredVisual: { description: "radio telescope dish under stars", motion: false, beatClass: "PLACE" } },
   ];
-  const beatTypes = new Map<string, BeatType>([["b1", "hook"], ["b2", "context"]]);
+  const beatTypes = new Map<string, BeatType>([["b1", "hook"], ["b2", "setup"]]);
 
   const legacy = prioritizeOriginalImages(shots, beatTypes, 1);
   assert.equal(legacy.shots[0].type, "generated_placeholder", "legacy behavior unchanged");
@@ -222,7 +222,7 @@ test("executeShot with preferVideoForStock=true requests real moving video first
       registry: new DocumentAssetRegistry(),
       preferVideoForStock: true,
       identify: async () => ({ sha256: "a".repeat(64) }),
-      uploadAsset: async (path) => ({ url: `https://storage.test/${path}`, objectPath: path }),
+      uploadAsset: async (path: string) => ({ url: `https://storage.test/${path}`, objectPath: path }),
       checkVisual: async () => ({ valid: true }),
     } as never,
     emptyAiVideoLedgerState(),
@@ -282,7 +282,7 @@ test("selectSceneEditingIntent, narrative guidance, and cost estimator reflect e
 
   const evidence = selectSceneEditingIntent(
     { id: "e1", beatId: "b2", startSec: 50, endSec: 56, type: "ken_burns_image", anchoredVisual: { description: "original printout", motion: false, beatClass: "EVIDENCE" } },
-    "context",
+    "setup",
     5,
   );
   assert.equal(evidence.intent, "detail");
@@ -316,10 +316,10 @@ test("selectSceneEditingIntent, narrative guidance, and cost estimator reflect e
 
 test("allocateWithImagePriority forwards preserveMovingVideo across rounds", () => {
   const shots: Shot[] = [
-    { id: "v1", beatId: "b1", startSec: 0, endSec: 6, durationSec: 6, type: "stock_video", source: "stock", assetId: "a1", visualIntent: "moving nebula", motion: "none", captionText: "", license: "", attribution: "", dedupKey: "k1", status: "planned", validationStatus: "pending", anchoredVisual: { description: "moving deep space nebula", motion: true, beatClass: "PLACE" } },
+    { id: "v1", beatId: "b1", startSec: 0, endSec: 6, durationSec: 6, type: "stock_video", source: "stock", assetId: "a1", visualIntent: "moving nebula", motion: "cut", captionText: "", license: "", attribution: "", dedupKey: "k1", status: "planned", validationStatus: "pending", anchoredVisual: { description: "moving deep space nebula", motion: true, beatClass: "PLACE" } },
     { id: "i1", beatId: "b2", startSec: 40, endSec: 46, durationSec: 6, type: "ken_burns_image", source: "stock", assetId: "a2", visualIntent: "radio dish", motion: "ken_burns", captionText: "", license: "", attribution: "", dedupKey: "k2", status: "planned", validationStatus: "pending", anchoredVisual: { description: "radio telescope dish", motion: false, beatClass: "PLACE" } },
   ];
-  const beatTypes = new Map<string, BeatType>([["b1", "hook"], ["b2", "context"]]);
+  const beatTypes = new Map<string, BeatType>([["b1", "hook"], ["b2", "setup"]]);
 
   const legacy = allocateWithImagePriority(shots, beatTypes, 1, (s) => ({ shots: s }));
   assert.equal(legacy.allocation.shots[0].type, "generated_placeholder");

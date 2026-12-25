@@ -245,7 +245,7 @@ export function selectSceneEditingIntent(
       why: "identidad o evidencia real: priorizar claridad y encuadre documental",
     };
   }
-  if (beatType === "outro") {
+  if (beatType === "next_curiosity") {
     return {
       shotId: shot.id,
       intent: "hold",

@@ -1,0 +1,72 @@
+name: V6 Entertainment Sample (3 min, Runway, max $2.75)
+
+on:
+  workflow_dispatch:
+    inputs:
+      budget_cap_usd:
+        description: "Hard all-in budget cap in USD"
+        required: false
+        default: "2.75"
+        type: string
+      topic:
+        description: "Sample topic"
+        required: false
+        default: "¿Ya nos contactaron? La señal que nadie supo interpretar"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v6-entertainment-sample
+  cancel-in-progress: false
+
+jobs:
+  produce-sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Expose ffmpeg/ffprobe
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+          fi
+          if ! command -v ffprobe >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y ffmpeg
+          fi
+      - name: TypeScript check (full repo)
+        run: npx tsc --noEmit
+      - name: Run 3-minute real sample (Brian + Runway + multi-track cinema soundtrack)
+        run: npx tsx scripts/v6-entertainment-sample.ts
+        env:
+          SAMPLE_TOPIC: ${{ inputs.topic }}
+          SAMPLE_BUDGET_CAP_USD: ${{ inputs.budget_cap_usd }}
+          SAMPLE_OUT_DIR: ${{ runner.temp }}/v6-sample-out
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          FAL_KEY: ${{ secrets.FAL_KEY }}
+          RUNWAY_API_KEY: ${{ secrets.RUNWAY_API_KEY }}
+          PRICING_ELEVENLABS_USD_PER_1K_CHARS: "0.2"
+      - name: Upload reports, script, SRT, ledger, and frames
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v6-sample-reports-${{ github.run_id }}
+          path: ${{ runner.temp }}/v6-sample-out/
+          retention-days: 14
+      - name: Upload MP4 directly (unzipped) for playback and download
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/v6-sample-out/*.mp4
+          archive: false
+          retention-days: 14

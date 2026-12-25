@@ -234,6 +234,8 @@ export function buildVisualReport(input: {
   /** Ruta del objeto por escena cuando la ejecución no la trae (registros anteriores a v3). */
   objectPaths?: Map<string, string>;
   openingWindowSec?: number;
+  /** Modo entretenimiento V6: dictamen creativo/comercial calculado con métricas reales. */
+  creativeGate?: CreativeCommercialGateResult;
   now?: () => number;
 }): VisualReport {
   const pipeline = input.planVersion >= 3 ? "anchored_v1" : "legacy";
