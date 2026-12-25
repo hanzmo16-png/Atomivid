@@ -535,10 +535,16 @@ jobs:
           }
           main().catch((e) => { console.error("V2 FAILED:", e); process.exit(1); });
           EOF
-          npx tsx .tmp-rerender-v2.ts
+          mkdir -p "${{ runner.temp }}/v6-sample-v2-out"
+          set -o pipefail
+          npx tsx .tmp-rerender-v2.ts 2>&1 | tee "${{ runner.temp }}/v6-sample-v2-out/run.log"
       - name: Emit concise V2 summary annotations (always)
         if: always()
         run: |
+          logp="${{ runner.temp }}/v6-sample-v2-out/run.log"
+          if [ -f "$logp" ]; then
+            echo "::notice title=v2-log-tail::$(tail -c 3500 "$logp" | tr '\r\n' ' ' | sed 's/%/%25/g')"
+          fi
           for f in audio-audit.json creative-gate.json report.json; do
             p="${{ runner.temp }}/v6-sample-v2-out/$f"
             if [ -f "$p" ]; then
@@ -580,7 +586,12 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
-          if [[ "$ART_ID" == supabase-luma:* ]]; then
+          if [[ "$ART_ID" == job-log:* ]]; then
+            JID="${ART_ID#job-log:}"
+            gh api "repos/${{ github.repository }}/actions/jobs/${JID}/logs" > /tmp/job.log 2>&1 || true
+            echo "::notice title=job-log-tail-1::$(tail -c 7000 /tmp/job.log | head -c 3500 | tr '\r\n' ' ' | sed 's/%/%25/g')"
+            echo "::notice title=job-log-tail-2::$(tail -c 3500 /tmp/job.log | tr '\r\n' ' ' | sed 's/%/%25/g')"
+          elif [[ "$ART_ID" == supabase-luma:* ]]; then
             PREFIX="${ART_ID#supabase-luma:}"
             if ! command -v ffmpeg >/dev/null 2>&1; then
               sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
