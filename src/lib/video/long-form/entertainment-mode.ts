@@ -89,6 +89,17 @@ export const ENTERTAINMENT_MODE_TARGETS = {
   targetLufsMin: -17.0,
   targetLufsMax: -14.0,
   maxTruePeakDbtp: -1.0,
+  /** Nivel efectivo mínimo de la música bajo narración (dB relativos a voz). Evita mezclas enterradas como −20 dB. */
+  minMusicUnderVoiceDb: -17.5,
+  /** Energía mínima medida DIRECTAMENTE en pausas de narración del MP4 final (sin música cae < −48 dBFS). */
+  minMusicGapAudibleDb: -36.0,
+  /** Variedad musical obligatoria (evita repetir una única pista durante todo el video). */
+  minDistinctMusicTracksShort: 2, // videos >= 120 s
+  minDistinctMusicTracksLong: 3, // videos >= 600 s
+  /** Cobertura mínima de atmósfera inmersiva (`role: "ambience"`) sobre la línea no silenciosa. */
+  minAmbienceCoverageShare: 0.5,
+  /** Máximo tolerable de silencio muerto no intencional en el MP4 final. */
+  maxUnintendedSilenceSeconds: 2.0,
 } as const;
 
 export const ENTERTAINMENT_THEMES = [
@@ -296,6 +307,14 @@ export type CreativeCommercialGateInput = {
   truePeakDbtp: number | null;
   effectCueCount: number;
   dramaticSilenceCount: number;
+  /** Variedad y presencia de banda sonora cinematográfica (opcionales para compatibilidad con tests legacy). */
+  distinctMusicTrackCount?: number;
+  ambienceCoverageShare?: number;
+  effectiveMusicDbUnderVoice?: number | null;
+  crescendoArcCount?: number;
+  /** Mediciones DIRECTAS sobre el MP4 final (`verifyFinalMp4Soundtrack`). `null` = aún sin verificar (bloquea aprobación comercial). */
+  measuredMusicGapDb?: number | null;
+  unintendedSilenceSeconds?: number | null;
 };
 
 export type CriterionScore = {
@@ -329,6 +348,11 @@ export type CreativeCommercialGateResult = {
     openingTrueMotionShare: number;
     curiosityEventsPerMinute: number;
     uniqueAssetRatio: number;
+    distinctMusicTrackCount: number | null;
+    ambienceCoverageShare: number | null;
+    effectiveMusicDbUnderVoice: number | null;
+    measuredMusicGapDb: number | null;
+    unintendedSilenceSeconds: number | null;
   };
 };
 
@@ -411,7 +435,7 @@ export function evaluateCreativeCommercialGate(input: CreativeCommercialGateInpu
     blockers.push(`Demasiado tiempo en imágenes completamente estáticas (${(staticShare * 100).toFixed(1)}% > 5%).`);
   }
 
-  // 5. Voz y mezcla de audio (Brian/externa, LUFS, SFX y silencios dramáticos)
+  // 5. Voz, mezcla de audio y banda sonora cinematográfica verificada DIRECTAMENTE en el MP4 final
   const forbiddenCloned = !input.allowClonedOwnerVoice && input.voiceId === BRIAN_VOICE_REFERENCE.clonedVoiceForbiddenAsDefault;
   const lufsOk =
     input.integratedLufs !== null &&
@@ -419,12 +443,49 @@ export function evaluateCreativeCommercialGate(input: CreativeCommercialGateInpu
     input.integratedLufs <= ENTERTAINMENT_MODE_TARGETS.targetLufsMax;
   const peakOk = input.truePeakDbtp !== null && input.truePeakDbtp <= ENTERTAINMENT_MODE_TARGETS.maxTruePeakDbtp;
   const hasDynamicSound = input.effectCueCount > 0 || input.dramaticSilenceCount > 0;
-  const voiceAudioPass = !forbiddenCloned && lufsOk && peakOk && hasDynamicSound;
+
+  const minTracksRequired =
+    dur >= 600
+      ? ENTERTAINMENT_MODE_TARGETS.minDistinctMusicTracksLong
+      : dur >= 120
+        ? ENTERTAINMENT_MODE_TARGETS.minDistinctMusicTracksShort
+        : 1;
+  const trackCount = input.distinctMusicTrackCount ?? null;
+  const trackVarietyOk = trackCount === null ? false : trackCount >= minTracksRequired;
+
+  const mixDb = input.effectiveMusicDbUnderVoice ?? null;
+  const mixPresenceOk = mixDb === null ? false : mixDb >= ENTERTAINMENT_MODE_TARGETS.minMusicUnderVoiceDb;
+
+  const ambienceShare = input.ambienceCoverageShare ?? null;
+  const ambienceOk = ambienceShare === null ? false : ambienceShare >= ENTERTAINMENT_MODE_TARGETS.minAmbienceCoverageShare;
+
+  const gapDb = input.measuredMusicGapDb ?? null;
+  const mp4MusicAudibleOk = gapDb !== null && gapDb >= ENTERTAINMENT_MODE_TARGETS.minMusicGapAudibleDb;
+
+  const deadSilence = input.unintendedSilenceSeconds ?? null;
+  const deadSilenceOk = deadSilence !== null && deadSilence < ENTERTAINMENT_MODE_TARGETS.maxUnintendedSilenceSeconds;
+
+  const voiceAudioPass =
+    !forbiddenCloned &&
+    lufsOk &&
+    peakOk &&
+    hasDynamicSound &&
+    trackVarietyOk &&
+    mixPresenceOk &&
+    ambienceOk &&
+    mp4MusicAudibleOk &&
+    deadSilenceOk;
+
   let voiceAudioScore = 0;
-  if (!forbiddenCloned) voiceAudioScore += 30;
-  if (lufsOk && peakOk) voiceAudioScore += 35;
-  if (input.effectCueCount > 0) voiceAudioScore += 20;
-  if (input.dramaticSilenceCount > 0) voiceAudioScore += 15;
+  if (!forbiddenCloned) voiceAudioScore += 20;
+  if (lufsOk && peakOk) voiceAudioScore += 20;
+  if (mixPresenceOk) voiceAudioScore += 15;
+  if (mp4MusicAudibleOk && deadSilenceOk) voiceAudioScore += 20;
+  if (trackVarietyOk) voiceAudioScore += 10;
+  if (ambienceOk) voiceAudioScore += 5;
+  if (input.effectCueCount > 0) voiceAudioScore += 5;
+  if (input.dramaticSilenceCount > 0) voiceAudioScore += 5;
+
   if (forbiddenCloned) {
     blockers.push(`Voz clonada del propietario (${input.voiceId}) usada como default documental; usar Brian (${BRIAN_VOICE_REFERENCE.voiceId}).`);
   }
@@ -435,6 +496,32 @@ export function evaluateCreativeCommercialGate(input: CreativeCommercialGateInpu
     blockers.push("Diseño sonoro plano: faltan efectos sonoros (SFX) vinculados a eventos y/o silencios dramáticos.");
   } else if (input.effectCueCount === 0) {
     warnings.push("Sin efectos sonoros (SFX) en revelaciones/giros; añadir risers/impacts licenciados mejorará el suspenso.");
+  }
+  if (!mixPresenceOk) {
+    blockers.push(
+      `Nivel de música bajo voz insuficiente o ausente (${mixDb ?? "n/a"} dB; mínimo ${ENTERTAINMENT_MODE_TARGETS.minMusicUnderVoiceDb} dB).`,
+    );
+  }
+  if (!trackVarietyOk) {
+    blockers.push(
+      `Variedad musical insuficiente (${trackCount ?? 0} pista(s); mínimo obligatorio ${minTracksRequired} pistas distintas para ${Math.round(dur)} s).`,
+    );
+  }
+  if (!ambienceOk) {
+    blockers.push(
+      `Falta atmósfera inmersiva continua (` +
+        `cobertura ambience=${ambienceShare !== null ? `${(ambienceShare * 100).toFixed(0)}%` : "0%"}, mín. ${ENTERTAINMENT_MODE_TARGETS.minAmbienceCoverageShare * 100}%).`,
+    );
+  }
+  if (!mp4MusicAudibleOk) {
+    blockers.push(
+      `Música de fondo NO verificada como audible en el MP4 final (energía en pausas=${gapDb ?? "sin medir"} dBFS; mínimo ${ENTERTAINMENT_MODE_TARGETS.minMusicGapAudibleDb} dBFS).`,
+    );
+  }
+  if (!deadSilenceOk) {
+    blockers.push(
+      `Silencio muerto no intencional en el MP4 final (${deadSilence ?? "sin medir"} s; máximo < ${ENTERTAINMENT_MODE_TARGETS.maxUnintendedSilenceSeconds} s).`,
+    );
   }
 
   // 6. Coherencia narrativa y dirección por intención
@@ -460,7 +547,7 @@ export function evaluateCreativeCommercialGate(input: CreativeCommercialGateInpu
     { criterion: "curiosity_retention", passed: curiosityPass, score: curiosityScore, detail: `${curiosityEventsPerMinute.toFixed(2)} eventos/min` },
     { criterion: "visual_originality_pertinence", passed: origPass, score: Math.max(0, origScore), detail: `unicidad ${(uniqueAssetRatio * 100).toFixed(1)}%, tarjetas ${(cardShare * 100).toFixed(1)}%` },
     { criterion: "effective_true_motion", passed: motionPass, score: motionScore, detail: `TRUE_MOTION ${(trueMotionShare * 100).toFixed(1)}% (apertura ${(openingTrueMotionShare * 100).toFixed(1)}%), Ken Burns ${(presentationMotionShare * 100).toFixed(1)}% no contado` },
-    { criterion: "voice_and_sound_mix", passed: voiceAudioPass, score: voiceAudioScore, detail: `voz=${input.voiceId}, LUFS=${input.integratedLufs ?? "n/a"}, TP=${input.truePeakDbtp ?? "n/a"}, sfx=${input.effectCueCount}, silencios=${input.dramaticSilenceCount}` },
+    { criterion: "voice_and_sound_mix", passed: voiceAudioPass, score: voiceAudioScore, detail: `voz=${input.voiceId}, LUFS=${input.integratedLufs ?? "n/a"}, TP=${input.truePeakDbtp ?? "n/a"}, musicDb=${mixDb ?? "n/a"}, gapMp4Db=${gapDb ?? "n/a"}, pistas=${trackCount ?? 0}, amb=${ambienceShare !== null ? `${Math.round(ambienceShare * 100)}%` : "n/a"}, sfx=${input.effectCueCount}, silencios=${input.dramaticSilenceCount}` },
     { criterion: "narrative_coherence", passed: coherencePass, score: coherenceScore, detail: `escenas con intención ${(intentCoverage * 100).toFixed(1)}%` },
     { criterion: "commercial_packaging", passed: packagingPass, score: packagingScore, detail: input.titleThumbnailHookAligned ? "promesa alineada" : "promesa desalineada" },
   ];
@@ -494,6 +581,11 @@ export function evaluateCreativeCommercialGate(input: CreativeCommercialGateInpu
       openingTrueMotionShare: round4(openingTrueMotionShare),
       curiosityEventsPerMinute: round4(curiosityEventsPerMinute),
       uniqueAssetRatio: round4(uniqueAssetRatio),
+      distinctMusicTrackCount: trackCount,
+      ambienceCoverageShare: ambienceShare,
+      effectiveMusicDbUnderVoice: mixDb,
+      measuredMusicGapDb: gapDb,
+      unintendedSilenceSeconds: deadSilence,
     },
   };
 }

@@ -53,7 +53,9 @@ import { shotsForSpan } from "./shots";
 import { assertOpeningValid, CoverValidationError, renderLongFormDoc, renderLongFormThumbnail, type RenderLongFormDocInput } from "./render";
 import { canonicalSubtitlePath, canonicalThumbnailPath, toCoverSpec } from "./packaging";
 import { youtubeMetadata, youtubeMetadataPath } from "@/lib/delivery/youtube-package";
-import { probeOutput } from "./output-media";
+import { probeOutput, verifyFinalMp4Soundtrack } from "./output-media";
+import { MUSIC_MANIFEST } from "@/lib/providers/music/manifest";
+import { signMusicLibraryUrl } from "@/lib/providers/music/storage";
 import { assertNarrationCoversRequestedDuration, assertScriptCoversRequestedDuration, LongFormRenderedDurationError, renderedDurationMismatch } from "./duration-shortfall";
 import { attachLongFormSubtitles } from "./subtitle-track";
 import { provenanceLabel } from "../../../../remotion/long-form-card-fit";
@@ -95,7 +97,16 @@ import type { ExecutableSequence } from "./sequence-intent";
 import { directSequenceScenes, sequenceDirectionFindings, sequenceShotsForSpan } from "./sequence-direction";
 import { directImpactScenes, hookStatus } from "./impact-direction";
 import { buildDocumentaryVisualBible } from "./niche-profiles";
-import { buildDocumentarySoundCues, buildEntertainmentSoundScore, buildSoundDesignDiagnostics, selectNicheMusicStyle, type EntertainmentSfxMap, type EntertainmentSoundScore } from "./sound-design";
+import {
+  buildDocumentarySoundCues,
+  buildEntertainmentSoundScore,
+  buildSoundDesignDiagnostics,
+  selectEntertainmentSoundtrackPalette,
+  selectNicheMusicStyle,
+  type EntertainmentSfxMap,
+  type EntertainmentSoundScore,
+  type SoundtrackTrackInput,
+} from "./sound-design";
 import { ENTERTAINMENT_MODE_TARGETS, evaluateCreativeCommercialGate, resolveDocumentaryVoiceId, selectSceneEditingIntent, type CreativeCommercialGateResult } from "./entertainment-mode";
 import { mitigateCameraMonotony, mitigatePostDirectionCamera } from "./cinematic-director";
 import { ProductionBudget, supabaseBudgetStore, type BudgetStore } from "./production-budget";
@@ -237,6 +248,8 @@ export type LongFormRuntime = {
   sfxUrls?: EntertainmentSfxMap;
   /** Confirma si título, miniatura y hook comparten la misma promesa narrativa (evaluado en el gate creativo). */
   titleThumbnailHookAligned?: boolean;
+  /** Inyectable en pruebas: carga pistas licenciadas por ID desde el catálogo curado (`MUSIC_MANIFEST`). */
+  loadMusicTrack?: (trackId: string) => Promise<MusicResult | null>;
 };
 
 export class LongFormReplayError extends Error {
@@ -954,6 +967,65 @@ export async function generateLongFormVideoFromScript({
     );
     musicUrl = (await uploadArtifact(`${artifactPrefix}/music.${music.extension}`, music.audioBuffer, music.mimeType)).url;
   }
+  // Modo entretenimiento V6: cargar paleta multipista YA licenciada en `MUSIC_MANIFEST` (USD 0)
+  // para rotación por emoción, atmósfera (`ambience`) y cero monotonía de pista única.
+  const soundtrackTracks: SoundtrackTrackInput[] = [];
+  if (entertainmentMode && !runtime.soundCues) {
+    const palette = selectEntertainmentSoundtrackPalette(undefined, topic);
+    const loadLibraryTrack =
+      runtime.loadMusicTrack ??
+      (async (trackId: string): Promise<MusicResult | null> => {
+        const entry = MUSIC_MANIFEST.find((t) => t.id === trackId);
+        if (!entry) return null;
+        try {
+          const signedUrl = await signMusicLibraryUrl(supabase, entry.storagePath);
+          const resp = await fetch(signedUrl);
+          if (!resp.ok) return null;
+          const buf = Buffer.from(await resp.arrayBuffer());
+          const ext = entry.storagePath.toLowerCase().endsWith(".wav") ? "wav" : entry.storagePath.toLowerCase().endsWith(".ogg") ? "ogg" : "mp3";
+          const mimeType = resp.headers.get("content-type")?.split(";")[0]?.trim() || (ext === "wav" ? "audio/wav" : ext === "ogg" ? "audio/ogg" : "audio/mpeg");
+          return {
+            audioBuffer: buf,
+            durationSeconds: finalDurationSeconds,
+            mimeType,
+            extension: ext,
+            track: {
+              provider: entry.provider,
+              trackId: entry.id,
+              title: entry.title,
+              author: entry.author,
+              sourceUrl: entry.sourceUrl,
+              license: entry.license,
+              tones: entry.tones,
+            },
+          };
+        } catch (err) {
+          console.warn(`[atomivid:long-form:produce] ${requestId} — pista de paleta ${trackId} no disponible:`, err instanceof Error ? err.message : err);
+          return null;
+        }
+      });
+    for (const item of palette) {
+      const loaded = await loadLibraryTrack(item.id);
+      if (!loaded) continue;
+      storageBytes += loaded.audioBuffer.byteLength;
+      const dur = measureAudioSeconds(loaded.audioBuffer, loaded.extension) ?? 0;
+      const uploaded = await uploadArtifact(`${artifactPrefix}/music-${item.id}.${loaded.extension}`, loaded.audioBuffer, loaded.mimeType);
+      soundtrackTracks.push({
+        id: item.id,
+        url: uploaded.url,
+        sourceDurationSeconds: dur,
+        mood: item.mood,
+        title: loaded.track?.title,
+        author: loaded.track?.author,
+        license: loaded.track?.license,
+      });
+    }
+    if (soundtrackTracks.length > 0) {
+      console.info(
+        `[atomivid:long-form:produce] ${requestId} — paleta musical cargada (${soundtrackTracks.length} pistas licenciadas USD 0): ${soundtrackTracks.map((t) => `${t.id}:${t.mood}`).join(", ")}`,
+      );
+    }
+  }
   const soundBeats = timeline.beats.map((tb) => {
     const rawTension = (tb as { tension?: unknown }).tension;
     const tension =
@@ -972,27 +1044,31 @@ export async function generateLongFormVideoFromScript({
   let entertainmentSound: EntertainmentSoundScore | undefined;
   const resolvedSoundCues =
     runtime.soundCues ??
-    (anchored && musicUrl
+    (anchored && (musicUrl || soundtrackTracks.length > 0)
       ? entertainmentMode
         ? (entertainmentSound = buildEntertainmentSoundScore({
-            musicUrl,
+            musicUrl: musicUrl ?? soundtrackTracks[0]?.url ?? "",
             durationSeconds: finalDurationSeconds,
             sourceDurationSeconds: musicSourceDurationSeconds,
             topic,
             beats: soundBeats,
             sfxUrls: runtime.sfxUrls,
+            ...(soundtrackTracks.length > 0 ? { musicTracks: soundtrackTracks } : {}),
           })).cues
-        : buildDocumentarySoundCues({
-            musicUrl,
-            durationSeconds: finalDurationSeconds,
-            sourceDurationSeconds: musicSourceDurationSeconds,
-            topic,
-            beats: soundBeats,
-          })
+        : musicUrl
+          ? buildDocumentarySoundCues({
+              musicUrl,
+              durationSeconds: finalDurationSeconds,
+              sourceDurationSeconds: musicSourceDurationSeconds,
+              topic,
+              beats: soundBeats,
+            })
+          : undefined
       : undefined);
   if (entertainmentSound) {
+    const d = entertainmentSound.diagnostics;
     console.info(
-      `[atomivid:long-form:produce] ${requestId} — partitura entretenimiento: ${entertainmentSound.diagnostics.arcCount} arcos, sfx=${entertainmentSound.diagnostics.effectCueCount}, silencios=${entertainmentSound.diagnostics.dramaticSilenceCount} (${entertainmentSound.diagnostics.dramaticSilenceSeconds}s)`,
+      `[atomivid:long-form:produce] ${requestId} — partitura cine: perfil=${d.mixProfile}, pistas=${d.distinctMusicTrackCount} (${d.distinctMusicTrackIds.join(",")}), musicDb=${d.effectiveMusicDbUnderVoice}dB, ambience=${Math.round(d.ambienceCoverageShare * 100)}%, crescendos=${d.crescendoArcCount}, crossfades=${d.crossfadeTransitionCount}, sfx=${d.effectCueCount}, silencios=${d.dramaticSilenceCount}`,
     );
   } else if (resolvedSoundCues && resolvedSoundCues.length > 0) {
     const soundDiag = buildSoundDesignDiagnostics(resolvedSoundCues, finalDurationSeconds);
@@ -1009,8 +1085,13 @@ export async function generateLongFormVideoFromScript({
 
   // Gate creativo/comercial V6 (solo modo entretenimiento): separado del PASS técnico.
   // REGLA INNEGOCIABLE: solo `stock_video`/`ai_video` suman `trueMotionSeconds`;
-  // `ken_burns_image` y `generated_placeholder` suman `presentationMotionSeconds`.
-  const computeCreativeGate = (measuredAudio: { integratedLufs: number | null; truePeakDbtp: number | null }): CreativeCommercialGateResult => {
+  // y la música de fondo solo aprueba cuando `verifyFinalMp4Soundtrack()` la mide EN EL MP4 FINAL.
+  const computeCreativeGate = (measuredAudio: {
+    integratedLufs: number | null;
+    truePeakDbtp: number | null;
+    measuredMusicGapDb: number | null;
+    unintendedSilenceSeconds: number | null;
+  }): CreativeCommercialGateResult => {
     const openingCap = Math.min(ENTERTAINMENT_MODE_TARGETS.openingShowcaseSeconds, finalDurationSeconds);
     let trueMotionSeconds = 0;
     let presentationMotionSeconds = 0;
@@ -1063,17 +1144,28 @@ export async function generateLongFormVideoFromScript({
       truePeakDbtp: measuredAudio.truePeakDbtp,
       effectCueCount,
       dramaticSilenceCount,
+      distinctMusicTrackCount: entertainmentSound?.diagnostics.distinctMusicTrackCount,
+      ambienceCoverageShare: entertainmentSound?.diagnostics.ambienceCoverageShare,
+      effectiveMusicDbUnderVoice: entertainmentSound?.diagnostics.effectiveMusicDbUnderVoice,
+      crescendoArcCount: entertainmentSound?.diagnostics.crescendoArcCount,
+      measuredMusicGapDb: measuredAudio.measuredMusicGapDb,
+      unintendedSilenceSeconds: measuredAudio.unintendedSilenceSeconds,
     });
   };
   let creativeGate: CreativeCommercialGateResult | undefined;
   if (entertainmentMode) {
-    creativeGate = computeCreativeGate({ integratedLufs: null, truePeakDbtp: null });
+    creativeGate = computeCreativeGate({
+      integratedLufs: null,
+      truePeakDbtp: null,
+      measuredMusicGapDb: null,
+      unintendedSilenceSeconds: null,
+    });
     visualReport.creativeGate = creativeGate;
     await saveReport(visualReport).catch((err) => {
       console.warn(`[atomivid:long-form:produce] ${requestId} — no se pudo actualizar creativeGate pre-render:`, err instanceof Error ? err.message : err);
     });
     console.info(
-      `[atomivid:long-form:produce] ${requestId} — gate creativo pre-render: ${creativeGate.verdict} (TRUE_MOTION=${(creativeGate.metrics.trueMotionShare * 100).toFixed(1)}%, apertura=${(creativeGate.metrics.openingTrueMotionShare * 100).toFixed(1)}%)`,
+      `[atomivid:long-form:produce] ${requestId} — gate creativo pre-render: ${creativeGate.verdict} (TRUE_MOTION=${(creativeGate.metrics.trueMotionShare * 100).toFixed(1)}%, apertura=${(creativeGate.metrics.openingTrueMotionShare * 100).toFixed(1)}%, musicDb=${creativeGate.metrics.effectiveMusicDbUnderVoice ?? "n/a"}dB, pistas=${creativeGate.metrics.distinctMusicTrackCount ?? 0})`,
     );
   }
 
@@ -1144,14 +1236,28 @@ export async function generateLongFormVideoFromScript({
     outputPath = masteredPath;
     console.log("[atomivid:long-form:produce] masterización de loudness", JSON.stringify({ requestId, target: LOUDNESS_TARGET, ...mastering }));
     if (entertainmentMode) {
+      const audioAudit = await keepAlive()(() =>
+        verifyFinalMp4Soundtrack(outputPath, narrationGaps, entertainmentSound?.silenceWindows ?? [], {
+          minGapAudibleDb: ENTERTAINMENT_MODE_TARGETS.minMusicGapAudibleDb,
+          maxUnintendedSilenceSeconds: ENTERTAINMENT_MODE_TARGETS.maxUnintendedSilenceSeconds,
+        }),
+      );
+      console.info(
+        `[atomivid:long-form:produce] ${requestId} — auditoría audio MP4 final: status=${audioAudit.status}, overall=${audioAudit.overallMeanDb ?? "n/a"}dBFS, gap=${audioAudit.gapMeanDb ?? "n/a"}dBFS (${audioAudit.sampledGapCount} pausas), silencioNoIntencional=${audioAudit.unintendedSilenceSeconds ?? "n/a"}s`,
+      );
       creativeGate = computeCreativeGate({
         integratedLufs: mastering.after.integratedLufs,
         truePeakDbtp: mastering.after.truePeakDbtp,
+        measuredMusicGapDb: audioAudit.gapMeanDb,
+        unintendedSilenceSeconds: audioAudit.unintendedSilenceSeconds,
       });
       visualReport.creativeGate = creativeGate;
       await saveReport(visualReport).catch((err) => {
         console.warn(`[atomivid:long-form:produce] ${requestId} — no se pudo actualizar creativeGate post-master:`, err instanceof Error ? err.message : err);
       });
+      if (!audioAudit.audible) {
+        console.warn(`[atomivid:long-form:produce] ${requestId} — BLOQUEO CREATIVO DE AUDIO EN MP4 FINAL: ${audioAudit.reasons.join(" | ")}`);
+      }
     }
   } catch (err) {
     console.warn(

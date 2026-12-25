@@ -14,7 +14,14 @@ import {
   THERMOPYLAE_VOICE_REFERENCE,
 } from "./entertainment-mode";
 import { allocateWithImagePriority, prioritizeOriginalImages } from "./image-priority";
-import { buildEntertainmentSoundScore } from "./sound-design";
+import {
+  buildEntertainmentSoundScore,
+  CINEMA_MIX_LEVELS,
+  evaluateFinalMp4AudioAudibility,
+  parseSilenceDetectTotalSeconds,
+  parseVolumeDetectMeanDb,
+  selectEntertainmentSoundtrackPalette,
+} from "./sound-design";
 import { buildVisualReport } from "./visual-report";
 import { memoryShotAssetStore } from "./durable-shot-assets";
 import { DocumentAssetRegistry } from "./asset-identity";
@@ -107,6 +114,12 @@ test("evaluateCreativeCommercialGate APPROVES a high-retention entertainment pro
     truePeakDbtp: -1.6,
     effectCueCount: 6,
     dramaticSilenceCount: 3,
+    distinctMusicTrackCount: 4,
+    ambienceCoverageShare: 0.96,
+    effectiveMusicDbUnderVoice: -12.6,
+    crescendoArcCount: 3,
+    measuredMusicGapDb: -24.5,
+    unintendedSilenceSeconds: 0,
   });
 
   assert.equal(res.approvedForCommercialRelease, true);
@@ -366,7 +379,11 @@ test("V6 entertainment mode is ACTUALLY wired end-to-end across produce.ts, imag
   assert.ok(produceSrc.includes("{ preserveMovingVideo: entertainmentMode }"));
   assert.ok(produceSrc.includes("selectSceneEditingIntent(s, beatTypeById.get(s.beatId), idx)"));
   assert.ok(produceSrc.includes("preferVideoForStock: true"));
+  assert.ok(produceSrc.includes("selectEntertainmentSoundtrackPalette("));
   assert.ok(produceSrc.includes("buildEntertainmentSoundScore({"));
+  assert.ok(produceSrc.includes("musicTracks: soundtrackTracks"));
+  assert.ok(produceSrc.includes("verifyFinalMp4Soundtrack("));
+  assert.ok(produceSrc.includes("measuredMusicGapDb: audioAudit.gapMeanDb"));
   assert.ok(produceSrc.includes("evaluateCreativeCommercialGate({"));
   assert.ok(produceSrc.includes("integratedLufs: mastering.after.integratedLufs"));
   assert.ok(produceSrc.includes("visualReport.creativeGate = creativeGate"));
@@ -378,4 +395,115 @@ test("V6 entertainment mode is ACTUALLY wired end-to-end across produce.ts, imag
   assert.ok(scriptSrc.includes("buildEntertainmentNarrativeGuidance("));
   assert.ok(scriptSrc.includes("ENTERTAINMENT_REVIEWER_DIRECTIVES"));
   assert.ok(scriptJobsSrc.includes("styleMode"));
+});
+
+test("cinema mixProfile raises music/ambience/SFX perceptibly while staying in exact parity with remotion/long-form-direction.ts", () => {
+  const dirSrc = fs.readFileSync(path.join(THIS_DIR, "../../../../remotion/long-form-direction.ts"), "utf8");
+  assert.ok(dirSrc.includes(`musicBase: ${CINEMA_MIX_LEVELS.musicBase}`), "musicBase must match Remotion");
+  assert.ok(dirSrc.includes(`ambienceBase: ${CINEMA_MIX_LEVELS.ambienceBase}`), "ambienceBase must match Remotion");
+  assert.ok(dirSrc.includes(`effectBase: ${CINEMA_MIX_LEVELS.effectBase}`), "effectBase must match Remotion");
+  assert.ok(dirSrc.includes(`gapLift: ${CINEMA_MIX_LEVELS.gapLift}`), "gapLift must match Remotion");
+  assert.ok(dirSrc.includes(`busCap: ${CINEMA_MIX_LEVELS.busCap}`), "busCap must match Remotion");
+  assert.ok(dirSrc.includes("const cap = isCinema ? CINEMA_AUDIO_LEVELS.busCap : 0.28"), "legacy documentary cap 0.28 must remain intact");
+  assert.ok(dirSrc.includes("const base = c.role === \"music\" ? 0.10"), "legacy documentary music base 0.10 must remain intact");
+  assert.ok(CINEMA_MIX_LEVELS.musicBase > 2 * 0.1, "cinema music MUST be >2x louder under voice than old -20dB mix");
+  assert.ok(CINEMA_MIX_LEVELS.busCap > 0.28, "cinema bus cap must allow music+ambience+SFX without crushing");
+});
+
+test("buildEntertainmentSoundScore rotates distinct licensed tracks, adds ambience bed + crescendos + crossfades, and satisfies all Remotion SoundCue invariants", () => {
+  const palette = selectEntertainmentSoundtrackPalette("science_universe", "¿Ya nos contactaron?");
+  assert.ok(palette.length >= 5);
+  assert.ok(palette.some((p) => p.mood === "ambience"));
+  assert.ok(palette.some((p) => p.mood === "tension"));
+  assert.ok(palette.some((p) => p.mood === "cinematic"));
+
+  const score = buildEntertainmentSoundScore({
+    musicUrl: "https://example.test/fallback.mp3",
+    durationSeconds: 180,
+    topic: "¿Ya nos contactaron? La señal que nadie supo interpretar",
+    niche: "science_universe",
+    beats: [
+      { id: "b1", startSeconds: 0, endSeconds: 30, type: "hook", emotionalTone: "tense", tension: "rise" },
+      { id: "b2", startSeconds: 30, endSeconds: 70, type: "context", emotionalTone: "reflective", tension: "reflection" },
+      { id: "b3", startSeconds: 70, endSeconds: 115, type: "twist", emotionalTone: "dramatic", tension: "rise" },
+      { id: "b4", startSeconds: 115, endSeconds: 150, type: "insight", emotionalTone: "wonder", tension: "release" },
+      { id: "b5", startSeconds: 150, endSeconds: 180, type: "payoff", emotionalTone: "dramatic", tension: "rise" },
+    ],
+    musicTracks: [
+      { id: "elevenlabs-tension-1", url: "https://example.test/t1.mp3", sourceDurationSeconds: 90, mood: "tension" },
+      { id: "elevenlabs-tension-2", url: "https://example.test/t2.mp3", sourceDurationSeconds: 85, mood: "tension" },
+      { id: "elevenlabs-cinematic-1", url: "https://example.test/c1.mp3", sourceDurationSeconds: 95, mood: "cinematic" },
+      { id: "elevenlabs-reflective-1", url: "https://example.test/r1.mp3", sourceDurationSeconds: 88, mood: "reflective" },
+      { id: "elevenlabs-cinematic-2", url: "https://example.test/c2.mp3", sourceDurationSeconds: 82, mood: "wonder" },
+      { id: "elevenlabs-minimal-1", url: "https://example.test/a1.mp3", sourceDurationSeconds: 100, mood: "ambience" },
+    ],
+    sfxUrls: { sub_drop: "https://example.test/sub.mp3", riser: "https://example.test/riser.mp3", impact: "https://example.test/impact.mp3" },
+  });
+
+  // Exact same invariants checked by remotion/long-form-direction.ts validateDirection()
+  const ids = new Set<string>();
+  for (const c of score.cues) {
+    assert.ok(c.id && !ids.has(c.id) && c.src.trim(), `duplicate/empty cue: ${c.id}`);
+    ids.add(c.id);
+    assert.ok(["music", "ambience", "effect"].includes(c.role));
+    assert.equal(c.mixProfile, "cinema");
+    assert.ok(c.startSeconds >= 0 && c.endSeconds > c.startSeconds && c.endSeconds <= 180);
+    assert.ok((c.gain ?? 1) >= 0 && (c.gain ?? 1) <= 2);
+    assert.ok((c.fadeInSeconds ?? 0) >= 0 && (c.fadeOutSeconds ?? 0) >= 0 && (c.sourceStartSeconds ?? 0) >= 0);
+  }
+  assert.equal(score.diagnostics.mixProfile, "cinema");
+  assert.ok(score.diagnostics.distinctMusicTrackCount >= 4, `expected >=4 distinct tracks, got ${score.diagnostics.distinctMusicTrackCount}`);
+  assert.ok(score.diagnostics.ambienceCoverageShare >= 0.9, `expected ambience >=90%, got ${score.diagnostics.ambienceCoverageShare}`);
+  assert.ok(score.diagnostics.crescendoArcCount >= 2, "expected crescendo sub-arcs on hook/twist/payoff");
+  assert.ok(score.diagnostics.crossfadeTransitionCount >= 3, "expected fluid crossfades across track changes");
+  assert.ok(score.diagnostics.effectiveMusicDbUnderVoice >= -14.5, `music too quiet under voice: ${score.diagnostics.effectiveMusicDbUnderVoice} dB`);
+});
+
+test("direct final-MP4 audio audibility parsers and gate REJECT imperceptible music even when manifest has tracks", () => {
+  assert.equal(parseVolumeDetectMeanDb("[Parsed_volumedetect_0] mean_volume: -24.8 dB"), -24.8);
+  assert.equal(parseVolumeDetectMeanDb("[Parsed_volumedetect_0] mean_volume: -inf dB"), -96);
+  assert.equal(parseSilenceDetectTotalSeconds("silence_duration: 2.35\nsilence_duration: 1.15"), 3.5);
+
+  const silent = evaluateFinalMp4AudioAudibility({ overallMeanDb: -16.1, gapMeanDb: -51.4, sampledGapCount: 4, unintendedSilenceSeconds: 0 });
+  assert.equal(silent.audible, false);
+  assert.equal(silent.status, "imperceptible_music");
+
+  const dead = evaluateFinalMp4AudioAudibility({ overallMeanDb: -16.1, gapMeanDb: -24.0, sampledGapCount: 4, unintendedSilenceSeconds: 3.2 });
+  assert.equal(dead.audible, false);
+  assert.equal(dead.status, "dead_silence_detected");
+
+  const ok = evaluateFinalMp4AudioAudibility({ overallMeanDb: -16.0, gapMeanDb: -24.5, sampledGapCount: 4, unintendedSilenceSeconds: 0 });
+  assert.equal(ok.audible, true);
+  assert.equal(ok.status, "verified_audible");
+
+  const rejected = evaluateCreativeCommercialGate({
+    technicalPass: true,
+    durationSeconds: 180,
+    trueMotionSeconds: 126,
+    presentationMotionSeconds: 48,
+    staticSeconds: 4,
+    cardSeconds: 2,
+    openingTrueMotionSeconds: 25,
+    openingDurationSeconds: 30,
+    uniqueAssetCount: 34,
+    totalVisualSceneCount: 36,
+    openingNarration: "¿Y si la señal ya llegó y nadie supo escucharla?",
+    title: "¿Ya Nos Contactaron? La Señal Que Nadie Supo Leer",
+    titleThumbnailHookAligned: true,
+    curiosityEventCount: 5,
+    scenesWithIntentCount: 35,
+    totalSceneCount: 36,
+    voiceId: BRIAN_VOICE_REFERENCE.voiceId,
+    integratedLufs: -16.0,
+    truePeakDbtp: -1.6,
+    effectCueCount: 4,
+    dramaticSilenceCount: 2,
+    distinctMusicTrackCount: 4,
+    ambienceCoverageShare: 0.95,
+    effectiveMusicDbUnderVoice: -12.6,
+    measuredMusicGapDb: -49.2, // REAL MP4 had buried/missing music!
+    unintendedSilenceSeconds: 0,
+  });
+  assert.equal(rejected.verdict, "REJECTED_CREATIVE");
+  assert.ok(rejected.blockers.some((b) => b.includes("MP4 final")));
 });

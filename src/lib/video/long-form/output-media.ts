@@ -130,3 +130,71 @@ export async function transcodeToFit(input: { sourcePath: string; outputPath: st
     await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
   }
 }
+
+/**
+ * Audita DIRECTAMENTE el audio del MP4 final (no el manifiesto):
+ * 1. Mide `mean_volume` global y detecta silencios muertos no intencionales (>= 2.0 s bajo −45 dB).
+ * 2. Mide la energía RMS real dentro de los huecos de narración más largos (excluyendo pausas
+ *    dramáticas intencionales) para demostrar que la banda sonora SÍ se escucha en el video.
+ * Nunca lanza si falta ffmpeg: devuelve `status: "unverified"` de forma honesta.
+ */
+export async function verifyFinalMp4Soundtrack(
+  filePath: string,
+  narrationGaps: { startSeconds: number; endSeconds: number }[],
+  dramaticSilenceWindows: { startSeconds: number; endSeconds: number }[] = [],
+  opts: { minGapAudibleDb?: number; maxUnintendedSilenceSeconds?: number } = {},
+): Promise<import("./sound-design").FinalMp4AudioAuditResult> {
+  const { evaluateFinalMp4AudioAudibility, parseSilenceDetectTotalSeconds, parseVolumeDetectMeanDb } = await import("./sound-design");
+  const ffmpeg = tool("ffmpeg");
+  try {
+    const overall = await run(ffmpeg, ["-i", filePath, "-vn", "-af", "volumedetect,silencedetect=noise=-45dB:d=2.0", "-f", "null", "-"]);
+    const overallMeanDb = parseVolumeDetectMeanDb(overall.stderr);
+    const detectedSilence = parseSilenceDetectTotalSeconds(overall.stderr);
+    const intentionalSilence = dramaticSilenceWindows.reduce((s, w) => s + Math.max(0, w.endSeconds - w.startSeconds), 0);
+    const unintendedSilenceSeconds = Math.max(0, Math.round((detectedSilence - intentionalSilence) * 1000) / 1000);
+
+    // Elegir hasta 6 huecos reales de narración (>= 0.6 s) fuera de las pausas dramáticas intencionales.
+    const eligibleGaps = narrationGaps
+      .filter((g) => {
+        const dur = g.endSeconds - g.startSeconds;
+        if (dur < 0.6) return false;
+        return !dramaticSilenceWindows.some((sw) => sw.startSeconds < g.endSeconds && sw.endSeconds > g.startSeconds);
+      })
+      .sort((a, b) => (b.endSeconds - b.startSeconds) - (a.endSeconds - a.startSeconds))
+      .slice(0, 6);
+
+    const gapLevels: number[] = [];
+    for (const g of eligibleGaps) {
+      // Recortar 0.12 s por borde para evitar colas de consonantes de Brian.
+      const s = g.startSeconds + 0.12;
+      const d = Math.max(0.25, g.endSeconds - g.startSeconds - 0.24);
+      const res = await run(ffmpeg, ["-ss", s.toFixed(3), "-t", d.toFixed(3), "-i", filePath, "-vn", "-af", "volumedetect", "-f", "null", "-"]);
+      const db = parseVolumeDetectMeanDb(res.stderr);
+      if (db !== null) gapLevels.push(db);
+    }
+
+    const gapMeanDb =
+      gapLevels.length > 0
+        ? Math.round((gapLevels.reduce((sum, v) => sum + v, 0) / gapLevels.length) * 10) / 10
+        : null;
+
+    return evaluateFinalMp4AudioAudibility({
+      overallMeanDb,
+      gapMeanDb,
+      sampledGapCount: gapLevels.length,
+      unintendedSilenceSeconds,
+      minGapAudibleDb: opts.minGapAudibleDb,
+      maxUnintendedSilenceSeconds: opts.maxUnintendedSilenceSeconds,
+    });
+  } catch (err) {
+    return {
+      status: "unverified",
+      audible: false,
+      overallMeanDb: null,
+      gapMeanDb: null,
+      sampledGapCount: 0,
+      unintendedSilenceSeconds: null,
+      reasons: [`No se pudo auditar el audio del MP4 final: ${err instanceof Error ? err.message : String(err)}`],
+    };
+  }
+}

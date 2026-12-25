@@ -91,6 +91,8 @@ export type SoundCue = {
   fadeInSeconds?: number;
   fadeOutSeconds?: number;
   loop?: boolean;
+  /** Perfil de mezcla opcional: "cinema" eleva música/ambiente/SFX para presencia real bajo voz sin romper flujos legacy ("documentary"). */
+  mixProfile?: "documentary" | "cinema";
 };
 
 const clamp = (n: number) => Math.min(1, Math.max(0, n));
@@ -397,20 +399,36 @@ export function transitionFrames(direction: SceneDirection | undefined, fps: num
   return Math.max(0, Math.round(Math.min(direction.transition.seconds ?? 0.3, duration / 2) * fps));
 }
 
-/** Entire non-voice bus has a conservative amplitude cap, including overlaps. */
+/** Non-voice bus mixer. Legacy "documentary" cues keep the conservative 0.10/0.28 cap; "cinema" raises presence so music and atmosphere are unmistakably audible on mobile/laptop speakers without masking narration. */
+export const CINEMA_AUDIO_LEVELS = {
+  musicBase: 0.22, // ~-12.6 dB relative to 0.94 voice (audible, emotional, clearly subordinate to speech)
+  ambienceBase: 0.10, // ~-19.5 dB relative to voice (subtle spatial depth bed)
+  effectBase: 0.28, // punchy risers/impacts/sub drops
+  gapLift: 0.55, // music swells smoothly to ~0.34 (-8.8 dB) inside real narration pauses
+  busCap: 0.55, // headroom before 2-pass loudnorm (-16 LUFS, TP <= -1.5 dBTP)
+} as const;
+
 export function soundCueVolume(cue: SoundCue, t: number, all: SoundCue[], gaps: {startSeconds: number; endSeconds: number}[]): number {
+  const isCinema = all.some((c) => c.mixProfile === "cinema");
+  const cap = isCinema ? CINEMA_AUDIO_LEVELS.busCap : 0.28;
   const raw = (c: SoundCue) => {
     if (t < c.startSeconds || t >= c.endSeconds) return 0;
-    const fadeIn = c.fadeInSeconds ?? (c.role === "effect" ? 0.02 : 0.6);
-    const fadeOut = c.fadeOutSeconds ?? (c.role === "effect" ? 0.08 : 0.6);
+    const cinemaCue = c.mixProfile === "cinema";
+    const fadeIn = c.fadeInSeconds ?? (c.role === "effect" ? 0.02 : cinemaCue ? 1.2 : 0.6);
+    const fadeOut = c.fadeOutSeconds ?? (c.role === "effect" ? 0.08 : cinemaCue ? 1.2 : 0.6);
     const envelope = Math.min(fadeIn === 0 ? 1 : clamp((t - c.startSeconds) / fadeIn), fadeOut === 0 ? 1 : clamp((c.endSeconds - t) / fadeOut));
     // Rise only INSIDE a known narration gap; stay ducked as speech resumes.
     const gapFactor = gaps.reduce((peak, g) => Math.max(peak, Math.min(clamp((t - g.startSeconds) / 0.2), clamp((g.endSeconds - t) / 0.2))), 0);
+    if (cinemaCue) {
+      const base = c.role === "music" ? CINEMA_AUDIO_LEVELS.musicBase : c.role === "ambience" ? CINEMA_AUDIO_LEVELS.ambienceBase : CINEMA_AUDIO_LEVELS.effectBase;
+      const lift = c.role === "effect" ? 1 : 1 + gapFactor * CINEMA_AUDIO_LEVELS.gapLift;
+      return envelope * (c.gain ?? 1) * base * lift;
+    }
     const base = c.role === "music" ? 0.10 : c.role === "ambience" ? 0.06 : 0.12;
     return envelope * (c.gain ?? 1) * base * (1 + gapFactor);
   };
   const sum = all.reduce((v, c) => v + raw(c), 0);
-  return raw(cue) * (sum > 0.28 ? 0.28 / sum : 1);
+  return raw(cue) * (sum > cap ? cap / sum : 1);
 }
 
 export function validateDirection(
@@ -473,5 +491,6 @@ export function validateDirection(
     for (const value of [c.sourceStartSeconds, c.fadeInSeconds, c.fadeOutSeconds]) if (value !== undefined && (!finite(value) || value < 0)) throw new Error(`Invalid sound offset/fade: ${c.id}`);
     if (c.gain !== undefined && (!finite(c.gain) || c.gain < 0 || c.gain > 2)) throw new Error(`Invalid sound gain: ${c.id}`);
     if (c.loop !== undefined && typeof c.loop !== "boolean") throw new Error(`Invalid sound loop: ${c.id}`);
+    if (c.mixProfile !== undefined && !["documentary", "cinema"].includes(c.mixProfile)) throw new Error(`Invalid sound mixProfile: ${c.id}`);
   }
 }
