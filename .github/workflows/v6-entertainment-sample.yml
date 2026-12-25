@@ -120,9 +120,10 @@ jobs:
         run: |
           if [[ "$ART_ID" == job-log:* ]]; then
             JID="${ART_ID#job-log:}"
-            gh api "repos/${{ github.repository }}/actions/jobs/${JID}/logs" > /tmp/job.log 2>&1 || true
-            echo "::notice title=job-log-tail-1::$(tail -c 7000 /tmp/job.log | head -c 3500 | tr '\r\n' ' ' | sed 's/%/%25/g')"
-            echo "::notice title=job-log-tail-2::$(tail -c 3500 /tmp/job.log | tr '\r\n' ' ' | sed 's/%/%25/g')"
+            gh api "repos/${{ github.repository }}/actions/jobs/${JID}/logs" --allow-escape-sequences > /tmp/job-raw.log 2>&1 || true
+            sed -E 's/\x1b\[[0-9;]*[a-zA-Z]//g' /tmp/job-raw.log > /tmp/job.log
+            echo "::notice title=job-log-err::$(grep -iE 'v2|error|failed|exception|timeout|killed|oom|sigterm|sigkill|black|duck|replacement|reconstructed|soundtrack' /tmp/job.log | tail -n 30 | tr '\r\n' ' ' | cut -c1-3500 | sed 's/%/%25/g')"
+            echo "::notice title=job-log-tail::$(tail -c 3500 /tmp/job.log | tr '\r\n' ' ' | sed 's/%/%25/g')"
           elif [[ "$ART_ID" == supabase-luma:* ]]; then
             PREFIX="${ART_ID#supabase-luma:}"
             if ! command -v ffmpeg >/dev/null 2>&1; then
