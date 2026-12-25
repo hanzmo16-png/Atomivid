@@ -137,10 +137,113 @@ async function generateCinemaSfx(dir: string): Promise<Record<keyof Entertainmen
   return files;
 }
 
+const CURATED_FALLBACK_SCRIPT: {
+  title: string;
+  beats: SampleBeat[];
+  heroPrompts: { role: string; imagePrompt: string; videoMotionPrompt?: string }[];
+} = {
+  title: TOPIC,
+  beats: [
+    {
+      id: "b1",
+      type: "hook",
+      emotionalTone: "tense",
+      tension: "rise",
+      narration:
+        "¿Y si la primera señal de una civilización extraterrestre ya hubiera cruzado nuestro planeta y nadie hubiera sabido reconocerla? ¿Y si durante casi medio siglo hubiéramos buscado en la dirección equivocada? En mil novecientos setenta y siete, algo rompió el silencio del espacio. Y duró exactamente setenta y dos segundos.",
+      videoQueries: ["deep space nebula glowing dark", "radio telescope night sky stars", "galaxy spiral cosmic dust"],
+    },
+    {
+      id: "b2",
+      type: "setup",
+      emotionalTone: "mysterious",
+      tension: "reflection",
+      narration:
+        "Quince de agosto. Ohio. El radiotelescopio Big Ear escucha el cielo profundo en la frecuencia del hidrógeno: el canal más limpio del universo. El astrónomo Jerry Ehman revisa hojas llenas de números rutinarios... hasta que encuentra una secuencia imposible: seis, E, Q, U, J, cinco. Treinta veces más intensa que el ruido cósmico.",
+      videoQueries: ["observatory dome stars timelapse", "satellite dish desert night", "control room monitors dark"],
+    },
+    {
+      id: "b3",
+      type: "discovery",
+      emotionalTone: "dramatic",
+      tension: "rise",
+      narration:
+        "Ehman toma un bolígrafo rojo, rodea los caracteres y escribe una sola palabra: Wow. La señal no venía de un satélite ni de un avión. Parecía nacer en la constelación de Sagitario, a cientos de años luz. Pero aquí empieza la verdadera inquietud: apuntaron de nuevo decenas de veces... y jamás volvió a aparecer.",
+      videoQueries: ["milky way night sky desert", "radar screen dark signal", "starfield flying deep space"],
+    },
+    {
+      id: "b4",
+      type: "escalation",
+      emotionalTone: "tense",
+      tension: "rise",
+      narration:
+        "¿Por qué un faro cósmico se encendería una sola vez y luego guardaría silencio absoluto? Una hipótesis plantea que dos cometas generaron un destello natural de hidrógeno; otros investigadores la descartan. Otra posibilidad sugiere una nube interestelar excitada por una estrella muerta. Ninguna explicación resuelve todos los datos. ¿Y si no era un saludo, sino un eco accidental?",
+      videoQueries: ["comet space stars dark", "nebula cosmic gas clouds", "supernova explosion space"],
+    },
+    {
+      id: "b5",
+      type: "twist",
+      emotionalTone: "dramatic",
+      tension: "rise",
+      narration:
+        "Décadas después, descubrimos algo aún más perturbador. Nuevos radiotelescopios captaron ráfagas rápidas de radio: explosiones de milisegundos capaces de liberar la energía de días enteros del Sol. Algunas se repiten con precisión inquietante cada dieciséis días. La ciencia apunta a magnetares extremos. Pero la pregunta persiste: ¿cuántas anomalías descartamos por creerlas simple ruido?",
+      videoQueries: ["pulsar neutron star space", "electric energy pulse dark", "radio antenna array night"],
+    },
+    {
+      id: "b6",
+      type: "insight",
+      emotionalTone: "wonder",
+      tension: "reflection",
+      narration:
+        "Imagina una civilización mil años más avanzada que la nuestra. ¿De verdad seguiría gritando mediante ondas de radio lentas y antiguas? Una hipótesis sugiere que podrían usar pulsos láser ultraestrechos o señales que nuestra mente no distingue del caos estelar. Como hormigas junto a una autopista de fibra óptica intentando escuchar un tambor.",
+      videoQueries: ["fiber optic light pulses dark", "laser beam dark cosmos", "earth from orbit night lights"],
+    },
+    {
+      id: "b7",
+      type: "payoff",
+      emotionalTone: "wonder",
+      tension: "rise",
+      narration:
+        "Entonces, ¿ya nos contactaron? La evidencia actual no confirma ningún mensaje artificial. Pero tampoco demuestra que estemos solos. Lo que sí revela es que apenas acabamos de abrir los ojos... y durante todo este tiempo hemos escuchado solo una fracción minúscula de un océano cósmico que jamás deja de susurrar.",
+      videoQueries: ["astronaut floating space dark", "deep universe galaxies flying", "aurora borealis night sky stars"],
+    },
+    {
+      id: "b8",
+      type: "next_curiosity",
+      emotionalTone: "mysterious",
+      tension: "reflection",
+      narration:
+        "Y si una señal de radio te parece inquietante, espera a descubrir qué ocurrió en dos mil diecisiete, cuando un objeto de otro sistema solar atravesó el nuestro y aceleró sin explicación definitiva. Suscríbete ahora. En el próximo episodio abrimos el expediente de Oumuamua.",
+      videoQueries: ["asteroid flying deep space dark", "solar system planets orbit", "stars galaxy dark horizon"],
+    },
+  ],
+  heroPrompts: [
+    {
+      role: "opening_hook",
+      imagePrompt: "Colossal futuristic radio telescope array under a dramatic obsidian Milky Way sky in the Atacama desert, a faint mysterious emerald-blue beam of cosmic signal light descending subtly from a glowing deep-space nebula, anamorphic cinema lens, volumetric fog, photorealistic feature film still, ultra detailed",
+      videoMotionPrompt: "Slow dramatic push-in dolly shot toward the giant radio telescope dish beneath slowly rotating starry Milky Way sky, subtle shimmering electromagnetic beam pulsing downward from deep space nebula, misty desert air drifting",
+    },
+    {
+      role: "climax_reveal",
+      imagePrompt: "Close cinematic cosmic vista of an intense magnetar neutron star pulsing golden-cyan magnetic field arcs through dense dark interstellar dust clouds, breathtaking volumetric lighting, monumental scale, photorealistic space cinema frame",
+      videoMotionPrompt: "Sweeping cinematic camera arc around the pulsing neutron star as radiant magnetic waves ripple outward through drifting cosmic dust clouds, dramatic slow-motion energy flare",
+    },
+    {
+      role: "atmosphere_1",
+      imagePrompt: "Moody vintage 1977 radio observatory control room at night bathed in soft amber desk lamps and cool blue CRT oscilloscope glow showing an anomalous vertical spike waveform, dramatic film chiaroscuro, shallow depth of field, photorealistic cinema still",
+    },
+    {
+      role: "atmosphere_2",
+      imagePrompt: "Solitary elongated dark metallic interstellar object silently drifting across a luminous sapphire and amber starfield against a distant golden sun, dramatic rim lighting, deep space silence and awe, photorealistic cinema frame",
+    },
+  ],
+};
+
 async function generateEntertainmentScript(): Promise<{
   title: string;
   beats: SampleBeat[];
   heroPrompts: { role: string; imagePrompt: string; videoMotionPrompt?: string }[];
+  scriptSource: string;
 }> {
   reserveOrThrow("anthropic-script", 0.18);
   const client = new Anthropic({ apiKey: reqEnv("ANTHROPIC_API_KEY"), maxRetries: 1 });
@@ -179,40 +282,49 @@ DEVUELVE EXCLUSIVAMENTE JSON VÁLIDO (sin markdown ni texto extra) con esta form
 "${TOPIC}"
 
 Estructura obligatoria de 8 beats:
-- b1 (hook, ~50 palabras): GANCHO 0–5 s irresistible con pregunta/paradoja intensa (ej. "¿Y si la primera señal de una civilización extraterrestre ya hubiera pasado frente a nosotros...?"). Prohibido saludar o introducir académicamente.
+- b1 (hook, ~50 palabras): GANCHO 0–5 s irresistible con pregunta/paradoja intensa.
 - b2 (setup, ~55 palabras): 1977, radiotelescopio Big Ear y los 72 segundos imposibles de la señal Wow!
-- b3 (discovery, ~55 palabras): Qué la hizo única y por qué nunca volvió a repetirse (termina con nueva pregunta abierta).
-- b4 (escalation, ~60 palabras): Hipótesis rivales — origen natural, cometas, reflejos terrestres vs. baliza artificial (honestidad epistémica natural, sin sonar a clase).
-- b5 (twist, ~60 palabras): Giro moderno — ráfagas rápidas de radio (FRB) y señales periódicas detectadas por nuevos radiotelescopios. ¿Estamos escuchando en la frecuencia equivocada?
-- b6 (insight, ~60 palabras): ¿Qué pasa si una civilización avanzada no usa radio, sino pulsos láser o señales que nuestro cerebro ni siquiera reconoce como mensaje?
-- b7 (payoff, ~55 palabras): Respuesta emocionante y honesta a la pregunta central — el silencio del espacio quizá no significa soledad, sino ignorancia.
-- b8 (next_curiosity, ~45 palabras): Cierre escalofriante + 1 CTA específico invitando a suscribirse para el próximo enigma (p. ej. el objeto interestelar 'Oumuamua).
+- b3 (discovery, ~55 palabras): Qué la hizo única y por qué nunca volvió a repetirse.
+- b4 (escalation, ~60 palabras): Hipótesis rivales con honestidad epistémica.
+- b5 (twist, ~60 palabras): Giro moderno — ráfagas rápidas de radio (FRB).
+- b6 (insight, ~60 palabras): ¿Y si transmiten con algo distinto a ondas de radio?
+- b7 (payoff, ~55 palabras): Respuesta emocionante y honesta.
+- b8 (next_curiosity, ~45 palabras): Cierre + 1 CTA específico ('Oumuamua).`;
 
-Los videoQueries deben ser muy visuales y variados en Pexels (ej. "radio telescope night sky stars", "deep space nebula glowing", "observatory dome stars timelapse", "control room monitors dark", "earth from orbit night lights", "satellite dish desert sunset", "galaxy spiral cosmic dust", "radar screen dark signal", "astronaut space dark", "milky way desert mountain").`;
+  try {
+    const resp = await client.messages.create({
+      model: SCRIPT_MODEL,
+      max_tokens: 2400,
+      temperature: 0.75,
+      ...(SCRIPT_MODEL === "claude-sonnet-5" ? { thinking: { type: "disabled" as const } } : {}),
+      system,
+      messages: [{ role: "user", content: user }],
+    });
+    const text = resp.content.map((b) => (b.type === "text" ? b.text : "")).join("").trim();
+    const inTok = resp.usage?.input_tokens ?? 0;
+    const outTok = resp.usage?.output_tokens ?? 0;
+    const actualCost = (inTok / 1_000_000) * 2 + (outTok / 1_000_000) * 10; // claude-sonnet-5 standard pricing
+    record({ step: "script", provider: `anthropic:${SCRIPT_MODEL}`, units: `${inTok}in/${outTok}out`, costUsd: actualCost });
 
-  const resp = await client.messages.create({
-    model: SCRIPT_MODEL,
-    max_tokens: 2400,
-    temperature: 0.75,
-    ...(SCRIPT_MODEL === "claude-sonnet-5" ? { thinking: { type: "disabled" as const } } : {}),
-    system,
-    messages: [{ role: "user", content: user }],
-  });
-  const text = resp.content.map((b) => (b.type === "text" ? b.text : "")).join("").trim();
-  const inTok = resp.usage?.input_tokens ?? 0;
-  const outTok = resp.usage?.output_tokens ?? 0;
-  const actualCost = (inTok / 1_000_000) * 2 + (outTok / 1_000_000) * 10; // claude-sonnet-5 standard pricing
-  record({ step: "script", provider: `anthropic:${SCRIPT_MODEL}`, units: `${inTok}in/${outTok}out`, costUsd: actualCost });
-
-  const jsonStr = text.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "").trim();
-  const parsed = JSON.parse(jsonStr) as {
-    title: string;
-    beats: SampleBeat[];
-    heroPrompts: { role: string; imagePrompt: string; videoMotionPrompt?: string }[];
-  };
-  if (!Array.isArray(parsed.beats) || parsed.beats.length < 6) throw new Error("Script returned too few beats");
-  if (!Array.isArray(parsed.heroPrompts) || parsed.heroPrompts.length < 2) throw new Error("Script returned too few heroPrompts");
-  return parsed;
+    const jsonStr = text.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "").trim();
+    const parsed = JSON.parse(jsonStr) as {
+      title: string;
+      beats: SampleBeat[];
+      heroPrompts: { role: string; imagePrompt: string; videoMotionPrompt?: string }[];
+    };
+    if (!Array.isArray(parsed.beats) || parsed.beats.length < 6) throw new Error("Script returned too few beats");
+    if (!Array.isArray(parsed.heroPrompts) || parsed.heroPrompts.length < 2) throw new Error("Script returned too few heroPrompts");
+    return { ...parsed, scriptSource: `anthropic:${SCRIPT_MODEL}` };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const isAuth401 = /401|invalid x-api-key|authentication_error/i.test(msg);
+    if (isAuth401 && process.env.SAMPLE_ALLOW_CURATED_SCRIPT === "true") {
+      console.warn(`[script] ANTHROPIC_API_KEY returned HTTP 401; using curated entertainment script ($0.00): ${msg.slice(0, 200)}`);
+      record({ step: "script", provider: "curated_fallback_after_anthropic_401", units: "433 words", costUsd: 0, detail: msg.slice(0, 180) });
+      return { ...CURATED_FALLBACK_SCRIPT, scriptSource: "curated_fallback_after_anthropic_401" };
+    }
+    throw err;
+  }
 }
 
 function srtTimestamp(sec: number): string {
@@ -647,6 +759,7 @@ async function main() {
   const report = {
     runId: RUN_ID,
     topic: TOPIC,
+    scriptSource: script.scriptSource,
     voiceId: BRIAN_VOICE_REFERENCE.voiceId,
     voiceLabel: BRIAN_VOICE_REFERENCE.label,
     storagePath: mp4Up.objectPath,
