@@ -46,7 +46,60 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
-          if [[ "$ART_ID" == supabase:* ]]; then
+          if [[ "$ART_ID" == supabase-luma:* ]]; then
+            PREFIX="${ART_ID#supabase-luma:}"
+            if ! command -v ffmpeg >/dev/null 2>&1; then
+              sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+            fi
+            mkdir -p /tmp/luma-frames
+            # 1. List ALL objects in prefix (read-only verification of preserved assets)
+            LIST_JSON=$(curl -sS -X POST "${SUPABASE_URL}/storage/v1/object/list/videos" \
+              -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
+              -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
+              -H "Content-Type: application/json" \
+              -d "{\"prefix\":\"${PREFIX}\",\"limit\":200,\"sortBy\":{\"column\":\"name\",\"order\":\"asc\"}}")
+            echo "::notice title=preserved-assets-count::$(echo "$LIST_JSON" | jq 'length') objects in ${PREFIX}"
+            STOCK_NAMES=$(echo "$LIST_JSON" | jq -r '.[].name | select(startswith("stock-vid-"))')
+            REUSABLE=$(echo "$LIST_JSON" | jq -r '[.[].name | select((startswith("stock-vid-") or startswith("local-")) | not)] | join(", ")')
+            echo "::notice title=preserved-reusable::${REUSABLE}"
+            # 2. Download final.mp4 (read-only) and sample exact signalstats luminance at the 3 black intervals
+            SIGN_FINAL=$(curl -sS -X POST "${SUPABASE_URL}/storage/v1/object/sign/videos/${PREFIX}/final.mp4" \
+              -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
+              -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
+              -H "Content-Type: application/json" \
+              -d '{"expiresIn":600}' | jq -r '.signedURL')
+            curl -sS -L "${SUPABASE_URL}/storage/v1${SIGN_FINAL}" -o /tmp/final.mp4
+            STATS=""
+            for ts in 67 68.8 69.8 70.32 71.5 72.5 73.5 83.2 84.5 86.5 88.5 90.5; do
+              S=$(ffmpeg -ss "$ts" -i /tmp/final.mp4 -frames:v 1 -vf "signalstats,metadata=print:file=-" -an -f null - 2>/dev/null \
+                | grep -E "YAVG|YMAX|YMIN|SATAVG" | sed 's/lavfi.signalstats\.//' | tr '\n' ' ')
+              STATS="${STATS} [t=${ts}s] ${S} ||"
+              case "$ts" in 67|68.8|71.5|84.5|86.5|90.5)
+                ffmpeg -y -ss "$ts" -i /tmp/final.mp4 -frames:v 1 "/tmp/luma-frames/final-${ts}s.png" >/dev/null 2>&1 || true ;;
+              esac
+            done
+            echo "::notice title=final-mp4-signalstats::$(echo "$STATS" | head -c 3500)"
+            # 3. Measure raw luminance of stock-vid-10..20 clips (read-only) to isolate which exact Pexels clips caused blackdetect
+            CLIP_REPORT=""
+            for cname in $(echo "$STOCK_NAMES" | grep -E '^stock-vid-(1[0-9]|20)-' || true); do
+              SIGN_C=$(curl -sS -X POST "${SUPABASE_URL}/storage/v1/object/sign/videos/${PREFIX}/${cname}" \
+                -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
+                -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
+                -H "Content-Type: application/json" \
+                -d '{"expiresIn":300}' | jq -r '.signedURL')
+              curl -sS -L "${SUPABASE_URL}/storage/v1${SIGN_C}" -o "/tmp/clip.mp4"
+              CS=$(ffmpeg -ss 2 -i /tmp/clip.mp4 -frames:v 1 -vf "signalstats,metadata=print:file=-" -an -f null - 2>/dev/null \
+                | grep -E "YAVG|YMAX" | sed 's/lavfi.signalstats\.//' | tr '\n' ' ')
+              BD=$(ffmpeg -i /tmp/clip.mp4 -vf "blackdetect=d=0.5:pix_th=0.10" -an -f null - 2>&1 | grep -c "black_start:" || true)
+              CLIP_REPORT="${CLIP_REPORT} ${cname}: ${CS} blackIntervals=${BD} ||"
+              rm -f /tmp/clip.mp4
+            done
+            echo "::notice title=raw-stock-clips-10-20::$(echo "$CLIP_REPORT" | head -c 3500)"
+            # 4. Also inspect exact beat timing around 68-90s from stock-vid list count
+            ALL_STOCK_COUNT=$(echo "$STOCK_NAMES" | grep -c . || true)
+            echo "::notice title=stock-vid-count::${ALL_STOCK_COUNT} clips"
+            tar -czf /tmp/luma-frames.tar.gz -C /tmp/luma-frames .
+          elif [[ "$ART_ID" == supabase:* ]]; then
             OBJ="${ART_ID#supabase:}"
             SIGNED=$(curl -sS -X POST "${SUPABASE_URL}/storage/v1/object/sign/videos/${OBJ}" \
               -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
@@ -71,6 +124,14 @@ jobs:
               echo "::notice title=$(basename "$f")::$(head -c 3500 "$f" | tr '\r\n' ' ')"
             done
           fi
+      - name: Upload diagnostic frames (if present)
+        if: always() && startsWith(inputs.artifact_id, 'supabase-luma:')
+        uses: actions/upload-artifact@v4
+        with:
+          name: luma-diagnostic-frames-${{ github.run_id }}
+          path: /tmp/luma-frames/
+          if-no-files-found: ignore
+          retention-days: 14
 
   produce-sample:
     if: inputs.mode != 'inspect-artifact'
