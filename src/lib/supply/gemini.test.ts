@@ -67,7 +67,7 @@ test("guardGeminiLedgerCall reserves before call, commits actual cost rounded UP
     SCOPE,
     sampleParams,
     upper,
-    (r) => ceilLedgerUsd(geminiActualCostUsd(RATES, r.usage, upper)),
+    (r: GeminiWriterResult) => ceilLedgerUsd(geminiActualCostUsd(RATES, r.usage, upper)),
     invoke,
   );
   assert.equal(calls, 1);
@@ -83,7 +83,7 @@ test("guardGeminiLedgerCall reserves before call, commits actual cost rounded UP
     SCOPE,
     sampleParams,
     upper,
-    (r) => ceilLedgerUsd(geminiActualCostUsd(RATES, r.usage, upper)),
+    (r: GeminiWriterResult) => ceilLedgerUsd(geminiActualCostUsd(RATES, r.usage, upper)),
     async () => {
       calls += 1;
       throw new Error("must not call provider on replay");
@@ -173,7 +173,7 @@ test("guardGeminiLedgerCall retries HTTP 429 under distinct ordinal ledger keys 
     SCOPE,
     sampleParams,
     0.02,
-    (r) => ceilLedgerUsd(geminiActualCostUsd(RATES, r.usage, 0.02)),
+    (r: GeminiWriterResult) => ceilLedgerUsd(geminiActualCostUsd(RATES, r.usage, 0.02)),
     async () => {
       calls += 1;
       if (calls === 1) {

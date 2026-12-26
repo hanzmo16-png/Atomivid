@@ -239,7 +239,7 @@ export async function supplyProtectedGemini(
   const upperUsd = ceilLedgerUsd(geminiReservationUsd(params, rates));
   const scope: GuardScope = currentSupplyScope() ?? { projectId: "operator-gemini-script", intentId: randomUUID() };
   const service = createServiceClient();
-  const paid = await guardGeminiLedgerCall(
+  const paid = await guardGeminiLedgerCall<GeminiWriterResult>(
     {
       store: supabaseLedgerStore(service),
       results: supabaseResultStore(service),
@@ -248,7 +248,7 @@ export async function supplyProtectedGemini(
     scope,
     params,
     upperUsd,
-    (result) => ceilLedgerUsd(geminiActualCostUsd(rates, result.usage, upperUsd)),
+    (result: GeminiWriterResult) => ceilLedgerUsd(geminiActualCostUsd(rates, result.usage, upperUsd)),
     invoke,
   );
   return paid.result;

@@ -32,7 +32,7 @@ test("Gemini script provider requires independent GEMINI_API_KEY and never falls
 test("Gemini script sender authenticates via x-goog-api-key header (never query string) and bills thinking tokens", async () => {
   let seenUrl = "";
   let seenHeaders: HeadersInit | undefined;
-  let seenBody: Record<string, unknown> | null = null;
+  const seen: { body: Record<string, unknown> | null } = { body: null };
   const synthKey = "SYNTH_GEMINI_KEY_001";
 
   const sender = createGeminiScriptSender({
@@ -40,7 +40,7 @@ test("Gemini script sender authenticates via x-goog-api-key header (never query 
     fetchImpl: async (url, init) => {
       seenUrl = String(url);
       seenHeaders = init?.headers;
-      seenBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      seen.body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
       return new Response(
         JSON.stringify({
           modelVersion: "gemini-3.5-flash-lite",
@@ -62,7 +62,7 @@ test("Gemini script sender authenticates via x-goog-api-key header (never query 
   assert.ok(!seenUrl.includes("key="), "API key must never appear in request URL");
   assert.ok(!seenUrl.includes(synthKey), "API key must never appear in request URL");
   assert.equal((seenHeaders as Record<string, string>)["x-goog-api-key"], synthKey);
-  assert.equal(seenBody?.systemInstruction !== undefined, true);
+  assert.equal(seen.body?.systemInstruction !== undefined, true);
   assert.equal(res.stop_reason, "end_turn");
   assert.equal(res.content[0].text, '{"ok":true}');
   assert.equal(res.usage.input_tokens, 10000);
