@@ -18,6 +18,7 @@ import type { LongFormThumbnailProps } from "../../../../remotion/LongFormThumbn
 import type { LongFormCaption, LongFormShotScene } from "../../../../remotion/LongFormDoc";
 import type { NarrationGap } from "../../../../remotion/audio-mix";
 import { redactError, redactSignedUrl } from "@/lib/delivery/review-stream";
+import { stageRenderAssets } from "./local-asset-server";
 import { assertRenderInputValid } from "./render-preflight";
 import { assertApprovalReady, assertCardsFit } from "./render-approval";
 import { LEGACY_LONG_FORM_ENCODING, LONG_FORM_ENCODING_PROFILE, renderMaxVideoKbps, storageCeilingBytes } from "./output-policy";
@@ -50,6 +51,11 @@ export type RenderLongFormDocInput = {
   purpose?: "technical" | "approval";
   /** Portada de apertura opcional (validada aquí: legibilidad, márgenes, subtítulos y rótulos). */
   opening?: CoverSpec;
+  /**
+   * Descarga/copia todos los recursos remotos o `file://` a un directorio efímero y los sirve a Remotion
+   * desde `127.0.0.1:0` con rutas opacas sin query strings ni tokens firmados.
+   */
+  stageLocalAssets?: boolean;
 };
 
 export class CoverValidationError extends Error {
@@ -99,38 +105,52 @@ export async function renderLongFormDoc(input: RenderLongFormDocInput): Promise<
     throw redactError(err);
   }
 
-  const inputProps = {
-    audioUrl: input.audioUrl,
-    musicUrl: input.musicUrl,
-    soundCues: input.soundCues,
-    scenes: input.scenes,
-    captions: input.captions,
-    narrationGaps: input.narrationGaps,
-    durationSeconds: input.durationSeconds,
-    accentColor: input.accentColor,
-    showLogo: input.showLogo ?? false,
-    ...(input.opening ? { opening: input.opening } : {}),
-  };
-
-  let composition: Awaited<ReturnType<typeof selectComposition>>;
+  let staged: Awaited<ReturnType<typeof stageRenderAssets>> | null = null;
   try {
-    composition = await selectComposition({
+    let effectiveAudioUrl = input.audioUrl;
+    let effectiveMusicUrl = input.musicUrl;
+    let effectiveSoundCues = input.soundCues;
+    let effectiveScenes = input.scenes;
+
+    if (input.stageLocalAssets) {
+      staged = await stageRenderAssets({
+        audioUrl: input.audioUrl,
+        musicUrl: input.musicUrl,
+        soundCues: input.soundCues as Array<{ src: string; [key: string]: unknown }> | undefined,
+        scenes: input.scenes as Array<{ asset: { kind: string; url?: string; [key: string]: unknown }; [key: string]: unknown }>,
+      });
+      effectiveAudioUrl = staged.input.audioUrl;
+      effectiveMusicUrl = staged.input.musicUrl;
+      effectiveSoundCues = staged.input.soundCues as SoundCue[] | undefined;
+      effectiveScenes = staged.input.scenes as LongFormShotScene[];
+    }
+
+    const inputProps = {
+      audioUrl: effectiveAudioUrl,
+      musicUrl: effectiveMusicUrl,
+      soundCues: effectiveSoundCues,
+      scenes: effectiveScenes,
+      captions: input.captions,
+      narrationGaps: input.narrationGaps,
+      durationSeconds: input.durationSeconds,
+      accentColor: input.accentColor,
+      showLogo: input.showLogo ?? false,
+      ...(input.opening ? { opening: input.opening } : {}),
+    };
+
+    const composition = await selectComposition({
       serveUrl,
       id: COMPOSITION_ID,
       inputProps,
       browserExecutable,
       chromeMode,
     });
-  } catch (err) {
-    throw redactError(err);
-  }
 
-  const outputLocation = path.join(
-    os.tmpdir(),
-    `atomivid-longform-${Date.now()}-${Math.random().toString(36).slice(2)}.mp4`,
-  );
+    const outputLocation = path.join(
+      os.tmpdir(),
+      `atomivid-longform-${Date.now()}-${Math.random().toString(36).slice(2)}.mp4`,
+    );
 
-  try {
     await renderMedia({
       composition,
       serveUrl,
@@ -164,11 +184,13 @@ export async function renderLongFormDoc(input: RenderLongFormDocInput): Promise<
         ? ({ renderedFrames }) => input.onFrameProgress?.({ renderedFrames, totalFrames: composition.durationInFrames })
         : undefined,
     });
+
+    return outputLocation;
   } catch (err) {
     throw redactError(err);
+  } finally {
+    if (staged) await staged.close().catch(() => {});
   }
-
-  return outputLocation;
 }
 
 /**

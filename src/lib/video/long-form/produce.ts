@@ -1204,6 +1204,7 @@ export async function generateLongFormVideoFromScript({
     narrationGaps,
     durationSeconds: finalDurationSeconds,
     encoding: runtime.encoding,
+    ...(runtime.render === undefined ? { stageLocalAssets: true } : {}),
     onFrameProgress: ({ renderedFrames, totalFrames }) => {
       const now = Date.now();
       const step = Math.max(1, Math.floor(totalFrames / 50));

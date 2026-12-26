@@ -10,7 +10,7 @@ export function scriptConfigSummary(env: Record<string, string | undefined>) {
   const general = env.ANTHROPIC_SCRIPT_MODEL || "claude-sonnet-5";
   const geminiModel = env.GEMINI_SCRIPT_MODEL || "gemini-3.5-flash-lite";
   const explicitProvider = env.SCRIPT_PROVIDER?.trim().toLowerCase();
-  const provider = explicitProvider === "gemini" || explicitProvider === "anthropic" ? explicitProvider : "auto (gemini en entretenimiento si GEMINI_API_KEY está definida)";
+  const provider = explicitProvider === "gemini" || explicitProvider === "anthropic" ? explicitProvider : "auto (gemini-first estricto en entretenimiento, sin fallback a anthropic)";
   return {
     provider,
     geminiModel: safeGemini(geminiModel),

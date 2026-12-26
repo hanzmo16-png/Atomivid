@@ -21,8 +21,8 @@ test("Gemini script provider requires independent GEMINI_API_KEY and never falls
     (err: unknown) => err instanceof Error && err.message.includes("GEMINI_API_KEY"),
   );
 
-  // resolveScriptProvider honors explicit override and auto-selects Gemini in entertainment mode only when GEMINI_API_KEY is set
-  assert.equal(resolveScriptProvider({ styleMode: "entertainment", env: { VEO_API_KEY: "SYNTH_VEO_KEY" } }), "anthropic");
+  // Strict Gemini-first: entertainment mode ALWAYS selects gemini (never falls back to Anthropic even if ANTHROPIC_API_KEY or VEO_API_KEY is present!)
+  assert.equal(resolveScriptProvider({ styleMode: "entertainment", env: { VEO_API_KEY: "SYNTH_VEO_KEY", ANTHROPIC_API_KEY: "SYNTH_ANTHROPIC_KEY" } }), "gemini");
   assert.equal(resolveScriptProvider({ styleMode: "entertainment", env: { GEMINI_API_KEY: "SYNTH_GEM_KEY" } }), "gemini");
   assert.equal(resolveScriptProvider({ styleMode: "documentary", env: { GEMINI_API_KEY: "SYNTH_GEM_KEY" } }), "anthropic");
   assert.equal(resolveScriptProvider({ styleMode: "documentary", env: { SCRIPT_PROVIDER: "gemini" } }), "gemini");

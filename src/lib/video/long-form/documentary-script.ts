@@ -10,6 +10,7 @@ import { CitationRepairSchema, canonicalizeEditorialCitations, invalidEditorialC
 import { CreativeDirectionPromptSchema, LegacyCreativeDirectionPromptSchema, CreativeDirectionSchema, creativeDirectionIssues, anchorCreativeDirectionQuotes, anchorCreativeDirectionSpans, CREATIVE_WRITER_RULES, CREATIVE_REVIEWER_RULES, narrativeTiming, type CreativeHistoryEntry } from "./creative-direction";
 import { buildEntertainmentNarrativeGuidance, ENTERTAINMENT_REVIEWER_DIRECTIVES } from "./entertainment-mode";
 import { createGeminiScriptSender, resolveGeminiScriptModel, resolveScriptProvider, type ScriptProviderKind } from "@/lib/providers/script/gemini-script";
+import { replayPaidGeminiCall, supplyProtectedGemini } from "@/lib/supply/gemini";
 import { replayPaidScriptCall, supplyProtectedAnthropic } from "@/lib/supply/anthropic";
 import { documentaryOutputBudget } from "./script-output-budget";
 import Anthropic from "@anthropic-ai/sdk";
@@ -412,7 +413,10 @@ No añadas notas de producción, listas de tomas ni indicaciones visuales a la n
   const activeModel = scriptProvider === "gemini" ? resolveGeminiScriptModel() : SCRIPT_MODEL;
   const geminiSend = scriptProvider === "gemini" ? createGeminiScriptSender({ model: activeModel }) : null;
   const send = input.send ?? (params => geminiSend
-    ? geminiSend({ ...(params as { model: string; max_tokens: number; system?: string; messages: Array<{ role: "user" | "assistant"; content: string }> }), responseMimeType: "application/json" })
+    ? supplyProtectedGemini(
+        { ...params, model: activeModel },
+        () => geminiSend({ ...(params as { model: string; max_tokens: number; system?: string; messages: Array<{ role: "user" | "assistant"; content: string }> }), model: activeModel, responseMimeType: "application/json" }),
+      )
     : supplyProtectedAnthropic(params, () => getClient().messages.create(params as unknown as Anthropic.MessageCreateParamsNonStreaming, { maxRetries: 0 }) as Promise<WriterMessage & Anthropic.Message>));
   const withoutVisuals = (narrative: z.infer<typeof DocumentaryNarrativeSchema>) => ({ ...narrative, beats: narrative.beats.map(beat => ({ ...beat, visuals: [] })) });
   const writerParams = (system: string, prompt: string) => {
@@ -437,10 +441,9 @@ No añadas notas de producción, listas de tomas ni indicaciones visuales a la n
     const draft = await writeFragmentDraft({ prompt: args.prompt, planSchema: PlanFragmentSchema, beatSchema: BeatFragmentSchema,
       send: async (prompt, opts) => {
         if (opts?.thinking !== false) return send(writerParams(system, prompt));
-        if (scriptProvider !== "anthropic" && !input.replayPaid) return send(writerParamsWithoutThinking(system, prompt));
-        // Never pay twice: a response already paid for the ORIGINAL parameters (thinking on) is reused as is; only a
-        // genuinely new call goes out without reasoning (real replay of job 26919d06: n3–n5 were paid with thinking).
-        const paid = await (input.replayPaid ?? replayPaidScriptCall)<WriterMessage>(writerParams(system, prompt));
+        // Never pay twice: reuse an already-committed response from the active provider's own ledger.
+        const replay = input.replayPaid ?? (scriptProvider === "gemini" ? replayPaidGeminiCall : replayPaidScriptCall);
+        const paid = await replay<WriterMessage>(writerParams(system, prompt));
         return paid ?? send(writerParamsWithoutThinking(system, prompt));
       }, attempt: input.writerAttempt,
       onContinuation: async missing => input.onStage?.(missing.plan ? "Continuando el guion: plan narrativo"

@@ -114,10 +114,12 @@ export function estimateGeminiScriptCostUsd(
 }
 
 /**
- * Selects the script provider without breaking legacy Anthropic-only callers or tests:
- * - `SCRIPT_PROVIDER=gemini` -> always Gemini (fails closed without `GEMINI_API_KEY`).
+ * Selects the script provider strictly and deterministically:
+ * - `SCRIPT_PROVIDER=gemini` -> always Gemini (fails closed without `GEMINI_API_KEY`, never calls Anthropic).
  * - `SCRIPT_PROVIDER=anthropic` -> always Anthropic.
- * - Unset -> Gemini for `entertainment` mode when `GEMINI_API_KEY` is configured; otherwise Anthropic.
+ * - Unset + `styleMode === "entertainment"` -> strict Gemini-first (`"gemini"`; fails closed without
+ *   `GEMINI_API_KEY` — NEVER silently falls back to Anthropic!).
+ * - Unset + legacy `"documentary"` -> Anthropic (preserves legacy callers and tests).
  */
 export function resolveScriptProvider(
   opts: { styleMode?: "documentary" | "entertainment"; env?: Record<string, string | undefined> } = {},
@@ -126,7 +128,7 @@ export function resolveScriptProvider(
   const explicit = env.SCRIPT_PROVIDER?.trim().toLowerCase();
   if (explicit === "gemini") return "gemini";
   if (explicit === "anthropic") return "anthropic";
-  if (opts.styleMode === "entertainment" && Boolean(env.GEMINI_API_KEY?.trim())) {
+  if (opts.styleMode === "entertainment") {
     return "gemini";
   }
   return "anthropic";
