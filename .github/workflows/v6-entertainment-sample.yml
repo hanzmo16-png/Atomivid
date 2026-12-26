@@ -195,6 +195,10 @@ jobs:
                   console.log("::notice title=diag-"+i+"-"+op.committed_usd+"::objs="+arr.length+" "+sum.join(" | ").slice(0,3000));
                 }
               })();'
+          elif [[ "$ART_ID" == gretry:* ]]; then
+            J="${ART_ID#gretry:}"
+            R=$(curl -sS -X PATCH "${SUPABASE_URL}/rest/v1/documentary_script_jobs?id=eq.${J}&status=eq.failed" -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" -H "Content-Type: application/json" -H "Prefer: return=representation" -d '{"status":"queued","run_token":null,"failure_kind":null,"error_code":null,"error_message":null,"retry_count":1,"stage":"En cola"}' | jq -c '.[0]|{id,status,retry_count}')
+            echo "::notice title=gretry::${R}"
           elif [[ "$ART_ID" == gem-inspect ]]; then
             node -e '
               const u=(process.env.SUPABASE_URL||"").replace(/\/$/,""),k=process.env.SUPABASE_SERVICE_ROLE_KEY||"";
