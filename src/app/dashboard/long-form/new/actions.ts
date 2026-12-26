@@ -34,6 +34,8 @@ function longFormFormRedirect(
   });
   const niche = (fields as { niche?: string }).niche;
   if (niche && niche !== "general") params.set("niche", niche);
+  const styleMode = (fields as { styleMode?: string }).styleMode;
+  if (styleMode === "entertainment") params.set("style_mode", styleMode);
   redirect(`/dashboard/long-form/new?${params.toString()}`);
 }
 
@@ -60,7 +62,17 @@ export async function createLongFormVideoRequest(formData: FormData) {
   const nicheRaw = String(formData.get("niche") ?? "").trim();
   const niche: DocumentaryNiche | undefined =
     nicheRaw && nicheRaw !== "general" && isDocumentaryNiche(nicheRaw) ? nicheRaw : undefined;
-  const submittedFields = { topic, durationMinutes: durationMinutesRaw, sources: sourcesRaw, openQuestions: openQuestionsRaw, language, ...(niche ? { niche } : {}) };
+  const styleModeRaw = String(formData.get("style_mode") ?? "").trim();
+  const styleMode = styleModeRaw === "entertainment" ? ("entertainment" as const) : undefined;
+  const submittedFields = {
+    topic,
+    durationMinutes: durationMinutesRaw,
+    sources: sourcesRaw,
+    openQuestions: openQuestionsRaw,
+    language,
+    ...(niche ? { niche } : {}),
+    ...(styleMode ? { styleMode } : {}),
+  };
 
   if (language !== "es" && language !== "en") {
     longFormFormRedirect("Selecciona español o inglés para la narración.", submittedFields);

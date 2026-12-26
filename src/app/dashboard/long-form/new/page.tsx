@@ -40,6 +40,7 @@ export default async function NewLongFormVideoPage({
     open_questions?: string;
     language?: string;
     niche?: string;
+    style_mode?: string;
   }>;
 }) {
   // QA real (2026-09-25, "FORM STATE LOST ON ERROR"): tras un error
@@ -48,8 +49,9 @@ export default async function NewLongFormVideoPage({
   // aquí como defaultValue para que nunca tenga que volver a escribir
   // tema/fuentes/preguntas. Sin submit previo, estos params no existen y
   // los campos quedan vacíos/con su default de siempre (7 minutos).
-  const { error, topic, duration_minutes: durationMinutes, sources, open_questions: openQuestions, language, niche } = await searchParams;
+  const { error, topic, duration_minutes: durationMinutes, sources, open_questions: openQuestions, language, niche, style_mode: styleMode } = await searchParams;
   const initialNiche = isDocumentaryNiche(niche) ? niche : "general";
+  const initialStyleMode = styleMode === "entertainment" ? "entertainment" : "documentary";
   const supabase = await createClient();
   const {
     data: { user },
@@ -101,6 +103,17 @@ export default async function NewLongFormVideoPage({
                   {NICHE_PROFILES[id].labelEs}
                 </option>
               ))}
+            </select>
+          </Field>
+
+          <Field
+            id="style_mode"
+            label="Estilo narrativo (opcional)"
+            hint="Entretenimiento cinematográfico usa Gemini para el guion, gancho de 5 s, bucles de curiosidad, voz Brian y mezcla con ducking dinámico."
+          >
+            <select id="style_mode" name="style_mode" defaultValue={initialStyleMode} className={INPUT_CLASS}>
+              <option value="documentary">Documental clásico</option>
+              <option value="entertainment">Entretenimiento cinematográfico (V6 · Gemini · Brian)</option>
             </select>
           </Field>
 

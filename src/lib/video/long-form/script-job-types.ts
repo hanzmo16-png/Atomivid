@@ -10,6 +10,7 @@ export const ScriptJobFieldsSchema = z.object({
  durationMinutes: z.string().refine(v => Number.isFinite(Number(v)) && Number(v)>=LONG_FORM_MIN_MINUTES && Number(v)<=LONG_FORM_MAX_MINUTES),
  sources: z.string().max(12000), openQuestions: z.string().max(4000), language: z.enum(["en","es"]),
  niche: z.enum(DOCUMENTARY_NICHES).optional(),
+ styleMode: z.enum(["documentary","entertainment"]).optional(),
 });
 export type ScriptJobFields = z.infer<typeof ScriptJobFieldsSchema>;
 export type ScriptJobInput = { fields: ScriptJobFields; creativeHistory: CreativeHistoryEntry[]; recoverLegacyOperator: boolean; referenceContract?: "catalog-v1"; writerContract?: "fragments-v1";

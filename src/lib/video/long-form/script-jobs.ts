@@ -65,6 +65,7 @@ export async function runScriptJobStep(id:string, service=createServiceClient(),
    input.recoverLegacyOperator && isInternalProductionOwner(owner.user),async()=>{
     await update({stage:"Investigando fuentes"});
     const explicitNiche=fields.niche && fields.niche!=="general"?fields.niche:undefined;
+    const explicitStyleMode=fields.styleMode ?? (input as {styleMode?:"documentary"|"entertainment"}).styleMode;
     const durationMin=Number(fields.durationMinutes);
     const researchPack=await (deps.research??researchDocumentary)({
       topic:fields.topic,references:parseSources(fields.sources),openQuestions:parseOpenQuestions(fields.openQuestions),
@@ -72,12 +73,12 @@ export async function runScriptJobStep(id:string, service=createServiceClient(),
       ...(durationMin>=15?{durationMinutes:durationMin}:{}),
     });
     const beats=await generateDocumentaryScript({researchPack,creativeHistory:input.creativeHistory,referenceContract:input.referenceContract,writerContract:input.writerContract,extraEditorialRounds:job.editorial_rounds??0,mode:"curiosity_documentary",language:fields.language,
-     targetDurationSeconds:durationMin*60,cinematicV6:cinematicV6Enabled(owner.user),...(explicitNiche?{niche:explicitNiche}:{}),...((input as {styleMode?:"documentary"|"entertainment"}).styleMode?{styleMode:(input as {styleMode?:"documentary"|"entertainment"}).styleMode}:{}),allowVisualSceneRepair:(job.retry_count??0)>0,writerAttempt:job.retry_count??0,onStage:stage=>update({stage}),
+     targetDurationSeconds:durationMin*60,cinematicV6:cinematicV6Enabled(owner.user),...(explicitNiche?{niche:explicitNiche}:{}),...(explicitStyleMode?{styleMode:explicitStyleMode}:{}),allowVisualSceneRepair:(job.retry_count??0)>0,writerAttempt:job.retry_count??0,onStage:stage=>update({stage}),
      onDraft:draft=>update({editorial_checkpoint:draft}),onEditorialApproved:r=>{editorial=r;}});
     if(!editorial) throw new Error("Editorial approval missing");
     // Owner corrections (e8048599) apply to the FINISHED script, after every paid response was reused or made:
     // applying them earlier would change the request fingerprints. All or nothing; a failure stops before persisting.
-    return withOwnerCorrections(id,{topic:fields.topic,beats:beats.map((b,i)=>({id:`beat-${i+1}`,...b})),editorial,sources:researchPack.sources});
+    return withOwnerCorrections(id,{topic:fields.topic,beats:beats.map((b,i)=>({id:`beat-${i+1}`,...b})),editorial,sources:researchPack.sources,...(explicitStyleMode==="entertainment"?{styleMode:"entertainment" as const}:{})});
    },job.resubmit_allowance??0));
   const {error:finishError}=await service.rpc("finish_documentary_script_job",{p_id:id,p_token:token,p_script:script});
   if(finishError) throw new Error("Could not persist approved script");

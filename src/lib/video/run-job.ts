@@ -281,6 +281,7 @@ async function runRenderJobWithSupply(requestId: string, expectedAttempt?: numbe
               plan: longFormPlan as ProductionPlan,
               onProgress: onLongFormProgress,
               runtime: { attempt: row.render_attempts, requestedDurationSeconds: row.duration_seconds,
+                ...((row.script_json as { styleMode?: string } | null)?.styleMode === "entertainment" ? { entertainmentMode: true } : {}),
                 ...(row.reel_voice_id ? { voiceId: row.reel_voice_id } : {}),
                 ...(recraft ? { recraftStyle: {
                   styleId: recraft.styleId,
