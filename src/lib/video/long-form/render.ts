@@ -92,7 +92,12 @@ export async function renderLongFormDoc(input: RenderLongFormDocInput): Promise<
   const chromeMode =
     (process.env.REMOTION_CHROME_MODE as "chrome-for-testing" | "headless-shell" | undefined) || undefined;
 
-  const serveUrl = await bundle({ entryPoint });
+  let serveUrl: string;
+  try {
+    serveUrl = await bundle({ entryPoint });
+  } catch (err) {
+    throw redactError(err);
+  }
 
   const inputProps = {
     audioUrl: input.audioUrl,
@@ -177,10 +182,10 @@ export async function renderLongFormThumbnail(input: LongFormThumbnailProps): Pr
   const browserExecutable = process.env.REMOTION_BROWSER_EXECUTABLE || undefined;
   const chromeMode =
     (process.env.REMOTION_CHROME_MODE as "chrome-for-testing" | "headless-shell" | undefined) || undefined;
-  const serveUrl = await bundle({ entryPoint });
-  const inputProps = { ...input } as Record<string, unknown>;
   const output = path.join(os.tmpdir(), `atomivid-thumbnail-${Date.now()}-${Math.random().toString(36).slice(2)}.jpg`);
   try {
+    const serveUrl = await bundle({ entryPoint });
+    const inputProps = { ...input } as Record<string, unknown>;
     const composition = await selectComposition({ serveUrl, id: "LongFormThumbnail", inputProps, browserExecutable, chromeMode });
     await renderStill({ composition, serveUrl, output, inputProps, imageFormat: "jpeg", jpegQuality: 92, frame: 0, browserExecutable, chromeMode });
   } catch (err) {

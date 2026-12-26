@@ -10,7 +10,9 @@ export async function POST(request:Request) {
  // Probe verifies transport/auth only. It cannot claim a job or contact a provider.
  if(request.headers.get("x-script-probe")==="1") {
   const {error}=await createServiceClient().from("documentary_script_jobs").select("id").limit(0);
-  if(error || !process.env.ANTHROPIC_API_KEY) return Response.json({state:"probe_unavailable"},{status:503});
+  const explicit=process.env.SCRIPT_PROVIDER?.trim().toLowerCase();
+  const hasKey=explicit==="gemini"?Boolean(process.env.GEMINI_API_KEY?.trim()):explicit==="anthropic"?Boolean(process.env.ANTHROPIC_API_KEY?.trim()):Boolean(process.env.GEMINI_API_KEY?.trim()||process.env.ANTHROPIC_API_KEY?.trim());
+  if(error || !hasKey) return Response.json({state:"probe_unavailable"},{status:503});
   return Response.json({state:"probe_ok"});
  }
  try {return Response.json(await runScriptJobStep(jobId));}

@@ -79,12 +79,12 @@ export function createGeminiVisionProvider(opts: GeminiVisionOptions = {}): Visi
           billingUncertain: false,
         });
       }
-      const url = `${apiBase}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const url = `${apiBase}/models/${encodeURIComponent(model)}:generateContent`;
       let res: Response;
       try {
         res = await fetchImpl(url, {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
           body: JSON.stringify({
             contents: [
               {

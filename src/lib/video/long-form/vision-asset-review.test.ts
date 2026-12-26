@@ -610,9 +610,13 @@ test("Anthropic adapter (claude-sonnet-5 $2/$10) & Gemini fallback adapter forma
   assert.equal(missingGemini.isAvailable(), false);
 
   let capturedGeminiBody: unknown = null;
+  let capturedGeminiUrl = "";
+  let capturedGeminiHeaders: Record<string, string> = {};
   const okGemini = createGeminiVisionProvider({
     apiKey: "test-gemini-key",
-    fetchImpl: (async (_url: string | URL | Request, init?: RequestInit) => {
+    fetchImpl: (async (url: string | URL | Request, init?: RequestInit) => {
+      capturedGeminiUrl = String(url);
+      capturedGeminiHeaders = (init?.headers ?? {}) as Record<string, string>;
       capturedGeminiBody = JSON.parse(String(init?.body ?? "{}"));
       return new Response(
         JSON.stringify({
@@ -625,6 +629,8 @@ test("Anthropic adapter (claude-sonnet-5 $2/$10) & Gemini fallback adapter forma
     }) as typeof fetch,
   });
   const gRes = await okGemini.reviewImage({ image: { buffer: Buffer.from("img-g"), mimeType: "image/jpeg" }, prompt: "verify", maxTokens: 200, maxCostUsd: 0.02 });
+  assert.ok(!capturedGeminiUrl.includes("key="), "Gemini vision must never pass API key in URL query string");
+  assert.equal(capturedGeminiHeaders["x-goog-api-key"], "test-gemini-key");
   assert.equal(gRes.model, "gemini-3.5-flash-lite");
   assert.equal(gRes.costUsd, 0.0006);
   const gReq = capturedGeminiBody as { contents: Array<{ parts: Array<{ inline_data?: { mime_type: string; data: string } }> }> };

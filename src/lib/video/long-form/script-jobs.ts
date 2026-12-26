@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceClient } from "@/lib/supabase/service";
 import { stableHash } from "@/lib/production-intelligence/canonical";
+import { redactError } from "@/lib/delivery/review-stream";
 import { documentarySupplyScope, withDocumentarySupplyContext } from "@/lib/supply/anthropic";
 import { withDocumentaryStep, DocumentaryStepYield } from "@/lib/supply/documentary-step";
 import { canAccessLongFormBeta } from "./private-access";
@@ -94,7 +95,7 @@ export async function runScriptJobStep(id:string, service=createServiceClient(),
    return {state:"waiting"};
   }
   const code=randomUUID().slice(0,8), kind=scriptFailureKind(error);
-  console.error(`[atomivid:script-job:${code}:${kind}]`,error);
+  console.error(`[atomivid:script-job:${code}:${kind}]`,redactError(error));
   // Schema rejections name the exact field (code@path, no values) so an incident never needs a separate diagnosis.
   if(error instanceof DocumentaryResponseError && error.issues.length) console.error(`[atomivid:script-job:${code}:schema]`,JSON.stringify(error.issues));
   await update({status:"failed",run_token:null,failure_kind:kind,error_code:code,error_message:documentaryFormError(error,code)});

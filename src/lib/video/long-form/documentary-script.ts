@@ -412,7 +412,7 @@ No añadas notas de producción, listas de tomas ni indicaciones visuales a la n
   const activeModel = scriptProvider === "gemini" ? resolveGeminiScriptModel() : SCRIPT_MODEL;
   const geminiSend = scriptProvider === "gemini" ? createGeminiScriptSender({ model: activeModel }) : null;
   const send = input.send ?? (params => geminiSend
-    ? geminiSend(params as { model: string; max_tokens: number; system?: string; messages: Array<{ role: "user" | "assistant"; content: string }> })
+    ? geminiSend({ ...(params as { model: string; max_tokens: number; system?: string; messages: Array<{ role: "user" | "assistant"; content: string }> }), responseMimeType: "application/json" })
     : supplyProtectedAnthropic(params, () => getClient().messages.create(params as unknown as Anthropic.MessageCreateParamsNonStreaming, { maxRetries: 0 }) as Promise<WriterMessage & Anthropic.Message>));
   const withoutVisuals = (narrative: z.infer<typeof DocumentaryNarrativeSchema>) => ({ ...narrative, beats: narrative.beats.map(beat => ({ ...beat, visuals: [] })) });
   const writerParams = (system: string, prompt: string) => {
