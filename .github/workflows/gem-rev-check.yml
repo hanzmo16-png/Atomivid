@@ -14,29 +14,30 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - name: Print exact editorial review & excerpt validation (USD 0)
+      - name: Print review JSON and full 20-beat script (USD 0)
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
-          npx tsx -e '
-          import { readEditorialJson } from "./src/lib/video/long-form/editorial-json";
-          import { acceptContract } from "./src/lib/video/long-form/response-normalizer";
-          import { buildExcerptCatalog, expandReviewReferences } from "./src/lib/video/long-form/reference-contract";
-          import { EditorialReviewSchema } from "./src/lib/video/long-form/editorial";
+          node -e '
           const u = (process.env.SUPABASE_URL || "").replace(/\/$/, "");
           const k = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
           const h = { apikey: k, Authorization: "Bearer " + k };
+          const esc = (s) => String(s || "").replace(/\r?\n/g, " \\n ").replace(/%/g, "%25");
           (async () => {
             const ops = await (await fetch(u + "/rest/v1/pi_paid_operations?provider=eq.gemini&status=eq.COMMITTED&select=model,committed_usd,result_ref,created_at&order=created_at.desc&limit=2", { headers: h })).json();
             const dRev = await (await fetch(u + "/storage/v1/object/authenticated/videos/" + ops[0].result_ref, { headers: h })).json();
             const dScr = await (await fetch(u + "/storage/v1/object/authenticated/videos/" + ops[1].result_ref, { headers: h })).json();
             const tRev = dRev.content?.[0]?.text || "";
+            console.log(`::notice title=rev-raw-0::${esc(tRev.slice(0,3000))}`);
+            console.log(`::notice title=rev-raw-1::${esc(tRev.slice(3000,6000))}`);
             const tScr = dScr.content?.[0]?.text || "";
-            console.log(`::notice title=rev-raw-0::${tRev.slice(0,3000).replace(/[
-]/g," ").replace(/%/g,"%25")}`);
-            console.log(`::notice title=rev-raw-1::${tRev.slice(3000,6000).replace(/[
-]/g," ").replace(/%/g,"%25")}`);
-            console.log(`::notice title=rev-raw-2::${tRev.slice(6000,9000).replace(/[
-]/g," ").replace(/%/g,"%25")}`);
+            const objs = tScr.split("\n").map((l) => l.trim()).filter((l) => l.startsWith("{")).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+            const plan = objs.find((x) => x.fragment === "plan");
+            const beats = objs.filter((x) => x.fragment === "beat").sort((a, b) => a.index - b.index);
+            const full = beats.map((b) => `### Beat ${b.index + 1} (${b.type || ""})\n${b.narration || ""}`).join("\n\n");
+            console.log(`::notice title=scr-meta::title=${esc(plan?.title)} beats=${beats.length} chars=${full.length} words=${beats.reduce((s,b)=>s+String(b.narration||"").trim().split(/\s+/).filter(Boolean).length,0)}`);
+            for (let i = 0; i * 3200 < full.length && i < 12; i++) {
+              console.log(`::notice title=scr-${String(i+1).padStart(2,"0")}::${esc(full.slice(i*3200,(i+1)*3200))}`);
+            }
           })();'
