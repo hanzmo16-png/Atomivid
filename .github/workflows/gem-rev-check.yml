@@ -1,20 +1,14 @@
-name: Gem Review Check (USD 0)
+name: Gem Script Tail (USD 0)
 on:
   workflow_dispatch: {}
 permissions:
   contents: read
 jobs:
-  check:
+  tail:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci --no-audit --no-fund
-      - name: Print review JSON and full 20-beat script (USD 0)
+      - name: Print final beats (scr-08, scr-09) and grounded sources (USD 0)
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -25,19 +19,17 @@ jobs:
           const h = { apikey: k, Authorization: "Bearer " + k };
           const esc = (s) => String(s || "").replace(/\r?\n/g, " \\n ").replace(/%/g, "%25");
           (async () => {
-            const ops = await (await fetch(u + "/rest/v1/pi_paid_operations?provider=eq.gemini&status=eq.COMMITTED&select=model,committed_usd,result_ref,created_at&order=created_at.desc&limit=2", { headers: h })).json();
-            const dRev = await (await fetch(u + "/storage/v1/object/authenticated/videos/" + ops[0].result_ref, { headers: h })).json();
+            const ops = await (await fetch(u + "/rest/v1/pi_paid_operations?provider=eq.gemini&status=eq.COMMITTED&select=model,committed_usd,result_ref,created_at&order=created_at.desc&limit=3", { headers: h })).json();
             const dScr = await (await fetch(u + "/storage/v1/object/authenticated/videos/" + ops[1].result_ref, { headers: h })).json();
-            const tRev = dRev.content?.[0]?.text || "";
-            console.log(`::notice title=rev-raw-0::${esc(tRev.slice(0,3000))}`);
-            console.log(`::notice title=rev-raw-1::${esc(tRev.slice(3000,6000))}`);
+            const dRes = await (await fetch(u + "/storage/v1/object/authenticated/videos/" + ops[2].result_ref, { headers: h })).json();
             const tScr = dScr.content?.[0]?.text || "";
             const objs = tScr.split("\n").map((l) => l.trim()).filter((l) => l.startsWith("{")).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
             const plan = objs.find((x) => x.fragment === "plan");
             const beats = objs.filter((x) => x.fragment === "beat").sort((a, b) => a.index - b.index);
             const full = beats.map((b) => `### Beat ${b.index + 1} (${b.type || ""})\n${b.narration || ""}`).join("\n\n");
-            console.log(`::notice title=scr-meta::title=${esc(plan?.title)} beats=${beats.length} chars=${full.length} words=${beats.reduce((s,b)=>s+String(b.narration||"").trim().split(/\s+/).filter(Boolean).length,0)}`);
-            for (let i = 0; i * 3200 < full.length && i < 12; i++) {
-              console.log(`::notice title=scr-${String(i+1).padStart(2,"0")}::${esc(full.slice(i*3200,(i+1)*3200))}`);
-            }
+            console.log(`::notice title=plan-titles::${esc(JSON.stringify({title: plan?.title, options: plan?.workingTitleOptions, hook: plan?.hook, promise: plan?.creativeDirection?.emotionalPromise}))}`);
+            console.log(`::notice title=scr-08::${esc(full.slice(7*3200, 8*3200))}`);
+            console.log(`::notice title=scr-09::${esc(full.slice(8*3200, 9*3200))}`);
+            const chunks = (dRes.groundingMetadata?.groundingChunks || []).map((c, i) => `[${i+1}] ${c.web?.title || ""} (${c.web?.uri || ""})`).join(" | ");
+            console.log(`::notice title=sources::${esc(chunks.slice(0, 3000))}`);
           })();'
