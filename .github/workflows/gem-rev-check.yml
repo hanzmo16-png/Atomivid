@@ -32,15 +32,18 @@ jobs:
               const t = d.content?.[0]?.text || "";
               if (i === 0) {
                 try {
-                  const j = readEditorialJson(t);
+                  const j = readEditorialJson(d);
                   const r = EditorialReviewSchema.safeParse(j);
-                  console.log(`::notice title=rev-zod::ok=${r.success} issues=${r.success ? "none" : JSON.stringify(r.error.issues.slice(0,12))} keys=${JSON.stringify(Object.keys(j||{}))}`);
+                  console.log(`::notice title=rev-zod::stop=${d.stop_reason} out=${d.usage?.output_tokens} ok=${r.success} issues=${r.success ? "none" : JSON.stringify(r.error.issues.slice(0,12))} keys=${JSON.stringify(Object.keys(j||{}))} verdict=${JSON.stringify((j as Record<string,unknown>)?.verdict ?? (j as Record<string,unknown>)?.approved ?? null)}`);
                 } catch (e) {
-                  console.log(`::notice title=rev-parse-err::${String(e).replace(/[\r\n]/g," ").replace(/%/g,"%25").slice(0,1200)} head=${t.slice(0,400).replace(/[\r\n]/g," ").replace(/%/g,"%25")}`);
+                  console.log(`::notice title=rev-parse-err::stop=${d.stop_reason} out=${d.usage?.output_tokens} err=${String(e).replace(/[\r\n]/g," ").replace(/%/g,"%25").slice(0,600)} tail=${t.slice(-300).replace(/[\r\n]/g," ").replace(/%/g,"%25")}`);
                 }
-              } else {
-                const lines = t.split("\n").filter((l: string) => l.trim().startsWith("{"));
-                console.log(`::notice title=op-${i}-${op.model}-${op.committed_usd}::stop=${d.stop_reason} out=${d.usage?.output_tokens} len=${t.length} jsonLines=${lines.length} head=${t.slice(0,180).replace(/[\r\n]/g," ").replace(/%/g,"%25")}`);
+              } else if (i === 1) {
+                const objs = t.split("\n").map((l: string) => l.trim()).filter((l: string) => l.startsWith("{")).map((l: string) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+                const plan = objs.find((x: { fragment?: string }) => x.fragment === "plan");
+                const beats = objs.filter((x: { fragment?: string }) => x.fragment === "beat");
+                const words = beats.reduce((s: number, b: { narration?: string }) => s + String(b.narration || "").trim().split(/\s+/).filter(Boolean).length, 0);
+                console.log(`::notice title=script-stats::title=${String(plan?.title||"").replace(/%/g,"%25")} hook=${String(plan?.hook||"").replace(/%/g,"%25")} beats=${beats.length} words=${words} estMin=${(words/144).toFixed(1)} planOk=${Boolean(plan)}`);
               }
             }
           })();'
