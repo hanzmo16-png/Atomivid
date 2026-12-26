@@ -163,6 +163,20 @@ jobs:
             echo "::notice title=live-gemini-and-site::GEMINI_API_KEY_present=${GEM_PRESENT} | atomicvid.app:${SITE}"
             # Storage usage summary for bucket 'videos' top-level check
             echo "::notice title=live-runner-disk::$(df -h /tmp | tail -n 1 | tr -s ' ')"
+          elif [[ "$ART_ID" == live-gemini-supply ]]; then
+            POLS=$(curl -sS --max-time 15 -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" "${SUPABASE_URL}/rest/v1/pi_supply_policies?select=provider,enabled,unit,daily_cap_usd,monthly_cap_usd,max_concurrent,max_daily_calls" | jq -c '.' 2>/dev/null || echo '[]')
+            echo "::notice title=live-supply-policies::${POLS}"
+            SNAPS=$(curl -sS --max-time 15 -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" "${SUPABASE_URL}/rest/v1/pi_capacity_snapshots?select=provider,unit,available,health,reliability,status,checked_at&order=checked_at.desc&limit=20" | jq -c '.' 2>/dev/null || echo '[]')
+            echo "::notice title=live-supply-snapshots::${SNAPS}"
+            GST=$(curl -sS --max-time 15 -X POST -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" -H "Content-Type: application/json" -d '{"p_provider":"gemini"}' "${SUPABASE_URL}/rest/v1/rpc/pi_supply_state" | jq -c '.' 2>/dev/null || echo '{}')
+            echo "::notice title=live-gemini-supply-state::${GST}"
+            AST=$(curl -sS --max-time 15 -X POST -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" -H "Content-Type: application/json" -d '{"p_provider":"anthropic"}' "${SUPABASE_URL}/rest/v1/rpc/pi_supply_state" | jq -c '.' 2>/dev/null || echo '{}')
+            echo "::notice title=live-anthropic-supply-state::${AST}"
+            EST=$(curl -sS --max-time 15 -X POST -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" -H "Content-Type: application/json" -d '{"p_provider":"elevenlabs"}' "${SUPABASE_URL}/rest/v1/rpc/pi_supply_state" | jq -c '.' 2>/dev/null || echo '{}')
+            echo "::notice title=live-elevenlabs-supply-state::${EST}"
+            GEM_OP=$(curl -sS --max-time 15 -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" "${SUPABASE_URL}/rest/v1/pi_paid_operations?provider=eq.gemini&select=status,reserved_usd,committed_usd&limit=20" | jq -c '.' 2>/dev/null || echo '[]')
+            echo "::notice title=live-gemini-ops::${GEM_OP}"
+            echo "::notice title=live-runner-end::ok"
           elif [[ "$ART_ID" == job-mig:* ]]; then
             JID="${ART_ID#job-mig:}"
             gh api "repos/${{ github.repository }}/actions/jobs/${JID}/logs" --allow-escape-sequences > /tmp/job-raw.log 2>&1 || true
