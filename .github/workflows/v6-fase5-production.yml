@@ -1,0 +1,110 @@
+name: V6 Fase 5 Production (29.2 min Full HD, Brian, cap $15)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "all | assets-only | render-only"
+        required: false
+        default: "all"
+        type: choice
+        options: [all, assets-only, render-only]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: v6-fase5-production
+  cancel-in-progress: false
+
+jobs:
+  prepare-assets:
+    if: inputs.mode == 'all' || inputs.mode == 'assets-only'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Expose ffmpeg/ffprobe
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+          fi
+      - name: Synthesize Brian 20 beats + 20 Recraft V4 + 12 Runway + bright Pexels + soundtrack (ZERO Anthropic, cap $15)
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          FAL_KEY: ${{ secrets.FAL_KEY }}
+          RUNWAY_API_KEY: ${{ secrets.RUNWAY_API_KEY }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          PRICING_ELEVENLABS_USD_PER_1K_CHARS: "0.20"
+          FASE5_TOTAL_CAP_USD: "15.00"
+          FASE5_OUT_DIR: ${{ runner.temp }}/v6-fase5-assets
+        run: |
+          mkdir -p "${{ runner.temp }}/v6-fase5-assets"
+          set -o pipefail
+          npx tsx scripts/v6-fase5-produce.ts --mode=assets 2>&1 | tee "${{ runner.temp }}/v6-fase5-assets/assets.log"
+      - name: Upload assets manifest, subtitles, and ledger
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v6-fase5-assets-${{ github.run_id }}
+          path: ${{ runner.temp }}/v6-fase5-assets/
+          retention-days: 14
+
+  render-and-audit:
+    needs: [prepare-assets]
+    if: always() && (inputs.mode == 'render-only' || (inputs.mode == 'all' && needs.prepare-assets.result == 'success'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Expose ffmpeg/ffprobe
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+          fi
+      - name: Render 29.2 min Full HD MP4 via local loopback server + master + full audit (ZERO paid API keys)
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          LONG_FORM_STORAGE_MAX_OBJECT_BYTES: "891289600"
+          FASE5_OUT_DIR: ${{ runner.temp }}/v6-fase5-render
+        run: |
+          mkdir -p "${{ runner.temp }}/v6-fase5-render"
+          set -o pipefail
+          npx tsx scripts/v6-fase5-produce.ts --mode=render 2>&1 | tee "${{ runner.temp }}/v6-fase5-render/render.log"
+      - name: Upload reports, SRT, ledger, and 12 verification frames
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v6-fase5-reports-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/v6-fase5-render/report.json
+            ${{ runner.temp }}/v6-fase5-render/creative-gate.json
+            ${{ runner.temp }}/v6-fase5-render/audio-audit.json
+            ${{ runner.temp }}/v6-fase5-render/ledger.json
+            ${{ runner.temp }}/v6-fase5-render/subtitles.es.srt
+            ${{ runner.temp }}/v6-fase5-render/render.log
+            ${{ runner.temp }}/v6-fase5-render/error.txt
+            ${{ runner.temp }}/v6-fase5-render/frames/
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Upload Final Full HD MP4 directly (unzipped) for playback and download
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/v6-fase5-render/*.mp4
+          archive: false
+          retention-days: 14
