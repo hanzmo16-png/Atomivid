@@ -179,6 +179,22 @@ jobs:
             GEM_OP=$(curl -sS --max-time 15 -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" "${SUPABASE_URL}/rest/v1/pi_paid_operations?provider=eq.gemini&select=status,reserved_usd,committed_usd&limit=20" | jq -c '.' 2>/dev/null || echo '[]')
             echo "::notice title=live-gemini-ops::${GEM_OP}"
             echo "::notice title=live-runner-end::ok"
+          elif [[ "$ART_ID" == gem-diag ]]; then
+            node -e '
+              const u=(process.env.SUPABASE_URL||"").replace(/\/$/,""),k=process.env.SUPABASE_SERVICE_ROLE_KEY||"";
+              const h={apikey:k,Authorization:"Bearer "+k};
+              function objs(t){const o=[];let d=0,st=-1,q=false,e=false;for(let i=0;i<t.length;i++){const c=t[i];if(q){if(e)e=false;else if(c==="\\")e=true;else if(c==="\"")q=false;continue;}if(c==="\""){if(d>0)q=true;continue;}if(c==="{"){if(d===0)st=i;d++;}else if(c==="}"&&d>0){d--;if(d===0)o.push(t.slice(st,i+1));}}return o;}
+              (async()=>{
+                const ops=await (await fetch(u+"/rest/v1/pi_paid_operations?provider=eq.gemini&select=committed_usd,result_ref&order=created_at.asc",{headers:h})).json();
+                for(const [i,op] of ops.entries()){
+                  if(i===0||!op.result_ref)continue;
+                  const d=await (await fetch(u+"/storage/v1/object/authenticated/videos/"+op.result_ref,{headers:h})).json();
+                  const t=d.content?.[0]?.text||"";
+                  const arr=objs(t);
+                  const sum=arr.map((r,j)=>{try{const v=JSON.parse(r);const dup=(r.match(/"fragment"\s*:/g)||[]).length;return j+":"+(v.fragment||"?")+":"+(v.index??"-")+":dup="+dup+":keys="+Object.keys(v).join(",");}catch{return j+":ERR";}});
+                  console.log("::notice title=diag-"+i+"-"+op.committed_usd+"::objs="+arr.length+" "+sum.join(" | ").slice(0,3000));
+                }
+              })();'
           elif [[ "$ART_ID" == gem-inspect ]]; then
             node -e '
               const u=(process.env.SUPABASE_URL||"").replace(/\/$/,""),k=process.env.SUPABASE_SERVICE_ROLE_KEY||"";
