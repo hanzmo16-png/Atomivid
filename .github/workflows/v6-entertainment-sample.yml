@@ -109,7 +109,7 @@ jobs:
   inspect:
     if: inputs.mode == 'inspect-artifact'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 25
     steps:
       - name: Print artifact contents or inspect Supabase MP4 blackdetect (USD 0)
         env:
@@ -123,6 +123,8 @@ jobs:
           FAL_KEY: ${{ secrets.FAL_KEY }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          MS_QA_EMAIL: ${{ secrets.MYSTERY_SHOPPER_QA_EMAIL }}
+          MS_QA_PASSWORD: ${{ secrets.MYSTERY_SHOPPER_QA_PASSWORD }}
         run: |
           if [[ "$ART_ID" == live-preflight ]]; then
             # Read-only USD 0 balance & storage & smoke-test check. NEVER prints any secret or signed URL.
@@ -177,6 +179,108 @@ jobs:
             GEM_OP=$(curl -sS --max-time 15 -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" "${SUPABASE_URL}/rest/v1/pi_paid_operations?provider=eq.gemini&select=status,reserved_usd,committed_usd&limit=20" | jq -c '.' 2>/dev/null || echo '[]')
             echo "::notice title=live-gemini-ops::${GEM_OP}"
             echo "::notice title=live-runner-end::ok"
+          elif [[ "$ART_ID" == fase5-script-flow ]]; then
+            # Real commercial client flow via Playwright against https://atomicvid.app (NO bypass, NO Anthropic, NO secret/email logging).
+            npm --prefix /tmp install --no-save --no-audit --no-fund playwright@1.49.1 >/dev/null 2>&1
+            /tmp/node_modules/.bin/playwright install chromium >/dev/null 2>&1
+            cat <<'EOF' > /tmp/fase5-flow.mjs
+          import { chromium } from "/tmp/node_modules/playwright/index.mjs";
+          const base = "https://atomicvid.app";
+          const email = process.env.MS_QA_EMAIL?.trim();
+          const password = process.env.MS_QA_PASSWORD;
+          const supaUrl = (process.env.SUPABASE_URL || "").replace(/\/$/, "");
+          const supaKey = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+          if (!email || !password || !supaUrl || !supaKey) {
+            console.log("::notice title=fase5-status::MISSING_REQUIRED_ENV");
+            process.exit(1);
+          }
+          const rest = async (p) => {
+            const r = await fetch(`${supaUrl}/rest/v1/${p}`, { headers: { apikey: supaKey, Authorization: `Bearer ${supaKey}` } });
+            if (!r.ok) throw new Error(`REST_${r.status}`);
+            return r.json();
+          };
+          const startedAt = new Date().toISOString();
+          const browser = await chromium.launch({ headless: true });
+          const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+          try {
+            await page.goto(`${base}/login`, { waitUntil: "networkidle", timeout: 45000 });
+            await page.fill("#email", email);
+            await page.fill("#password", password);
+            await Promise.all([
+              page.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 30000 }),
+              page.getByRole("button", { name: "Iniciar sesión" }).click(),
+            ]);
+            const afterLoginPath = new URL(page.url()).pathname;
+            const resp = await page.goto(`${base}/dashboard/long-form/new`, { waitUntil: "networkidle", timeout: 45000 });
+            const formStatus = resp?.status() ?? 0;
+            const hasStyleMode = await page.locator("#style_mode").count();
+            const hasTopic = await page.locator("#topic").count();
+            if (formStatus !== 200 || hasStyleMode < 1 || hasTopic < 1) {
+              console.log(`::notice title=fase5-form-check::afterLogin=${afterLoginPath} formStatus=${formStatus} hasStyleMode=${hasStyleMode} hasTopic=${hasTopic} urlPath=${new URL(page.url()).pathname}`);
+              process.exit(0);
+            }
+            await page.fill("#topic", "¿Estamos solos en el universo? Las señales que la ciencia todavía intenta explicar");
+            await page.selectOption("#niche", "science_universe");
+            await page.selectOption("#style_mode", "entertainment");
+            await page.selectOption("#language", "es");
+            await page.fill("#duration_minutes", "30");
+            await Promise.all([
+              page.waitForURL((u) => u.pathname !== "/dashboard/long-form/new", { timeout: 60000 }),
+              page.getByRole("button", { name: "Crear y revisar guion" }).click(),
+            ]);
+            const redirectUrl = new URL(page.url());
+            const jobId = redirectUrl.searchParams.get("script_job") || (redirectUrl.pathname.match(/jobs\/([0-9a-f-]{36})/i)?.[1] ?? "");
+            console.log(`::notice title=fase5-submitted::path=${redirectUrl.pathname} jobId=${jobId || "UNKNOWN"} existing=${redirectUrl.searchParams.get("existing") || "0"}`);
+            if (!jobId) {
+              const bodySnippet = (await page.locator("body").innerText()).replace(/\s+/g, " ").slice(0, 600);
+              console.log(`::notice title=fase5-redirect-body::${bodySnippet.replace(/%/g, "%25")}`);
+              process.exit(0);
+            }
+            await browser.close();
+            // Poll documentary_script_jobs until completed/failed (up to 18 min)
+            let lastStage = "";
+            let job = null;
+            for (let i = 0; i < 108; i++) {
+              await new Promise((r) => setTimeout(r, 10000));
+              const rows = await rest(`documentary_script_jobs?id=eq.${jobId}&select=id,status,stage,failure_kind,error_code,error_message,request_id,retry_count,editorial_rounds,updated_at`);
+              job = rows[0];
+              if (!job) continue;
+              const key = `${job.status}|${job.stage}`;
+              if (key !== lastStage) {
+                lastStage = key;
+                console.log(`[poll ${i}] ${job.status} — ${job.stage}`);
+              }
+              if (job.status === "completed" || job.status === "failed") break;
+            }
+            const opsGem = await rest(`pi_paid_operations?provider=eq.gemini&created_at=gte.${encodeURIComponent(startedAt)}&select=idempotency_key,status,model,method,reserved_usd,committed_usd`);
+            const opsAnt = await rest(`pi_paid_operations?provider=eq.anthropic&created_at=gte.${encodeURIComponent(startedAt)}&select=status,model,reserved_usd,committed_usd`);
+            const gemTotal = opsGem.reduce((s, o) => s + Number(o.committed_usd ?? 0), 0);
+            const gemHeld = opsGem.filter((o) => !["COMMITTED", "REFUNDED"].includes(o.status)).reduce((s, o) => s + Number(o.reserved_usd ?? 0), 0);
+            console.log(`::notice title=fase5-ledger::gemOps=${opsGem.length} gemCommitted=${gemTotal.toFixed(4)} gemHeld=${gemHeld.toFixed(4)} anthropicOps=${opsAnt.length} statuses=${JSON.stringify(opsGem.map((o) => `${o.status}:${o.model}:${o.committed_usd ?? o.reserved_usd}`))}`);
+            if (!job) {
+              console.log("::notice title=fase5-result::JOB_NOT_FOUND");
+              process.exit(1);
+            }
+            console.log(`::notice title=fase5-job::id=${job.id} requestId=${job.request_id} status=${job.status} stage=${job.stage} kind=${job.failure_kind || "none"} code=${job.error_code || "none"} msg=${String(job.error_message || "").replace(/[\r\n]/g, " ").replace(/%/g, "%25").slice(0, 500)}`);
+            if (job.status === "completed" && job.request_id) {
+              const vrows = await rest(`video_requests?id=eq.${job.request_id}&select=id,status,duration_seconds,language,script_json`);
+              const vr = vrows[0];
+              const sj = vr?.script_json || {};
+              const beats = Array.isArray(sj.beats) ? sj.beats : [];
+              const fullText = beats.map((b, i) => `### Beat ${i + 1}${b.title ? ` — ${b.title}` : ""}\n${b.narration || ""}`).join("\n\n");
+              const words = beats.reduce((s, b) => s + String(b.narration || "").trim().split(/\s+/).filter(Boolean).length, 0);
+              console.log(`::notice title=fase5-script-meta::requestId=${vr?.id} vrStatus=${vr?.status} styleMode=${sj.styleMode || "MISSING"} beats=${beats.length} words=${words} estSec=${Math.round(words / 2.4)} editorial=${sj.editorial?.status || "none"} sources=${(sj.sources || []).length}`);
+              const chunkSize = 3200;
+              for (let c = 0; c * chunkSize < fullText.length && c < 12; c++) {
+                const chunk = fullText.slice(c * chunkSize, (c + 1) * chunkSize).replace(/\r?\n/g, " \\n ").replace(/%/g, "%25");
+                console.log(`::notice title=fase5-script-${String(c + 1).padStart(2, "0")}::${chunk}`);
+              }
+            }
+          } finally {
+            await browser.close().catch(() => {});
+          }
+          EOF
+            node /tmp/fase5-flow.mjs
           elif [[ "$ART_ID" == job-mig:* ]]; then
             JID="${ART_ID#job-mig:}"
             gh api "repos/${{ github.repository }}/actions/jobs/${JID}/logs" --allow-escape-sequences > /tmp/job-raw.log 2>&1 || true
