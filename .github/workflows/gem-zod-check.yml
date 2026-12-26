@@ -33,8 +33,18 @@ jobs:
             const ops = await (await fetch(u + "/rest/v1/pi_paid_operations?provider=eq.gemini&select=committed_usd,result_ref,created_at&order=created_at.desc&limit=4", { headers: h })).json();
             for (const [i, op] of ops.entries()) {
               const d = await (await fetch(u + "/storage/v1/object/authenticated/videos/" + op.result_ref, { headers: h })).json();
-              const res = collectFragments({ beats: new Map(), rejected: 0 }, d, PlanSchema, BeatFrag);
               const t = d.content?.[0]?.text || "";
-              console.log(`::notice title=zod-${i}-${op.committed_usd}::stop=${d.stop_reason} out=${d.usage?.output_tokens} planOk=${Boolean(res.plan)} beats=${res.beats.size} rejected=${res.rejected} issues=${JSON.stringify(res.issues)} head=${t.slice(0,220).replace(/[\r\n]/g," ").replace(/%/g,"%25")}`);
+              const stripped = t.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+              let info = `len=${t.length} starts=${JSON.stringify(t.slice(0,40))} ends=${JSON.stringify(t.slice(-60))}`;
+              try {
+                const parsed = JSON.parse(stripped);
+                const keys = Object.keys(parsed);
+                const beats = Array.isArray(parsed.beats) ? parsed.beats : [];
+                const words = beats.reduce((s: number, b: { narration?: string }) => s + String(b?.narration || "").trim().split(/\s+/).filter(Boolean).length, 0);
+                info += ` JSON_OK keys=${JSON.stringify(keys)} beats=${beats.length} words=${words}`;
+              } catch (e) {
+                info += ` JSON_ERR=${String(e).slice(0,80)}`;
+              }
+              console.log(`::notice title=whole-${i}-${op.committed_usd}::${info.replace(/[\r\n]/g," ").replace(/%/g,"%25").slice(0,2800)}`);
             }
           })();'
