@@ -186,31 +186,31 @@ jobs:
             echo "::notice title=gemini-patch::${P} | ${G}"
             if [[ "$J" != "patch-only" ]]; then
               JOB_ID="$J" node -e '
-const id=process.env.JOB_ID,u=(process.env.SUPABASE_URL||"").replace(/\/$/,""),k=process.env.SUPABASE_SERVICE_ROLE_KEY||"";
-const r=async(p)=>(await fetch(u+"/rest/v1/"+p,{headers:{apikey:k,Authorization:"Bearer "+k}})).json();
-(async()=>{
-  let last="",j=null;
-  for(let i=0;i<100;i++){
-    await new Promise(x=>setTimeout(x,10000));
-    j=(await r("documentary_script_jobs?id=eq."+id+"&select=id,status,stage,failure_kind,error_code,error_message,request_id"))[0];
-    if(j&&j.status+"|"+j.stage!==last){last=j.status+"|"+j.stage;console.log("["+i+"] "+last);}
-    if(j&&(j.status==="completed"||j.status==="failed"))break;
-  }
-  const og=await r("pi_paid_operations?provider=eq.gemini&select=status,model,method,reserved_usd,committed_usd");
-  const oa=await r("pi_paid_operations?provider=eq.anthropic&created_at=gte.2026-12-26T16:15:00Z&select=status");
-  const cm=og.reduce((s,o)=>s+Number(o.committed_usd||0),0),hd=og.filter(o=>!["COMMITTED","REFUNDED"].includes(o.status)).reduce((s,o)=>s+Number(o.reserved_usd||0),0);
-  console.log("::notice title=fase5-ledger::gemOps="+og.length+" gemCommitted="+cm.toFixed(4)+" gemHeld="+hd.toFixed(4)+" antOps="+oa.length+" list="+JSON.stringify(og.map(o=>o.status+":"+o.method+":"+(o.committed_usd??o.reserved_usd))));
-  console.log("::notice title=fase5-job::id="+j?.id+" req="+j?.request_id+" st="+j?.status+" stage="+j?.stage+" kind="+(j?.failure_kind||"none")+" code="+(j?.error_code||"none")+" msg="+String(j?.error_message||"").replace(/[\r\n]/g," ").replace(/%/g,"%25").slice(0,500));
-  if(j?.status==="completed"&&j.request_id){
-    const vr=(await r("video_requests?id=eq."+j.request_id+"&select=id,status,duration_seconds,script_json"))[0];
-    const sj=vr?.script_json||{},bs=Array.isArray(sj.beats)?sj.beats:[];
-    const txt=bs.map((b,i)=>"### Beat "+(i+1)+(b.title?" — "+b.title:"")+"\n"+(b.narration||"")).join("\n\n");
-    const w=bs.reduce((s,b)=>s+String(b.narration||"").trim().split(/\s+/).filter(Boolean).length,0);
-    console.log("::notice title=fase5-meta::req="+vr?.id+" vr="+vr?.status+" mode="+(sj.styleMode||"MISSING")+" beats="+bs.length+" words="+w+" estSec="+Math.round(w/2.4)+" ed="+(sj.editorial?.status||"none")+" src="+(sj.sources||[]).length);
-    console.log("::notice title=fase5-src::"+(sj.sources||[]).map((x,i)=>"["+(i+1)+"] "+(x.title||"")+" ("+(x.locator||"")+")").join(" | ").replace(/%/g,"%25").slice(0,3000));
-    for(let c=0;c*3200<txt.length&&c<16;c++) console.log("::notice title=fase5-s"+String(c+1).padStart(2,"0")+"::"+txt.slice(c*3200,(c+1)*3200).replace(/\r?\n/g," \\n ").replace(/%/g,"%25"));
-  }
-})();'
+              const id=process.env.JOB_ID,u=(process.env.SUPABASE_URL||"").replace(/\/$/,""),k=process.env.SUPABASE_SERVICE_ROLE_KEY||"";
+              const r=async(p)=>(await fetch(u+"/rest/v1/"+p,{headers:{apikey:k,Authorization:"Bearer "+k}})).json();
+              (async()=>{
+                let last="",j=null;
+                for(let i=0;i<100;i++){
+                  await new Promise(x=>setTimeout(x,10000));
+                  j=(await r("documentary_script_jobs?id=eq."+id+"&select=id,status,stage,failure_kind,error_code,error_message,request_id"))[0];
+                  if(j&&j.status+"|"+j.stage!==last){last=j.status+"|"+j.stage;console.log("["+i+"] "+last);}
+                  if(j&&(j.status==="completed"||j.status==="failed"))break;
+                }
+                const og=await r("pi_paid_operations?provider=eq.gemini&select=status,model,method,reserved_usd,committed_usd");
+                const oa=await r("pi_paid_operations?provider=eq.anthropic&created_at=gte.2026-12-26T16:15:00Z&select=status");
+                const cm=og.reduce((s,o)=>s+Number(o.committed_usd||0),0),hd=og.filter(o=>!["COMMITTED","REFUNDED"].includes(o.status)).reduce((s,o)=>s+Number(o.reserved_usd||0),0);
+                console.log("::notice title=fase5-ledger::gemOps="+og.length+" gemCommitted="+cm.toFixed(4)+" gemHeld="+hd.toFixed(4)+" antOps="+oa.length+" list="+JSON.stringify(og.map(o=>o.status+":"+o.method+":"+(o.committed_usd??o.reserved_usd))));
+                console.log("::notice title=fase5-job::id="+j?.id+" req="+j?.request_id+" st="+j?.status+" stage="+j?.stage+" kind="+(j?.failure_kind||"none")+" code="+(j?.error_code||"none")+" msg="+String(j?.error_message||"").replace(/[\r\n]/g," ").replace(/%/g,"%25").slice(0,500));
+                if(j?.status==="completed"&&j.request_id){
+                  const vr=(await r("video_requests?id=eq."+j.request_id+"&select=id,status,duration_seconds,script_json"))[0];
+                  const sj=vr?.script_json||{},bs=Array.isArray(sj.beats)?sj.beats:[];
+                  const txt=bs.map((b,i)=>"### Beat "+(i+1)+(b.title?" — "+b.title:"")+"\n"+(b.narration||"")).join("\n\n");
+                  const w=bs.reduce((s,b)=>s+String(b.narration||"").trim().split(/\s+/).filter(Boolean).length,0);
+                  console.log("::notice title=fase5-meta::req="+vr?.id+" vr="+vr?.status+" mode="+(sj.styleMode||"MISSING")+" beats="+bs.length+" words="+w+" estSec="+Math.round(w/2.4)+" ed="+(sj.editorial?.status||"none")+" src="+(sj.sources||[]).length);
+                  console.log("::notice title=fase5-src::"+(sj.sources||[]).map((x,i)=>"["+(i+1)+"] "+(x.title||"")+" ("+(x.locator||"")+")").join(" | ").replace(/%/g,"%25").slice(0,3000));
+                  for(let c=0;c*3200<txt.length&&c<16;c++) console.log("::notice title=fase5-s"+String(c+1).padStart(2,"0")+"::"+txt.slice(c*3200,(c+1)*3200).replace(/\r?\n/g," \\n ").replace(/%/g,"%25"));
+                }
+              })();'
             fi
           elif [[ "$ART_ID" == job-mig:* ]]; then
             JID="${ART_ID#job-mig:}"
