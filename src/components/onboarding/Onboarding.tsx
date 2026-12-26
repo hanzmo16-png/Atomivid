@@ -45,7 +45,10 @@ export function Onboarding() {
     // no hay forma de evitar este setState síncrono sin romper el SSR.
     // En Audio Studio no se abre solo (ver shouldAutoOpenOnboarding); si el
     // usuario navega después a otra sección del dashboard, se abre allí.
-    if (shouldAutoOpenOnboarding(pathname) && !readCompleted()) {
+    if (!shouldAutoOpenOnboarding(pathname)) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- cierra el recorrido si venía abierto desde otra ruta
+      setOpen(false);
+    } else if (!readCompleted()) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- ver comentario arriba
       setOpen(true);
     }

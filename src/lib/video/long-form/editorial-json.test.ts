@@ -30,3 +30,16 @@ test('missing fields or altered approval values are never recovered',()=>{
  for(const invalid of [{...value,firstAnswer:undefined},{...value,firstAnswer:{...value.firstAnswer,delivered:'true'}}])
   assert.throws(()=>readEditorialJson(response(orphan(JSON.stringify(invalid))),EditorialReviewSchema),DocumentaryResponseError);
 });
+test('duplicate ending.resolvesPromise (object then boolean) preserves evidence, explanation and exact verdict',()=>{
+ const value=passingReview(editorialFixture());
+ for(const verdict of [true,false]){
+  const expected={...value,ending:{...value.ending,resolvesPromise:verdict}};
+  const duped=JSON.stringify(value).replace(
+   /"ending":\{[^}]*"resolvesPromise":(true|false),"evidence":(\{[^}]*\}),"explanation":("(?:\\.|[^"])*")\}/,
+   `"ending":{"resolvesPromise":{"evidence":$2,"explanation":$3},"resolvesPromise":${verdict}}`,
+  );
+  assert.ok(duped.includes(`"resolvesPromise":{"evidence":`),'fixture must contain duplicated ending.resolvesPromise');
+  assert.deepEqual(readEditorialJson(response(duped),EditorialReviewSchema),expected);
+ }
+});
+

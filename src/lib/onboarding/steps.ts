@@ -19,12 +19,12 @@ export function clampStep(index: number, length: number): number {
 
 /**
  * Rutas donde el recorrido de primera visita NO se abre solo. Sus 5 pasos
- * describen el flujo de video; en Audio Studio (editor de guion de audio) la
- * hoja inferior tapaba en el teléfono el título, el idioma, «Guardar» y el
- * guion con instrucciones que no corresponden a esa pantalla. El botón de
- * ayuda sigue disponible para abrirlo a mano.
+ * describen el flujo de video corto; en Audio Studio y en el formulario de
+ * documental (/dashboard/long-form/new) la hoja inferior tapaba controles
+ * principales (incluido «Crear y revisar guion»). El botón de ayuda sigue
+ * disponible para abrirlo a mano.
  */
-const NO_AUTO_OPEN_PREFIXES = ["/dashboard/audio-studio"];
+const NO_AUTO_OPEN_PREFIXES = ["/dashboard/audio-studio", "/dashboard/long-form/new"];
 
 /** ¿Debe abrirse solo el recorrido en esta ruta? Sin ruta conocida, sí (comportamiento previo). */
 export function shouldAutoOpenOnboarding(pathname: string | null | undefined): boolean {

@@ -38,6 +38,8 @@ test("shouldAutoOpenOnboarding: en Audio Studio el recorrido de video no se abre
   assert.equal(shouldAutoOpenOnboarding("/dashboard/audio-studio"), false);
   assert.equal(shouldAutoOpenOnboarding("/dashboard/audio-studio/"), false);
   assert.equal(shouldAutoOpenOnboarding("/dashboard/audio-studio/abc-123"), false);
+  assert.equal(shouldAutoOpenOnboarding("/dashboard/long-form/new"), false);
+  assert.equal(shouldAutoOpenOnboarding("/dashboard/long-form/new/"), false);
 });
 
 test("shouldAutoOpenOnboarding: el resto del dashboard conserva la primera visita", () => {
