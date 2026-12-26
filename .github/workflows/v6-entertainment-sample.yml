@@ -181,19 +181,19 @@ jobs:
             echo "::notice title=live-runner-end::ok"
           elif [[ "$ART_ID" == gem-inspect ]]; then
             node -e '
-const u=(process.env.SUPABASE_URL||"").replace(/\/$/,""),k=process.env.SUPABASE_SERVICE_ROLE_KEY||"";
-const h={apikey:k,Authorization:"Bearer "+k};
-(async()=>{
-  const ops=await (await fetch(u+"/rest/v1/pi_paid_operations?provider=eq.gemini&select=idempotency_key,status,model,committed_usd,result_ref&order=created_at.asc",{headers:h})).json();
-  for(const [i,op] of ops.entries()){
-    if(!op.result_ref){console.log("::notice title=gem-"+i+"::NO_REF "+op.status);continue;}
-    const jr=await fetch(u+"/storage/v1/object/authenticated/videos/"+op.result_ref,{headers:h});
-    const raw=await jr.text();
-    let msg="HTTP="+jr.status+" "+raw.slice(0,2600);
-    try{const d=JSON.parse(raw);const t=(d.content?.[0]?.text||"");msg="HTTP="+jr.status+" model="+d.model+" stop="+d.stop_reason+" usage="+JSON.stringify(d.usage)+" len="+t.length+" hasGM="+Boolean(d.groundingMetadata)+" head="+t.slice(0,1400)+" ...tail="+t.slice(-800);}catch{}
-    console.log("::notice title=gem-"+i+"-"+op.committed_usd+"::"+msg.replace(/[\r\n]/g," ").replace(/%/g,"%25").slice(0,3200));
-  }
-})();'
+              const u=(process.env.SUPABASE_URL||"").replace(/\/$/,""),k=process.env.SUPABASE_SERVICE_ROLE_KEY||"";
+              const h={apikey:k,Authorization:"Bearer "+k};
+              (async()=>{
+                const ops=await (await fetch(u+"/rest/v1/pi_paid_operations?provider=eq.gemini&select=idempotency_key,status,model,committed_usd,result_ref&order=created_at.asc",{headers:h})).json();
+                for(const [i,op] of ops.entries()){
+                  if(!op.result_ref){console.log("::notice title=gem-"+i+"::NO_REF "+op.status);continue;}
+                  const jr=await fetch(u+"/storage/v1/object/authenticated/videos/"+op.result_ref,{headers:h});
+                  const raw=await jr.text();
+                  let msg="HTTP="+jr.status+" "+raw.slice(0,2600);
+                  try{const d=JSON.parse(raw);const t=(d.content?.[0]?.text||"");msg="HTTP="+jr.status+" model="+d.model+" stop="+d.stop_reason+" usage="+JSON.stringify(d.usage)+" len="+t.length+" hasGM="+Boolean(d.groundingMetadata)+" head="+t.slice(0,1400)+" ...tail="+t.slice(-800);}catch{}
+                  console.log("::notice title=gem-"+i+"-"+op.committed_usd+"::"+msg.replace(/[\r\n]/g," ").replace(/%/g,"%25").slice(0,3200));
+                }
+              })();'
           elif [[ "$ART_ID" == gfix:* ]]; then
             J="${ART_ID#gfix:}"
             P=$(curl -sS -X PATCH "${SUPABASE_URL}/rest/v1/pi_supply_policies?provider=eq.gemini&unit=eq.usd" -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" -H "Content-Type: application/json" -H "Prefer: return=representation" -d '{"unit_cost_usd":1}' | jq -c '.[0]|{p:.provider,u:.unit,c:.unit_cost_usd,e:.enabled,d:.daily_cap_usd}')
