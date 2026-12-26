@@ -856,6 +856,18 @@ async function runRenderMode() {
     const safeName = `${String(idx++).padStart(4, "0")}-${path.posix.basename(obj).replace(/[^a-zA-Z0-9._-]/g, "-")}`;
     const dest = path.join(workDir, safeName);
     await downloadObj(obj, dest);
+    if (obj === manifest.voiceMasterObj) {
+      const st = await fs.stat(dest);
+      if (st.size > 200 * 1024 * 1024) {
+        const m4aDest = dest.replace(/\.wav$/i, ".m4a");
+        console.log(`[render-prep] Transcoding ${(st.size / (1024 * 1024)).toFixed(1)} MiB voice WAV -> 256k AAC .m4a (transparent quality, fits 250 MiB stage cap)`);
+        await runCmd("ffmpeg", ["-y", "-i", dest, "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2", "-movflags", "+faststart", m4aDest]);
+        const m4aStat = await fs.stat(m4aDest);
+        console.log(`[render-prep] Transcoded voice: ${(m4aStat.size / (1024 * 1024)).toFixed(1)} MiB`);
+        localUrlByObj.set(obj, pathToFileURL(m4aDest).href);
+        continue;
+      }
+    }
     localUrlByObj.set(obj, pathToFileURL(dest).href);
   }
   console.log(`[render-prep] All ${allObjs.size} local assets staged.`);
