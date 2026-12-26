@@ -1,0 +1,46 @@
+name: Gem Review Check (USD 0)
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Inspect saved 20-beat script & editorial review Zod error (USD 0)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          npx tsx -e '
+          import { readEditorialJson } from "./src/lib/video/long-form/editorial-json";
+          import { EditorialReviewSchema } from "./src/lib/video/long-form/editorial";
+          const u = (process.env.SUPABASE_URL || "").replace(/\/$/, "");
+          const k = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+          const h = { apikey: k, Authorization: "Bearer " + k };
+          (async () => {
+            const ops = await (await fetch(u + "/rest/v1/pi_paid_operations?provider=eq.gemini&status=eq.COMMITTED&select=model,committed_usd,result_ref,created_at&order=created_at.desc&limit=3", { headers: h })).json();
+            for (const [i, op] of ops.entries()) {
+              const d = await (await fetch(u + "/storage/v1/object/authenticated/videos/" + op.result_ref, { headers: h })).json();
+              const t = d.content?.[0]?.text || "";
+              if (i === 0) {
+                try {
+                  const j = readEditorialJson(t);
+                  const r = EditorialReviewSchema.safeParse(j);
+                  console.log(`::notice title=rev-zod::ok=${r.success} issues=${r.success ? "none" : JSON.stringify(r.error.issues.slice(0,12))} keys=${JSON.stringify(Object.keys(j||{}))}`);
+                } catch (e) {
+                  console.log(`::notice title=rev-parse-err::${String(e).replace(/[\r\n]/g," ").replace(/%/g,"%25").slice(0,1200)} head=${t.slice(0,400).replace(/[\r\n]/g," ").replace(/%/g,"%25")}`);
+                }
+              } else {
+                const lines = t.split("\n").filter((l: string) => l.trim().startsWith("{"));
+                console.log(`::notice title=op-${i}-${op.model}-${op.committed_usd}::stop=${d.stop_reason} out=${d.usage?.output_tokens} len=${t.length} jsonLines=${lines.length} head=${t.slice(0,180).replace(/[\r\n]/g," ").replace(/%/g,"%25")}`);
+              }
+            }
+          })();'
