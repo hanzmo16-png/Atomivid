@@ -146,10 +146,17 @@ jobs:
             echo "::notice title=live-provider-accounts::${ACCTS}"
             SNAPS=$(curl -sS --max-time 15 -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" "${SUPABASE_URL}/rest/v1/pi_capacity_snapshots?select=provider,level,free_amount,unit,checked_at&order=checked_at.desc&limit=12" | jq -c '[.[] | {p: .provider, l: .level, f: .free_amount, u: .unit, t: .checked_at}]' 2>/dev/null || echo '[]')
             echo "::notice title=live-capacity-snapshots::${SNAPS}"
-            # Gemini key presence (never prints value) + smoke test atomicvid.app
+            # Gemini key presence + free live auth & model catalog check (never prints key value)
             GEM_PRESENT=$([ -n "${GEMINI_API_KEY:-}" ] && echo "true" || echo "false")
+            if [ "$GEM_PRESENT" = "true" ]; then
+              GEM_CODE=$(curl -sS --max-time 15 -o /tmp/gem-models.json -w "%{http_code}" -H "x-goog-api-key: ${GEMINI_API_KEY}" "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200" || echo "ERR")
+              GEM_MODELS=$(jq -c '[.models[]? | select((.supportedGenerationMethods // []) | index("generateContent")) | .name | sub("^models/"; "") | select(test("gemini-(2\\.5|3|4)"; "i"))] | sort | unique' /tmp/gem-models.json 2>/dev/null || echo '[]')
+              echo "::notice title=live-gemini-models::HTTP=${GEM_CODE} count=$(echo "$GEM_MODELS" | jq 'length') models=${GEM_MODELS}"
+            else
+              echo "::notice title=live-gemini-models::MISSING"
+            fi
             SITE=""
-            for p in "/" "/login" "/pricing" "/dashboard"; do
+            for p in "/" "/login" "/dashboard" "/dashboard/billing" "/dashboard/long-form/new"; do
               C=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 "https://atomicvid.app${p}" || echo "ERR")
               SITE="${SITE} ${p}=${C}"
             done
