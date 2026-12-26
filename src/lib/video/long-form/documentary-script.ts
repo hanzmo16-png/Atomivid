@@ -410,7 +410,9 @@ Los siete ángulos son alternativas breves, no siete guiones: una frase corta po
 No añadas notas de producción, listas de tomas ni indicaciones visuales a la narración.`;
 
   const scriptProvider = input.scriptProvider ?? resolveScriptProvider({ styleMode: input.styleMode });
-  const activeModel = scriptProvider === "gemini" ? resolveGeminiScriptModel() : SCRIPT_MODEL;
+  const activeModel = scriptProvider === "gemini"
+    ? (process.env.GEMINI_SCRIPT_MODEL?.trim() || (entertainmentMode ? "gemini-3.8-flash" : resolveGeminiScriptModel()))
+    : SCRIPT_MODEL;
   const geminiSend = scriptProvider === "gemini" ? createGeminiScriptSender({ model: activeModel }) : null;
   const send = input.send ?? (params => geminiSend
     ? supplyProtectedGemini(

@@ -112,7 +112,7 @@ export function missingFragments(set: FragmentSet<{ storyPlan: { sections: unkno
 export function fragmentOutputContract(planSchema: AnyObject, beatSchema: AnyObject): string {
   return `OUTPUT CONTRACT (${FRAGMENT_CONTRACT}): devuelve fragmentos JSON independientes, uno por línea, sin markdown ni comentarios.
 Primero {"fragment":"plan", ...}. Después un objeto por beat, en orden: {"fragment":"beat","index":0, ...}, {"fragment":"beat","index":1, ...}.
-Termina por completo cada fragmento antes de empezar el siguiente. Cada fragmento se valida por separado.
+Termina por completo cada fragmento (cerrando su } antes del salto de línea) antes de empezar el siguiente; nunca fusiones el plan con un beat ni repitas claves en un mismo objeto. Escapa las comillas dobles internas en el texto. Cada fragmento se valida por separado.
 Esquema del plan: ${JSON.stringify(z.toJSONSchema(planSchema, { reused: "ref" }))}
 Esquema de cada beat: ${JSON.stringify(z.toJSONSchema(beatSchema, { reused: "ref" }))}`;
 }
