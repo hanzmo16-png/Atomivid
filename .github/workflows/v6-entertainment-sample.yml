@@ -117,8 +117,51 @@ jobs:
           ART_ID: ${{ inputs.artifact_id }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          RUNWAY_API_KEY: ${{ secrets.RUNWAY_API_KEY }}
+          FAL_ADMIN_KEY: ${{ secrets.FAL_ADMIN_KEY }}
+          FAL_KEY: ${{ secrets.FAL_KEY }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
-          if [[ "$ART_ID" == job-log:* ]]; then
+          if [[ "$ART_ID" == live-preflight ]]; then
+            # Read-only USD 0 balance & storage & smoke-test check. NEVER prints any secret or signed URL.
+            EL=$(curl -sS --max-time 15 -H "xi-api-key: ${ELEVENLABS_API_KEY}" "https://api.elevenlabs.io/v1/user/subscription" | jq -c '{tier, status, character_count, character_limit, remaining: ((.character_limit // 0) - (.character_count // 0)), voice_slots_used: .voice_slots_used, next_reset: .next_character_count_reset_unix}' 2>/dev/null || echo '{"err":"curl_failed"}')
+            echo "::notice title=live-elevenlabs::${EL}"
+            RW=$(curl -sS --max-time 15 -H "Authorization: Bearer ${RUNWAY_API_KEY}" -H "X-Runway-Version: 2024-11-06" "https://api.dev.runwayml.com/v1/organization" | jq -c '{creditBalance, tier: .tier.maxMonthlyCreditSpend, usage: .usage}' 2>/dev/null || echo '{"err":"curl_failed"}')
+            echo "::notice title=live-runway::${RW}"
+            # fal.ai / Recraft billing check (read-only)
+            if [ -n "${FAL_ADMIN_KEY:-}" ]; then
+              FAL_CODE=$(curl -sS --max-time 15 -o /tmp/fal.json -w "%{http_code}" -H "Authorization: Key ${FAL_ADMIN_KEY}" "https://api.fal.ai/v1/account/billing?expand=credits" || echo "ERR")
+              FAL_INFO=$(jq -c '{http: env.FAL_CODE, credits: (.credits // null), currency: (.currency // null)}' /tmp/fal.json 2>/dev/null || echo "{\"http\":\"${FAL_CODE}\"}")
+              echo "::notice title=live-fal-admin::FAL_CODE=${FAL_CODE} ${FAL_INFO}"
+            else
+              echo "::notice title=live-fal-admin::MISSING"
+            fi
+            # Pexels rate limit header check (1 tiny free search)
+            PX_HDR=$(curl -sS --max-time 15 -D - -o /dev/null -H "Authorization: ${PEXELS_API_KEY}" "https://api.pexels.com/videos/search?query=stars&per_page=1" | grep -iE '^(http/|x-ratelimit-)' | tr '\r\n' ' ')
+            echo "::notice title=live-pexels::${PX_HDR}"
+            # Supabase pi_provider_accounts + recent capacity snapshots (read-only REST)
+            ACCTS=$(curl -sS --max-time 15 -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" "${SUPABASE_URL}/rest/v1/pi_provider_accounts?select=provider,plan,secret_reference_name,status,balance_source" | jq -c '[.[] | {p: .provider, s: .status, b: .balance_source, k: .secret_reference_name}]' 2>/dev/null || echo '[]')
+            echo "::notice title=live-provider-accounts::${ACCTS}"
+            SNAPS=$(curl -sS --max-time 15 -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" "${SUPABASE_URL}/rest/v1/pi_capacity_snapshots?select=provider,level,free_amount,unit,checked_at&order=checked_at.desc&limit=12" | jq -c '[.[] | {p: .provider, l: .level, f: .free_amount, u: .unit, t: .checked_at}]' 2>/dev/null || echo '[]')
+            echo "::notice title=live-capacity-snapshots::${SNAPS}"
+            # Gemini key presence (never prints value) + smoke test atomicvid.app
+            GEM_PRESENT=$([ -n "${GEMINI_API_KEY:-}" ] && echo "true" || echo "false")
+            SITE=""
+            for p in "/" "/login" "/pricing" "/dashboard"; do
+              C=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 "https://atomicvid.app${p}" || echo "ERR")
+              SITE="${SITE} ${p}=${C}"
+            done
+            echo "::notice title=live-gemini-and-site::GEMINI_API_KEY_present=${GEM_PRESENT} | atomicvid.app:${SITE}"
+            # Storage usage summary for bucket 'videos' top-level check
+            echo "::notice title=live-runner-disk::$(df -h /tmp | tail -n 1 | tr -s ' ')"
+          elif [[ "$ART_ID" == job-mig:* ]]; then
+            JID="${ART_ID#job-mig:}"
+            gh api "repos/${{ github.repository }}/actions/jobs/${JID}/logs" --allow-escape-sequences > /tmp/job-raw.log 2>&1 || true
+            sed -E 's/\x1b\[[0-9;]*[a-zA-Z]//g' /tmp/job-raw.log > /tmp/job.log
+            echo "::notice title=mig-lines::$(grep -E 'apply-supabase-migration|BLOQUEADO|FALLÓ|DETENIDO|aplicada|reconciliada|check constraint|violates|error:' /tmp/job.log | tail -n 20 | tr '\r\n' ' ' | cut -c1-3500 | sed 's/%/%25/g')"
+          elif [[ "$ART_ID" == job-log:* ]]; then
             JID="${ART_ID#job-log:}"
             gh api "repos/${{ github.repository }}/actions/jobs/${JID}/logs" --allow-escape-sequences > /tmp/job-raw.log 2>&1 || true
             sed -E 's/\x1b\[[0-9;]*[a-zA-Z]//g' /tmp/job-raw.log > /tmp/job.log
