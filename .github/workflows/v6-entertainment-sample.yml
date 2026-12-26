@@ -216,7 +216,7 @@ jobs:
               })();'
           elif [[ "$ART_ID" == gfix:* ]]; then
             J="${ART_ID#gfix:}"
-            P=$(curl -sS -X PATCH "${SUPABASE_URL}/rest/v1/pi_supply_policies?provider=eq.gemini&unit=eq.usd" -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" -H "Content-Type: application/json" -H "Prefer: return=representation" -d '{"unit_cost_usd":1}' | jq -c '.[0]|{p:.provider,u:.unit,c:.unit_cost_usd,e:.enabled,d:.daily_cap_usd}')
+            P=$(curl -sS -X PATCH "${SUPABASE_URL}/rest/v1/pi_supply_policies?provider=eq.gemini&unit=eq.usd" -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" -H "Content-Type: application/json" -H "Prefer: return=representation" -d '{"unit_cost_usd":1,"max_concurrent":2}' | jq -c '.[0]|{p:.provider,u:.unit,c:.unit_cost_usd,e:.enabled,d:.daily_cap_usd}')
             G=$(curl -sS -X POST "${SUPABASE_URL}/rest/v1/rpc/pi_supply_state" -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" -H "Content-Type: application/json" -d '{"p_provider":"gemini"}' | jq -c '{level,reason,free,held}')
             echo "::notice title=gemini-patch::${P} | ${G}"
             if [[ "$J" != "patch-only" ]]; then
