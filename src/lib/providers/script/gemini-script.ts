@@ -15,7 +15,7 @@ import { MissingEnvVarError } from "@/lib/env-errors";
 
 export const DEFAULT_GEMINI_SCRIPT_MODEL = "gemini-3.5-flash-lite";
 const DEFAULT_GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta";
-const DEFAULT_TIMEOUT_MS = 90_000;
+const DEFAULT_TIMEOUT_MS = 240_000;
 
 export type GeminiScriptPricingRates = {
   inputUsdPer1MTokens: number;
@@ -182,7 +182,11 @@ export function createGeminiScriptSender(opts: {
       contents,
       generationConfig: {
         maxOutputTokens: Math.max(128, Math.floor(params.max_tokens)),
-        ...(params.temperature !== undefined ? { temperature: params.temperature } : {}),
+        ...(model === "gemini-3.8-flash"
+          ? { thinkingConfig: { thinkingLevel: "LOW" } }
+          : params.temperature !== undefined
+            ? { temperature: params.temperature }
+            : {}),
         ...(params.responseMimeType ? { responseMimeType: params.responseMimeType } : {}),
       },
       ...(params.system ? { systemInstruction: { parts: [{ text: params.system }] } } : {}),

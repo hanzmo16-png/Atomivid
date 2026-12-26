@@ -1,50 +1,107 @@
-name: Gem Zod Check (USD 0, read-only)
+name: Fase 5 Real Dashboard Script Runner
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: Topic to submit through /dashboard/long-form/new
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
-  check:
+  submit_and_poll:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci --no-audit --no-fund
-      - name: Run real collectFragments + Zod check on saved Gemini outputs (USD 0)
+      - name: Install Playwright Chromium
+        run: |
+          npm --prefix /tmp install --no-save --no-audit --no-fund playwright@1.49.1 >/dev/null 2>&1
+          /tmp/node_modules/.bin/playwright install chromium >/dev/null 2>&1
+      - name: Submit real form on atomicvid.app and poll Gemini script job
         env:
+          MS_QA_EMAIL: ${{ secrets.MYSTERY_SHOPPER_QA_EMAIL }}
+          MS_QA_PASSWORD: ${{ secrets.MYSTERY_SHOPPER_QA_PASSWORD }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          TOPIC: ${{ inputs.topic }}
         run: |
-          npx tsx -e '
-          import { z } from "zod";
-          import { collectFragments } from "./src/lib/video/long-form/narrative-fragments";
-          import { DocumentaryNarrativeSchema, BeatFragmentSchema } from "./src/lib/video/long-form/documentary-script";
-          import { CreativeDirectionPromptSchema } from "./src/lib/video/long-form/creative-direction";
-          const PlanSchema = DocumentaryNarrativeSchema.extend({ creativeDirection: CreativeDirectionPromptSchema }).omit({ beats: true }).extend({ fragment: z.literal("plan") });
-          const BeatFrag = BeatFragmentSchema;
+          cat <<'EOF' > /tmp/run-f5.mjs
+          import { chromium } from "/tmp/node_modules/playwright/index.mjs";
+          const base = "https://atomicvid.app";
+          const email = process.env.MS_QA_EMAIL?.trim();
+          const password = process.env.MS_QA_PASSWORD;
           const u = (process.env.SUPABASE_URL || "").replace(/\/$/, "");
           const k = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
-          const h = { apikey: k, Authorization: "Bearer " + k };
-          (async () => {
-            const ops = await (await fetch(u + "/rest/v1/pi_paid_operations?provider=eq.gemini&select=committed_usd,result_ref,created_at&order=created_at.desc&limit=4", { headers: h })).json();
-            for (const [i, op] of ops.entries()) {
-              const d = await (await fetch(u + "/storage/v1/object/authenticated/videos/" + op.result_ref, { headers: h })).json();
-              const t = d.content?.[0]?.text || "";
-              const stripped = t.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
-              let info = `len=${t.length} starts=${JSON.stringify(t.slice(0,40))} ends=${JSON.stringify(t.slice(-60))}`;
-              try {
-                const parsed = JSON.parse(stripped);
-                const keys = Object.keys(parsed);
-                const beats = Array.isArray(parsed.beats) ? parsed.beats : [];
-                const words = beats.reduce((s: number, b: { narration?: string }) => s + String(b?.narration || "").trim().split(/\s+/).filter(Boolean).length, 0);
-                info += ` JSON_OK keys=${JSON.stringify(keys)} beats=${beats.length} words=${words}`;
-              } catch (e) {
-                info += ` JSON_ERR=${String(e).slice(0,80)}`;
-              }
-              console.log(`::notice title=whole-${i}-${op.committed_usd}::${info.replace(/[\r\n]/g," ").replace(/%/g,"%25").slice(0,2800)}`);
+          const topic = process.env.TOPIC;
+          const rest = async (p) => {
+            const r = await fetch(`${u}/rest/v1/${p}`, { headers: { apikey: k, Authorization: `Bearer ${k}` } });
+            if (!r.ok) throw new Error(`REST_${r.status}`);
+            return r.json();
+          };
+          const browser = await chromium.launch({ headless: true });
+          const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+          let jobId = "";
+          try {
+            await page.goto(`${base}/login`, { waitUntil: "networkidle", timeout: 45000 });
+            await page.fill("#email", email);
+            await page.fill("#password", password);
+            await Promise.all([
+              page.waitForURL((x) => !x.pathname.startsWith("/login"), { timeout: 30000 }),
+              page.getByRole("button", { name: "Iniciar sesión" }).click(),
+            ]);
+            await page.goto(`${base}/dashboard/long-form/new`, { waitUntil: "networkidle", timeout: 45000 });
+            await page.fill("#topic", topic);
+            await page.selectOption("#niche", "science_universe");
+            await page.selectOption("#style_mode", "entertainment");
+            await page.selectOption("#language", "es");
+            await page.fill("#duration_minutes", "30");
+            const tour = page.locator('[data-testid="onboarding-tour"]');
+            if ((await tour.count()) > 0 && await tour.isVisible().catch(() => false)) {
+              const btn = tour.getByRole("button", { name: /omitir|saltar|cerrar|entendido|no mostrar|terminar/i }).first();
+              if ((await btn.count()) > 0) await btn.click().catch(() => {});
+              else await tour.locator("button").first().click().catch(() => {});
+              await tour.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
             }
-          })();'
+            await page.getByRole("button", { name: "Crear y revisar guion" }).scrollIntoViewIfNeeded();
+            await Promise.all([
+              page.waitForURL((x) => x.pathname !== "/dashboard/long-form/new", { timeout: 60000 }),
+              page.getByRole("button", { name: "Crear y revisar guion" }).click(),
+            ]);
+            const ru = new URL(page.url());
+            jobId = ru.searchParams.get("script_job") || (ru.pathname.match(/jobs\/([0-9a-f-]{36})/i)?.[1] ?? "");
+            console.log(`::notice title=f5-submitted::path=${ru.pathname} jobId=${jobId}`);
+          } finally {
+            await browser.close().catch(() => {});
+          }
+          if (!jobId) process.exit(1);
+          let last = "";
+          let job = null;
+          for (let i = 0; i < 120; i++) {
+            await new Promise((r) => setTimeout(r, 10000));
+            job = (await rest(`documentary_script_jobs?id=eq.${jobId}&select=id,status,stage,failure_kind,error_code,error_message,request_id`))[0];
+            if (job && `${job.status}|${job.stage}` !== last) {
+              last = `${job.status}|${job.stage}`;
+              console.log(`[poll ${i}] ${last}`);
+            }
+            if (job && (job.status === "completed" || job.status === "failed")) break;
+          }
+          const og = await rest(`pi_paid_operations?provider=eq.gemini&select=status,model,committed_usd,reserved_usd,created_at&order=created_at.asc`);
+          const oa = await rest(`pi_paid_operations?provider=eq.anthropic&created_at=gte.2026-12-26T16:15:00Z&select=status`);
+          const cm = og.reduce((s, o) => s + Number(o.committed_usd || 0), 0);
+          const hd = og.filter((o) => !["COMMITTED", "REFUNDED"].includes(o.status)).reduce((s, o) => s + Number(o.reserved_usd || 0), 0);
+          console.log(`::notice title=f5-ledger::gemOps=${og.length} gemCommitted=${cm.toFixed(4)} gemHeld=${hd.toFixed(4)} antOps=${oa.length} recent=${JSON.stringify(og.slice(-8).map((o) => `${o.status}:${o.model}:${o.committed_usd ?? o.reserved_usd}`))}`);
+          console.log(`::notice title=f5-job::id=${job?.id} req=${job?.request_id} st=${job?.status} stage=${job?.stage} kind=${job?.failure_kind || "none"} code=${job?.error_code || "none"} msg=${String(job?.error_message || "").replace(/[\r\n]/g, " ").replace(/%/g, "%25").slice(0, 500)}`);
+          if (job?.status === "completed" && job.request_id) {
+            const vr = (await rest(`video_requests?id=eq.${job.request_id}&select=id,status,duration_seconds,script_json`))[0];
+            const sj = vr?.script_json || {};
+            const bs = Array.isArray(sj.beats) ? sj.beats : [];
+            const txt = bs.map((b, i) => `### Beat ${i + 1}${b.title ? ` — ${b.title}` : ""}\n${b.narration || ""}`).join("\n\n");
+            const w = bs.reduce((s, b) => s + String(b.narration || "").trim().split(/\s+/).filter(Boolean).length, 0);
+            console.log(`::notice title=f5-meta::req=${vr?.id} vr=${vr?.status} mode=${sj.styleMode || "MISSING"} title=${String(sj.title || "").replace(/%/g, "%25")} beats=${bs.length} words=${w} estSec=${Math.round(w / 2.4)} ed=${sj.editorial?.status || "none"} src=${(sj.sources || []).length}`);
+            console.log(`::notice title=f5-src::${(sj.sources || []).map((x, i) => `[${i + 1}] ${x.title || ""} (${x.locator || ""})`).join(" | ").replace(/%/g, "%25").slice(0, 3000)}`);
+            for (let c = 0; c * 3200 < txt.length && c < 18; c++) {
+              console.log(`::notice title=f5-s${String(c + 1).padStart(2, "0")}::${txt.slice(c * 3200, (c + 1) * 3200).replace(/\r?\n/g, " \\n ").replace(/%/g, "%25")}`);
+            }
+          }
+          EOF
+          node /tmp/run-f5.mjs
