@@ -17,6 +17,7 @@ import { provenanceLabel } from "../../../../remotion/long-form-card-fit";
 import type { LongFormThumbnailProps } from "../../../../remotion/LongFormThumbnail";
 import type { LongFormCaption, LongFormShotScene } from "../../../../remotion/LongFormDoc";
 import type { NarrationGap } from "../../../../remotion/audio-mix";
+import { redactError, redactSignedUrl } from "@/lib/delivery/review-stream";
 import { assertRenderInputValid } from "./render-preflight";
 import { assertApprovalReady, assertCardsFit } from "./render-approval";
 import { LEGACY_LONG_FORM_ENCODING, LONG_FORM_ENCODING_PROFILE, renderMaxVideoKbps, storageCeilingBytes } from "./output-policy";
@@ -106,47 +107,61 @@ export async function renderLongFormDoc(input: RenderLongFormDocInput): Promise<
     ...(input.opening ? { opening: input.opening } : {}),
   };
 
-  const composition = await selectComposition({
-    serveUrl,
-    id: COMPOSITION_ID,
-    inputProps,
-    browserExecutable,
-    chromeMode,
-  });
+  let composition: Awaited<ReturnType<typeof selectComposition>>;
+  try {
+    composition = await selectComposition({
+      serveUrl,
+      id: COMPOSITION_ID,
+      inputProps,
+      browserExecutable,
+      chromeMode,
+    });
+  } catch (err) {
+    throw redactError(err);
+  }
 
   const outputLocation = path.join(
     os.tmpdir(),
     `atomivid-longform-${Date.now()}-${Math.random().toString(36).slice(2)}.mp4`,
   );
 
-  await renderMedia({
-    composition,
-    serveUrl,
-    codec: "h264",
-    // BT.709 with TV (limited) range, the standard YouTube expects. Remotion v4's "default" leaves the range untagged
-    // and the H.264 stream came out as full-range yuvj420p (local rehearsal 2026-10-21, AV-QC warning).
-    colorSpace: "bt709",
-    outputLocation,
-    inputProps,
-    browserExecutable,
-    chromeMode,
-    // P0 2026-09-25: el CRF 26 SIN tope (el de Shorts) produjo un final.mp4
-    // de ~300 s que Storage rechazó por tamaño. Long Form usa su propio
-    // perfil: CRF 23 (más calidad a 1080p) con tope de bitrate, de modo que
-    // el tamaño queda acotado por duración (ver estimateOutputBytes).
-    ...(input.encoding === "legacy_crf26"
-      ? { crf: LEGACY_LONG_FORM_ENCODING.crf }
-      : {
-          crf: LONG_FORM_ENCODING_PROFILE.crf,
-          // Long episodes get a lower cap so the delivered file fits Storage's real ceiling without a 2-pass refit.
-          encodingMaxRate: `${renderMaxVideoKbps(composition.durationInFrames / composition.fps, storageCeilingBytes())}k`,
-          encodingBufferSize: `${2 * renderMaxVideoKbps(composition.durationInFrames / composition.fps, storageCeilingBytes())}k`,
-          x264Preset: LONG_FORM_ENCODING_PROFILE.x264Preset,
-        }),
-    onProgress: input.onFrameProgress
-      ? ({ renderedFrames }) => input.onFrameProgress?.({ renderedFrames, totalFrames: composition.durationInFrames })
-      : undefined,
-  });
+  try {
+    await renderMedia({
+      composition,
+      serveUrl,
+      codec: "h264",
+      // BT.709 with TV (limited) range, the standard YouTube expects. Remotion v4's "default" leaves the range untagged
+      // and the H.264 stream came out as full-range yuvj420p (local rehearsal 2026-10-21, AV-QC warning).
+      colorSpace: "bt709",
+      outputLocation,
+      inputProps,
+      browserExecutable,
+      chromeMode,
+      onBrowserLog: (log) => {
+        if (log.type === "error") {
+          console.error(`[remotion-browser] ${redactSignedUrl(log.text)}`);
+        }
+      },
+      // P0 2026-09-25: el CRF 26 SIN tope (el de Shorts) produjo un final.mp4
+      // de ~300 s que Storage rechazó por tamaño. Long Form usa su propio
+      // perfil: CRF 23 (más calidad a 1080p) con tope de bitrate, de modo que
+      // el tamaño queda acotado por duración (ver estimateOutputBytes).
+      ...(input.encoding === "legacy_crf26"
+        ? { crf: LEGACY_LONG_FORM_ENCODING.crf }
+        : {
+            crf: LONG_FORM_ENCODING_PROFILE.crf,
+            // Long episodes get a lower cap so the delivered file fits Storage's real ceiling without a 2-pass refit.
+            encodingMaxRate: `${renderMaxVideoKbps(composition.durationInFrames / composition.fps, storageCeilingBytes())}k`,
+            encodingBufferSize: `${2 * renderMaxVideoKbps(composition.durationInFrames / composition.fps, storageCeilingBytes())}k`,
+            x264Preset: LONG_FORM_ENCODING_PROFILE.x264Preset,
+          }),
+      onProgress: input.onFrameProgress
+        ? ({ renderedFrames }) => input.onFrameProgress?.({ renderedFrames, totalFrames: composition.durationInFrames })
+        : undefined,
+    });
+  } catch (err) {
+    throw redactError(err);
+  }
 
   return outputLocation;
 }
@@ -164,8 +179,12 @@ export async function renderLongFormThumbnail(input: LongFormThumbnailProps): Pr
     (process.env.REMOTION_CHROME_MODE as "chrome-for-testing" | "headless-shell" | undefined) || undefined;
   const serveUrl = await bundle({ entryPoint });
   const inputProps = { ...input } as Record<string, unknown>;
-  const composition = await selectComposition({ serveUrl, id: "LongFormThumbnail", inputProps, browserExecutable, chromeMode });
   const output = path.join(os.tmpdir(), `atomivid-thumbnail-${Date.now()}-${Math.random().toString(36).slice(2)}.jpg`);
-  await renderStill({ composition, serveUrl, output, inputProps, imageFormat: "jpeg", jpegQuality: 92, frame: 0, browserExecutable, chromeMode });
+  try {
+    const composition = await selectComposition({ serveUrl, id: "LongFormThumbnail", inputProps, browserExecutable, chromeMode });
+    await renderStill({ composition, serveUrl, output, inputProps, imageFormat: "jpeg", jpegQuality: 92, frame: 0, browserExecutable, chromeMode });
+  } catch (err) {
+    throw redactError(err);
+  }
   return output;
 }

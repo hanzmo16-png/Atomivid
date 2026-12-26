@@ -87,9 +87,36 @@ export function passthroughStatus(status: number): number {
   return status === 200 || status === 206 || status === 416 ? status : 502;
 }
 
-/** Strips any signed-URL token before a string may reach a log line. */
+/**
+ * Strips signed-URL tokens, API keys, bearer secrets, and raw JWTs before a string may reach a log line.
+ * Handles plain (`?token=`), URL-encoded (`%3Ftoken%3D`), and doubly-encoded (`%253Ftoken%253D`) variants
+ * such as Remotion's `/proxy?src=...` error messages.
+ */
+const REDACTED_PARAM_RE =
+  /((?:[?&]|%(?:25)?(?:3[Ff]|26))(?:token|sig|signature|X-Amz-Signature|X-Amz-Credential|X-Amz-Security-Token|access_token|api_key|apikey|key|auth)(?:=|%(?:25)?3[Dd]))(?:[^&\s"'<>)\]]|%(?!(?:25)?26))*/gi;
+const REDACTED_HEADER_RE = /((?:x-goog-api-key|xi-api-key|x-api-key|authorization)\s*[:=]\s*(?:Bearer\s+)?)[^\s"',;}\]]+/gi;
+const RAW_JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\b/g;
+
 export function redactSignedUrl(s: string): string {
-  return s.replace(/([?&]token=)[A-Za-z0-9._-]+/g, "$1<redacted>");
+  return s
+    .replace(REDACTED_PARAM_RE, "$1<redacted>")
+    .replace(REDACTED_HEADER_RE, "$1<redacted>")
+    .replace(RAW_JWT_RE, "<redacted-jwt>");
+}
+
+/** Returns a sanitized Error copy (message, stack, and cause) safe to emit in public CI logs. */
+export function redactError(err: unknown, depth = 0): Error {
+  if (depth > 4) return new Error("<redacted-error>");
+  if (err instanceof Error) {
+    const out = new Error(redactSignedUrl(err.message));
+    out.name = err.name || "Error";
+    if (err.stack) out.stack = redactSignedUrl(err.stack);
+    if ("cause" in err && (err as { cause?: unknown }).cause !== undefined) {
+      (out as { cause?: unknown }).cause = redactError((err as { cause?: unknown }).cause, depth + 1);
+    }
+    return out;
+  }
+  return new Error(redactSignedUrl(String(err)));
 }
 
 // ---- Delivery QA classification (PI V2 Reality Check RB-05 / RB-06) ----
