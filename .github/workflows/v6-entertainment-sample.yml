@@ -224,6 +224,17 @@ jobs:
             await page.selectOption("#style_mode", "entertainment");
             await page.selectOption("#language", "es");
             await page.fill("#duration_minutes", "30");
+            const tour = page.locator('[data-testid="onboarding-tour"]');
+            if ((await tour.count()) > 0 && await tour.isVisible().catch(() => false)) {
+              const dismissBtn = tour.getByRole("button", { name: /omitir|saltar|cerrar|entendido|no mostrar|terminar|saltar tour/i }).first();
+              if ((await dismissBtn.count()) > 0) {
+                await dismissBtn.click().catch(() => {});
+              } else {
+                await tour.locator("button").first().click().catch(() => {});
+              }
+              await tour.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
+            }
+            await page.getByRole("button", { name: "Crear y revisar guion" }).scrollIntoViewIfNeeded();
             await Promise.all([
               page.waitForURL((u) => u.pathname !== "/dashboard/long-form/new", { timeout: 60000 }),
               page.getByRole("button", { name: "Crear y revisar guion" }).click(),
