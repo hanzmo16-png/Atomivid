@@ -195,35 +195,6 @@ jobs:
                   console.log("::notice title=diag-"+i+"-"+op.committed_usd+"::objs="+arr.length+" "+sum.join(" | ").slice(0,3000));
                 }
               })();'
-          elif [[ "$ART_ID" == gem-zod ]]; then
-            node -e '
-              const u=(process.env.SUPABASE_URL||"").replace(/\/$/,""),k=process.env.SUPABASE_SERVICE_ROLE_KEY||"";
-              const h={apikey:k,Authorization:"Bearer "+k};
-              function objs(t){const o=[];let d=0,st=-1,q=false,e=false;for(let i=0;i<t.length;i++){const c=t[i];if(q){if(e)e=false;else if(c==="\\")e=true;else if(c==="\"")q=false;continue;}if(c==="\""){if(d>0)q=true;continue;}if(c==="{"){if(d===0)st=i;d++;}else if(c==="}"&&d>0){d--;if(d===0)o.push(t.slice(st,i+1));}}return o;}
-              (async()=>{
-                const ops=await (await fetch(u+"/rest/v1/pi_paid_operations?provider=eq.gemini&select=committed_usd,result_ref,created_at&order=created_at.desc&limit=4",{headers:h})).json();
-                for(const [i,op] of ops.entries()){
-                  const d=await (await fetch(u+"/storage/v1/object/authenticated/videos/"+op.result_ref,{headers:h})).json();
-                  const t=d.content?.[0]?.text||"";
-                  const arr=objs(t);
-                  let planInfo="NO_PLAN";
-                  for(const r of arr){
-                    try{
-                      const v=JSON.parse(r);
-                      if(v.fragment==="plan"||v.creativeDirection){
-                        const cd=v.creativeDirection||{};
-                        const sp=v.storyPlan||{};
-                        const angles=Array.isArray(cd.angles)?cd.angles:[];
-                        const secs=Array.isArray(sp.sections)?sp.sections:[];
-                        const badAngle=angles.map((a,idx)=>`[${idx}:${Object.keys(a||{}).join(",")}]`).join("");
-                        planInfo=`keys=${Object.keys(v).join(",")} cdKeys=${Object.keys(cd).join(",")} angles=${angles.length} finalists=${JSON.stringify(cd.finalists)} chosen=${cd.chosenAngle} spKeys=${Object.keys(sp).join(",")} secs=${secs.length} sec0Keys=${Object.keys(secs[0]||{}).join(",")} titleLen=${(v.title||"").length} wto=${JSON.stringify(v.workingTitleOptions?.length)} hookLen=${(v.hook||"").length}`;
-                        break;
-                      }
-                    }catch{}
-                  }
-                  console.log(`::notice title=gzod-${i}-${op.committed_usd}::stop=${d.stop_reason} outTok=${d.usage?.output_tokens} objs=${arr.length} ${planInfo.replace(/%/g,"%25").slice(0,2800)}`);
-                }
-              })();'
           elif [[ "$ART_ID" == gretry:* ]]; then
             J="${ART_ID#gretry:}"
             R=$(curl -sS -X PATCH "${SUPABASE_URL}/rest/v1/documentary_script_jobs?id=eq.${J}&status=eq.failed" -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" -H "Content-Type: application/json" -H "Prefer: return=representation" -d '{"status":"queued","run_token":null,"failure_kind":null,"error_code":null,"error_message":null,"retry_count":1,"stage":"En cola"}' | jq -c '.[0]|{id,status,retry_count}')

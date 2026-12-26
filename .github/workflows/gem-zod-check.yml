@@ -1,0 +1,40 @@
+name: Gem Zod Check (USD 0, read-only)
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Run real collectFragments + Zod check on saved Gemini outputs (USD 0)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          npx tsx -e '
+          import { z } from "zod";
+          import { collectFragments } from "./src/lib/video/long-form/narrative-fragments";
+          import { DocumentaryNarrativeSchema, BeatFragmentSchema } from "./src/lib/video/long-form/documentary-script";
+          import { CreativeDirectionPromptSchema } from "./src/lib/video/long-form/creative-direction";
+          const PlanSchema = DocumentaryNarrativeSchema.extend({ creativeDirection: CreativeDirectionPromptSchema }).omit({ beats: true }).extend({ fragment: z.literal("plan") });
+          const BeatFrag = BeatFragmentSchema;
+          const u = (process.env.SUPABASE_URL || "").replace(/\/$/, "");
+          const k = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+          const h = { apikey: k, Authorization: "Bearer " + k };
+          (async () => {
+            const ops = await (await fetch(u + "/rest/v1/pi_paid_operations?provider=eq.gemini&select=committed_usd,result_ref,created_at&order=created_at.desc&limit=4", { headers: h })).json();
+            for (const [i, op] of ops.entries()) {
+              const d = await (await fetch(u + "/storage/v1/object/authenticated/videos/" + op.result_ref, { headers: h })).json();
+              const res = collectFragments({ beats: new Map(), rejected: 0 }, d, PlanSchema, BeatFrag);
+              const t = d.content?.[0]?.text || "";
+              console.log(`::notice title=zod-${i}-${op.committed_usd}::stop=${d.stop_reason} out=${d.usage?.output_tokens} planOk=${Boolean(res.plan)} beats=${res.beats.size} rejected=${res.rejected} issues=${JSON.stringify(res.issues)} head=${t.slice(0,220).replace(/[\r\n]/g," ").replace(/%/g,"%25")}`);
+            }
+          })();'
