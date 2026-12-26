@@ -71,7 +71,7 @@ import { buildNicheResearchGuidance, getNicheProfile, type DocumentaryNiche } fr
  * Uncited model prose and unsafe URLs never become verified facts.
  */
 export function citedGeminiResearchSources(
-  stopReason: "end_turn" | "max_tokens",
+  stopReason: "end_turn" | "max_tokens" | null,
   metadata?: GeminiGroundingMetadata,
 ): LongFormSource[] {
   if (stopReason !== "end_turn") {
