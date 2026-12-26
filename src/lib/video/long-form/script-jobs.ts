@@ -71,6 +71,7 @@ export async function runScriptJobStep(id:string, service=createServiceClient(),
       topic:fields.topic,references:parseSources(fields.sources),openQuestions:parseOpenQuestions(fields.openQuestions),
       ...(explicitNiche?{niche:explicitNiche}:{}),
       ...(durationMin>=15?{durationMinutes:durationMin}:{}),
+      ...(explicitStyleMode?{styleMode:explicitStyleMode}:{}),
     });
     const beats=await generateDocumentaryScript({researchPack,creativeHistory:input.creativeHistory,referenceContract:input.referenceContract,writerContract:input.writerContract,extraEditorialRounds:job.editorial_rounds??0,mode:"curiosity_documentary",language:fields.language,
      targetDurationSeconds:durationMin*60,cinematicV6:cinematicV6Enabled(owner.user),...(explicitNiche?{niche:explicitNiche}:{}),...(explicitStyleMode?{styleMode:explicitStyleMode}:{}),allowVisualSceneRepair:(job.retry_count??0)>0,writerAttempt:job.retry_count??0,onStage:stage=>update({stage}),

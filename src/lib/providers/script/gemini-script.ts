@@ -259,3 +259,120 @@ export function createGeminiScriptSender(opts: {
     };
   };
 }
+
+export type GeminiGroundingMetadata = {
+  groundingChunks?: Array<{ web?: { uri?: string; title?: string } }>;
+  groundingSupports?: Array<{
+    segment?: { text?: string; startIndex?: number; endIndex?: number };
+    groundingChunkIndices?: number[];
+  }>;
+};
+
+export type GeminiGroundedResearchResult = GeminiWriterResult & {
+  groundingMetadata?: GeminiGroundingMetadata;
+};
+
+/**
+ * Calls Google Gemini with native `google_search` grounding for documentary evidence research.
+ * Strictly independent credential (`GEMINI_API_KEY` via `x-goog-api-key` header).
+ */
+export function createGeminiGroundedResearchSender(opts: {
+  apiKey?: string;
+  apiBase?: string;
+  model?: string;
+  timeoutMs?: number;
+  rates?: GeminiScriptPricingRates;
+  fetchImpl?: typeof fetch;
+  env?: Record<string, string | undefined>;
+} = {}) {
+  const env = opts.env ?? process.env;
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+
+  return async function sendGeminiGroundedResearch(params: GeminiScriptCallParams): Promise<GeminiGroundedResearchResult> {
+    const apiKey = (opts.apiKey ?? env.GEMINI_API_KEY)?.trim() ?? "";
+    if (!apiKey) throw new MissingEnvVarError("GEMINI_API_KEY");
+
+    const model = params.model?.trim() || opts.model?.trim() || resolveGeminiScriptModel(env);
+    const apiBase = (opts.apiBase ?? env.GEMINI_SCRIPT_API_BASE ?? DEFAULT_GEMINI_API_BASE).replace(/\/$/, "");
+    const rates = opts.rates ?? resolveGeminiScriptPricing(model, env);
+    const url = `${apiBase}/models/${encodeURIComponent(model)}:generateContent`;
+
+    const payload: Record<string, unknown> = {
+      contents: params.messages.map((m) => ({
+        role: m.role === "assistant" ? "model" : "user",
+        parts: [{ text: typeof m.content === "string" ? m.content : String(m.content ?? "") }],
+      })),
+      tools: [{ google_search: {} }],
+      generationConfig: {
+        maxOutputTokens: Math.max(256, Math.floor(params.max_tokens)),
+        ...(params.temperature !== undefined ? { temperature: params.temperature } : {}),
+      },
+      ...(params.system ? { systemInstruction: { parts: [{ text: params.system }] } } : {}),
+    };
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let res: Response;
+    try {
+      res = await fetchImpl(url, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") {
+        throw new GeminiScriptError("timeout", `Gemini research timeout after ${timeoutMs}ms`, { billingUncertain: true });
+      }
+      throw new GeminiScriptError(
+        "upstream_error",
+        `Gemini research network error: ${err instanceof Error ? err.message : String(err)}`,
+        { billingUncertain: true },
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw classifyHttpStatus(res.status, text);
+    }
+
+    let json: {
+      modelVersion?: string;
+      candidates?: Array<{
+        finishReason?: string;
+        content?: { parts?: Array<{ text?: string }> };
+        groundingMetadata?: GeminiGroundingMetadata;
+      }>;
+      usageMetadata?: {
+        promptTokenCount?: number;
+        candidatesTokenCount?: number;
+        thoughtsTokenCount?: number;
+      };
+    };
+    try {
+      json = (await res.json()) as typeof json;
+    } catch {
+      throw new GeminiScriptError("invalid_response", "Gemini research returned non-JSON response", { billingUncertain: true });
+    }
+
+    const cand = json.candidates?.[0];
+    const text = (cand?.content?.parts ?? []).map((p) => p.text ?? "").join("").trim();
+    const input_tokens = Number(json.usageMetadata?.promptTokenCount ?? 0);
+    const output_tokens =
+      Number(json.usageMetadata?.candidatesTokenCount ?? 0) + Number(json.usageMetadata?.thoughtsTokenCount ?? 0);
+    const usage = { input_tokens, output_tokens };
+    const stop_reason: "end_turn" | "max_tokens" = cand?.finishReason === "MAX_TOKENS" ? "max_tokens" : "end_turn";
+
+    return {
+      stop_reason,
+      content: [{ type: "text", text }],
+      usage,
+      model: json.modelVersion?.trim() || model,
+      costUsd: estimateGeminiScriptCostUsd(usage, rates),
+      groundingMetadata: cand?.groundingMetadata,
+    };
+  };
+}

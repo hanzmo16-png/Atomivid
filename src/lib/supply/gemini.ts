@@ -230,16 +230,16 @@ export async function guardGeminiLedgerCall<T>(
  * Production entry point used by `documentary-script.ts` when `scriptProvider === "gemini"`.
  * Outside enforced supply guard (local dev / unit tests), invokes directly with zero DB dependency.
  */
-export async function supplyProtectedGemini(
+export async function supplyProtectedGemini<T extends GeminiWriterResult = GeminiWriterResult>(
   params: GeminiReservationParams,
-  invoke: () => Promise<GeminiWriterResult>,
-): Promise<GeminiWriterResult> {
+  invoke: () => Promise<T>,
+): Promise<T> {
   if (!supplyGuardRequired()) return invoke();
   const rates = resolveGeminiScriptPricing(params.model);
   const upperUsd = ceilLedgerUsd(geminiReservationUsd(params, rates));
   const scope: GuardScope = currentSupplyScope() ?? { projectId: "operator-gemini-script", intentId: randomUUID() };
   const service = createServiceClient();
-  const paid = await guardGeminiLedgerCall<GeminiWriterResult>(
+  const paid = await guardGeminiLedgerCall<T>(
     {
       store: supabaseLedgerStore(service),
       results: supabaseResultStore(service),
@@ -248,7 +248,7 @@ export async function supplyProtectedGemini(
     scope,
     params,
     upperUsd,
-    (result: GeminiWriterResult) => ceilLedgerUsd(geminiActualCostUsd(rates, result.usage, upperUsd)),
+    (result: T) => ceilLedgerUsd(geminiActualCostUsd(rates, result.usage, upperUsd)),
     invoke,
   );
   return paid.result;
