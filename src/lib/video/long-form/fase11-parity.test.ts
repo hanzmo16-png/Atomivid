@@ -15,6 +15,7 @@ import {
   prepareHybridMixInputs,
   resolveAmbienceTrackEntry,
 } from "./hybrid-audio-mix";
+import { buildSwapAudioArgs } from "./hybrid-render";
 import {
   evaluateStockVideoQuality,
   parseFreezedetectOutput,
@@ -148,4 +149,23 @@ test("Fase 11 stock quality: detecta congelados, duplicados, baja resolución, a
   assert.ok(badAspectAndRes.reasons.some((r) => r.includes("aspecto")));
   assert.ok(badAspectAndRes.reasons.some((r) => r.includes("duración")));
   assert.ok(badAspectAndRes.reasons.some((r) => r.includes("duplicados")));
+});
+
+test("Fase 12 muxing: buildSwapAudioArgs acota la duración con -t o -shortest (evita estirar MP4 con audio largo)", () => {
+  const withDur = buildSwapAudioArgs({
+    sourceVideoPath: "/tmp/v.mp4",
+    newAudioPath: "/tmp/a.m4a",
+    outputVideoPath: "/tmp/out.mp4",
+    durationSeconds: 10.5,
+  });
+  const tIdx = withDur.indexOf("-t");
+  assert.ok(tIdx > 0, "debe incluir -t cuando durationSeconds está definido");
+  assert.equal(withDur[tIdx + 1], "10.500");
+
+  const withoutDur = buildSwapAudioArgs({
+    sourceVideoPath: "/tmp/v.mp4",
+    newAudioPath: "/tmp/a.m4a",
+    outputVideoPath: "/tmp/out.mp4",
+  });
+  assert.ok(withoutDur.includes("-shortest"), "debe incluir -shortest cuando falta durationSeconds");
 });

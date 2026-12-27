@@ -4,11 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       cert_mode:
-        description: "fase11_final_cert | fase9_render_only"
+        description: "fase12_cert | fase11_final_cert | fase9_render_only"
         required: false
-        default: "fase11_final_cert"
+        default: "fase12_cert"
         type: choice
-        options: [fase11_final_cert, fase9_render_only]
+        options: [fase12_cert, fase11_final_cert, fase9_render_only]
       transition_mode:
         description: "fast_cut | xfade_dissolve"
         required: false
@@ -40,8 +40,18 @@ jobs:
           if ! command -v ffmpeg >/dev/null 2>&1; then
             sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
           fi
+      - name: Run Fase 12 forensic, audio A/B/C/D, strict mixed test & 31.13-min cert (USD 0)
+        if: ${{ (inputs.cert_mode || 'fase12_cert') == 'fase12_cert' }}
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          FASE12_OUT_DIR: ${{ runner.temp }}/v6-fase12-out
+        run: |
+          mkdir -p "${{ runner.temp }}/v6-fase12-out"
+          set -o pipefail
+          npx tsx scripts/v6-fase12-cert.ts 2>&1 | tee "${{ runner.temp }}/v6-fase12-out/fase12.log"
       - name: Run Fase 11 parity, mixed FFmpeg+Remotion & 31.13-min definitive certification (USD 0)
-        if: ${{ (inputs.cert_mode || 'fase11_final_cert') == 'fase11_final_cert' }}
+        if: ${{ inputs.cert_mode == 'fase11_final_cert' }}
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -61,83 +71,55 @@ jobs:
           mkdir -p "${{ runner.temp }}/v6-fase9-out"
           set -o pipefail
           npx tsx scripts/v6-fase9-hybrid-cert.ts 2>&1 | tee "${{ runner.temp }}/v6-fase9-out/fase9.log"
-      - name: Emit concise Fase 11 certification summary annotation
-        if: always() && (inputs.cert_mode || 'fase11_final_cert') == 'fase11_final_cert'
+      - name: Emit concise Fase 12 summary annotations
+        if: always() && (inputs.cert_mode || 'fase12_cert') == 'fase12_cert'
         run: |
-          rp="${{ runner.temp }}/v6-fase11-out/fase11-cert-report.json"
+          rp="${{ runner.temp }}/v6-fase12-out/fase12-cert-report.json"
           if [ -f "$rp" ]; then
-            echo "::notice title=fase11-summary::$(node -e "
+            echo "::notice title=fase12-summary::$(node -e "
               const j=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));
               console.log(JSON.stringify({
                 status:j.status,
                 rssMiB:j.peakRssMiB,
-                profile:j.mixProfile,
-                produceOk:j.producePathCheck?.ok,
-                reconciled:j.producePathCheck?.reconciledOnRetry,
                 mixed:j.mixedFfmpegRemotionTest,
-                replacements:j.clipReplacements?.length,
+                replacements:j.replacementsCount,
                 timings:j.timingsSeconds,
                 perf:j.performance,
-                out:{mib:j.output.mib,under900:j.output.under900MiB,sha:j.output.sha256,w:j.output.probe?.width,h:j.output.probe?.height,dur:j.output.probe?.durationSeconds},
-                vis:{b010:j.visualQc.blackIntervals010,b005:j.visualQc.blackIntervals005,frz:j.visualQc.freezeIntervals},
-                aud:{strict:j.audioQc.strictAudioPass,amb:j.audioQc.ambienceTrackId,tracks:j.audioQc.musicDiversity?.trackCount,cdViol:j.audioQc.musicDiversity?.cooldownViolations,lufs:j.audioQc.stemMeasurements?.masterIntegratedLufs,tp:j.audioQc.stemMeasurements?.masterTruePeakDbtp,sep:j.audioQc.perceptualAudit?.voiceOverMusicSeparationDb,jump:j.audioQc.perceptualAudit?.musicPauseJumpDb,pump:j.audioQc.perceptualAudit?.pumpingRisk,fat:j.audioQc.perceptualAudit?.fatigueRisk,audible:j.audioQc.finalMp4Audibility?.audible,gapDb:j.audioQc.finalMp4Audibility?.gapMeanDb}
+                out:{mib:j.output.mib,under900:j.output.under900MiB,sha:j.output.sha256,streamDurs:j.output.streamDurs},
+                vis:{b010:j.visualQc.blackIntervals010,b005:j.visualQc.blackIntervals005,frz:j.visualQc.freezeIntervals,frzDetails:j.visualQc.freezeDetails},
+                aud:{amb:j.audioQc.ambienceTrackId,tracks:j.audioQc.musicDiversity?.trackCount,lufs:j.audioQc.stemMeasurements?.masterIntegratedLufs,tp:j.audioQc.stemMeasurements?.masterTruePeakDbtp,sep:j.audioQc.perceptualAudit?.voiceOverMusicSeparationDb,jump:j.audioQc.perceptualAudit?.musicPauseJumpDb,pump:j.audioQc.perceptualAudit?.pumpingRisk,fat:j.audioQc.perceptualAudit?.fatigueRisk,audible:j.audioQc.finalMp4Audibility?.audible,gapDb:j.audioQc.finalMp4Audibility?.gapMeanDb}
               }).slice(0,3800));
+            " "$rp")"
+            echo "::notice title=fase12-audio-abcd::$(node -e "
+              const j=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));
+              console.log(JSON.stringify(j.audioAbComparison).slice(0,3800));
+            " "$rp")"
+            echo "::notice title=fase12-freeze-forensics::$(node -e "
+              const j=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));
+              console.log(JSON.stringify(j.freezeForensics).slice(0,3800));
             " "$rp")"
           else
-            lp="${{ runner.temp }}/v6-fase11-out/fase11.log"
+            lp="${{ runner.temp }}/v6-fase12-out/fase12.log"
             if [ -f "$lp" ]; then
-              echo "::error title=fase11-log-tail::$(tail -n 30 "$lp" | tr '\n' ' ' | cut -c1-3500)"
+              echo "::error title=fase12-log-tail::$(tail -n 30 "$lp" | tr '\n' ' ' | cut -c1-3500)"
             fi
           fi
-      - name: Emit concise Fase 9/10 summary annotation
-        if: always() && inputs.cert_mode == 'fase9_render_only'
-        run: |
-          rp="${{ runner.temp }}/v6-fase9-out/fase9-cert-report.json"
-          if [ -f "$rp" ]; then
-            echo "::notice title=fase9-hybrid-summary::$(node -e "
-              const j=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));
-              console.log(JSON.stringify({
-                status:j.status,
-                fallback:j.globalFallbackTriggered,
-                engine:j.engineBreakdown,
-                timings:j.timingsSeconds,
-                perf:j.performance,
-                out:{mib:j.output.mib,under900:j.output.under900MiB,sha:j.output.sha256},
-                vis:{b010:j.visualQc.blackIntervals010,b005:j.visualQc.blackIntervals005,frz:j.visualQc.freezeIntervals},
-                aud:{amb:j.audioQc.ambienceTrackId,lufs:j.audioQc.stemMeasurements?.masterIntegratedLufs,tp:j.audioQc.stemMeasurements?.masterTruePeakDbtp,sep:j.audioQc.perceptualAudit?.voiceOverMusicSeparationDb,jump:j.audioQc.perceptualAudit?.musicPauseJumpDb,pump:j.audioQc.perceptualAudit?.pumpingRisk,fat:j.audioQc.perceptualAudit?.fatigueRisk,audible:j.audioQc.finalMp4Audibility?.audible,gapDb:j.audioQc.finalMp4Audibility?.gapMeanDb}
-              }).slice(0,3800));
-            " "$rp")"
-          fi
-      - name: Upload Fase 11 report, SRT, 12 verification frames, and log
-        if: always() && (inputs.cert_mode || 'fase11_final_cert') == 'fase11_final_cert'
+      - name: Upload Fase 12 report, SRT, and log
+        if: always() && (inputs.cert_mode || 'fase12_cert') == 'fase12_cert'
         uses: actions/upload-artifact@v4
         with:
-          name: v6-fase11-reports-${{ github.run_id }}
+          name: v6-fase12-reports-${{ github.run_id }}
           path: |
-            ${{ runner.temp }}/v6-fase11-out/fase11-cert-report.json
-            ${{ runner.temp }}/v6-fase11-out/subtitles.es.srt
-            ${{ runner.temp }}/v6-fase11-out/subtitles-final.es.srt
-            ${{ runner.temp }}/v6-fase11-out/fase11.log
-            ${{ runner.temp }}/v6-fase11-out/frames/
+            ${{ runner.temp }}/v6-fase12-out/fase12-cert-report.json
+            ${{ runner.temp }}/v6-fase12-out/subtitles.es.srt
+            ${{ runner.temp }}/v6-fase12-out/subtitles-final.es.srt
+            ${{ runner.temp }}/v6-fase12-out/fase12.log
           if-no-files-found: ignore
           retention-days: 14
-      - name: Upload final 31.13-min Fase 11 definitive MP4 directly (unzipped)
-        if: success() && (inputs.cert_mode || 'fase11_final_cert') == 'fase11_final_cert'
+      - name: Upload final 31.13-min Fase 12 definitive MP4 directly (unzipped)
+        if: success() && (inputs.cert_mode || 'fase12_cert') == 'fase12_cert'
         uses: actions/upload-artifact@v7
         with:
-          path: ${{ runner.temp }}/v6-fase11-out/estamos-solos-fase11-definitivo.mp4
+          path: ${{ runner.temp }}/v6-fase12-out/estamos-solos-fase12-definitivo.mp4
           archive: false
-          retention-days: 14
-      - name: Upload legacy Fase 9/10 report and MP4
-        if: always() && inputs.cert_mode == 'fase9_render_only'
-        uses: actions/upload-artifact@v4
-        with:
-          name: v6-fase9-reports-${{ github.run_id }}
-          path: |
-            ${{ runner.temp }}/v6-fase9-out/fase9-cert-report.json
-            ${{ runner.temp }}/v6-fase9-out/subtitles.es.srt
-            ${{ runner.temp }}/v6-fase9-out/subtitles-final.es.srt
-            ${{ runner.temp }}/v6-fase9-out/fase9.log
-            ${{ runner.temp }}/v6-fase9-out/frames/
-          if-no-files-found: ignore
           retention-days: 14

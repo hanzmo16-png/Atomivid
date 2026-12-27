@@ -314,12 +314,19 @@ export function buildSwapAudioArgs(input: {
   newAudioPath: string;
   outputVideoPath: string;
   subtitleSrtPath?: string;
+  /** Duración objetivo del contenedor (s); evita que una pista de audio más larga estire el MP4. */
+  durationSeconds?: number;
 }): string[] {
   const args = ["-y", "-i", input.sourceVideoPath, "-i", input.newAudioPath];
   if (input.subtitleSrtPath) {
     args.push("-i", input.subtitleSrtPath, "-map", "0:v:0", "-map", "1:a:0", "-map", "2:s:0", "-c:v", "copy", "-c:a", "copy", "-c:s", "mov_text");
   } else {
     args.push("-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "copy");
+  }
+  if (input.durationSeconds !== undefined && Number.isFinite(input.durationSeconds) && input.durationSeconds > 0) {
+    args.push("-t", Math.max(0.1, input.durationSeconds).toFixed(3));
+  } else {
+    args.push("-shortest");
   }
   args.push("-movflags", "+faststart", input.outputVideoPath);
   return args;
@@ -982,6 +989,7 @@ export async function renderHybridTimeline(input: {
         newAudioPath: masterAudioPath,
         outputVideoPath: input.outputPath,
         subtitleSrtPath: input.subtitleSrtPath,
+        durationSeconds: input.durationSeconds,
       }));
     } else {
       await fs.copyFile(videoOnly, input.outputPath);
@@ -1108,6 +1116,7 @@ export async function renderHybridDocumentary(input: {
       newAudioPath: masterM4a,
       outputVideoPath: input.outputPath,
       subtitleSrtPath: input.subtitleSrtPath,
+      durationSeconds: input.durationSeconds,
     }));
 
     return {
