@@ -15,10 +15,13 @@ import {
   computeHybridVideoBitrateBudget,
   groupRenderSegments,
   HYBRID_DEFAULT_XFADE_CHUNK_SIZE,
+  HYBRID_TARGET_STORAGE_RATIO,
   mapSceneCameraToFfmpeg,
   partitionRenderScenes,
   planXfadeChunks,
   preAacTruePeakTarget,
+  selectActiveSpeechWindows,
+  selectComparablePauseWindows,
 } from "./hybrid-render";
 import {
   BRIAN_VOICE_REFERENCE,
@@ -268,4 +271,36 @@ test("produce.ts cablea efectivamente el ensamblador híbrido, Perfil B y planif
   assert.ok(produceSrc.includes("planDocumentaryMusicTimeline("));
   assert.ok(produceSrc.includes("mixProfile: effectiveMixProfile.id"));
   assert.ok(produceSrc.includes("measuredVoiceOverMusicSeparationDb:"));
+});
+
+test("Fase 10: presupuesto dinámico apunta a ~800-830 MiB y sidechain Perfil B evita pumping", () => {
+  assert.ok(HYBRID_TARGET_STORAGE_RATIO <= 0.9 && HYBRID_TARGET_STORAGE_RATIO >= 0.85);
+  const budget = computeHybridVideoBitrateBudget(1867.797);
+  const projectedMiB = (((budget.maxVideoKbps + 192) * 1000 * 1867.797) / 8) / (1024 * 1024);
+  assert.ok(projectedMiB <= 830, `projected ${projectedMiB.toFixed(1)} MiB should leave strong headroom under 900 MiB`);
+
+  const p = resolveMixProfile("equilibrado");
+  assert.ok(p.sidechain.ratio <= 2.5, "ratio suave evita bombeo");
+  assert.ok(p.sidechain.releaseMs >= 800, "release progresivo elimina saltos bruscos");
+  assert.ok(p.sidechain.threshold >= 0.06, "umbral natural para narración de Brian");
+});
+
+test("Fase 10: ventanas de narración activa y selector unificado de 6 pausas válidas", () => {
+  const gaps = [
+    { startSeconds: 10, endSeconds: 10.4 }, // < 0.6s ignorado
+    { startSeconds: 30, endSeconds: 31.2 }, // 1.2s válido
+    { startSeconds: 60, endSeconds: 62.5 }, // excluido por silencio dramático
+    { startSeconds: 100, endSeconds: 101.8 }, // 1.8s válido
+  ];
+  const dramatic = [{ startSeconds: 59.5, endSeconds: 63.0 }];
+  const speech = selectActiveSpeechWindows(150, gaps, 8);
+  assert.ok(speech.length >= 3);
+  assert.equal(speech[0].startSeconds, 0);
+  assert.equal(speech[0].endSeconds, 10);
+
+  const pauses = selectComparablePauseWindows(gaps, dramatic, 6);
+  assert.equal(pauses.length, 2);
+  assert.equal(pauses[0].startSeconds, 100.12);
+  assert.equal(pauses[0].endSeconds, 101.68);
+  assert.equal(pauses[1].startSeconds, 30.12);
 });

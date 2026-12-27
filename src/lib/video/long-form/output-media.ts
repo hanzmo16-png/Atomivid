@@ -164,12 +164,19 @@ export async function verifyFinalMp4Soundtrack(
       .slice(0, 6);
 
     const gapLevels: number[] = [];
+    const gapSamples: Array<{ startSeconds: number; endSeconds: number; durationSeconds: number; meanDb: number | null }> = [];
     for (const g of eligibleGaps) {
       // Recortar 0.12 s por borde para evitar colas de consonantes de Brian.
       const s = g.startSeconds + 0.12;
       const d = Math.max(0.25, g.endSeconds - g.startSeconds - 0.24);
       const res = await run(ffmpeg, ["-ss", s.toFixed(3), "-t", d.toFixed(3), "-i", filePath, "-vn", "-af", "volumedetect", "-f", "null", "-"]);
       const db = parseVolumeDetectMeanDb(res.stderr);
+      gapSamples.push({
+        startSeconds: Math.round(s * 1000) / 1000,
+        endSeconds: Math.round((s + d) * 1000) / 1000,
+        durationSeconds: Math.round(d * 1000) / 1000,
+        meanDb: db,
+      });
       if (db !== null) gapLevels.push(db);
     }
 
@@ -178,7 +185,7 @@ export async function verifyFinalMp4Soundtrack(
         ? Math.round((gapLevels.reduce((sum, v) => sum + v, 0) / gapLevels.length) * 10) / 10
         : null;
 
-    return evaluateFinalMp4AudioAudibility({
+    const evaluated = evaluateFinalMp4AudioAudibility({
       overallMeanDb,
       gapMeanDb,
       sampledGapCount: gapLevels.length,
@@ -186,6 +193,7 @@ export async function verifyFinalMp4Soundtrack(
       minGapAudibleDb: opts.minGapAudibleDb,
       maxUnintendedSilenceSeconds: opts.maxUnintendedSilenceSeconds,
     });
+    return { ...evaluated, ...(gapSamples.length > 0 ? { gapSamples } : {}) } as import("./sound-design").FinalMp4AudioAuditResult;
   } catch (err) {
     return {
       status: "unverified",

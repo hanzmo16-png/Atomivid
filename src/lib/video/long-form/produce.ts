@@ -1293,6 +1293,7 @@ export async function generateLongFormVideoFromScript({
           narrationPath: narrationLocalPath,
           musicBedPath,
           narrationGaps,
+          dramaticSilenceWindows: entertainmentSound?.silenceWindows ?? [],
           shortRepeatCount: musicTimelinePlan.diversity.cooldownViolations,
         };
       } else if (music) {

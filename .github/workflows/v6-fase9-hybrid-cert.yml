@@ -60,7 +60,16 @@ jobs:
                 rssMiB:j.peakRssMiB,
                 out:{mib:j.output.mib,under900:j.output.under900MiB,sha:j.output.sha256,w:j.output.probe?.width,h:j.output.probe?.height,dur:j.output.probe?.durationSeconds},
                 vis:{b010:j.visualQc.blackIntervals010,b005:j.visualQc.blackIntervals005,frz:j.visualQc.freezeIntervals},
-                aud:{tracks:j.audioQc.musicDiversity.trackCount,cdViol:j.audioQc.musicDiversity.cooldownViolations,lufs:j.audioQc.stemMeasurements?.masterIntegratedLufs,tp:j.audioQc.stemMeasurements?.masterTruePeakDbtp,sep:j.audioQc.perceptualAudit?.voiceOverMusicSeparationDb,jump:j.audioQc.perceptualAudit?.musicPauseJumpDb,pass:j.audioQc.perceptualAudit?.passed,audible:j.audioQc.finalMp4Audibility?.audible}
+                aud:{tracks:j.audioQc.musicDiversity.trackCount,cdViol:j.audioQc.musicDiversity.cooldownViolations,lufs:j.audioQc.stemMeasurements?.masterIntegratedLufs,tp:j.audioQc.stemMeasurements?.masterTruePeakDbtp,sep:j.audioQc.perceptualAudit?.voiceOverMusicSeparationDb,jump:j.audioQc.perceptualAudit?.musicPauseJumpDb,pass:j.audioQc.perceptualAudit?.passed,pump:j.audioQc.perceptualAudit?.pumpingRisk,fat:j.audioQc.perceptualAudit?.fatigueRisk,audible:j.audioQc.finalMp4Audibility?.audible,gapDb:j.audioQc.finalMp4Audibility?.gapMeanDb}
+              }).slice(0,3800));
+            " "$rp")"
+            echo "::notice title=fase10-diagnostics::$(node -e "
+              const j=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));
+              console.log(JSON.stringify({
+                amb:j.audioQc.ambienceTrackId,
+                intervals:j.audioQc.intervalAudit,
+                mp4Gaps:j.audioQc.finalMp4Audibility?.gapSamples,
+                freezes:j.visualQc.fase9FreezeDiagnosis
               }).slice(0,3800));
             " "$rp")"
           fi

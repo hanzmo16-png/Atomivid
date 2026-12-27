@@ -114,7 +114,7 @@ export const AUDIO_MIX_PROFILES: Record<MixProfileId, AudioMixProfileConfig> = {
     perTrackMusicLufs: -18.0,
     masterTargetLufs: -15.5,
     masterMaxTruePeakDbtp: -1.5,
-    sidechain: { threshold: 0.03, ratio: 3.8, attackMs: 40, releaseMs: 550, makeup: 1.0 },
+    sidechain: { threshold: 0.08, ratio: 2.2, attackMs: 60, releaseMs: 900, makeup: 1.0 },
     musicEq: { highpassHz: 85, lowShelfGainDb: -1.5, midCarve1200Db: -3.5, presenceCarve2800Db: -2.5, highShelfHz: 10000, highShelfGainDb: -1.0 },
   },
   inmersivo: {

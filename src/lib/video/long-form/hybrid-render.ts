@@ -71,12 +71,21 @@ export type HybridRenderBitrateBudget = {
   bufferKbps: number;
 };
 
+export type HybridAudioIntervalSample = {
+  startSeconds: number;
+  endSeconds: number;
+  durationSeconds: number;
+  musicStemDb: number | null;
+  masterWavDb: number | null;
+};
+
 export type HybridTimelineAudioInputs = {
   narrationPath: string;
   musicBedPath: string;
   ambiencePath?: string;
   sfxPath?: string;
   narrationGaps?: Array<{ startSeconds: number; endSeconds: number }>;
+  dramaticSilenceWindows?: Array<{ startSeconds: number; endSeconds: number }>;
   shortRepeatCount?: number;
 };
 
@@ -91,21 +100,26 @@ export type HybridTimelineResult = {
   bitrateBudget: HybridRenderBitrateBudget;
   audioAudit?: PerceptualMixAuditResult;
   stemMeasurements?: PerceptualStemMeasurements;
+  audioIntervalAudit?: HybridAudioIntervalSample[];
   masterAudioPath?: string;
 };
 
 /** Lote máximo de planos simultáneos dentro de un mismo `filter_complex` de `xfade_dissolve`. */
 export const HYBRID_DEFAULT_XFADE_CHUNK_SIZE = 12;
 
+/** Margen operativo sobre el techo de Storage para apuntar a ~800–830 MiB en 30–31 min (contenedor + VBV + subtítulos). */
+export const HYBRID_TARGET_STORAGE_RATIO = 0.89;
+
 /**
- * Calcula el presupuesto de bitrate de video respetando el techo de Storage (900 MiB por defecto)
- * definido en `output-policy.ts`.
+ * Calcula el presupuesto dinámico de bitrate de video respetando el techo de Storage (900 MiB por defecto)
+ * definido en `output-policy.ts`, con holgura adicional para contenedor, audio y picos VBV.
  */
 export function computeHybridVideoBitrateBudget(
   durationSeconds: number,
   ceilingBytes: number = storageCeilingBytes(),
 ): HybridRenderBitrateBudget {
-  const maxVideoKbps = renderMaxVideoKbps(Math.max(1, durationSeconds), ceilingBytes);
+  const effectiveCeilingBytes = Math.floor(ceilingBytes * HYBRID_TARGET_STORAGE_RATIO);
+  const maxVideoKbps = renderMaxVideoKbps(Math.max(1, durationSeconds), effectiveCeilingBytes);
   return {
     ceilingBytes,
     maxVideoKbps,
@@ -493,13 +507,78 @@ async function normalizeRemotionSegment(input: {
   ]);
 }
 
+/**
+ * Calcula ventanas de narración activa (complemento de `narrationGaps`) y selecciona hasta 8
+ * muestras representativas para medir `narrationMeanDb` y `musicUnderVoiceMeanDb` SIN pausas.
+ */
+export function selectActiveSpeechWindows(
+  durationSeconds: number,
+  narrationGaps: Array<{ startSeconds: number; endSeconds: number }> = [],
+  maxSamples = 8,
+): Array<{ startSeconds: number; endSeconds: number }> {
+  const sorted = [...narrationGaps]
+    .filter((g) => g.endSeconds > g.startSeconds)
+    .sort((a, b) => a.startSeconds - b.startSeconds);
+  const active: Array<{ startSeconds: number; endSeconds: number }> = [];
+  let cursor = 0;
+  for (const g of sorted) {
+    const start = Math.max(cursor, g.startSeconds);
+    if (start - cursor >= 2.0) {
+      active.push({ startSeconds: Math.round(cursor * 1000) / 1000, endSeconds: Math.round(start * 1000) / 1000 });
+    }
+    cursor = Math.max(cursor, g.endSeconds);
+  }
+  if (durationSeconds - cursor >= 2.0) {
+    active.push({ startSeconds: Math.round(cursor * 1000) / 1000, endSeconds: Math.round(durationSeconds * 1000) / 1000 });
+  }
+  if (active.length <= maxSamples) return active;
+  const picked: Array<{ startSeconds: number; endSeconds: number }> = [];
+  for (let i = 0; i < maxSamples; i++) {
+    const idx = Math.floor((i * (active.length - 1)) / Math.max(1, maxSamples - 1));
+    picked.push(active[idx]);
+  }
+  return picked;
+}
+
+/**
+ * Selector único de pausas válidas (idéntico al de `output-media.ts verifyFinalMp4Soundtrack`):
+ * hasta 6 huecos >= 0.6 s fuera de silencios dramáticos intencionales, recortando 0.12 s por borde.
+ */
+export function selectComparablePauseWindows(
+  narrationGaps: Array<{ startSeconds: number; endSeconds: number }> = [],
+  dramaticSilenceWindows: Array<{ startSeconds: number; endSeconds: number }> = [],
+  maxSamples = 6,
+): Array<{ startSeconds: number; endSeconds: number; durationSeconds: number }> {
+  return narrationGaps
+    .filter((g) => {
+      const dur = g.endSeconds - g.startSeconds;
+      if (dur < 0.6) return false;
+      return !dramaticSilenceWindows.some((sw) => sw.startSeconds < g.endSeconds && sw.endSeconds > g.startSeconds);
+    })
+    .sort((a, b) => (b.endSeconds - b.startSeconds) - (a.endSeconds - a.startSeconds))
+    .slice(0, maxSamples)
+    .map((g) => {
+      const s = g.startSeconds + 0.12;
+      const d = Math.max(0.25, g.endSeconds - g.startSeconds - 0.24);
+      return {
+        startSeconds: Math.round(s * 1000) / 1000,
+        endSeconds: Math.round((s + d) * 1000) / 1000,
+        durationSeconds: Math.round(d * 1000) / 1000,
+      };
+    });
+}
+
 async function render5BusMasterAudio(input: {
   audio: HybridTimelineAudioInputs;
   profile: AudioMixProfileConfig;
   durationSeconds: number;
   workDir: string;
   outputMasterM4a: string;
-}): Promise<{ measurements: PerceptualStemMeasurements; audit: PerceptualMixAuditResult }> {
+}): Promise<{
+  measurements: PerceptualStemMeasurements;
+  audit: PerceptualMixAuditResult;
+  intervalAudit: HybridAudioIntervalSample[];
+}> {
   const { audio, profile, durationSeconds, workDir, outputMasterM4a } = input;
   const bus = build5BusFilterComplex({
     profile,
@@ -541,7 +620,7 @@ async function render5BusMasterAudio(input: {
     outputMasterM4a,
   ]);
 
-  // Medición real por stems (nunca valores teóricos).
+  // Medición real por stems (nunca valores teóricos) — alineada a ventanas equivalentes.
   const duckedMusicWav = path.join(workDir, "stem-music-ducked.wav");
   await runFfmpeg([
     "-y", "-i", audio.narrationPath, "-i", audio.musicBedPath,
@@ -551,35 +630,77 @@ async function render5BusMasterAudio(input: {
     duckedMusicWav,
   ]);
 
-  const narrVol = await runFfmpeg(["-i", audio.narrationPath, "-af", "volumedetect", "-f", "null", "-"]);
-  const musVol = await runFfmpeg(["-i", duckedMusicWav, "-af", "volumedetect", "-f", "null", "-"]);
+  // 1. Medir narración y música EXCLUSIVAMENTE en intervalos con narración activa.
+  const speechWindows = selectActiveSpeechWindows(durationSeconds, audio.narrationGaps ?? [], 8);
+  const avgDb = (vals: number[]): number | null =>
+    vals.length > 0 ? Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 10) / 10 : null;
+
+  let narrationMeanDb: number | null = null;
+  let musicUnderVoiceMeanDb: number | null = null;
+  if (speechWindows.length > 0) {
+    const narrVals: number[] = [];
+    const musVals: number[] = [];
+    for (const w of speechWindows) {
+      const sampleDur = Math.min(20, w.endSeconds - w.startSeconds);
+      const nErr = await runFfmpeg(["-ss", w.startSeconds.toFixed(3), "-t", sampleDur.toFixed(3), "-i", audio.narrationPath, "-af", "volumedetect", "-f", "null", "-"]);
+      const mErr = await runFfmpeg(["-ss", w.startSeconds.toFixed(3), "-t", sampleDur.toFixed(3), "-i", duckedMusicWav, "-af", "volumedetect", "-f", "null", "-"]);
+      const nv = parseMeanDb(nErr);
+      const mv = parseMeanDb(mErr);
+      if (nv !== null) narrVals.push(nv);
+      if (mv !== null) musVals.push(mv);
+    }
+    narrationMeanDb = avgDb(narrVals);
+    musicUnderVoiceMeanDb = avgDb(musVals);
+  } else {
+    const narrVol = await runFfmpeg(["-i", audio.narrationPath, "-af", "volumedetect", "-f", "null", "-"]);
+    const musVol = await runFfmpeg(["-i", duckedMusicWav, "-af", "volumedetect", "-f", "null", "-"]);
+    narrationMeanDb = parseMeanDb(narrVol);
+    musicUnderVoiceMeanDb = parseMeanDb(musVol);
+  }
+
   const masterEb = await runFfmpeg(["-i", outputMasterM4a, "-af", "ebur128=peak=true", "-f", "null", "-"]);
   const eb = parseEbur128Summary(masterEb);
 
-  let musicInPauseMeanDb: number | null = null;
-  const longGaps = (audio.narrationGaps ?? []).filter((g) => g.endSeconds - g.startSeconds >= 1.0).slice(0, 8);
-  if (longGaps.length > 0) {
-    const gapValues: number[] = [];
-    for (const g of longGaps) {
-      const gapErr = await runFfmpeg([
-        "-ss", g.startSeconds.toFixed(3),
-        "-t", (g.endSeconds - g.startSeconds).toFixed(3),
-        "-i", duckedMusicWav,
-        "-af", "volumedetect",
-        "-f", "null", "-",
-      ]);
-      const mv = parseMeanDb(gapErr);
-      if (mv !== null) gapValues.push(mv);
-    }
-    if (gapValues.length > 0) {
-      musicInPauseMeanDb = Math.round((gapValues.reduce((a, b) => a + b, 0) / gapValues.length) * 10) / 10;
-    }
+  // 2. Medir las MISMAS 6 pausas válidas (>= 0.6 s, trim 0.12 s) que usa verifyFinalMp4Soundtrack().
+  const comparableGaps = selectComparablePauseWindows(
+    audio.narrationGaps ?? [],
+    audio.dramaticSilenceWindows ?? [],
+    6,
+  );
+  const gapValues: number[] = [];
+  const intervalAudit: HybridAudioIntervalSample[] = [];
+  for (const g of comparableGaps) {
+    const musErr = await runFfmpeg([
+      "-ss", g.startSeconds.toFixed(3),
+      "-t", g.durationSeconds.toFixed(3),
+      "-i", duckedMusicWav,
+      "-af", "volumedetect",
+      "-f", "null", "-",
+    ]);
+    const wavErr = await runFfmpeg([
+      "-ss", g.startSeconds.toFixed(3),
+      "-t", g.durationSeconds.toFixed(3),
+      "-i", rawWav,
+      "-af", "volumedetect",
+      "-f", "null", "-",
+    ]);
+    const mv = parseMeanDb(musErr);
+    const wv = parseMeanDb(wavErr);
+    intervalAudit.push({
+      startSeconds: g.startSeconds,
+      endSeconds: g.endSeconds,
+      durationSeconds: g.durationSeconds,
+      musicStemDb: mv,
+      masterWavDb: wv,
+    });
+    if (mv !== null) gapValues.push(mv);
   }
+  const musicInPauseMeanDb = avgDb(gapValues);
 
   const measurements: PerceptualStemMeasurements = {
-    narrationMeanDb: parseMeanDb(narrVol),
+    narrationMeanDb,
     narrationLufs: null,
-    musicUnderVoiceMeanDb: parseMeanDb(musVol),
+    musicUnderVoiceMeanDb,
     musicInPauseMeanDb,
     masterIntegratedLufs: eb.integratedLufs,
     masterTruePeakDbtp: eb.truePeakDbtp,
@@ -589,12 +710,14 @@ async function render5BusMasterAudio(input: {
   return {
     measurements,
     audit: auditPerceptualMix(measurements, profile),
+    intervalAudit,
   };
 }
 
 /**
  * Construye una cama musical normalizada (`-18 LUFS` por pista) desde las decisiones de
- * `planDocumentaryMusicTimeline()`, respetando `ambience_rest` y `narrative_silence` con crossfades.
+ * `planDocumentaryMusicTimeline()`, usando **crossfades superpuestos (`acrossfade`)** entre
+ * pistas consecutivas para eliminar los huecos de silencio (-73 dBFS) en bordes de beat.
  */
 export async function buildNormalizedMusicBed(input: {
   decisions: Array<{
@@ -607,9 +730,11 @@ export async function buildNormalizedMusicBed(input: {
   trackPathsById: Map<string, string>;
   totalDurationSeconds: number;
   targetTrackLufs?: number;
+  crossfadeSeconds?: number;
   outputWavPath: string;
 }): Promise<{ normalizedTracks: number; cueSegments: number }> {
   const targetLufs = input.targetTrackLufs ?? -18.0;
+  const xfade = Math.max(0.5, Math.min(4.0, input.crossfadeSeconds ?? 2.5));
   const workDir = await fs.mkdtemp(path.join(os.tmpdir(), "atomivid-music-bed-"));
   try {
     const normPaths = new Map<string, string>();
@@ -656,15 +781,13 @@ export async function buildNormalizedMusicBed(input: {
           segFile,
         ]);
       } else {
-        const fadeIn = Math.min(1.5, dur * 0.15);
-        const fadeOut = Math.min(2.0, dur * 0.18);
-        const fadeOutSt = Math.max(0, dur - fadeOut);
+        // Sin fade-out a silencio en bordes de beat: añadimos solapamiento para `acrossfade` continuo.
+        const padEnd = i < sorted.length - 1 ? xfade : 0;
         await runFfmpeg([
           "-y", "-stream_loop", "-1",
           "-ss", Math.max(0, d.sourceStartSeconds).toFixed(3),
           "-i", trackPath,
-          "-t", dur.toFixed(3),
-          "-af", `afade=t=in:st=0:d=${fadeIn.toFixed(2)},afade=t=out:st=${fadeOutSt.toFixed(2)}:d=${fadeOut.toFixed(2)}`,
+          "-t", (dur + padEnd).toFixed(3),
           "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le",
           segFile,
         ]);
@@ -691,10 +814,26 @@ export async function buildNormalizedMusicBed(input: {
         "-c:a", "pcm_s16le",
         input.outputWavPath,
       ]);
+    } else if (segmentFiles.length === 1) {
+      await fs.copyFile(segmentFiles[0], input.outputWavPath);
     } else {
-      const listTxt = path.join(workDir, "bed-concat.txt");
-      await fs.writeFile(listTxt, segmentFiles.map((f) => `file '${f.replace(/'/g, "'\\''")}'`).join("\n"));
-      await runFfmpeg(["-y", "-f", "concat", "-safe", "0", "-i", listTxt, "-c:a", "copy", input.outputWavPath]);
+      // Encadenar `acrossfade` iterativamente de forma acotada para preservar duración exacta y cero huecos.
+      let accPath = segmentFiles[0];
+      for (let i = 1; i < segmentFiles.length; i++) {
+        const nextOut = i === segmentFiles.length - 1
+          ? input.outputWavPath
+          : path.join(workDir, `xf-bed-${i}.wav`);
+        const isLast = i === segmentFiles.length - 1;
+        await runFfmpeg([
+          "-y", "-i", accPath, "-i", segmentFiles[i],
+          "-filter_complex", `[0:a][1:a]acrossfade=d=${xfade.toFixed(2)}:c1=tri:c2=tri[aout]`,
+          "-map", "[aout]",
+          ...(isLast ? ["-t", input.totalDurationSeconds.toFixed(3)] : []),
+          "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le",
+          nextOut,
+        ]);
+        accPath = nextOut;
+      }
     }
 
     return { normalizedTracks: normPaths.size, cueSegments: segmentFiles.length };
@@ -819,6 +958,7 @@ export async function renderHybridTimeline(input: {
     let masterAudioPath: string | undefined;
     let audioAudit: PerceptualMixAuditResult | undefined;
     let stemMeasurements: PerceptualStemMeasurements | undefined;
+    let audioIntervalAudit: HybridAudioIntervalSample[] | undefined;
 
     if (input.audio) {
       masterAudioPath = path.join(workDir, "master.m4a");
@@ -831,6 +971,7 @@ export async function renderHybridTimeline(input: {
       });
       audioAudit = mixed.audit;
       stemMeasurements = mixed.measurements;
+      audioIntervalAudit = mixed.intervalAudit;
     } else if (input.fallbackAudioPath) {
       masterAudioPath = await materializeSourceToLocal(input.fallbackAudioPath, path.join(workDir, "fallback-audio.m4a"));
     }
@@ -857,6 +998,7 @@ export async function renderHybridTimeline(input: {
       bitrateBudget,
       ...(audioAudit ? { audioAudit } : {}),
       ...(stemMeasurements ? { stemMeasurements } : {}),
+      ...(audioIntervalAudit ? { audioIntervalAudit } : {}),
     };
   } finally {
     await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});

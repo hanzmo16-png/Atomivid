@@ -43,7 +43,7 @@ import { attachLongFormSubtitles } from "../src/lib/video/long-form/subtitle-tra
 
 const BUCKET = "videos";
 const FASE5_PREFIX = process.env.FASE5_STORAGE_PREFIX?.trim() || "production/v6-fase5-estamos-solos";
-const FASE9_PREFIX = process.env.FASE9_STORAGE_PREFIX?.trim() || "production/v6-fase9-hybrid-cert";
+const FASE9_PREFIX = process.env.FASE9_STORAGE_PREFIX?.trim() || "production/v6-fase10-final-cert";
 const OUT_DIR = process.env.FASE9_OUT_DIR?.trim() || path.join(process.cwd(), "v6-fase9-out");
 const TRANSITION_MODE: HybridTransitionMode =
   process.env.FASE9_TRANSITION_MODE?.trim() === "xfade_dissolve" ? "xfade_dissolve" : "fast_cut";
@@ -268,6 +268,65 @@ async function main() {
       `[fase9] Music bed ready in ${musicBedBuildSeconds}s: tracks=${musicPlan.diversity.trackCount}, normalized=${bedStats.normalizedTracks}, segments=${bedStats.cueSegments}, cooldownViolations=${musicPlan.diversity.cooldownViolations}, minReuseGap=${musicPlan.diversity.minTrackReuseGapSeconds ?? "n/a"}s`,
     );
 
+    // Build continuous licensed ambience bed (USD 0) for full parity with 5-bus commercial mix.
+    const ambienceEntry = MUSIC_MANIFEST.find((t) => t.id === "elevenlabs-minimal-1" && trackPathsById.has(t.id))
+      ?? MUSIC_MANIFEST.find((t) => t.tones.includes("ambient") && trackPathsById.has(t.id));
+    let ambiencePath: string | undefined;
+    if (ambienceEntry) {
+      const ambSrc = trackPathsById.get(ambienceEntry.id)!;
+      ambiencePath = path.join(workDir, "ambience-bed.wav");
+      await runCmd("ffmpeg", [
+        "-y", "-stream_loop", "-1", "-i", ambSrc,
+        "-t", manifest.finalDurationSeconds.toFixed(3),
+        "-af", "aresample=48000,loudnorm=I=-18.0:TP=-2.0:LRA=11",
+        "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le",
+        ambiencePath,
+      ]);
+      console.log(`[fase10] Continuous ambience bed ready from ${ambienceEntry.id}`);
+    }
+
+    const dramaticSilenceWindows = musicPlan.decisions
+      .filter((d) => d.kind === "narrative_silence")
+      .map((d) => ({ startSeconds: d.startSeconds, endSeconds: d.endSeconds }));
+
+    // Diagnose the 4 Fase 9 freeze intervals directly against original source clips/images.
+    const fase9Freezes = [
+      { start: 510.530, duration: 7.167 },
+      { start: 733.995, duration: 2.600 },
+      { start: 1422.721, duration: 7.700 },
+      { start: 1652.353, duration: 2.600 },
+    ];
+    const freezeDiagnosis: Array<{
+      start: number;
+      duration: number;
+      sceneId: string | null;
+      mediaType: string | null;
+      camera: string | null;
+      sourceObj: string | null;
+      sourceFreezes: number;
+    }> = [];
+    for (const fz of fase9Freezes) {
+      const hit = manifest.scenes.find((sc) => fz.start >= sc.startSeconds - 0.5 && fz.start <= sc.endSeconds + 0.5) ?? null;
+      let sourceFreezes = 0;
+      if (hit && hit.mediaType === "video") {
+        const localSrc = localByObj.get(hit.obj);
+        if (localSrc) {
+          const fr = await runCmd("ffmpeg", ["-i", localSrc, "-vf", "freezedetect=n=0.003:d=2.5", "-an", "-f", "null", "-"]).catch(() => ({ stderr: "" }));
+          sourceFreezes = parseFreezeIntervals(fr.stderr).length;
+        }
+      }
+      freezeDiagnosis.push({
+        start: fz.start,
+        duration: fz.duration,
+        sceneId: hit?.id ?? null,
+        mediaType: hit?.mediaType ?? null,
+        camera: hit?.camera ?? null,
+        sourceObj: hit?.obj ?? null,
+        sourceFreezes,
+      });
+    }
+    console.log("[fase10] Freeze diagnosis on original sources:", JSON.stringify(freezeDiagnosis));
+
     // 3. Build exact LongFormShotScene[] timeline (preserves full 31.13 min, motion, camera, grade)
     const scenes: LongFormShotScene[] = manifest.scenes.map((s) => ({
       id: s.id,
@@ -302,7 +361,9 @@ async function main() {
       audio: {
         narrationPath,
         musicBedPath,
+        ...(ambiencePath ? { ambiencePath } : {}),
         narrationGaps: manifest.narrationGaps,
+        dramaticSilenceWindows,
         shortRepeatCount: musicPlan.diversity.cooldownViolations,
       },
       renderRemotionSegment: async (seg: HybridSegment) => {
@@ -372,7 +433,7 @@ async function main() {
     const black010 = parseBlackIntervals((await runCmd("ffmpeg", ["-i", finalMp4Path, "-vf", "blackdetect=d=0.4:pix_th=0.10", "-an", "-f", "null", "-"])).stderr);
     const black005 = parseBlackIntervals((await runCmd("ffmpeg", ["-i", finalMp4Path, "-vf", "blackdetect=d=0.4:pix_th=0.05", "-an", "-f", "null", "-"])).stderr);
     const freezes = parseFreezeIntervals((await runCmd("ffmpeg", ["-i", finalMp4Path, "-vf", "freezedetect=n=0.003:d=2.5", "-an", "-f", "null", "-"])).stderr);
-    const audioAudibility = await verifyFinalMp4Soundtrack(finalMp4Path, manifest.narrationGaps, []);
+    const audioAudibility = await verifyFinalMp4Soundtrack(finalMp4Path, manifest.narrationGaps, dramaticSilenceWindows);
 
     // Extract 12 evenly distributed PNG frames across the full 31.13-min documentary
     const framesDir = path.join(OUT_DIR, "frames");
@@ -456,8 +517,10 @@ async function main() {
         freezeIntervals: freezes.length,
         blackDetails010: black010,
         freezeDetails: freezes,
+        fase9FreezeDiagnosis: freezeDiagnosis,
       },
       audioQc: {
+        ambienceTrackId: ambienceEntry?.id ?? null,
         musicDiversity: {
           trackCount: musicPlan.diversity.trackCount,
           reuseCount: musicPlan.diversity.reuseCount,
@@ -468,20 +531,21 @@ async function main() {
         },
         stemMeasurements: hybridResult.stemMeasurements ?? null,
         perceptualAudit: hybridResult.audioAudit ?? null,
+        intervalAudit: hybridResult.audioIntervalAudit ?? [],
         finalMp4Audibility: audioAudibility,
       },
     };
 
     await fs.writeFile(path.join(OUT_DIR, "fase9-cert-report.json"), JSON.stringify(report, null, 2));
-    console.log("[fase9] FINAL REPORT:", JSON.stringify({
+    console.log("[fase10] FINAL REPORT:", JSON.stringify({
       status: report.status,
       globalFallbackTriggered: report.globalFallbackTriggered,
       engineBreakdown: report.engineBreakdown,
       timingsSeconds: report.timingsSeconds,
       performance: report.performance,
       output: { bytes: report.output.bytes, mib: report.output.mib, under900MiB: report.output.under900MiB, sha256: report.output.sha256 },
-      visualQc: { black010: report.visualQc.blackIntervals010, black005: report.visualQc.blackIntervals005, freezes: report.visualQc.freezeIntervals },
-      audioQc: { tracks: report.audioQc.musicDiversity.trackCount, cooldownViolations: report.audioQc.musicDiversity.cooldownViolations, stems: report.audioQc.stemMeasurements, perceptualPassed: report.audioQc.perceptualAudit?.passed, audible: report.audioQc.finalMp4Audibility.audible },
+      visualQc: { black010: report.visualQc.blackIntervals010, black005: report.visualQc.blackIntervals005, freezes: report.visualQc.freezeIntervals, freezeDiagnosis },
+      audioQc: { ambienceTrackId: report.audioQc.ambienceTrackId, tracks: report.audioQc.musicDiversity.trackCount, cooldownViolations: report.audioQc.musicDiversity.cooldownViolations, stems: report.audioQc.stemMeasurements, perceptualPassed: report.audioQc.perceptualAudit?.passed, audible: report.audioQc.finalMp4Audibility.audible, gapMeanDb: report.audioQc.finalMp4Audibility.gapMeanDb },
     }, null, 2));
   } finally {
     clearInterval(memTimer);
