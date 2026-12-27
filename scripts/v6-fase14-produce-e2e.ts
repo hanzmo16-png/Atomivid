@@ -240,7 +240,7 @@ async function main() {
           mediaType: "video" as const,
           mimeType: "video/mp4",
           extension: "mp4",
-          durationSeconds: Math.max(10, minDurationSec + 2),
+          durationSeconds: Math.max(10, (minDurationSec ?? 0) + 2),
         }));
       },
       async searchImageCandidates(query) {
@@ -280,7 +280,7 @@ async function main() {
       imageProvider,
       musicProvider: {
         name: "curated-library",
-        async fetchMusic() {
+        async getTrack() {
           if (fallbackMusic) return fallbackMusic;
           const synthBuf = await generateSyntheticMp3(path.join(workDir, "fallback-music.mp3"), 60, 140);
           return { audioBuffer: synthBuf, durationSeconds: 60, mimeType: "audio/mpeg", extension: "mp3" };
