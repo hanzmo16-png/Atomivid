@@ -4,11 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       cert_mode:
-        description: "fase13_remux_cert | fase12_cert | fase11_final_cert | fase9_render_only"
+        description: "fase14_produce_e2e | fase13_remux_cert | fase12_cert | fase11_final_cert | fase9_render_only"
         required: false
-        default: "fase13_remux_cert"
+        default: "fase14_produce_e2e"
         type: choice
-        options: [fase13_remux_cert, fase12_cert, fase11_final_cert, fase9_render_only]
+        options: [fase14_produce_e2e, fase13_remux_cert, fase12_cert, fase11_final_cert, fase9_render_only]
       transition_mode:
         description: "fast_cut | xfade_dissolve"
         required: false
@@ -40,8 +40,50 @@ jobs:
           if ! command -v ffmpeg >/dev/null 2>&1; then
             sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
           fi
+      - name: Run Fase 14 real 2-pass produce.ts E2E, recovery & YouTube delivery check (USD 0)
+        if: ${{ (inputs.cert_mode || 'fase14_produce_e2e') == 'fase14_produce_e2e' }}
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          FASE14_OUT_DIR: ${{ runner.temp }}/v6-fase14-out
+        run: |
+          mkdir -p "${{ runner.temp }}/v6-fase14-out"
+          set -o pipefail
+          npx tsx scripts/v6-fase14-produce-e2e.ts 2>&1 | tee "${{ runner.temp }}/v6-fase14-out/fase14.log"
+      - name: Emit concise Fase 14 summary annotation
+        if: always() && (inputs.cert_mode || 'fase14_produce_e2e') == 'fase14_produce_e2e'
+        run: |
+          rp="${{ runner.temp }}/v6-fase14-out/fase14-e2e-report.json"
+          if [ -f "$rp" ]; then
+            echo "::notice title=fase14-summary::$(node -e "
+              const j=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));
+              console.log(JSON.stringify({
+                elapsed:j.elapsedSeconds,
+                produceE2E:j.produceE2E,
+                recovery:j.recovery,
+                delivery:j.deliveryPackage,
+                cert:{status:j.certification.status,COMMERCIAL_READY:j.certification.COMMERCIAL_READY,blocking:j.certification.blockingGates,gates:Object.fromEntries(Object.entries(j.certification.gates).map(([k,v])=>[k,v.status]))}
+              }).slice(0,3800));
+            " "$rp")"
+          else
+            lp="${{ runner.temp }}/v6-fase14-out/fase14.log"
+            if [ -f "$lp" ]; then
+              echo "::error title=fase14-log-tail::$(tail -n 30 "$lp" | tr '\n' ' ' | cut -c1-3500)"
+            fi
+          fi
+      - name: Upload Fase 14 report, YouTube package, and log
+        if: always() && (inputs.cert_mode || 'fase14_produce_e2e') == 'fase14_produce_e2e'
+        uses: actions/upload-artifact@v4
+        with:
+          name: v6-fase14-reports-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/v6-fase14-out/fase14-e2e-report.json
+            ${{ runner.temp }}/v6-fase14-out/youtube-package.json
+            ${{ runner.temp }}/v6-fase14-out/fase14.log
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Run Fase 13 lossless Profile D remux, sync audit & strict commercial cert (USD 0)
-        if: ${{ (inputs.cert_mode || 'fase13_remux_cert') == 'fase13_remux_cert' }}
+        if: ${{ inputs.cert_mode == 'fase13_remux_cert' }}
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
