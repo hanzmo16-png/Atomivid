@@ -190,7 +190,14 @@ async function main() {
           buf = await generateSyntheticMp3(path.join(workDir, `voice-${counters.voice}.mp3`), durSec, 190 + (counters.voice % 5) * 15);
           voiceBuffers.set(key, buf);
         }
-        return { audioBuffer: buf, durationSeconds: durSec, mimeType: "audio/mpeg", extension: "mp3" };
+        const wordsList = text.trim().split(/\s+/).filter(Boolean);
+        const step = durSec / Math.max(1, wordsList.length);
+        const words = wordsList.map((w, idx) => ({
+          text: w,
+          startSeconds: Math.round(idx * step * 1000) / 1000,
+          endSeconds: Math.round((idx + 1) * step * 1000) / 1000,
+        }));
+        return { audioBuffer: buf, durationSeconds: durSec, words, mimeType: "audio/mpeg", extension: "mp3" };
       },
     };
 
