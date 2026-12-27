@@ -25,7 +25,9 @@ import {
   resolveMixProfile,
 } from "../src/lib/video/long-form/audio-engineering";
 import {
-  buildNormalizedMusicBed,
+  prepareHybridMixInputs,
+} from "../src/lib/video/long-form/hybrid-audio-mix";
+import {
   groupRenderSegments,
   renderHybridTimeline,
   type HybridSegment,
@@ -255,39 +257,23 @@ async function main() {
       catalog: enrichedCatalog,
       totalDurationSeconds: manifest.finalDurationSeconds,
     });
-    const musicBedPath = path.join(workDir, "music-bed.wav");
-    const bedStats = await buildNormalizedMusicBed({
+    const preparedMix = await prepareHybridMixInputs({
       decisions: musicPlan.decisions,
       trackPathsById,
+      narrationPath,
       totalDurationSeconds: manifest.finalDurationSeconds,
-      targetTrackLufs: profile.perTrackMusicLufs,
-      outputWavPath: musicBedPath,
+      profile,
+      narrationGaps: manifest.narrationGaps,
+      shortRepeatCount: musicPlan.diversity.cooldownViolations,
+      workDir,
     });
+    const bedStats = preparedMix.bedStats;
+    const ambiencePath = preparedMix.audioInputs.ambiencePath;
+    const dramaticSilenceWindows = preparedMix.dramaticSilenceWindows;
     const musicBedBuildSeconds = round2((Date.now() - musicStart) / 1000);
     console.log(
-      `[fase9] Music bed ready in ${musicBedBuildSeconds}s: tracks=${musicPlan.diversity.trackCount}, normalized=${bedStats.normalizedTracks}, segments=${bedStats.cueSegments}, cooldownViolations=${musicPlan.diversity.cooldownViolations}, minReuseGap=${musicPlan.diversity.minTrackReuseGapSeconds ?? "n/a"}s`,
+      `[fase11] Shared hybrid mix ready in ${musicBedBuildSeconds}s: tracks=${musicPlan.diversity.trackCount}, normalized=${bedStats.normalizedTracks}, segments=${bedStats.cueSegments}, ambience=${preparedMix.ambienceTrackId ?? "none"}, dramaticSilences=${dramaticSilenceWindows.length}, cooldownViolations=${musicPlan.diversity.cooldownViolations}, minReuseGap=${musicPlan.diversity.minTrackReuseGapSeconds ?? "n/a"}s`,
     );
-
-    // Build continuous licensed ambience bed (USD 0) for full parity with 5-bus commercial mix.
-    const ambienceEntry = MUSIC_MANIFEST.find((t) => t.id === "elevenlabs-minimal-1" && trackPathsById.has(t.id))
-      ?? MUSIC_MANIFEST.find((t) => t.tones.includes("minimal") && trackPathsById.has(t.id));
-    let ambiencePath: string | undefined;
-    if (ambienceEntry) {
-      const ambSrc = trackPathsById.get(ambienceEntry.id)!;
-      ambiencePath = path.join(workDir, "ambience-bed.wav");
-      await runCmd("ffmpeg", [
-        "-y", "-stream_loop", "-1", "-i", ambSrc,
-        "-t", manifest.finalDurationSeconds.toFixed(3),
-        "-af", "aresample=48000,loudnorm=I=-18.0:TP=-2.0:LRA=11",
-        "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le",
-        ambiencePath,
-      ]);
-      console.log(`[fase10] Continuous ambience bed ready from ${ambienceEntry.id}`);
-    }
-
-    const dramaticSilenceWindows = musicPlan.decisions
-      .filter((d) => d.kind === "narrative_silence")
-      .map((d) => ({ startSeconds: d.startSeconds, endSeconds: d.endSeconds }));
 
     // Diagnose the 4 Fase 9 freeze intervals directly against original source clips/images.
     const fase9Freezes = [
@@ -358,14 +344,7 @@ async function main() {
       outputPath: rawHybridMp4,
       mixProfileId: profile.id,
       transitionMode: TRANSITION_MODE,
-      audio: {
-        narrationPath,
-        musicBedPath,
-        ...(ambiencePath ? { ambiencePath } : {}),
-        narrationGaps: manifest.narrationGaps,
-        dramaticSilenceWindows,
-        shortRepeatCount: musicPlan.diversity.cooldownViolations,
-      },
+      audio: preparedMix.audioInputs,
       renderRemotionSegment: async (seg: HybridSegment) => {
         const relOffset = seg.startSeconds;
         const relDur = Math.max(0.2, seg.durationSeconds);
@@ -520,7 +499,7 @@ async function main() {
         fase9FreezeDiagnosis: freezeDiagnosis,
       },
       audioQc: {
-        ambienceTrackId: ambienceEntry?.id ?? null,
+        ambienceTrackId: preparedMix.ambienceTrackId,
         musicDiversity: {
           trackCount: musicPlan.diversity.trackCount,
           reuseCount: musicPlan.diversity.reuseCount,

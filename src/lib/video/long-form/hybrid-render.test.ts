@@ -36,7 +36,7 @@ test("Perfil B (equilibrado) queda fijado como default comercial oficial", () =>
   assert.equal(DEFAULT_DOCUMENTARY_MIX_PROFILE, "equilibrado");
   assert.equal(resolveMixProfile().id, "equilibrado");
   assert.equal(resolveMixProfile(null).id, "equilibrado");
-  assert.equal(resolveMixProfile().musicUnderVoiceDb, -21.0);
+  assert.equal(resolveMixProfile().musicUnderVoiceDb, -23.0);
   assert.equal(resolveMixProfile().targetSeparationDbMin, 18);
   assert.equal(resolveMixProfile().targetSeparationDbMax, 24);
   assert.equal(resolveMixProfile().masterMaxTruePeakDbtp, -1.5);

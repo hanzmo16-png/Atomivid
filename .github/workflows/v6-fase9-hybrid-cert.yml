@@ -1,8 +1,14 @@
-name: V6 Fase 9 Hybrid Certification (31.13 min, USD 0)
+name: V6 Fase 9/11 Hybrid Certification (31.13 min, USD 0)
 
 on:
   workflow_dispatch:
     inputs:
+      cert_mode:
+        description: "fase11_final_cert | fase9_render_only"
+        required: false
+        default: "fase11_final_cert"
+        type: choice
+        options: [fase11_final_cert, fase9_render_only]
       transition_mode:
         description: "fast_cut | xfade_dissolve"
         required: false
@@ -34,7 +40,18 @@ jobs:
           if ! command -v ffmpeg >/dev/null 2>&1; then
             sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
           fi
-      - name: Run real 31.13-min hybrid certification via renderHybridTimeline() (ZERO paid API keys, USD 0)
+      - name: Run Fase 11 parity, mixed FFmpeg+Remotion & 31.13-min definitive certification (USD 0)
+        if: ${{ (inputs.cert_mode || 'fase11_final_cert') == 'fase11_final_cert' }}
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          FASE11_OUT_DIR: ${{ runner.temp }}/v6-fase11-out
+        run: |
+          mkdir -p "${{ runner.temp }}/v6-fase11-out"
+          set -o pipefail
+          npx tsx scripts/v6-fase11-produce-cert.ts 2>&1 | tee "${{ runner.temp }}/v6-fase11-out/fase11.log"
+      - name: Run legacy Fase 9/10 render-only certification (USD 0)
+        if: ${{ inputs.cert_mode == 'fase9_render_only' }}
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -44,8 +61,31 @@ jobs:
           mkdir -p "${{ runner.temp }}/v6-fase9-out"
           set -o pipefail
           npx tsx scripts/v6-fase9-hybrid-cert.ts 2>&1 | tee "${{ runner.temp }}/v6-fase9-out/fase9.log"
-      - name: Emit concise Fase 9 certification summary annotation
-        if: always()
+      - name: Emit concise Fase 11 certification summary annotation
+        if: always() && (inputs.cert_mode || 'fase11_final_cert') == 'fase11_final_cert'
+        run: |
+          rp="${{ runner.temp }}/v6-fase11-out/fase11-cert-report.json"
+          if [ -f "$rp" ]; then
+            echo "::notice title=fase11-summary::$(node -e "
+              const j=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));
+              console.log(JSON.stringify({
+                status:j.status,
+                rssMiB:j.peakRssMiB,
+                profile:j.mixProfile,
+                produceOk:j.producePathCheck?.ok,
+                reconciled:j.producePathCheck?.reconciledOnRetry,
+                mixed:j.mixedFfmpegRemotionTest,
+                replacements:j.clipReplacements?.length,
+                timings:j.timingsSeconds,
+                perf:j.performance,
+                out:{mib:j.output.mib,under900:j.output.under900MiB,sha:j.output.sha256,w:j.output.probe?.width,h:j.output.probe?.height,dur:j.output.probe?.durationSeconds},
+                vis:{b010:j.visualQc.blackIntervals010,b005:j.visualQc.blackIntervals005,frz:j.visualQc.freezeIntervals},
+                aud:{strict:j.audioQc.strictAudioPass,amb:j.audioQc.ambienceTrackId,tracks:j.audioQc.musicDiversity?.trackCount,cdViol:j.audioQc.musicDiversity?.cooldownViolations,lufs:j.audioQc.stemMeasurements?.masterIntegratedLufs,tp:j.audioQc.stemMeasurements?.masterTruePeakDbtp,sep:j.audioQc.perceptualAudit?.voiceOverMusicSeparationDb,jump:j.audioQc.perceptualAudit?.musicPauseJumpDb,pump:j.audioQc.perceptualAudit?.pumpingRisk,fat:j.audioQc.perceptualAudit?.fatigueRisk,audible:j.audioQc.finalMp4Audibility?.audible,gapDb:j.audioQc.finalMp4Audibility?.gapMeanDb}
+              }).slice(0,3800));
+            " "$rp")"
+          fi
+      - name: Emit concise Fase 9/10 summary annotation
+        if: always() && inputs.cert_mode == 'fase9_render_only'
         run: |
           rp="${{ runner.temp }}/v6-fase9-out/fase9-cert-report.json"
           if [ -f "$rp" ]; then
@@ -57,24 +97,34 @@ jobs:
                 engine:j.engineBreakdown,
                 timings:j.timingsSeconds,
                 perf:j.performance,
-                rssMiB:j.peakRssMiB,
-                out:{mib:j.output.mib,under900:j.output.under900MiB,sha:j.output.sha256,w:j.output.probe?.width,h:j.output.probe?.height,dur:j.output.probe?.durationSeconds},
+                out:{mib:j.output.mib,under900:j.output.under900MiB,sha:j.output.sha256},
                 vis:{b010:j.visualQc.blackIntervals010,b005:j.visualQc.blackIntervals005,frz:j.visualQc.freezeIntervals},
-                aud:{tracks:j.audioQc.musicDiversity.trackCount,cdViol:j.audioQc.musicDiversity.cooldownViolations,lufs:j.audioQc.stemMeasurements?.masterIntegratedLufs,tp:j.audioQc.stemMeasurements?.masterTruePeakDbtp,sep:j.audioQc.perceptualAudit?.voiceOverMusicSeparationDb,jump:j.audioQc.perceptualAudit?.musicPauseJumpDb,pass:j.audioQc.perceptualAudit?.passed,pump:j.audioQc.perceptualAudit?.pumpingRisk,fat:j.audioQc.perceptualAudit?.fatigueRisk,audible:j.audioQc.finalMp4Audibility?.audible,gapDb:j.audioQc.finalMp4Audibility?.gapMeanDb}
-              }).slice(0,3800));
-            " "$rp")"
-            echo "::notice title=fase10-diagnostics::$(node -e "
-              const j=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));
-              console.log(JSON.stringify({
-                amb:j.audioQc.ambienceTrackId,
-                intervals:j.audioQc.intervalAudit,
-                mp4Gaps:j.audioQc.finalMp4Audibility?.gapSamples,
-                freezes:j.visualQc.fase9FreezeDiagnosis
+                aud:{amb:j.audioQc.ambienceTrackId,lufs:j.audioQc.stemMeasurements?.masterIntegratedLufs,tp:j.audioQc.stemMeasurements?.masterTruePeakDbtp,sep:j.audioQc.perceptualAudit?.voiceOverMusicSeparationDb,jump:j.audioQc.perceptualAudit?.musicPauseJumpDb,pump:j.audioQc.perceptualAudit?.pumpingRisk,fat:j.audioQc.perceptualAudit?.fatigueRisk,audible:j.audioQc.finalMp4Audibility?.audible,gapDb:j.audioQc.finalMp4Audibility?.gapMeanDb}
               }).slice(0,3800));
             " "$rp")"
           fi
-      - name: Upload Fase 9 report, SRT, 12 verification frames, and log
-        if: always()
+      - name: Upload Fase 11 report, SRT, 12 verification frames, and log
+        if: always() && (inputs.cert_mode || 'fase11_final_cert') == 'fase11_final_cert'
+        uses: actions/upload-artifact@v4
+        with:
+          name: v6-fase11-reports-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/v6-fase11-out/fase11-cert-report.json
+            ${{ runner.temp }}/v6-fase11-out/subtitles.es.srt
+            ${{ runner.temp }}/v6-fase11-out/subtitles-final.es.srt
+            ${{ runner.temp }}/v6-fase11-out/fase11.log
+            ${{ runner.temp }}/v6-fase11-out/frames/
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Upload final 31.13-min Fase 11 definitive MP4 directly (unzipped)
+        if: success() && (inputs.cert_mode || 'fase11_final_cert') == 'fase11_final_cert'
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/v6-fase11-out/estamos-solos-fase11-definitivo.mp4
+          archive: false
+          retention-days: 14
+      - name: Upload legacy Fase 9/10 report and MP4
+        if: always() && inputs.cert_mode == 'fase9_render_only'
         uses: actions/upload-artifact@v4
         with:
           name: v6-fase9-reports-${{ github.run_id }}
@@ -85,11 +135,4 @@ jobs:
             ${{ runner.temp }}/v6-fase9-out/fase9.log
             ${{ runner.temp }}/v6-fase9-out/frames/
           if-no-files-found: ignore
-          retention-days: 14
-      - name: Upload final 31.13-min hybrid MP4 directly (unzipped)
-        if: success()
-        uses: actions/upload-artifact@v7
-        with:
-          path: ${{ runner.temp }}/v6-fase9-out/estamos-solos-hybrid-b-equilibrado.mp4
-          archive: false
           retention-days: 14

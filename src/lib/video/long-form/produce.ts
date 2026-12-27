@@ -111,7 +111,10 @@ import {
   type MusicTimelinePlan,
 } from "./music-intelligence";
 import {
-  buildNormalizedMusicBed,
+  DEFAULT_AMBIENCE_TRACK_ID,
+  prepareHybridMixInputs,
+} from "./hybrid-audio-mix";
+import {
   renderHybridTimeline,
   type HybridSegment,
   type HybridTimelineResult,
@@ -1057,9 +1060,16 @@ export async function generateLongFormVideoFromScript({
         license: loaded.track?.license,
       });
     }
+    if (!loadedTrackBuffers.has(DEFAULT_AMBIENCE_TRACK_ID) && MUSIC_MANIFEST.some((t) => t.id === DEFAULT_AMBIENCE_TRACK_ID)) {
+      const ambLoaded = await loadLibraryTrack(DEFAULT_AMBIENCE_TRACK_ID);
+      if (ambLoaded) {
+        storageBytes += ambLoaded.audioBuffer.byteLength;
+        loadedTrackBuffers.set(DEFAULT_AMBIENCE_TRACK_ID, { buffer: ambLoaded.audioBuffer, extension: ambLoaded.extension });
+      }
+    }
     if (soundtrackTracks.length > 0) {
       console.info(
-        `[atomivid:long-form:produce] ${requestId} — paleta musical cargada (${soundtrackTracks.length} pistas licenciadas USD 0, perfil=${effectiveMixProfile.id}): ${soundtrackTracks.map((t) => `${t.id}:${t.mood}`).join(", ")}`,
+        `[atomivid:long-form:produce] ${requestId} — paleta musical cargada (${soundtrackTracks.length} pistas licenciadas USD 0, perfil=${effectiveMixProfile.id}, ambience=${loadedTrackBuffers.has(DEFAULT_AMBIENCE_TRACK_ID) ? DEFAULT_AMBIENCE_TRACK_ID : "auto"}): ${soundtrackTracks.map((t) => `${t.id}:${t.mood}`).join(", ")}`,
       );
     }
   }
@@ -1281,21 +1291,21 @@ export async function generateLongFormVideoFromScript({
           await fs.writeFile(p, entry.buffer);
           trackPathsById.set(id, p);
         }
-        const musicBedPath = path.join(hybridTempDir, "music-bed.wav");
-        await buildNormalizedMusicBed({
+        const preparedMix = await prepareHybridMixInputs({
           decisions: musicTimelinePlan.decisions,
           trackPathsById,
-          totalDurationSeconds: finalDurationSeconds,
-          targetTrackLufs: effectiveMixProfile.perTrackMusicLufs,
-          outputWavPath: musicBedPath,
-        });
-        hybridAudioInputs = {
           narrationPath: narrationLocalPath,
-          musicBedPath,
+          totalDurationSeconds: finalDurationSeconds,
+          profile: effectiveMixProfile,
           narrationGaps,
-          dramaticSilenceWindows: entertainmentSound?.silenceWindows ?? [],
+          extraDramaticSilenceWindows: entertainmentSound?.silenceWindows ?? [],
           shortRepeatCount: musicTimelinePlan.diversity.cooldownViolations,
-        };
+          workDir: hybridTempDir,
+        });
+        hybridAudioInputs = preparedMix.audioInputs;
+        console.info(
+          `[atomivid:long-form:produce] ${requestId} — mezcla híbrida compartida lista: perfil=${effectiveMixProfile.id}, ambience=${preparedMix.ambienceTrackId ?? "none"}, pistasNormalizadas=${preparedMix.bedStats.normalizedTracks}, silenciosDramaticos=${preparedMix.dramaticSilenceWindows.length}`,
+        );
       } else if (music) {
         const musicSinglePath = path.join(hybridTempDir, `music.${music.extension}`);
         await fs.writeFile(musicSinglePath, music.audioBuffer);

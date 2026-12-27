@@ -14,7 +14,7 @@ import {
   type PlaybackSnapshot,
 } from "@/lib/video/player-continuity";
 
-type Links = { video: string | null; thumbnail: string | null };
+type Links = { video: string | null; thumbnail: string | null; subtitle: string | null };
 type Status =
   | { kind: "idle" }
   | { kind: "refreshing" }
@@ -51,7 +51,7 @@ export function LongFormResult({
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   // Links currently on screen: the last ones that signed correctly.
-  const [shown, setShown] = useState<Links>({ video: videoUrl, thumbnail: thumbnailUrl });
+  const [shown, setShown] = useState<Links>({ video: videoUrl, thumbnail: thumbnailUrl, subtitle: subtitleUrl });
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   // A refresh in flight, with the player state captured when it started.
   const [awaiting, setAwaiting] = useState<{ snap: PlaybackSnapshot | null } | null>(null);
@@ -78,10 +78,10 @@ export function LongFormResult({
       // Signing failed: keep the player and links already on screen; the video itself is still stored.
       setStatus({ kind: "error" });
     } else if (videoUrl === shown.video) {
-      setShown({ video: videoUrl, thumbnail: thumbnailUrl });
+      setShown({ video: videoUrl, thumbnail: thumbnailUrl, subtitle: subtitleUrl ?? shown.subtitle });
       setStatus({ kind: "recovered", at: null });
     } else {
-      setShown({ video: videoUrl, thumbnail: thumbnailUrl });
+      setShown({ video: videoUrl, thumbnail: thumbnailUrl, subtitle: subtitleUrl ?? shown.subtitle });
       // Restoration waits for the new media (effect below); status stays "refreshing" until then.
       if (canRestore(awaiting.snap, mediaKey(requestId, videoUrl))) setRestore(awaiting.snap);
       else setStatus({ kind: "recovered", at: null });
@@ -187,9 +187,9 @@ export function LongFormResult({
       >
         Tu navegador no puede reproducir este video.
       </video>
-      {subtitleUrl && (
+      {shown.subtitle && (
         <a
-          href={asDownloadUrl(subtitleUrl, "subtitles.srt")}
+          href={asDownloadUrl(shown.subtitle, "subtitles.srt")}
           download
           target="_blank"
           rel="noopener noreferrer"

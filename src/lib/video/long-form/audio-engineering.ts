@@ -80,8 +80,8 @@ export type AudioMixProfileConfig = {
 
 /**
  * Tres perfiles calibrados A/B/C:
- * - A (`sobrio`):      -23 dB bajo voz (-8 dB vs Fase 5), máximo descanso, mínima fatiga.
- * - B (`equilibrado`): -21 dB bajo voz (-6 dB vs Fase 5), emocional y variado, Brian dominante.
+ * - A (`sobrio`):      -24 dB bajo voz (-9 dB vs Fase 5), máximo descanso, mínima fatiga.
+ * - B (`equilibrado`): -23 dB bajo voz (-8 dB vs Fase 5; calibrado tras Fase 10: -21 dB midió 17.7 dB, -23 dB apunta a ~19.7–20 dB en [18, 24] dB), emocional y variado, Brian dominante.
  * - C (`inmersivo`):   -19.5 dB bajo voz (-4.5 dB vs Fase 5), más atmósfera y profundidad, sin competir.
  */
 export const AUDIO_MIX_PROFILES: Record<MixProfileId, AudioMixProfileConfig> = {
@@ -89,7 +89,7 @@ export const AUDIO_MIX_PROFILES: Record<MixProfileId, AudioMixProfileConfig> = {
     id: "sobrio",
     label: "A — Documental Sobrio",
     description: "Música muy discreta, narración completamente dominante, mayor uso de silencios y mínimo cansancio auditivo.",
-    musicUnderVoiceDb: -23.0,
+    musicUnderVoiceDb: -24.0,
     targetSeparationDbMin: 21,
     targetSeparationDbMax: 26,
     ambienceUnderVoiceDb: -31.0,
@@ -105,7 +105,7 @@ export const AUDIO_MIX_PROFILES: Record<MixProfileId, AudioMixProfileConfig> = {
     id: "equilibrado",
     label: "B — Cinematográfica Equilibrada",
     description: "Música emocional y variada con presencia sutil, transiciones naturales y narración de Brian claramente dominante.",
-    musicUnderVoiceDb: -21.0,
+    musicUnderVoiceDb: -23.0,
     targetSeparationDbMin: 18,
     targetSeparationDbMax: 24,
     ambienceUnderVoiceDb: -28.0,

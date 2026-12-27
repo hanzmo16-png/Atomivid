@@ -104,16 +104,16 @@ test("Fase 6A: memoria global impone cooldown >= 8 min y prefiere descanso/ambie
   assert.ok(plan.diversity.catalogGapToTarget > 0, "honestly reports gap toward 30-track target");
 });
 
-test("Fase 6B: perfiles A/B/C reducen música 4.5–8 dB respecto de Fase 5 (-15 dB) y mantienen TP <= -1.5 dBTP", () => {
-  assert.equal(AUDIO_MIX_PROFILES.sobrio.musicUnderVoiceDb, -23.0);
-  assert.equal(AUDIO_MIX_PROFILES.equilibrado.musicUnderVoiceDb, -21.0);
+test("Fase 6B: perfiles A/B/C reducen música 4.5–9 dB respecto de Fase 5 (-15 dB) y mantienen TP <= -1.5 dBTP", () => {
+  assert.equal(AUDIO_MIX_PROFILES.sobrio.musicUnderVoiceDb, -24.0);
+  assert.equal(AUDIO_MIX_PROFILES.equilibrado.musicUnderVoiceDb, -23.0);
   assert.equal(AUDIO_MIX_PROFILES.inmersivo.musicUnderVoiceDb, -19.5);
   for (const p of Object.values(AUDIO_MIX_PROFILES)) {
     assert.ok(p.musicUnderVoiceDb <= -19.5 && p.musicUnderVoiceDb >= -24.0);
     assert.ok(p.masterMaxTruePeakDbtp <= -1.5);
     assert.ok(p.masterTargetLufs >= -16.0 && p.masterTargetLufs <= -14.0);
   }
-  assert.ok(Math.abs(linearToDb(dbToLinear(-21)) + 21) < 0.2);
+  assert.ok(Math.abs(linearToDb(dbToLinear(-23)) + 23) < 0.2);
 });
 
 test("Fase 6B: clasificador de 6 pausas NUNCA eleva música en respiraciones ni pausas gramaticales", () => {

@@ -24,6 +24,11 @@ import type { FootageCandidate, FootageProvider } from "@/lib/providers/types";
 import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
 import { requiresEvidence, requiresIdentity, type BeatVisual } from "./visual-intents";
 import { canonicalizeUrl, contentIdentity, type AssetIdentity, type DocumentAssetRegistry, type DuplicateMatch } from "./asset-identity";
+import {
+  inspectStockVideoBuffer,
+  type StockVideoQualityConstraints,
+  type StockVideoQualityResult,
+} from "./stock-quality";
 
 const EN_STOPWORDS = new Set(
   "a an the of and or to in on at by for with from into over under near is are was were be been being this that these those it its as up down out off some many few more most very large small big little old new".split(
@@ -434,6 +439,11 @@ export type StockSelectionDeps = {
    */
   inspectSignal?: (buffer: Buffer, candidate: FootageCandidate) => Promise<VisualSignal | null>;
   /**
+   * Fase 11: control preventivo de calidad para clips de video (freezedetect, frames duplicados,
+   * resolución, relación de aspecto y duración útil). Inyectable en pruebas; por defecto ffprobe + ffmpeg.
+   */
+  inspectVideoQuality?: (buffer: Buffer, constraints: StockVideoQualityConstraints) => Promise<StockVideoQualityResult | null>;
+  /**
    * Evaluación multimodal opcional sobre los píxeles del candidato descargado.
    * Si devuelve `allow: false`, el candidato se rechaza y selectStockForShot busca la siguiente alternativa.
    */
@@ -660,6 +670,17 @@ export async function selectStockForShot(
       if (dark) {
         rejected.push({ sourceId: reference.sourceId, query, reason: dark });
         continue;
+      }
+      // Fase 11: control preventivo para clips de video (freezedetect, frames duplicados, resolución, aspecto y duración).
+      if (candidate.mediaType === "video") {
+        const videoQc = await (deps.inspectVideoQuality ?? inspectStockVideoBuffer)(buffer, {
+          minDurationSeconds: input.minDurationSec,
+          intentAllowsStatic: false,
+        }).catch(() => null);
+        if (videoQc && !videoQc.ok) {
+          rejected.push({ sourceId: reference.sourceId, query, reason: `CALIDAD_VIDEO_RECHAZADA: ${videoQc.reasons.join("; ")}` });
+          continue;
+        }
       }
       const contentDup = deps.registry.findByContent(content, input.shotId);
       if (contentDup) {
