@@ -106,7 +106,7 @@ test("Fase 6A: memoria global impone cooldown >= 8 min y prefiere descanso/ambie
 
 test("Fase 6B: perfiles A/B/C reducen música 4.5–9 dB respecto de Fase 5 (-15 dB) y mantienen TP <= -1.5 dBTP", () => {
   assert.equal(AUDIO_MIX_PROFILES.sobrio.musicUnderVoiceDb, -24.0);
-  assert.equal(AUDIO_MIX_PROFILES.equilibrado.musicUnderVoiceDb, -23.0);
+  assert.equal(AUDIO_MIX_PROFILES.equilibrado.musicUnderVoiceDb, -22.5);
   assert.equal(AUDIO_MIX_PROFILES.inmersivo.musicUnderVoiceDb, -19.5);
   for (const p of Object.values(AUDIO_MIX_PROFILES)) {
     assert.ok(p.musicUnderVoiceDb <= -19.5 && p.musicUnderVoiceDb >= -24.0);

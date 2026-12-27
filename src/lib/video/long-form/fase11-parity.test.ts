@@ -93,7 +93,8 @@ test("Fase 11 prepareHybridMixInputs: inyecta ambiencePath y ventanas de silenci
 
 test("Fase 11 audio Perfil B: calibrado para separación real 18–24 dB (~20 dB) y pumping/fatiga bajos", () => {
   const profile = resolveMixProfile("equilibrado");
-  assert.equal(profile.musicUnderVoiceDb, -23.0);
+  assert.equal(profile.musicUnderVoiceDb, -22.5);
+  assert.equal(profile.ambienceUnderVoiceDb, -26.0);
   assert.equal(profile.targetSeparationDbMin, 18);
   assert.equal(profile.targetSeparationDbMax, 24);
   assert.equal(profile.masterTargetLufs, -15.5);
