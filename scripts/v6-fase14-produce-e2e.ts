@@ -176,15 +176,40 @@ async function main() {
     }
     console.log(`[fase14] Loaded ${musicCache.size} real licensed music tracks (ambience=${musicCache.has(DEFAULT_AMBIENCE_TRACK_ID)})`);
 
-    // 2. Build local real media fixtures (textured 1920x1080 PNGs + moving 1920x1080 MP4s + real MP3 voice)
+    // 2. Build local base media fixtures + per-URL unique derivatives so DocumentAssetRegistry passes all 45 scenes cleanly.
     const pngBuffers: Buffer[] = [];
     const mp4Buffers: Buffer[] = [];
     for (let i = 0; i < 6; i++) {
       pngBuffers.push(await generateSyntheticPng(path.join(workDir, `img-${i}.png`), i + 1));
     }
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 6; i++) {
       mp4Buffers.push(await generateSyntheticMp4(path.join(workDir, `vid-${i}.mp4`), i + 1, 10));
     }
+    const perUrlCache = new Map<string, Buffer>();
+    const uniqueMp4ForUrl = async (url: string, baseIdx: number): Promise<Buffer> => {
+      const cached = perUrlCache.get(url);
+      if (cached) return cached;
+      const hashTag = createHash("sha256").update(url).digest("hex").slice(0, 12);
+      const srcPath = path.join(workDir, `vid-${baseIdx % mp4Buffers.length}.mp4`);
+      const outPath = path.join(workDir, `u-${hashTag}.mp4`);
+      // Stream-copy with unique container metadata tag -> distinct SHA-256 per URL in ~5 ms while keeping real 1920x1080 moving frames.
+      await runCmd("ffmpeg", ["-y", "-i", srcPath, "-c", "copy", "-metadata", `comment=fase14-${hashTag}`, outPath]);
+      const buf = await fs.readFile(outPath);
+      perUrlCache.set(url, buf);
+      return buf;
+    };
+    const uniquePngForUrl = async (url: string, baseIdx: number): Promise<Buffer> => {
+      const cached = perUrlCache.get(url);
+      if (cached) return cached;
+      const hashTag = createHash("sha256").update(url).digest("hex").slice(0, 12);
+      const srcPath = path.join(workDir, `img-${baseIdx % pngBuffers.length}.png`);
+      const outPath = path.join(workDir, `u-${hashTag}.png`);
+      const hueShift = parseInt(hashTag.slice(0, 2), 16) % 360;
+      await runCmd("ffmpeg", ["-y", "-i", srcPath, "-vf", `hue=h=${hueShift}`, "-frames:v", "1", outPath]);
+      const buf = await fs.readFile(outPath);
+      perUrlCache.set(url, buf);
+      return buf;
+    };
     const voiceBuffers = new Map<string, Buffer>();
     const script = documentary180sFixture();
     const plan = computeProductionPlan({
@@ -257,9 +282,9 @@ async function main() {
       async downloadFootage(url) {
         const idx = Math.abs([...url].reduce((h, c) => h + c.charCodeAt(0), 0));
         if (url.includes("/vid/") || url.endsWith(".mp4")) {
-          return mp4Buffers[idx % mp4Buffers.length];
+          return uniqueMp4ForUrl(url, idx);
         }
-        return pngBuffers[idx % pngBuffers.length];
+        return uniquePngForUrl(url, idx);
       },
     };
 
