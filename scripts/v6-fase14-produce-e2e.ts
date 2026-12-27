@@ -314,9 +314,31 @@ async function main() {
     };
 
     const memSupa = makeMemorySupabase();
+    const rawMem = memoryShotAssetStore();
+    const shotFileByPath = new Map<string, string>();
+    const toLocalFileUrl = async (objectPath: string, buffer: Buffer): Promise<string> => {
+      const existing = shotFileByPath.get(objectPath);
+      if (existing) return `file://${existing}`;
+      const dest = path.join(workDir, `shot-asset-${shotFileByPath.size}-${path.posix.basename(objectPath).replace(/[^a-zA-Z0-9._-]/g, "_")}`);
+      await fs.writeFile(dest, buffer);
+      shotFileByPath.set(objectPath, dest);
+      return `file://${dest}`;
+    };
+    const fileBackedShotStore: typeof rawMem.store = {
+      ...rawMem.store,
+      async putObject(objectPath, buffer, contentType) {
+        await rawMem.store.putObject(objectPath, buffer, contentType);
+        await toLocalFileUrl(objectPath, buffer);
+      },
+      async signedUrl(objectPath) {
+        const local = shotFileByPath.get(objectPath);
+        if (local) return `file://${local}`;
+        return rawMem.store.signedUrl(objectPath);
+      },
+    };
     const env = {
       paidCalls: { ledger: memoryLedgerStore(), results: memoryResultStore() },
-      mem: memoryShotAssetStore(),
+      mem: { ...rawMem, store: fileBackedShotStore },
       budgetStore: memoryBudgetStore(),
       out: memoryOutputDeps({}),
     };
