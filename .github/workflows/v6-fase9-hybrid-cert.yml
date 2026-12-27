@@ -4,11 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       cert_mode:
-        description: "fase12_cert | fase11_final_cert | fase9_render_only"
+        description: "fase13_remux_cert | fase12_cert | fase11_final_cert | fase9_render_only"
         required: false
-        default: "fase12_cert"
+        default: "fase13_remux_cert"
         type: choice
-        options: [fase12_cert, fase11_final_cert, fase9_render_only]
+        options: [fase13_remux_cert, fase12_cert, fase11_final_cert, fase9_render_only]
       transition_mode:
         description: "fast_cut | xfade_dissolve"
         required: false
@@ -40,8 +40,59 @@ jobs:
           if ! command -v ffmpeg >/dev/null 2>&1; then
             sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
           fi
+      - name: Run Fase 13 lossless Profile D remux, sync audit & strict commercial cert (USD 0)
+        if: ${{ (inputs.cert_mode || 'fase13_remux_cert') == 'fase13_remux_cert' }}
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          FASE13_OUT_DIR: ${{ runner.temp }}/v6-fase13-out
+        run: |
+          mkdir -p "${{ runner.temp }}/v6-fase13-out"
+          set -o pipefail
+          npx tsx scripts/v6-fase13-cert.ts 2>&1 | tee "${{ runner.temp }}/v6-fase13-out/fase13.log"
+      - name: Emit concise Fase 13 summary annotation
+        if: always() && (inputs.cert_mode || 'fase13_remux_cert') == 'fase13_remux_cert'
+        run: |
+          rp="${{ runner.temp }}/v6-fase13-out/fase13-cert-report.json"
+          if [ -f "$rp" ]; then
+            echo "::notice title=fase13-summary::$(node -e "
+              const j=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));
+              console.log(JSON.stringify({
+                elapsed:j.elapsedSeconds,
+                out:{mib:j.output.mib,under900:j.output.under900MiB,sha:j.output.sha256},
+                sync:j.syncReport,
+                profile:j.profileUsed,
+                aud:{amb:j.audioAudit.ambienceTrackId,tracks:j.audioAudit.tracks,lufs:j.audioAudit.mp4IntegratedLufs,tp:j.audioAudit.mp4TruePeakDbtp,maxDb:j.audioAudit.mp4MaxDb,clip:j.audioAudit.clippingDetected,sep:j.audioAudit.perceptualAudit?.voiceOverMusicSeparationDb,jump:j.audioAudit.perceptualAudit?.musicPauseJumpDb,pump:j.audioAudit.perceptualAudit?.pumpingRisk,fatigue:j.audioAudit.perceptualAudit?.fatigueRisk,audible:j.audioAudit.finalMp4Audibility?.audible,gapDb:j.audioAudit.finalMp4Audibility?.gapMeanDb},
+                vis:j.visualAudit,
+                cert:{status:j.certification.status,COMMERCIAL_READY:j.certification.COMMERCIAL_READY,blocking:j.certification.blockingGates,gates:Object.fromEntries(Object.entries(j.certification.gates).map(([k,v])=>[k,v.status]))}
+              }).slice(0,3800));
+            " "$rp")"
+          else
+            lp="${{ runner.temp }}/v6-fase13-out/fase13.log"
+            if [ -f "$lp" ]; then
+              echo "::error title=fase13-log-tail::$(tail -n 30 "$lp" | tr '\n' ' ' | cut -c1-3500)"
+            fi
+          fi
+      - name: Upload Fase 13 report, SRT, and log
+        if: always() && (inputs.cert_mode || 'fase13_remux_cert') == 'fase13_remux_cert'
+        uses: actions/upload-artifact@v4
+        with:
+          name: v6-fase13-reports-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/v6-fase13-out/fase13-cert-report.json
+            ${{ runner.temp }}/v6-fase13-out/subtitles-final.es.srt
+            ${{ runner.temp }}/v6-fase13-out/fase13.log
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Upload final 31.13-min Fase 13 Profile D MP4 directly (unzipped)
+        if: success() && (inputs.cert_mode || 'fase13_remux_cert') == 'fase13_remux_cert'
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/v6-fase13-out/estamos-solos-fase13-perfil-d.mp4
+          archive: false
+          retention-days: 14
       - name: Run Fase 12 forensic, audio A/B/C/D, strict mixed test & 31.13-min cert (USD 0)
-        if: ${{ (inputs.cert_mode || 'fase12_cert') == 'fase12_cert' }}
+        if: ${{ inputs.cert_mode == 'fase12_cert' }}
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
