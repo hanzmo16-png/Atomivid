@@ -55,7 +55,17 @@ jobs:
         run: |
           set -o pipefail
           npx tsx scripts/v6-fase15-owner-delivery.ts 2>&1 | tee "${{ runner.temp }}/fase15.log"
-          echo "::notice title=fase15-summary::$(grep -E '^\[fase15\] (Matching|Fase 13|Definitive|SUMMARY)' "${{ runner.temp }}/fase15.log" | tr '\n' ' ' | cut -c1-3800)"
+      - name: Emit Fase 15 summary or error annotation
+        if: always() && (inputs.cert_mode || 'fase15_owner_delivery') == 'fase15_owner_delivery'
+        run: |
+          lp="${{ runner.temp }}/fase15.log"
+          if [ -f "$lp" ]; then
+            if grep -q '^\[fase15\] SUMMARY:' "$lp"; then
+              echo "::notice title=fase15-summary::$(grep -E '^\[fase15\] SUMMARY:' "$lp" | tr '\n' ' ' | cut -c1-3500)"
+            else
+              echo "::error title=fase15-log-tail::$(tail -n 25 "$lp" | tr '\n' ' ' | cut -c1-3500)"
+            fi
+          fi
       - name: Run Fase 14 real 2-pass produce.ts E2E, recovery & YouTube delivery check (USD 0)
         if: ${{ inputs.cert_mode == 'fase14_produce_e2e' }}
         env:
