@@ -100,6 +100,11 @@ export const ENTERTAINMENT_MODE_TARGETS = {
   minAmbienceCoverageShare: 0.5,
   /** Máximo tolerable de silencio muerto no intencional en el MP4 final. */
   maxUnintendedSilenceSeconds: 2.0,
+  /** Fase 6: objetivos perceptuales reales para documentales comerciales largos (perfil B por defecto). */
+  fase6TargetMusicUnderVoiceDb: [-23.0, -19.0] as readonly [number, number],
+  fase6TargetSeparationDb: [18.0, 24.0] as readonly [number, number],
+  fase6MinTrackCooldownSeconds: 480,
+  fase6MaxTruePeakDbtp: -1.5,
 } as const;
 
 export const ENTERTAINMENT_THEMES = [

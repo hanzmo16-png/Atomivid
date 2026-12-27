@@ -1,0 +1,121 @@
+name: V6 Fase 6 Lab (Audio A/B/C + Swap + Render Bench, USD 0)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "all | audio-only | bench-only"
+        required: false
+        default: "all"
+        type: choice
+        options: [all, audio-only, bench-only]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: v6-fase6-lab
+  cancel-in-progress: false
+
+jobs:
+  audio-abc-and-swap:
+    if: inputs.mode == 'all' || inputs.mode == 'audio-only'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Install ffmpeg/ffprobe
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          fi
+      - name: Generate 90s A/B/C audio mixes + blind samples + 31m lossless stream-copy swap (USD 0)
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          FASE6_OUT_DIR: ${{ runner.temp }}/v6-fase6-audio
+        run: |
+          mkdir -p "${{ runner.temp }}/v6-fase6-audio"
+          set -o pipefail
+          npx tsx scripts/v6-fase6-audio-abc.ts 2>&1 | tee "${{ runner.temp }}/v6-fase6-audio/audio-lab.log"
+      - name: Emit concise audio lab summary annotations
+        if: always()
+        run: |
+          rp="${{ runner.temp }}/v6-fase6-audio/audio-abc-report.json"
+          if [ -f "$rp" ]; then
+            echo "::notice title=audio-abc-summary::$(node -e "
+              const j=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));
+              console.log(JSON.stringify({
+                tracks:j.trackMeasurements,
+                plan:j.fase6aMusicPlanSummary,
+                samples:j.abcSamples90s.results.map(r=>({id:r.profile,lufs:r.masterAfter.lufs,tp:r.masterAfter.tp,sepDb:r.audit.voiceOverMusicSeparationDb,jumpDb:r.audit.musicPauseJumpDb,pump:r.audit.pumpingRisk,fatigue:r.audit.fatigueRisk,pass:r.audit.passed})),
+                swap:j.fullStreamCopySwap
+              }).slice(0,3500));
+            " "$rp")"
+          fi
+      - name: Upload A/B/C audio mixes, blind samples, and report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v6-fase6-audio-abc-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/v6-fase6-audio/*.m4a
+            ${{ runner.temp }}/v6-fase6-audio/*.json
+            ${{ runner.temp }}/v6-fase6-audio/*.log
+          retention-days: 14
+      - name: Upload full 31m remixed MP4 (unzipped, stream-copied video, original untouched)
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/v6-fase6-audio/estamos-solos-remix-b-equilibrado.mp4
+          archive: false
+          retention-days: 14
+
+  render-bench:
+    if: inputs.mode == 'all' || inputs.mode == 'bench-only'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Install ffmpeg/ffprobe
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+          fi
+      - name: Run reproducible 30s/90s/180s Remotion vs FFmpeg hybrid benchmarks (USD 0)
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          FASE6_BENCH_OUT_DIR: ${{ runner.temp }}/v6-fase6-bench
+        run: |
+          mkdir -p "${{ runner.temp }}/v6-fase6-bench"
+          set -o pipefail
+          npx tsx scripts/v6-fase6-render-bench.ts 2>&1 | tee "${{ runner.temp }}/v6-fase6-bench/bench.log"
+      - name: Emit concise benchmark summary annotations
+        if: always()
+        run: |
+          rp="${{ runner.temp }}/v6-fase6-bench/render-bench-report.json"
+          if [ -f "$rp" ]; then
+            echo "::notice title=render-bench-summary::$(node -e "
+              const j=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));
+              console.log(JSON.stringify({runner:j.runnerInfo,dlSec:j.assetDownloadSeconds,rows:j.benchmarks,targets:j.projectedByFormat}).slice(0,3500));
+            " "$rp")"
+          fi
+      - name: Upload benchmark report and log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v6-fase6-render-bench-${{ github.run_id }}
+          path: ${{ runner.temp }}/v6-fase6-bench/
+          retention-days: 14
