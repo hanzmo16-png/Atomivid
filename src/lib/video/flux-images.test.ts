@@ -169,8 +169,14 @@ test("cableado (fuente): selector, servidor del Reel, clave de intención, worke
   assert.match(actions, /reel_image_source: "flux"/);
   assert.match(read("src/lib/video/submission-key.ts"), /out\.reel_image_source = "flux"/);
   const runJob = read("src/lib/video/run-job.ts");
-  assert.match(runJob, /fluxAllowedForWorker/);
-  assert.match(runJob, /getFluxImageProvider\(\);\n    \}\n    await reserveJobSupply/);
+  const fluxCheckIdx = runJob.indexOf("fluxAllowedForWorker");
+  const fluxProviderIdx = runJob.indexOf("getFluxImageProvider()");
+  const gapFillIdx = runJob.indexOf("let gapFillUsd = 0");
+  const reserveIdx = runJob.indexOf("await reserveJobSupply");
+  assert.ok(fluxCheckIdx > 0 && fluxCheckIdx < fluxProviderIdx, "fluxAllowedForWorker debe ejecutarse antes de getFluxImageProvider()");
+  assert.ok(fluxProviderIdx > 0 && fluxProviderIdx < reserveIdx, "getFluxImageProvider() debe ejecutarse antes de reserveJobSupply()");
+  assert.ok(gapFillIdx > fluxProviderIdx && gapFillIdx < reserveIdx, "gapFillUsd debe calcularse antes de reserveJobSupply()");
+  assert.match(runJob, /await reserveJobSupply[\s\S]*?gapFillUsd/);
   // The start route reserves the SAME FLUX envelope the worker asks for (else: "job envelope changed").
   assert.match(read("src/app/api/generate/[id]/render/route.ts"), /fluxUsd: videoRequest\.mode === "visual" && \(await loadFluxChoice\(service, id\)\) \? fluxReelDemandUsd\(videoRequest\.script_json\) : 0/);
   assert.match(runJob, /fluxUsd: mode === "visual" && flux \? fluxReelDemandUsd\(row\.script_json\) : 0/);

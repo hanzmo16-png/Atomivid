@@ -164,7 +164,9 @@ test("FIXTURE_ONLY: un recurso de benchmark no puede entrar en una solicitud rea
   process.env.ASSET_CURATOR_EMAILS = "curator@atomivid.test";
   try {
     // Archivo de curaduría coherente y aprobado por un curador autorizado, con material FIXTURE_ONLY.
-    const file = curateFixture([{ asset: a.portrait, key: MAURIZIO_KEY }], gucciRequested());
+    const fixturePortrait = { ...a.portrait, description: "Maurizio Gucci portrait (FIXTURE_ONLY synthetic asset)" };
+    assert.ok(containsFixtureOnlyMaterial({ assets: [fixturePortrait] }), "conserva marca FIXTURE_ONLY");
+    const file = curateFixture([{ asset: fixturePortrait, key: MAURIZIO_KEY }], gucciRequested());
     const run = await produceOffline(gucciBeats, planFor(gucciBeats), { curationFile: JSON.parse(JSON.stringify(file)) });
     assert.match(String(run.error), /FIXTURE_ONLY_MATERIAL/);
     assert.deepEqual(run.events, [], "se detiene antes de cualquier llamada");

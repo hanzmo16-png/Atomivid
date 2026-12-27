@@ -186,7 +186,7 @@ test("evaluateCreativeCommercialGate reconcilia Perfil B (-21 dB, 18-24 dB sep, 
     cardSeconds: 7,
     openingTrueMotionSeconds: 25,
     openingDurationSeconds: 30,
-    uniqueAssetCount: 220,
+    uniqueAssetCount: 230,
     totalVisualSceneCount: 260,
     openingNarration: "¿Y si la primera señal de una civilización ya estuviera aquí y nadie supiera leerla?",
     title: "¿Ya Nos Contactaron? La Señal Que Nadie Supo Leer",
@@ -214,6 +214,29 @@ test("evaluateCreativeCommercialGate reconcilia Perfil B (-21 dB, 18-24 dB sep, 
   });
   assert.equal(approved.verdict, "APPROVED");
   assert.equal(approved.blockers.length, 0);
+
+  // Frontera exacta de unicidad visual mínima (85 %): 220/260 = 84.6 % rechaza, 221/260 = 85.0 % aprueba.
+  const rejectedUniqueness = evaluateCreativeCommercialGate({
+    ...base,
+    uniqueAssetCount: 220,
+    truePeakDbtp: -1.93,
+    effectiveMusicDbUnderVoice: -21.0,
+    measuredVoiceOverMusicSeparationDb: 20.1,
+    musicPauseJumpDb: 0.8,
+  });
+  assert.equal(rejectedUniqueness.verdict, "REJECTED_CREATIVE");
+  assert.ok(rejectedUniqueness.blockers.some((b) => b.includes("85%")));
+
+  const boundaryUniqueness = evaluateCreativeCommercialGate({
+    ...base,
+    uniqueAssetCount: 221,
+    truePeakDbtp: -1.93,
+    effectiveMusicDbUnderVoice: -21.0,
+    measuredVoiceOverMusicSeparationDb: 20.1,
+    musicPauseJumpDb: 0.8,
+  });
+  assert.equal(boundaryUniqueness.verdict, "APPROVED");
+  assert.equal(boundaryUniqueness.blockers.length, 0);
 
   const rejectedTp = evaluateCreativeCommercialGate({
     ...base,
