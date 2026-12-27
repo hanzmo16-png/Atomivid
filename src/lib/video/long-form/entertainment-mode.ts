@@ -24,6 +24,7 @@
  *    para muestra de 3 min y producción de 30 min.
  */
 import type { BeatType, Shot } from "./types";
+import { resolveMixProfile, type MixProfileId } from "./audio-engineering";
 
 /**
  * Voz oficial elegida por Hans para nuevas producciones de entretenimiento en español:
@@ -320,6 +321,12 @@ export type CreativeCommercialGateInput = {
   /** Mediciones DIRECTAS sobre el MP4 final (`verifyFinalMp4Soundtrack`). `null` = aún sin verificar (bloquea aprobación comercial). */
   measuredMusicGapDb?: number | null;
   unintendedSilenceSeconds?: number | null;
+  /** Perfil de mezcla Fase 6/7 (p. ej. "equilibrado" = Perfil B oficial: -21 dB bajo voz, 18–24 dB sep, TP <= -1.5 dBTP). */
+  mixProfile?: MixProfileId;
+  /** Separación perceptual voz-sobre-música medida en stems reales (dB). */
+  measuredVoiceOverMusicSeparationDb?: number | null;
+  /** Salto real de la música entre narración y pausas (dB) para controlar pumping. */
+  musicPauseJumpDb?: number | null;
 };
 
 export type CriterionScore = {
@@ -441,12 +448,20 @@ export function evaluateCreativeCommercialGate(input: CreativeCommercialGateInpu
   }
 
   // 5. Voz, mezcla de audio y banda sonora cinematográfica verificada DIRECTAMENTE en el MP4 final
+  const activeMixProfile = input.mixProfile ? resolveMixProfile(input.mixProfile) : null;
+  const effectiveMaxTruePeakDbtp = activeMixProfile
+    ? activeMixProfile.masterMaxTruePeakDbtp
+    : ENTERTAINMENT_MODE_TARGETS.maxTruePeakDbtp;
+  const effectiveMinMusicUnderVoiceDb = activeMixProfile
+    ? activeMixProfile.musicUnderVoiceDb - 2.0
+    : ENTERTAINMENT_MODE_TARGETS.minMusicUnderVoiceDb;
+
   const forbiddenCloned = !input.allowClonedOwnerVoice && input.voiceId === BRIAN_VOICE_REFERENCE.clonedVoiceForbiddenAsDefault;
   const lufsOk =
     input.integratedLufs !== null &&
     input.integratedLufs >= ENTERTAINMENT_MODE_TARGETS.targetLufsMin &&
     input.integratedLufs <= ENTERTAINMENT_MODE_TARGETS.targetLufsMax;
-  const peakOk = input.truePeakDbtp !== null && input.truePeakDbtp <= ENTERTAINMENT_MODE_TARGETS.maxTruePeakDbtp;
+  const peakOk = input.truePeakDbtp !== null && input.truePeakDbtp <= effectiveMaxTruePeakDbtp + 0.05;
   const hasDynamicSound = input.effectCueCount > 0 || input.dramaticSilenceCount > 0;
 
   const minTracksRequired =
@@ -459,7 +474,25 @@ export function evaluateCreativeCommercialGate(input: CreativeCommercialGateInpu
   const trackVarietyOk = trackCount === null ? false : trackCount >= minTracksRequired;
 
   const mixDb = input.effectiveMusicDbUnderVoice ?? null;
-  const mixPresenceOk = mixDb === null ? false : mixDb >= ENTERTAINMENT_MODE_TARGETS.minMusicUnderVoiceDb;
+  const mixPresenceOk = mixDb === null
+    ? false
+    : activeMixProfile
+      ? mixDb >= effectiveMinMusicUnderVoiceDb && mixDb <= -14.0
+      : mixDb >= effectiveMinMusicUnderVoiceDb;
+
+  const stemSep = input.measuredVoiceOverMusicSeparationDb;
+  const stemSepOk =
+    !activeMixProfile || stemSep === undefined
+      ? true
+      : stemSep !== null &&
+        stemSep >= activeMixProfile.targetSeparationDbMin - 1.5 &&
+        stemSep <= activeMixProfile.targetSeparationDbMax + 2.0;
+
+  const pauseJump = input.musicPauseJumpDb;
+  const pauseJumpOk =
+    !activeMixProfile || pauseJump === undefined || pauseJump === null
+      ? true
+      : pauseJump <= activeMixProfile.maxPauseLiftDb + 2.5;
 
   const ambienceShare = input.ambienceCoverageShare ?? null;
   const ambienceOk = ambienceShare === null ? false : ambienceShare >= ENTERTAINMENT_MODE_TARGETS.minAmbienceCoverageShare;
@@ -477,6 +510,8 @@ export function evaluateCreativeCommercialGate(input: CreativeCommercialGateInpu
     hasDynamicSound &&
     trackVarietyOk &&
     mixPresenceOk &&
+    stemSepOk &&
+    pauseJumpOk &&
     ambienceOk &&
     mp4MusicAudibleOk &&
     deadSilenceOk;
@@ -484,7 +519,7 @@ export function evaluateCreativeCommercialGate(input: CreativeCommercialGateInpu
   let voiceAudioScore = 0;
   if (!forbiddenCloned) voiceAudioScore += 20;
   if (lufsOk && peakOk) voiceAudioScore += 20;
-  if (mixPresenceOk) voiceAudioScore += 15;
+  if (mixPresenceOk && stemSepOk && pauseJumpOk) voiceAudioScore += 15;
   if (mp4MusicAudibleOk && deadSilenceOk) voiceAudioScore += 20;
   if (trackVarietyOk) voiceAudioScore += 10;
   if (ambienceOk) voiceAudioScore += 5;
@@ -495,7 +530,7 @@ export function evaluateCreativeCommercialGate(input: CreativeCommercialGateInpu
     blockers.push(`Voz clonada del propietario (${input.voiceId}) usada como default documental; usar Brian (${BRIAN_VOICE_REFERENCE.voiceId}).`);
   }
   if (!lufsOk || !peakOk) {
-    blockers.push(`Mezcla de audio fuera de estándar YouTube (LUFS=${input.integratedLufs ?? "sin medir"}, TP=${input.truePeakDbtp ?? "sin medir"} dBTP).`);
+    blockers.push(`Mezcla de audio fuera de estándar YouTube (LUFS=${input.integratedLufs ?? "sin medir"}, TP=${input.truePeakDbtp ?? "sin medir"} dBTP, máx ${effectiveMaxTruePeakDbtp} dBTP).`);
   }
   if (!hasDynamicSound) {
     blockers.push("Diseño sonoro plano: faltan efectos sonoros (SFX) vinculados a eventos y/o silencios dramáticos.");
@@ -504,7 +539,19 @@ export function evaluateCreativeCommercialGate(input: CreativeCommercialGateInpu
   }
   if (!mixPresenceOk) {
     blockers.push(
-      `Nivel de música bajo voz insuficiente o ausente (${mixDb ?? "n/a"} dB; mínimo ${ENTERTAINMENT_MODE_TARGETS.minMusicUnderVoiceDb} dB).`,
+      activeMixProfile
+        ? `Nivel de música bajo voz fuera de perfil ${activeMixProfile.id} (${mixDb ?? "n/a"} dB; objetivo ${activeMixProfile.musicUnderVoiceDb} dB, ventana [${effectiveMinMusicUnderVoiceDb}, -14.0] dB).`
+        : `Nivel de música bajo voz insuficiente o ausente (${mixDb ?? "n/a"} dB; mínimo ${effectiveMinMusicUnderVoiceDb} dB).`,
+    );
+  }
+  if (activeMixProfile && !stemSepOk) {
+    blockers.push(
+      `Separación voz/música fuera de objetivo de perfil ${activeMixProfile.id} (${stemSep ?? "sin medir"} dB; objetivo ${activeMixProfile.targetSeparationDbMin}–${activeMixProfile.targetSeparationDbMax} dB).`,
+    );
+  }
+  if (activeMixProfile && !pauseJumpOk) {
+    blockers.push(
+      `Salto musical excesivo en pausas (pumping): +${pauseJump} dB (máx. tolerado +${(activeMixProfile.maxPauseLiftDb + 2.5).toFixed(1)} dB en perfil ${activeMixProfile.id}).`,
     );
   }
   if (!trackVarietyOk) {

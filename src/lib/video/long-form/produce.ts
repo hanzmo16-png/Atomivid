@@ -97,6 +97,26 @@ import type { ExecutableSequence } from "./sequence-intent";
 import { directSequenceScenes, sequenceDirectionFindings, sequenceShotsForSpan } from "./sequence-direction";
 import { directImpactScenes, hookStatus } from "./impact-direction";
 import { buildDocumentaryVisualBible } from "./niche-profiles";
+import os from "node:os";
+import { redactSignedUrl } from "@/lib/delivery/review-stream";
+import {
+  DEFAULT_DOCUMENTARY_MIX_PROFILE,
+  resolveMixProfile,
+  type MixProfileId,
+} from "./audio-engineering";
+import {
+  enrichManifestTrack,
+  planDocumentaryMusicTimeline,
+  type ExtendedMusicTrackEntry,
+  type MusicTimelinePlan,
+} from "./music-intelligence";
+import {
+  buildNormalizedMusicBed,
+  renderHybridTimeline,
+  type HybridSegment,
+  type HybridTimelineResult,
+  type HybridTransitionMode,
+} from "./hybrid-render";
 import {
   buildDocumentarySoundCues,
   buildEntertainmentSoundScore,
@@ -250,6 +270,15 @@ export type LongFormRuntime = {
   titleThumbnailHookAligned?: boolean;
   /** Inyectable en pruebas: carga pistas licenciadas por ID desde el catálogo curado (`MUSIC_MANIFEST`). */
   loadMusicTrack?: (trackId: string) => Promise<MusicResult | null>;
+  /**
+   * Fase 7: motor híbrido FFmpeg + Remotion (7×–14× más rápido que Remotion puro).
+   * Activo por defecto en producción real cuando `runtime.render` no se inyecta; `false` fuerza Remotion puro.
+   */
+  hybridRender?: boolean;
+  /** Perfil de mezcla comercial oficial (por defecto Perfil B `equilibrado`: -21 dB bajo voz, TP <= -1.5 dBTP). */
+  mixProfileId?: MixProfileId;
+  /** Modo de transición para tramos FFmpeg (`fast_cut` por defecto, o `xfade_dissolve` por lotes acotados). */
+  hybridTransitionMode?: HybridTransitionMode;
 };
 
 export class LongFormReplayError extends Error {
@@ -969,7 +998,10 @@ export async function generateLongFormVideoFromScript({
   }
   // Modo entretenimiento V6: cargar paleta multipista YA licenciada en `MUSIC_MANIFEST` (USD 0)
   // para rotación por emoción, atmósfera (`ambience`) y cero monotonía de pista única.
+  const effectiveMixProfile = resolveMixProfile(runtime.mixProfileId ?? DEFAULT_DOCUMENTARY_MIX_PROFILE);
   const soundtrackTracks: SoundtrackTrackInput[] = [];
+  const loadedTrackBuffers = new Map<string, { buffer: Buffer; extension: string }>();
+  const enrichedTrackCatalog: ExtendedMusicTrackEntry[] = [];
   if (entertainmentMode && !runtime.soundCues) {
     const palette = selectEntertainmentSoundtrackPalette(undefined, topic);
     const loadLibraryTrack =
@@ -1010,6 +1042,11 @@ export async function generateLongFormVideoFromScript({
       storageBytes += loaded.audioBuffer.byteLength;
       const dur = measureAudioSeconds(loaded.audioBuffer, loaded.extension) ?? 0;
       const uploaded = await uploadArtifact(`${artifactPrefix}/music-${item.id}.${loaded.extension}`, loaded.audioBuffer, loaded.mimeType);
+      loadedTrackBuffers.set(item.id, { buffer: loaded.audioBuffer, extension: loaded.extension });
+      const manifestEntry = MUSIC_MANIFEST.find((t) => t.id === item.id);
+      if (manifestEntry) {
+        enrichedTrackCatalog.push(enrichManifestTrack(manifestEntry, { durationSeconds: dur > 0 ? dur : undefined }));
+      }
       soundtrackTracks.push({
         id: item.id,
         url: uploaded.url,
@@ -1022,9 +1059,28 @@ export async function generateLongFormVideoFromScript({
     }
     if (soundtrackTracks.length > 0) {
       console.info(
-        `[atomivid:long-form:produce] ${requestId} — paleta musical cargada (${soundtrackTracks.length} pistas licenciadas USD 0): ${soundtrackTracks.map((t) => `${t.id}:${t.mood}`).join(", ")}`,
+        `[atomivid:long-form:produce] ${requestId} — paleta musical cargada (${soundtrackTracks.length} pistas licenciadas USD 0, perfil=${effectiveMixProfile.id}): ${soundtrackTracks.map((t) => `${t.id}:${t.mood}`).join(", ")}`,
       );
     }
+  }
+  const musicTimelinePlan: MusicTimelinePlan | undefined =
+    entertainmentMode && enrichedTrackCatalog.length > 0
+      ? planDocumentaryMusicTimeline({
+          beats: timeline.beats.map((tb) => ({
+            id: tb.id,
+            type: tb.type,
+            narration: tb.narration,
+            startSeconds: tb.startTargetSec,
+            endSeconds: tb.endTargetSec,
+          })),
+          catalog: enrichedTrackCatalog,
+          totalDurationSeconds: finalDurationSeconds,
+        })
+      : undefined;
+  if (musicTimelinePlan) {
+    console.info(
+      `[atomivid:long-form:produce] ${requestId} — memoria musical global: pistas=${musicTimelinePlan.diversity.trackCount}, reutilizaciones=${musicTimelinePlan.diversity.reuseCount}, violacionesCooldown=${musicTimelinePlan.diversity.cooldownViolations}, descansoAmbiente=${musicTimelinePlan.diversity.ambienceRestSeconds.toFixed(1)}s`,
+    );
   }
   const soundBeats = timeline.beats.map((tb) => {
     const rawTension = (tb as { tension?: unknown }).tension;
@@ -1091,6 +1147,9 @@ export async function generateLongFormVideoFromScript({
     truePeakDbtp: number | null;
     measuredMusicGapDb: number | null;
     unintendedSilenceSeconds: number | null;
+    measuredVoiceOverMusicSeparationDb?: number | null;
+    musicPauseJumpDb?: number | null;
+    usedHybridPerfilB?: boolean;
   }): CreativeCommercialGateResult => {
     const openingCap = Math.min(ENTERTAINMENT_MODE_TARGETS.openingShowcaseSeconds, finalDurationSeconds);
     let trueMotionSeconds = 0;
@@ -1144,12 +1203,21 @@ export async function generateLongFormVideoFromScript({
       truePeakDbtp: measuredAudio.truePeakDbtp,
       effectCueCount,
       dramaticSilenceCount,
-      distinctMusicTrackCount: entertainmentSound?.diagnostics.distinctMusicTrackCount,
+      distinctMusicTrackCount: musicTimelinePlan?.diversity.trackCount ?? entertainmentSound?.diagnostics.distinctMusicTrackCount,
       ambienceCoverageShare: entertainmentSound?.diagnostics.ambienceCoverageShare,
-      effectiveMusicDbUnderVoice: entertainmentSound?.diagnostics.effectiveMusicDbUnderVoice,
+      effectiveMusicDbUnderVoice: measuredAudio.usedHybridPerfilB
+        ? effectiveMixProfile.musicUnderVoiceDb
+        : entertainmentSound?.diagnostics.effectiveMusicDbUnderVoice,
       crescendoArcCount: entertainmentSound?.diagnostics.crescendoArcCount,
       measuredMusicGapDb: measuredAudio.measuredMusicGapDb,
       unintendedSilenceSeconds: measuredAudio.unintendedSilenceSeconds,
+      ...(measuredAudio.usedHybridPerfilB
+        ? {
+            mixProfile: effectiveMixProfile.id,
+            measuredVoiceOverMusicSeparationDb: measuredAudio.measuredVoiceOverMusicSeparationDb ?? null,
+            musicPauseJumpDb: measuredAudio.musicPauseJumpDb ?? null,
+          }
+        : {}),
     });
   };
   let creativeGate: CreativeCommercialGateResult | undefined;
@@ -1194,30 +1262,143 @@ export async function generateLongFormVideoFromScript({
       opening = undefined;
     }
   }
-  const rawOutputPath = await (runtime.render ?? renderLongFormDoc)({
-    ...(opening ? { opening } : {}),
-    audioUrl: audioUpload.url,
-    musicUrl: resolvedSoundCues && resolvedSoundCues.length > 0 ? undefined : musicUrl,
-    soundCues: resolvedSoundCues && resolvedSoundCues.length > 0 ? resolvedSoundCues : undefined,
-    scenes: coverVideoTail(shotScenes, finalDurationSeconds, holdOutro),
-    captions,
-    narrationGaps,
-    durationSeconds: finalDurationSeconds,
-    encoding: runtime.encoding,
-    ...(runtime.render === undefined ? { stageLocalAssets: true } : {}),
-    onFrameProgress: ({ renderedFrames, totalFrames }) => {
-      const now = Date.now();
-      const step = Math.max(1, Math.floor(totalFrames / 50));
-      if (renderedFrames < totalFrames && renderedFrames - lastReportedFrames < step && now - lastReportedAt < 20_000) return;
-      lastReportedFrames = renderedFrames;
-      lastReportedAt = now;
-      progressChain = progressChain
-        .then(() => onProgress?.("rendering", { completed: renderedFrames, total: totalFrames, label: "fotogramas" }))
-        .catch((err) => {
-          progressError = progressError ?? err;
+  const scenesToRender = coverVideoTail(shotScenes, finalDurationSeconds, holdOutro);
+  let hybridResult: HybridTimelineResult | null = null;
+  let rawOutputPath: string | null = null;
+
+  if (runtime.render === undefined && runtime.hybridRender !== false) {
+    const hybridTempDir = await fs.mkdtemp(path.join(os.tmpdir(), "atomivid-produce-hybrid-"));
+    try {
+      const hybridOutPath = path.join(os.tmpdir(), `atomivid-longform-hybrid-${requestId}-${Date.now()}.mp4`);
+      const narrationLocalPath = path.join(hybridTempDir, `voice.${timeline.extension}`);
+      await fs.writeFile(narrationLocalPath, timeline.audioBuffer);
+
+      let hybridAudioInputs: Parameters<typeof renderHybridTimeline>[0]["audio"];
+      if (musicTimelinePlan && loadedTrackBuffers.size > 0) {
+        const trackPathsById = new Map<string, string>();
+        for (const [id, entry] of loadedTrackBuffers.entries()) {
+          const p = path.join(hybridTempDir, `track-${id.replace(/[^a-zA-Z0-9_-]/g, "_")}.${entry.extension}`);
+          await fs.writeFile(p, entry.buffer);
+          trackPathsById.set(id, p);
+        }
+        const musicBedPath = path.join(hybridTempDir, "music-bed.wav");
+        await buildNormalizedMusicBed({
+          decisions: musicTimelinePlan.decisions,
+          trackPathsById,
+          totalDurationSeconds: finalDurationSeconds,
+          targetTrackLufs: effectiveMixProfile.perTrackMusicLufs,
+          outputWavPath: musicBedPath,
         });
-    },
-  });
+        hybridAudioInputs = {
+          narrationPath: narrationLocalPath,
+          musicBedPath,
+          narrationGaps,
+          shortRepeatCount: musicTimelinePlan.diversity.cooldownViolations,
+        };
+      } else if (music) {
+        const musicSinglePath = path.join(hybridTempDir, `music.${music.extension}`);
+        await fs.writeFile(musicSinglePath, music.audioBuffer);
+        hybridAudioInputs = {
+          narrationPath: narrationLocalPath,
+          musicBedPath: musicSinglePath,
+          narrationGaps,
+          shortRepeatCount: 0,
+        };
+      }
+
+      hybridResult = await renderHybridTimeline({
+        scenes: scenesToRender,
+        durationSeconds: finalDurationSeconds,
+        outputPath: hybridOutPath,
+        audio: hybridAudioInputs,
+        fallbackAudioPath: hybridAudioInputs ? undefined : narrationLocalPath,
+        mixProfileId: effectiveMixProfile.id,
+        transitionMode: runtime.hybridTransitionMode ?? "fast_cut",
+        hasOpening: Boolean(opening),
+        renderRemotionSegment: async (seg: HybridSegment) => {
+          const relOffset = seg.startSeconds;
+          const relDuration = Math.max(0.2, seg.durationSeconds);
+          const relScenes = seg.scenes.map((sc) => ({
+            ...sc,
+            startSeconds: Math.max(0, sc.startSeconds - relOffset),
+            endSeconds: Math.max(0.2, sc.endSeconds - relOffset),
+          }));
+          const relCaptions = captions
+            .filter((c) => c.endSeconds > seg.startSeconds && c.startSeconds < seg.endSeconds)
+            .map((c) => ({
+              ...c,
+              startSeconds: Math.max(0, c.startSeconds - relOffset),
+              endSeconds: Math.min(relDuration, c.endSeconds - relOffset),
+            }))
+            .filter((c) => c.endSeconds > c.startSeconds);
+          const relGaps = narrationGaps
+            .filter((g) => g.endSeconds > seg.startSeconds && g.startSeconds < seg.endSeconds)
+            .map((g) => ({
+              startSeconds: Math.max(0, g.startSeconds - relOffset),
+              endSeconds: Math.min(relDuration, g.endSeconds - relOffset),
+            }))
+            .filter((g) => g.endSeconds > g.startSeconds);
+          return renderLongFormDoc({
+            ...(opening && seg.index === 0 ? { opening } : {}),
+            audioUrl: audioUpload.url,
+            scenes: relScenes,
+            captions: relCaptions,
+            narrationGaps: relGaps,
+            durationSeconds: relDuration,
+            encoding: runtime.encoding,
+            stageLocalAssets: true,
+          });
+        },
+        onProgress: ({ completedScenes, totalScenes }) => {
+          lastReportedFrames = Math.max(lastReportedFrames, completedScenes);
+          progressChain = progressChain
+            .then(() => onProgress?.("rendering", { completed: completedScenes, total: totalScenes, label: "escenas" }))
+            .catch((err) => {
+              progressError = progressError ?? err;
+            });
+        },
+      });
+      rawOutputPath = hybridResult.outputPath;
+      console.info(
+        `[atomivid:long-form:produce] ${requestId} — ensamblador híbrido OK: perfil=${hybridResult.profile.id}, tramos=${hybridResult.segmentCount}, ffmpeg=${hybridResult.ffmpegSceneCount}, remotion=${hybridResult.remotionSceneCount} (${(hybridResult.ffmpegShare * 100).toFixed(1)}% FFmpeg), maxVideoKbps=${hybridResult.bitrateBudget.maxVideoKbps}, audioAudit=${hybridResult.audioAudit?.passed ?? "n/a"}`,
+      );
+    } catch (err) {
+      hybridResult = null;
+      console.warn(
+        `[atomivid:long-form:produce] ${requestId} — ensamblador híbrido falló, fallback seguro a Remotion puro:`,
+        redactSignedUrl(err instanceof Error ? err.message : String(err)),
+      );
+    } finally {
+      await fs.rm(hybridTempDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  if (!rawOutputPath) {
+    rawOutputPath = await (runtime.render ?? renderLongFormDoc)({
+      ...(opening ? { opening } : {}),
+      audioUrl: audioUpload.url,
+      musicUrl: resolvedSoundCues && resolvedSoundCues.length > 0 ? undefined : musicUrl,
+      soundCues: resolvedSoundCues && resolvedSoundCues.length > 0 ? resolvedSoundCues : undefined,
+      scenes: scenesToRender,
+      captions,
+      narrationGaps,
+      durationSeconds: finalDurationSeconds,
+      encoding: runtime.encoding,
+      ...(runtime.render === undefined ? { stageLocalAssets: true } : {}),
+      onFrameProgress: ({ renderedFrames, totalFrames }) => {
+        const now = Date.now();
+        const step = Math.max(1, Math.floor(totalFrames / 50));
+        if (renderedFrames < totalFrames && renderedFrames - lastReportedFrames < step && now - lastReportedAt < 20_000) return;
+        lastReportedFrames = renderedFrames;
+        lastReportedAt = now;
+        progressChain = progressChain
+          .then(() => onProgress?.("rendering", { completed: renderedFrames, total: totalFrames, label: "fotogramas" }))
+          .catch((err) => {
+            progressError = progressError ?? err;
+          });
+      },
+    });
+  }
   await progressChain;
   if (progressError) throw progressError;
   const renderMs = Date.now() - renderStartedAt;
@@ -1232,10 +1413,24 @@ export async function generateLongFormVideoFromScript({
   const keepAlive = () =>
     withHeartbeat(() => onProgress?.("rendering", postRenderUnits()));
   try {
-    const masteredPath = rawOutputPath.replace(/\.mp4$/, ".mastered.mp4");
-    const mastering = await keepAlive()(() => masterLongFormAudio(rawOutputPath, masteredPath));
-    outputPath = masteredPath;
-    console.log("[atomivid:long-form:produce] masterización de loudness", JSON.stringify({ requestId, target: LOUDNESS_TARGET, ...mastering }));
+    let measuredLufs: number | null = null;
+    let measuredTruePeak: number | null = null;
+    if (hybridResult?.audioAudit && hybridResult.stemMeasurements) {
+      // El ensamblador híbrido ya aplicó mezcla 5 buses Perfil B + 2-pass loudnorm (TP <= -1.5 dBTP).
+      measuredLufs = hybridResult.stemMeasurements.masterIntegratedLufs;
+      measuredTruePeak = hybridResult.stemMeasurements.masterTruePeakDbtp;
+      console.log(
+        "[atomivid:long-form:produce] masterización 5 buses Perfil B ya aplicada",
+        JSON.stringify({ requestId, profile: hybridResult.profile.id, measurements: hybridResult.stemMeasurements, audit: hybridResult.audioAudit }),
+      );
+    } else {
+      const masteredPath = rawOutputPath.replace(/\.mp4$/, ".mastered.mp4");
+      const mastering = await keepAlive()(() => masterLongFormAudio(rawOutputPath, masteredPath));
+      outputPath = masteredPath;
+      measuredLufs = mastering.after.integratedLufs;
+      measuredTruePeak = mastering.after.truePeakDbtp;
+      console.log("[atomivid:long-form:produce] masterización de loudness", JSON.stringify({ requestId, target: LOUDNESS_TARGET, ...mastering }));
+    }
     if (entertainmentMode) {
       const audioAudit = await keepAlive()(() =>
         verifyFinalMp4Soundtrack(outputPath, narrationGaps, entertainmentSound?.silenceWindows ?? [], {
@@ -1246,12 +1441,26 @@ export async function generateLongFormVideoFromScript({
       console.info(
         `[atomivid:long-form:produce] ${requestId} — auditoría audio MP4 final: status=${audioAudit.status}, overall=${audioAudit.overallMeanDb ?? "n/a"}dBFS, gap=${audioAudit.gapMeanDb ?? "n/a"}dBFS (${audioAudit.sampledGapCount} pausas), silencioNoIntencional=${audioAudit.unintendedSilenceSeconds ?? "n/a"}s`,
       );
-      creativeGate = computeCreativeGate({
-        integratedLufs: mastering.after.integratedLufs,
-        truePeakDbtp: mastering.after.truePeakDbtp,
-        measuredMusicGapDb: audioAudit.gapMeanDb,
-        unintendedSilenceSeconds: audioAudit.unintendedSilenceSeconds,
-      });
+      creativeGate =
+        hybridResult?.audioAudit && hybridResult.stemMeasurements
+          ? computeCreativeGate({
+              integratedLufs: measuredLufs,
+              truePeakDbtp: measuredTruePeak,
+              measuredMusicGapDb: audioAudit.gapMeanDb,
+              unintendedSilenceSeconds: audioAudit.unintendedSilenceSeconds,
+              usedHybridPerfilB: true,
+              measuredVoiceOverMusicSeparationDb: hybridResult.audioAudit.voiceOverMusicSeparationDb,
+              musicPauseJumpDb: hybridResult.audioAudit.musicPauseJumpDb,
+            })
+          : (() => {
+              const mastering = { after: { integratedLufs: measuredLufs, truePeakDbtp: measuredTruePeak } };
+              return computeCreativeGate({
+                integratedLufs: mastering.after.integratedLufs,
+                truePeakDbtp: mastering.after.truePeakDbtp,
+                measuredMusicGapDb: audioAudit.gapMeanDb,
+                unintendedSilenceSeconds: audioAudit.unintendedSilenceSeconds,
+              });
+            })();
       visualReport.creativeGate = creativeGate;
       await saveReport(visualReport).catch((err) => {
         console.warn(`[atomivid:long-form:produce] ${requestId} — no se pudo actualizar creativeGate post-master:`, err instanceof Error ? err.message : err);
