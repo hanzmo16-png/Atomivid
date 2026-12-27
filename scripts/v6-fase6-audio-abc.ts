@@ -21,6 +21,7 @@ import os from "node:os";
 import path from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { MUSIC_MANIFEST } from "../src/lib/providers/music/manifest";
+import { signMusicLibraryUrl } from "../src/lib/providers/music/storage";
 import {
   AUDIO_MIX_PROFILES,
   auditPerceptualMix,
@@ -109,13 +110,15 @@ async function buildLoopSegment(srcPath: string, outPath: string, durationSec: n
 /** Run 2-pass loudnorm master on a mixed WAV → crisp 192k 48kHz stereo AAC `.m4a`. */
 async function masterAudioToM4a(inWav: string, outM4a: string, targetLufs: number, maxTp: number): Promise<{ before: Awaited<ReturnType<typeof measureLoudness>>; after: Awaited<ReturnType<typeof measureLoudness>> }> {
   const before = await measureLoudness(inWav);
-  const p1 = await runCmd("ffmpeg", ["-i", inWav, "-af", `loudnorm=I=${targetLufs}:TP=${maxTp}:LRA=11:print_format=json`, "-f", "null", "-"]);
+  // AAC inter-sample overshoot adds ~0.3–0.6 dB after loudnorm; aim lower so the decoded .m4a stays strictly <= maxTp.
+  const preAacTp = Math.min(maxTp - 0.7, -2.2);
+  const p1 = await runCmd("ffmpeg", ["-i", inWav, "-af", `loudnorm=I=${targetLufs}:TP=${preAacTp}:LRA=11:print_format=json`, "-f", "null", "-"]);
   const mj = p1.stderr.match(/\{\s*"input_i"[\s\S]*?\}/);
-  let af = `loudnorm=I=${targetLufs}:TP=${maxTp}:LRA=11`;
+  let af = `loudnorm=I=${targetLufs}:TP=${preAacTp}:LRA=11`;
   if (mj) {
     try {
       const j = JSON.parse(mj[0]) as Record<string, string>;
-      af = `loudnorm=I=${targetLufs}:TP=${maxTp}:LRA=11:measured_I=${j.input_i}:measured_TP=${j.input_tp}:measured_LRA=${j.input_lra}:measured_thresh=${j.input_thresh}:offset=${j.target_offset}:linear=true`;
+      af = `loudnorm=I=${targetLufs}:TP=${preAacTp}:LRA=11:measured_I=${j.input_i}:measured_TP=${j.input_tp}:measured_LRA=${j.input_lra}:measured_thresh=${j.input_thresh}:offset=${j.target_offset}:linear=true`;
     } catch { /* fallback 1-pass */ }
   }
   await runCmd("ffmpeg", ["-y", "-i", inWav, "-af", af, "-ar", "48000", "-ac", "2", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", outM4a]);
@@ -256,6 +259,28 @@ async function main() {
     ambienceRestSec: musicPlan.diversity.ambienceRestSeconds,
     catalogGapToTarget: musicPlan.diversity.catalogGapToTarget,
   }));
+
+  // 2b. Ensure EVERY track chosen by the 12-track Fase 6A plan is downloaded & normalized to -18 LUFS!
+  for (const tid of musicPlan.diversity.uniqueTrackIds) {
+    if (normById.has(tid)) continue;
+    const entry = MUSIC_MANIFEST.find((m) => m.id === tid);
+    if (!entry) continue;
+    const rawP = path.join(workDir, `raw-${tid}.mp3`);
+    const normP = path.join(workDir, `norm-${tid}.wav`);
+    const signed = await signMusicLibraryUrl(sb, entry.storagePath);
+    const r = await fetch(signed);
+    if (!r.ok) {
+      console.warn(`[track-lib] ${tid} download HTTP ${r.status}`);
+      continue;
+    }
+    await fs.writeFile(rawP, Buffer.from(await r.arrayBuffer()));
+    const dur = await probeDuration(rawP);
+    const stats = await measureLoudness(rawP);
+    await normalizeTrackToLufs(rawP, normP, -18);
+    trackMeasurements.push({ id: tid, rawDuration: +dur.toFixed(2), rawLufs: stats.lufs, rawTp: stats.tp, normPath: normP });
+    normById.set(tid, normP);
+    console.log(`[track-lib] ${tid}: dur=${dur.toFixed(1)}s rawLUFS=${stats.lufs} rawTP=${stats.tp}`);
+  }
 
   // 3. Download 4 exact Brian narration beats for the 90-second A/B/C comparison
   //    (Intro = b1, Suspense = b6, Revelation = b17, Calm = b19)
