@@ -134,7 +134,8 @@ function parseFreezeIntervals(stderr: string): Array<{ start: number; duration: 
 }
 
 async function runIsolatedProducePathCheck(input: {
-  supabase: ReturnType<typeof createClient>;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  supabase: any;
   manifest: ProductionManifest;
   trackPathsById: Map<string, string>;
   workDir: string;
@@ -158,24 +159,28 @@ async function runIsolatedProducePathCheck(input: {
   const sampleBeats = input.manifest.beats.slice(0, 1).map((b) => ({
     id: b.id,
     type: b.type as "hook",
+    purpose: "Apertura de prueba de paridad Fase 11",
     narration: b.narration,
+    claims: [],
+    sources: [],
     emotionalTone: b.emotionalTone,
   }));
   const voiceChars = sampleBeats.reduce((sum, b) => sum + b.narration.length, 0);
   const existingState = {
-    objectPath: `${FASE11_PREFIX}/produce-reconcile-check.mp4`,
-    status: "ready" as const,
-    sha256: "0".repeat(64),
-    bytes: 123456,
-    durationSeconds: 30,
-    width: 1920,
-    height: 1080,
-    videoCodec: "h264",
-    audioCodec: "aac",
-    createdAt: new Date().toISOString(),
+    status: "UPLOADED" as const,
+    nativeBlackQc: "passed-v1" as const,
+    delivered: {
+      bytes: 123456,
+      durationSeconds: 30,
+      width: 1920,
+      height: 1080,
+      videoCodec: "h264",
+      audioCodec: "aac",
+      fps: 30,
+    },
   };
   const reconcileRes = await generateLongFormVideoFromScript({
-    supabase: input.supabase as never,
+    supabase: input.supabase,
     requestId: "fase11-reconcile-smoke",
     artifactPrefix: `${FASE11_PREFIX}/smoke`,
     topic: input.manifest.title,
@@ -208,17 +213,8 @@ async function runIsolatedProducePathCheck(input: {
       output: {
         readState: async () => existingState,
         writeState: async () => {},
-        statObject: async () => ({ exists: true, size: existingState.bytes }),
-        downloadObject: async () => Buffer.alloc(0),
-        uploadObject: async () => {},
-        probe: async () => ({
-          durationSeconds: 30,
-          width: 1920,
-          height: 1080,
-          videoCodec: "h264",
-          audioCodec: "aac",
-          bytes: existingState.bytes,
-        }),
+        objectSize: async () => existingState.delivered.bytes,
+        probeObject: async () => existingState.delivered,
       } as never,
     },
   });
@@ -262,7 +258,15 @@ async function runMixedFfmpegRemotionTest(input: {
         id: "mixed-remotion-2",
         startSeconds: 3.5,
         endSeconds: 7.0,
-        asset: { kind: "graphic", text: "¿Estamos solos?", label: "PRUEBA MIXTA HÍBRIDA" },
+        asset: {
+          kind: "graphic",
+          graphic: {
+            kind: "text",
+            title: "¿Estamos solos?",
+            body: "Prueba mixta híbrida FFmpeg + Remotion",
+            isFixture: false,
+          },
+        },
         motion: "cut",
         provenance: "ai_recreation",
       },
@@ -530,6 +534,28 @@ async function main() {
       mixProfileId: profile.id,
       transitionMode: "fast_cut",
       audio: preparedMix.audioInputs,
+      renderRemotionSegment: async (seg: HybridSegment) => {
+        const relOffset = seg.startSeconds;
+        const relDur = Math.max(0.2, seg.durationSeconds);
+        return renderLongFormDoc({
+          audioUrl: pathToFileURL(narrationPath).href,
+          scenes: seg.scenes.map((sc) => ({
+            ...sc,
+            startSeconds: Math.max(0, sc.startSeconds - relOffset),
+            endSeconds: Math.max(0.2, sc.endSeconds - relOffset),
+          })),
+          captions: manifest.captions
+            .filter((c) => c.endSeconds > seg.startSeconds && c.startSeconds < seg.endSeconds)
+            .map((c) => ({ ...c, startSeconds: Math.max(0, c.startSeconds - relOffset), endSeconds: Math.min(relDur, c.endSeconds - relOffset) }))
+            .filter((c) => c.endSeconds > c.startSeconds),
+          narrationGaps: manifest.narrationGaps
+            .filter((g) => g.endSeconds > seg.startSeconds && g.startSeconds < seg.endSeconds)
+            .map((g) => ({ startSeconds: Math.max(0, g.startSeconds - relOffset), endSeconds: Math.min(relDur, g.endSeconds - relOffset) }))
+            .filter((g) => g.endSeconds > g.startSeconds),
+          durationSeconds: relDur,
+          stageLocalAssets: true,
+        });
+      },
       onProgress: ({ completedScenes, totalScenes, engine }) => {
         sampleMem();
         if (completedScenes - lastLogScene >= 25 || completedScenes === totalScenes) {

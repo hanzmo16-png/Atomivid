@@ -83,6 +83,11 @@ jobs:
                 aud:{strict:j.audioQc.strictAudioPass,amb:j.audioQc.ambienceTrackId,tracks:j.audioQc.musicDiversity?.trackCount,cdViol:j.audioQc.musicDiversity?.cooldownViolations,lufs:j.audioQc.stemMeasurements?.masterIntegratedLufs,tp:j.audioQc.stemMeasurements?.masterTruePeakDbtp,sep:j.audioQc.perceptualAudit?.voiceOverMusicSeparationDb,jump:j.audioQc.perceptualAudit?.musicPauseJumpDb,pump:j.audioQc.perceptualAudit?.pumpingRisk,fat:j.audioQc.perceptualAudit?.fatigueRisk,audible:j.audioQc.finalMp4Audibility?.audible,gapDb:j.audioQc.finalMp4Audibility?.gapMeanDb}
               }).slice(0,3800));
             " "$rp")"
+          else
+            lp="${{ runner.temp }}/v6-fase11-out/fase11.log"
+            if [ -f "$lp" ]; then
+              echo "::error title=fase11-log-tail::$(tail -n 30 "$lp" | tr '\n' ' ' | cut -c1-3500)"
+            fi
           fi
       - name: Emit concise Fase 9/10 summary annotation
         if: always() && inputs.cert_mode == 'fase9_render_only'

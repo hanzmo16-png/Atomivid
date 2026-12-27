@@ -15,7 +15,8 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { redactSignedUrl } from "@/lib/delivery/review-stream";
-import { MUSIC_MANIFEST, type MusicManifestEntry } from "@/lib/providers/music/manifest";
+import { MUSIC_MANIFEST } from "@/lib/providers/music/manifest";
+type MusicManifestEntry = (typeof MUSIC_MANIFEST)[number];
 import type { AudioMixProfileConfig } from "./audio-engineering";
 import { buildNormalizedMusicBed, type HybridTimelineAudioInputs } from "./hybrid-render";
 
