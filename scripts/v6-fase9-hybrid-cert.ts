@@ -270,7 +270,7 @@ async function main() {
 
     // Build continuous licensed ambience bed (USD 0) for full parity with 5-bus commercial mix.
     const ambienceEntry = MUSIC_MANIFEST.find((t) => t.id === "elevenlabs-minimal-1" && trackPathsById.has(t.id))
-      ?? MUSIC_MANIFEST.find((t) => t.tones.includes("ambient") && trackPathsById.has(t.id));
+      ?? MUSIC_MANIFEST.find((t) => t.tones.includes("minimal") && trackPathsById.has(t.id));
     let ambiencePath: string | undefined;
     if (ambienceEntry) {
       const ambSrc = trackPathsById.get(ambienceEntry.id)!;
