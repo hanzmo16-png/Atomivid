@@ -120,7 +120,7 @@ async function main() {
       status: "completed",
       topic: manifest.title || "¿Estamos solos en el universo? El inquietante silencio del cosmos.",
       style: "cinematic",
-      duration_seconds: Math.round(manifest.finalDurationSeconds || 1868),
+      duration_seconds: Math.min(1800, Math.max(180, Math.round(manifest.finalDurationSeconds || 1800))),
       language: "es",
       aspect_ratio: "16:9",
       video_path: mp4Obj,
