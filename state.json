@@ -1,8 +1,12 @@
 {
   "version": "quality-loop/1",
   "enabled": true,
-  "updatedAt": "2026-12-27T22:04:29.256Z",
-  "lease": null,
+  "updatedAt": "2026-12-27T22:07:07.257Z",
+  "lease": {
+    "cycleId": "deployment-8889282001-c1382831b23fb3db4387bb69bbe5bd376b6fae43",
+    "token": "ca249c25-bc59-49ed-8612-c143fdfbb349",
+    "expiresAt": "2026-12-27T22:27:07.257Z"
+  },
   "cycles": [
     {
       "id": "cron-2026-12-20T23:30:00.000Z",
@@ -83898,10 +83902,6 @@
   ],
   "activity": [
     {
-      "at": "2026-12-20T06:39:31.829Z",
-      "text": "Cycle cron-2026-12-20T06:00:00.000Z claimed"
-    },
-    {
       "at": "2026-12-20T06:40:50.368Z",
       "text": "Completed cron-2026-12-20T06:00:00.000Z"
     },
@@ -84696,6 +84696,10 @@
     {
       "at": "2026-12-27T22:04:29.256Z",
       "text": "Completed deployment-8889226523-03dc4f8166aff13fdd595409c968777b6686b7c1"
+    },
+    {
+      "at": "2026-12-27T22:07:07.257Z",
+      "text": "Cycle deployment-8889282001-c1382831b23fb3db4387bb69bbe5bd376b6fae43 claimed"
     }
   ],
   "lastAlert": "a94ef338d75969ba84a369b33948747b0e4d0862529b59c6fe26139ab7ed1411",
