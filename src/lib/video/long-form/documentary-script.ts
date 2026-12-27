@@ -91,7 +91,7 @@ export const VisualSchema = z.object({
     .string()
     .describe("Cita LITERAL (5-12 palabras, copiadas tal cual de la narración de este beat) del pasaje que esta escena ilustra."),
   subject: z.string().describe("EN INGLÉS, 1-3 palabras: el sujeto principal visible (p. ej. 'steam shovel', 'mosquito', 'cargo ship')."),
-  action: z.string().optional().describe("EN INGLÉS, 1-2 palabras: la acción visible, si la hay (p. ej. 'digging'). Omitir/vacío en escenas TRANSITION."),
+  action: z.string().optional().describe("EN INGLÉS, 1-2 palabras: la acción visible, si la hay (p. ej. 'digging')."),
   place: z.string().optional().describe("EN INGLÉS: lugar geográfico concreto si importa (p. ej. 'Panama'); vacío si es genérico."),
   era: z.string().optional().describe("Época que la imagen NO debe contradecir (p. ej. '1910s', '1880s'); vacío si es actual o atemporal."),
   alternates: z
