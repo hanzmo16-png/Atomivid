@@ -790,3 +790,29 @@ export function evaluateFinalMp4AudioAudibility(input: {
 function round3(n: number): number {
   return Math.round(n * 1000) / 1000;
 }
+
+// Fase 6: Perfil B oficial (`equilibrado`), ingeniería de 5 buses y memoria musical global (>= 8 min cooldown).
+export {
+  AUDIO_MIX_PROFILES,
+  DEFAULT_DOCUMENTARY_MIX_PROFILE,
+  resolveMixProfile,
+  build5BusFilterComplex,
+  classifyNarrationPause,
+  auditPerceptualMix,
+  type MixProfileId,
+  type AudioMixProfileConfig,
+  type PerceptualMixAuditResult,
+} from "./audio-engineering";
+export {
+  DOCUMENTARY_EMOTIONS,
+  DEFAULT_MUSIC_MEMORY_RULES,
+  analyzeBeatEmotionLocal,
+  acousticSimilarityScore,
+  detectSimilarTracks,
+  enrichManifestTrack,
+  planDocumentaryMusicTimeline,
+  type DocumentaryEmotion,
+  type ExtendedMusicTrackEntry,
+  type MusicTimelinePlan,
+} from "./music-intelligence";
+

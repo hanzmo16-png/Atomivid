@@ -135,6 +135,15 @@ export const AUDIO_MIX_PROFILES: Record<MixProfileId, AudioMixProfileConfig> = {
   },
 };
 
+/** Perfil comercial oficial aprobado por el propietario (2026-12-27): Perfil B — Cinematográfica Equilibrada. */
+export const DEFAULT_DOCUMENTARY_MIX_PROFILE: MixProfileId = "equilibrado";
+
+/** Resuelve un perfil de mezcla por id, cayendo al default oficial Perfil B (`equilibrado`). */
+export function resolveMixProfile(id?: MixProfileId | null): AudioMixProfileConfig {
+  if (id && id in AUDIO_MIX_PROFILES) return AUDIO_MIX_PROFILES[id];
+  return AUDIO_MIX_PROFILES[DEFAULT_DOCUMENTARY_MIX_PROFILE];
+}
+
 /** Conversión dB → amplitud lineal. */
 export function dbToLinear(db: number): number {
   return Math.pow(10, db / 20);
