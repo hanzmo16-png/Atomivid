@@ -1,0 +1,86 @@
+name: V6 Fase 9 Hybrid Certification (31.13 min, USD 0)
+
+on:
+  workflow_dispatch:
+    inputs:
+      transition_mode:
+        description: "fast_cut | xfade_dissolve"
+        required: false
+        default: "fast_cut"
+        type: choice
+        options: [fast_cut, xfade_dissolve]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: v6-fase9-hybrid-cert
+  cancel-in-progress: false
+
+jobs:
+  certify-hybrid-31m:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Install ffmpeg/ffprobe
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+          fi
+      - name: Run real 31.13-min hybrid certification via renderHybridTimeline() (ZERO paid API keys, USD 0)
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          FASE9_TRANSITION_MODE: ${{ inputs.transition_mode || 'fast_cut' }}
+          FASE9_OUT_DIR: ${{ runner.temp }}/v6-fase9-out
+        run: |
+          mkdir -p "${{ runner.temp }}/v6-fase9-out"
+          set -o pipefail
+          npx tsx scripts/v6-fase9-hybrid-cert.ts 2>&1 | tee "${{ runner.temp }}/v6-fase9-out/fase9.log"
+      - name: Emit concise Fase 9 certification summary annotation
+        if: always()
+        run: |
+          rp="${{ runner.temp }}/v6-fase9-out/fase9-cert-report.json"
+          if [ -f "$rp" ]; then
+            echo "::notice title=fase9-hybrid-summary::$(node -e "
+              const j=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));
+              console.log(JSON.stringify({
+                status:j.status,
+                fallback:j.globalFallbackTriggered,
+                engine:j.engineBreakdown,
+                timings:j.timingsSeconds,
+                perf:j.performance,
+                rssMiB:j.peakRssMiB,
+                out:{mib:j.output.mib,under900:j.output.under900MiB,sha:j.output.sha256,w:j.output.probe?.width,h:j.output.probe?.height,dur:j.output.probe?.durationSeconds},
+                vis:{b010:j.visualQc.blackIntervals010,b005:j.visualQc.blackIntervals005,frz:j.visualQc.freezeIntervals},
+                aud:{tracks:j.audioQc.musicDiversity.trackCount,cdViol:j.audioQc.musicDiversity.cooldownViolations,lufs:j.audioQc.stemMeasurements?.masterIntegratedLufs,tp:j.audioQc.stemMeasurements?.masterTruePeakDbtp,sep:j.audioQc.perceptualAudit?.voiceOverMusicSeparationDb,jump:j.audioQc.perceptualAudit?.musicPauseJumpDb,pass:j.audioQc.perceptualAudit?.passed,audible:j.audioQc.finalMp4Audibility?.audible}
+              }).slice(0,3800));
+            " "$rp")"
+          fi
+      - name: Upload Fase 9 report, SRT, 12 verification frames, and log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v6-fase9-reports-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/v6-fase9-out/fase9-cert-report.json
+            ${{ runner.temp }}/v6-fase9-out/subtitles.es.srt
+            ${{ runner.temp }}/v6-fase9-out/subtitles-final.es.srt
+            ${{ runner.temp }}/v6-fase9-out/fase9.log
+            ${{ runner.temp }}/v6-fase9-out/frames/
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Upload final 31.13-min hybrid MP4 directly (unzipped)
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/v6-fase9-out/estamos-solos-hybrid-b-equilibrado.mp4
+          archive: false
+          retention-days: 14
