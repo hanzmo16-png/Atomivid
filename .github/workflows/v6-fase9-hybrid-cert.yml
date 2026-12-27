@@ -4,11 +4,17 @@ on:
   workflow_dispatch:
     inputs:
       cert_mode:
-        description: "fase14_produce_e2e | fase13_remux_cert | fase12_cert | fase11_final_cert | fase9_render_only"
+        description: "fase15_owner_delivery | fase14_produce_e2e | fase13_remux_cert | fase12_cert | fase11_final_cert | fase9_render_only"
         required: false
-        default: "fase14_produce_e2e"
+        default: "fase15_owner_delivery"
         type: choice
-        options: [fase14_produce_e2e, fase13_remux_cert, fase12_cert, fase11_final_cert, fase9_render_only]
+        options: [fase15_owner_delivery, fase14_produce_e2e, fase13_remux_cert, fase12_cert, fase11_final_cert, fase9_render_only]
+      enable_delivery_link:
+        description: "0 (read-only) | 1 (enable private link in video_requests)"
+        required: false
+        default: "0"
+        type: choice
+        options: ["0", "1"]
       transition_mode:
         description: "fast_cut | xfade_dissolve"
         required: false
@@ -40,8 +46,18 @@ jobs:
           if ! command -v ffmpeg >/dev/null 2>&1; then
             sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
           fi
+      - name: Run Fase 15 owner delivery & definitive creative gate check (USD 0)
+        if: ${{ (inputs.cert_mode || 'fase15_owner_delivery') == 'fase15_owner_delivery' }}
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          FASE15_ENABLE_DELIVERY: ${{ inputs.enable_delivery_link || '0' }}
+        run: |
+          set -o pipefail
+          npx tsx scripts/v6-fase15-owner-delivery.ts 2>&1 | tee "${{ runner.temp }}/fase15.log"
+          echo "::notice title=fase15-summary::$(grep -E '^\[fase15\] (Matching|Fase 13|Definitive|SUMMARY)' "${{ runner.temp }}/fase15.log" | tr '\n' ' ' | cut -c1-3800)"
       - name: Run Fase 14 real 2-pass produce.ts E2E, recovery & YouTube delivery check (USD 0)
-        if: ${{ (inputs.cert_mode || 'fase14_produce_e2e') == 'fase14_produce_e2e' }}
+        if: ${{ inputs.cert_mode == 'fase14_produce_e2e' }}
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

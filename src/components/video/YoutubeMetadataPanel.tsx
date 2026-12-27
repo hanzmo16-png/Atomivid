@@ -44,6 +44,27 @@ export function YoutubeMetadataPanel({ metadata }: { metadata: YoutubeMetadata }
         <p className="mt-2 text-xs text-ink-muted">Sin capítulos: YouTube exige al menos 3 tramos de 10 s o más.</p>
       )}
       {metadata.tags.length > 0 && <p className="mt-3 text-xs text-ink-muted">Etiquetas sugeridas: {metadata.tags.join(", ")}</p>}
+      <div className="mt-4 flex items-center gap-3">
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          data-testid="download-youtube-package"
+          onClick={() => {
+            const blob = new Blob([JSON.stringify(metadata, null, 2)], { type: "application/json;charset=utf-8" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = "youtube-package.json";
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+          }}
+        >
+          Descargar paquete YouTube (.json)
+        </Button>
+      </div>
     </Card>
   );
 }
