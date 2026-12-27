@@ -131,7 +131,6 @@ async function main() {
 
   console.log("[fase15] Definitive Perfil D creativeGate:", JSON.stringify({
     verdict: creativeGate.verdict,
-    score: creativeGate.score,
     blockers: creativeGate.blockers,
     metrics: creativeGate.metrics,
   }));
@@ -196,7 +195,6 @@ async function main() {
     appUrl: targetId ? `https://atomicvid.app/dashboard/videos/${targetId}` : null,
     f13FilesCount: f13Files.length,
     creativeVerdict: creativeGate.verdict,
-    creativeScore: creativeGate.score,
     creativeBlockers: creativeGate.blockers,
   }));
 }
