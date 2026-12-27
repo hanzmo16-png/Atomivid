@@ -166,7 +166,11 @@ export function buildEntertainmentNarrativeGuidance(topic: string, durationMinut
   return [
     ENTERTAINMENT_WRITER_DIRECTIVES,
     `TEMA: ${topic.trim()}`,
-    `DURACIÓN OBJETIVO: ~${durationMinutes} min → planifica entre ${minLoops} y ${maxLoops} giros/preguntas/revelaciones parciales distribuidos a lo largo del relato (aprox. cada 30–60 s).`,
+    `DURACIÓN OBJETIVO: ~${durationMinutes} min → planifica entre ${minLoops} y ${maxLoops} estímulos narrativos naturales (objetivo estricto: 1 a 2 por minuto; nunca menos de 1.0/min).`,
+    `REGLAS DE CADENCIA NATURAL (evita tono académico y evita interrogatorios):
+- Alterna orgánicamente entre: (a) microgiro o contraste factual ("pero lo inesperado ocurrió después..."), (b) revelación progresiva que resuelve una pista anterior mientras abre otra, (c) pregunta abierta natural (máximo 1 cada 2–3 párrafos, nunca ráfagas repetitivas), y (d) transición de permanencia hacia el siguiente capítulo.
+- Varía emoción y ritmo entre capítulos (intriga, asombro, tensión, reflexión, revelación) y cierra con una idea memorable vinculada al gancho inicial.
+- Mantén rigor factual: separa explícitamente hechos comprobados de hipótesis o especulaciones.`,
     `APERTURA PREMIUM (0–30 s): los primeros 30 segundos son tu vitrina comercial — máxima fuerza emocional y escenas visuales diseñadas para video real en movimiento.`,
   ].join("\n\n");
 }
