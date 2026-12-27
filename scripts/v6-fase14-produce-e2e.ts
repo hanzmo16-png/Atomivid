@@ -102,12 +102,32 @@ async function generateSyntheticMp3(outPath: string, seconds: number, freqHz = 2
   return fs.readFile(outPath);
 }
 
-async function generateSyntheticPng(outPath: string, colorHex: string): Promise<Buffer> {
+async function generateSyntheticPng(outPath: string, seed: number): Promise<Buffer> {
+  // Rich textured 1920x1080 image (passes defaultVisualSignal lumaStd check naturally).
+  const hue = (seed * 47) % 360;
   await runCmd("ffmpeg", [
     "-y",
     "-f", "lavfi",
-    "-i", `color=c=${colorHex}:s=1280x720:d=0.1`,
+    "-i", `testsrc2=size=1920x1080:rate=1:d=1`,
+    "-vf", `hue=h=${hue}:s=1.2,noise=alls=6:allf=u`,
     "-frames:v", "1",
+    outPath,
+  ]);
+  return fs.readFile(outPath);
+}
+
+async function generateSyntheticMp4(outPath: string, seed: number, seconds = 10): Promise<Buffer> {
+  const hue = (seed * 53) % 360;
+  await runCmd("ffmpeg", [
+    "-y",
+    "-f", "lavfi",
+    "-i", `testsrc2=size=1920x1080:rate=30:d=${seconds}`,
+    "-vf", `hue=h=${hue}:s=1.1`,
+    "-c:v", "libx264",
+    "-preset", "ultrafast",
+    "-crf", "28",
+    "-pix_fmt", "yuv420p",
+    "-an",
     outPath,
   ]);
   return fs.readFile(outPath);
@@ -156,11 +176,14 @@ async function main() {
     }
     console.log(`[fase14] Loaded ${musicCache.size} real licensed music tracks (ambience=${musicCache.has(DEFAULT_AMBIENCE_TRACK_ID)})`);
 
-    // 2. Build local real media fixtures (PNGs + real MP3 voice proportional to beat word count)
-    const paletteColors = ["#1b2a4a", "#2c3e50", "#1e3a34", "#3d2c4a", "#2f3640", "#162447", "#1f4068", "#1b1b2f"];
+    // 2. Build local real media fixtures (textured 1920x1080 PNGs + moving 1920x1080 MP4s + real MP3 voice)
     const pngBuffers: Buffer[] = [];
-    for (let i = 0; i < paletteColors.length; i++) {
-      pngBuffers.push(await generateSyntheticPng(path.join(workDir, `img-${i}.png`), paletteColors[i]));
+    const mp4Buffers: Buffer[] = [];
+    for (let i = 0; i < 6; i++) {
+      pngBuffers.push(await generateSyntheticPng(path.join(workDir, `img-${i}.png`), i + 1));
+    }
+    for (let i = 0; i < 4; i++) {
+      mp4Buffers.push(await generateSyntheticMp4(path.join(workDir, `vid-${i}.mp4`), i + 1, 10));
     }
     const voiceBuffers = new Map<string, Buffer>();
     const script = documentary180sFixture();
@@ -205,13 +228,25 @@ async function main() {
       name: "fake-pexels-e2e",
       async fetchFootage(query) {
         counters.stock += 1;
-        const idx = counters.stock % pngBuffers.length;
-        return { url: `local://stock/${encodeURIComponent(query)}-${idx}.png`, mediaType: "image", mimeType: "image/png", extension: "png" };
+        const idx = counters.stock % mp4Buffers.length;
+        return { url: `local://stock/vid/${encodeURIComponent(query)}-${idx}.mp4`, mediaType: "video", mimeType: "video/mp4", extension: "mp4" };
+      },
+      async searchVideoCandidates(query, minDurationSec) {
+        counters.stock += 1;
+        return Array.from({ length: 4 }, (_, i) => ({
+          url: `local://stock/vid/${encodeURIComponent(query)}/${i}.mp4`,
+          sourceId: `e2e-vid-${query.slice(0, 20)}-${i}`,
+          description: query,
+          mediaType: "video" as const,
+          mimeType: "video/mp4",
+          extension: "mp4",
+          durationSeconds: Math.max(10, minDurationSec + 2),
+        }));
       },
       async searchImageCandidates(query) {
         counters.stock += 1;
         return Array.from({ length: 6 }, (_, i) => ({
-          url: `local://stock/${encodeURIComponent(query)}/${i}.png`,
+          url: `local://stock/img/${encodeURIComponent(query)}/${i}.png`,
           sourceId: `e2e-img-${query.slice(0, 20)}-${i}`,
           description: query,
           mediaType: "image" as const,
@@ -220,8 +255,11 @@ async function main() {
         }));
       },
       async downloadFootage(url) {
-        const idx = Math.abs([...url].reduce((h, c) => h + c.charCodeAt(0), 0)) % pngBuffers.length;
-        return pngBuffers[idx];
+        const idx = Math.abs([...url].reduce((h, c) => h + c.charCodeAt(0), 0));
+        if (url.includes("/vid/") || url.endsWith(".mp4")) {
+          return mp4Buffers[idx % mp4Buffers.length];
+        }
+        return pngBuffers[idx % pngBuffers.length];
       },
     };
 
