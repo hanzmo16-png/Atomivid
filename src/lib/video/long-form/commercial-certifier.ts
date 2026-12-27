@@ -26,7 +26,7 @@ export type CommercialGateRecord = {
   status: GateStatus;
   reason: string;
   /** Evidencia clave medida para este gate. */
-  evidence?: Record<string, string | number | boolean | null>;
+  evidence?: Record<string, string | number | boolean | null | undefined>;
 };
 
 export type CommercialCertificationInput = {
