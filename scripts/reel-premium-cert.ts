@@ -177,11 +177,21 @@ async function main() {
   }
 
   const service = createServiceClient();
-  if (existingRequestId) {
+  let resolvedRequestId = existingRequestId;
+  if (existingRequestId && existingRequestId.length < 36) {
+    const { data: recentRows } = await service
+      .from("video_requests")
+      .select("id")
+      .order("created_at", { ascending: false })
+      .limit(20);
+    const hit = (recentRows ?? []).find((r) => String(r.id).startsWith(existingRequestId));
+    if (hit) resolvedRequestId = String(hit.id);
+  }
+  if (resolvedRequestId) {
     const { data: reqCheck } = await service
       .from("video_requests")
-      .select("id,user_id,status,render_attempts,progress_stage,error_message,video_path,duration_seconds,reel_image_source,reel_recraft_style_id,provider_spend_cap_usd,script_json")
-      .eq("id", existingRequestId)
+      .select("id,user_id,status,render_attempts,progress_stage,error_message,video_path,duration_seconds,reel_voice_id,reel_image_source,reel_recraft_style_id,provider_spend_cap_usd,script_json")
+      .eq("id", resolvedRequestId)
       .maybeSingle();
     if (!reqCheck || reqCheck.status !== "completed" || !reqCheck.video_path) {
       if (execute && reqCheck && reqCheck.status !== "completed") {
@@ -255,10 +265,70 @@ async function main() {
         .limit(15);
       const { data: reqOps } = await service
         .from("pi_paid_operations")
-        .select("provider,method,status,reserved_usd,committed_usd,created_at")
-        .eq("project_id", existingRequestId)
-        .order("created_at", { ascending: false })
-        .limit(20);
+        .select("provider,method,status,reserved_usd,committed_usd,supply_reconciled,created_at")
+        .eq("project_id", resolvedRequestId)
+        .order("created_at", { ascending: true })
+        .limit(100);
+      const reqOpsRows = (reqOps ?? []).map((o) => ({
+        provider: o.provider,
+        method: o.method,
+        status: o.status,
+        reservedUsd: Number(o.reserved_usd ?? 0),
+        committedUsd: o.committed_usd === null ? null : Number(o.committed_usd),
+        reconciled: Boolean(o.supply_reconciled),
+      }));
+      const reqOpsCommittedUsd = Math.round(
+        reqOpsRows.reduce((sum, o) => sum + (o.reconciled ? 0 : (o.committedUsd ?? o.reservedUsd)), 0) * 10_000,
+      ) / 10_000;
+      const reqOpsReservedUsd = Math.round(
+        reqOpsRows.reduce((sum, o) => sum + o.reservedUsd, 0) * 10_000,
+      ) / 10_000;
+      let directorDiag: unknown = null;
+      if (reqCheck) {
+        const attempt = Math.max(1, Number(reqCheck.render_attempts ?? 1));
+        const dPath = `${resolvedRequestId}/attempt-${attempt}/director.json`;
+        const { data: dFile } = await service.storage.from("videos").download(dPath);
+        if (dFile) {
+          const parsed = JSON.parse(await dFile.text()) as {
+            ok?: boolean;
+            durationSeconds?: number;
+            blockers?: Array<{ code?: string; shotId?: string; detail?: string }>;
+            input?: {
+              segments?: Array<{ id?: string; start?: number; end?: number }>;
+              inventory?: Array<{ id?: string; kind?: string; motion?: string; license?: string; content?: { window?: { segmentId?: string; from?: number; to?: number } } }>;
+            };
+            plan?: {
+              shots?: Array<{ id?: string; segmentId?: string; start?: number; end?: number; asset?: { status?: string; assetId?: string } }>;
+            };
+          };
+          directorDiag = {
+            path: dPath,
+            ok: parsed.ok,
+            durationSeconds: parsed.durationSeconds,
+            blockers: (parsed.blockers ?? []).slice(0, 12),
+            segments: (parsed.input?.segments ?? []).map((s) => ({
+              id: s.id,
+              s: Math.round(Number(s.start ?? 0) * 100) / 100,
+              e: Math.round(Number(s.end ?? 0) * 100) / 100,
+              d: Math.round((Number(s.end ?? 0) - Number(s.start ?? 0)) * 100) / 100,
+            })),
+            shots: (parsed.plan?.shots ?? []).map((sh) => ({
+              id: sh.id,
+              seg: sh.segmentId,
+              d: Math.round((Number(sh.end ?? 0) - Number(sh.start ?? 0)) * 100) / 100,
+              st: sh.asset?.status,
+              a: sh.asset?.assetId,
+            })),
+            invCount: parsed.input?.inventory?.length ?? 0,
+            invTail: (parsed.input?.inventory ?? []).slice(-4).map((a) => ({
+              id: a.id,
+              k: a.kind,
+              l: a.license,
+              w: a.content?.window,
+            })),
+          };
+        }
+      }
       let elevenLive: unknown = null;
       const elKey = process.env.ELEVENLABS_API_KEY?.trim();
       if (elKey) {
@@ -300,6 +370,7 @@ async function main() {
               status: reqCheck.status,
               stage: reqCheck.progress_stage,
               error: reqCheck.error_message,
+              voiceId: reqCheck.reel_voice_id,
               imageSource: reqCheck.reel_image_source,
               styleId: reqCheck.reel_recraft_style_id,
               capUsd: reqCheck.provider_spend_cap_usd,
@@ -315,7 +386,10 @@ async function main() {
           ...x,
           project_id: String(x.project_id).slice(0, 8),
         })),
-        requestLedgerOps: reqOps ?? [],
+        reqOpsCommittedUsd,
+        reqOpsReservedUsd,
+        requestLedgerOps: reqOpsRows,
+        directorDiag,
       };
       await fs.writeFile(path.join(outDir, "supply-diag.json"), JSON.stringify(report, null, 2));
       console.log("[reel-supply-diag]", JSON.stringify(report, null, 2));
@@ -328,18 +402,40 @@ async function main() {
         })),
       }));
       safeAnnot("notice", "reel-supply-diag-snaps", JSON.stringify({
-        snaps: (snapshots as Array<{ provider: string; rows: Array<{ available: number; reserved: number; pending: number; reliability: string; status: string; checked_at: string }> }>).map((s) => ({
-          p: s.provider,
-          top: s.rows[0] ?? null,
-        })),
+        reqOpsCommittedUsd,
+        reqOpsReservedUsd,
+        reqOpsCount: reqOpsRows.length,
+        reqOpsByProvider: reqOpsRows.reduce<Record<string, { n: number; usd: number; st: string[] }>>((acc, o) => {
+          const k = `${o.provider}:${o.method}`;
+          const cur = acc[k] ?? { n: 0, usd: 0, st: [] };
+          cur.n += 1;
+          cur.usd = Math.round((cur.usd + (o.reconciled ? 0 : (o.committedUsd ?? o.reservedUsd))) * 10_000) / 10_000;
+          if (!cur.st.includes(o.status)) cur.st.push(o.status);
+          acc[k] = cur;
+          return acc;
+        }, {}),
         openCount: (openRes ?? []).length,
         openElevenChars: (openRes ?? []).filter((r) => r.provider === "elevenlabs").reduce((sum, r) => sum + Number(r.reserved_units ?? 0), 0),
         openRecraftUsd: (openRes ?? []).filter((r) => r.provider === "recraft").reduce((sum, r) => sum + Number(r.reserved_usd ?? 0), 0),
-        reqOpsCount: (reqOps ?? []).length,
       }));
+      if (directorDiag) {
+        const dd = directorDiag as { path?: string; ok?: boolean; durationSeconds?: number; blockers?: unknown[]; segments?: unknown[]; shots?: unknown[]; invCount?: number; invTail?: unknown[] };
+        safeAnnot("notice", "reel-director-blockers", JSON.stringify({
+          path: dd.path,
+          ok: dd.ok,
+          dur: dd.durationSeconds,
+          invCount: dd.invCount,
+          blockers: dd.blockers,
+        }));
+        safeAnnot("notice", "reel-director-layout", JSON.stringify({
+          segs: dd.segments,
+          shots: dd.shots,
+          invTail: dd.invTail,
+        }));
+      }
       return;
     }
-    const audit = await auditFinishedReel(service, existingRequestId, outDir);
+    const audit = await auditFinishedReel(service, resolvedRequestId, outDir);
     await fs.writeFile(path.join(outDir, "audit.json"), JSON.stringify(audit, null, 2));
     safeAnnot("notice", "reel-cert-audit", JSON.stringify({
       id: audit.requestId.slice(0, 8), bytes: audit.bytes, att: audit.attestationMatches,
