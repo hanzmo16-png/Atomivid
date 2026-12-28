@@ -124,17 +124,57 @@ async function auditFinishedReel(
     realOps.reduce((sum, o) => sum + (o.reconciled ? 0 : (o.committedUsd ?? o.reservedUsd)), 0) * 10_000,
   ) / 10_000;
 
+  const { data: reqMeta } = await service
+    .from("video_requests")
+    .select("script_json,topic,style,language")
+    .eq("id", requestId)
+    .single();
+  const scriptSegments = Array.isArray((reqMeta?.script_json as { segments?: unknown[] } | null)?.segments)
+    ? (reqMeta!.script_json as { segments: Array<{ text?: string; visualQuery?: string; visualConcepts?: string[]; energy?: string }> }).segments
+    : [];
+
   const { data: directorFile } = await service.storage
     .from("videos")
     .download(`${requestId}/attempt-${req.render_attempts}/director.json`);
   let directorSummary: unknown = null;
+  let captionsSummary: unknown = null;
   if (directorFile) {
-    const parsed = JSON.parse(await directorFile.text()) as { ok?: boolean; storyboardSource?: string; applied?: unknown[]; blockers?: unknown[] };
+    const parsed = JSON.parse(await directorFile.text()) as {
+      ok?: boolean;
+      storyboardSource?: string;
+      applied?: Array<{ shotId?: string; recipeId?: string; anchorText?: string; applied?: { motion?: string; transitionIn?: string; transitionOut?: string; startSeconds?: number; endSeconds?: number } }>;
+      blockers?: unknown[];
+      props?: {
+        durationSeconds?: number;
+        captions?: Array<{ text?: string; startSeconds?: number; endSeconds?: number; emphasisWords?: string[] }>;
+        scenes?: Array<{ mediaType?: string; startSeconds?: number; endSeconds?: number; direction?: { motion?: string; label?: string } }>;
+      };
+    };
+    const caps = parsed.props?.captions ?? [];
     directorSummary = {
       ok: parsed.ok,
       storyboardSource: parsed.storyboardSource,
       shotCount: parsed.applied?.length ?? 0,
       blockers: parsed.blockers ?? [],
+      shots: (parsed.applied ?? []).map((a) => ({
+        id: a.shotId,
+        recipe: a.recipeId,
+        motion: a.applied?.motion,
+        in: a.applied?.transitionIn,
+        out: a.applied?.transitionOut,
+        s: a.applied?.startSeconds,
+        e: a.applied?.endSeconds,
+      })),
+    };
+    captionsSummary = {
+      count: caps.length,
+      lastEnd: caps.at(-1)?.endSeconds ?? null,
+      videoDuration: parsed.props?.durationSeconds ?? null,
+      captions: caps.map((c) => ({
+        s: Math.round(Number(c.startSeconds ?? 0) * 100) / 100,
+        e: Math.round(Number(c.endSeconds ?? 0) * 100) / 100,
+        t: c.text,
+      })),
     };
   }
 
@@ -149,6 +189,8 @@ async function auditFinishedReel(
     loudness,
     probe,
     directorSummary,
+    captionsSummary,
+    scriptSegments,
     voiceId: req.reel_voice_id,
     imageSource: req.reel_image_source,
     spendCapUsd: Number(req.provider_spend_cap_usd),
@@ -157,7 +199,7 @@ async function auditFinishedReel(
     withinTarget: totalCommittedUsd <= TARGET_COST_USD,
     totalCommittedUsd,
     operations: realOps,
-    economics: evaluateReelEconomics({ observedElevenLabsUsdPer1kChars: 0.2 }),
+    economics: evaluateReelEconomics({ observedElevenLabsUsdPer1kChars: 0.4055 }),
   };
 }
 
@@ -453,7 +495,16 @@ async function main() {
       fastStart: audit.mp4Structure.fastStart, lufs: audit.loudness.integratedLufs, tp: audit.loudness.truePeakDbtp,
       usd: audit.totalCommittedUsd, withinCap: audit.withinCap, withinTarget: audit.withinTarget,
       hasUrl: Boolean(audit.signedDownloadUrl),
+      storyboardSource: (audit.directorSummary as { storyboardSource?: string } | null)?.storyboardSource ?? null,
     }));
+    safeAnnot("notice", "reel-script-text", JSON.stringify(audit.scriptSegments.map((s, i) => ({ i, t: s.text }))));
+    safeAnnot("notice", "reel-script-visuals", JSON.stringify(audit.scriptSegments.map((s, i) => ({ i, q: s.visualQuery }))));
+    safeAnnot("notice", "reel-ops-detail", JSON.stringify(audit.operations.filter((o) => o.provider === "elevenlabs" || o.status !== "COMMITTED").map((o) => ({ p: o.provider, m: o.method, st: o.status, r: o.reservedUsd, c: o.committedUsd, rec: o.reconciled }))));
+    const capSum = audit.captionsSummary as { count?: number; lastEnd?: number; videoDuration?: number; captions?: Array<{ s: number; e: number; t?: string }> } | null;
+    if (capSum) {
+      const hit = (capSum.captions ?? []).filter((c) => /bols|colaps/i.test(c.t ?? ""));
+      safeAnnot("notice", "reel-captions-tail", JSON.stringify({ count: capSum.count, lastEnd: capSum.lastEnd, dur: capSum.videoDuration, hit, tail: (capSum.captions ?? []).slice(-3) }));
+    }
     console.log(JSON.stringify({ mode: "audit-existing", ...audit, signedDownloadUrl: "[written-to-artifact-only]" }, null, 2));
     return;
   }
