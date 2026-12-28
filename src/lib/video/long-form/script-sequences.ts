@@ -41,10 +41,27 @@ const sentence = (text: string) => (text.split(/(?<=[.!?…])\s+/)[0] ?? text).t
  */
 export const SHOT_DENSITY_MAX_SEC: Record<"economical" | "balanced" | "cinematic", number> = { economical: 20, balanced: 14, cinematic: 8 };
 const FRAMINGS: Record<string, { scale: "WIDE" | "MEDIUM"; framing: string }[]> = {
-  ANCHOR: [{ scale: "MEDIUM", framing: "medium shot, three-quarter angle, same person and costume" }, { scale: "WIDE", framing: "wide shot placing the same person in the setting" }, { scale: "MEDIUM", framing: "low-angle medium close-up, same person, dramatic light" }, { scale: "WIDE", framing: "over-the-shoulder view from behind the same person" }],
-  CONTEXT: [{ scale: "MEDIUM", framing: "closer view of the same place, different angle" }, { scale: "WIDE", framing: "high aerial perspective of the same place" }, { scale: "MEDIUM", framing: "ground-level perspective, foreground texture" }, { scale: "WIDE", framing: "reverse angle of the same place" }],
-  ATMOSPHERE: [{ scale: "MEDIUM", framing: "closer, slower detail of the same mood" }, { scale: "WIDE", framing: "wider view of the same atmosphere" }, { scale: "MEDIUM", framing: "shallow depth of field, same elements" }],
-  EVIDENCE: [{ scale: "MEDIUM", framing: "closer view of the same record, different angle, no new text" }, { scale: "WIDE", framing: "the same record in its archive setting" }],
+  ANCHOR: [
+    { scale: "MEDIUM", framing: "medium three-quarter shot, side-lit natural key, same person and costume" },
+    { scale: "WIDE", framing: "wide environmental frame placing the same person in deep perspective" },
+    { scale: "MEDIUM", framing: "low-angle medium close-up, dramatic rim light, shallow depth of field" },
+    { scale: "WIDE", framing: "over-the-shoulder reverse frame with foreground depth, same setting" },
+  ],
+  CONTEXT: [
+    { scale: "MEDIUM", framing: "distinct side-angle detail of the environment, textured foreground, natural light" },
+    { scale: "WIDE", framing: "high aerial topographic vista showing surrounding terrain and scale" },
+    { scale: "MEDIUM", framing: "low ground-level tracking perspective, leading lines and depth" },
+    { scale: "WIDE", framing: "opposite reverse angle during golden or blue-hour atmosphere" },
+  ],
+  ATMOSPHERE: [
+    { scale: "MEDIUM", framing: "macro tactile texture study with selective focus and shifted light direction" },
+    { scale: "WIDE", framing: "expansive silhouette composition with layered atmospheric depth" },
+    { scale: "MEDIUM", framing: "intimate foreground-framed composition, cool-warm color contrast" },
+  ],
+  EVIDENCE: [
+    { scale: "MEDIUM", framing: "raking-light oblique angle of the same record, crisp surface detail, no new text" },
+    { scale: "WIDE", framing: "archival desk and surrounding context frame of the same record" },
+  ],
 };
 const MIN_SUB_WORDS = 8;
 type Slot = RoleSlot;

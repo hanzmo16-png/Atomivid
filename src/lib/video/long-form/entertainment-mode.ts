@@ -417,14 +417,14 @@ export function evaluateCreativeCommercialGate(input: CreativeCommercialGateInpu
     blockers.push(`Cadencia de curiosidad baja (${curiosityEventsPerMinute.toFixed(2)} giros/preguntas por min; objetivo ~1–2 por min).`);
   }
 
-  // 3. Originalidad y pertinencia visual (evitar tarjetas excesivas y repeticiones)
-  const origPass = uniqueAssetRatio >= 0.85 && cardShare <= ENTERTAINMENT_MODE_TARGETS.maxCardShare;
+  // 3. Originalidad y pertinencia visual (evitar tarjetas excesivas y repeticiones; mín. 90%, objetivo 95%)
+  const origPass = uniqueAssetRatio >= 0.90 && cardShare <= ENTERTAINMENT_MODE_TARGETS.maxCardShare;
   const origScore = Math.round(Math.min(100, uniqueAssetRatio * 100 - Math.max(0, cardShare - 0.03) * 400));
   if (cardShare > ENTERTAINMENT_MODE_TARGETS.maxCardShare) {
     blockers.push(`Exceso de tarjetas de texto (${(cardShare * 100).toFixed(1)}% > ${(ENTERTAINMENT_MODE_TARGETS.maxCardShare * 100).toFixed(0)}%).`);
   }
-  if (uniqueAssetRatio < 0.85) {
-    blockers.push(`Repetición visual excesiva (ratio de unicidad ${(uniqueAssetRatio * 100).toFixed(1)}% < 85%).`);
+  if (uniqueAssetRatio < 0.90) {
+    blockers.push(`Repetición visual excesiva (ratio de unicidad ${(uniqueAssetRatio * 100).toFixed(1)}% < 90% mínimo; objetivo 95%).`);
   }
 
   // 4. Movimiento audiovisual efectivo (SOLO TRUE_MOTION — jamás Ken Burns)

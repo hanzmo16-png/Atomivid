@@ -149,18 +149,25 @@ export const NICHE_PROFILES: Record<DocumentaryNiche, NicheProfile> = {
         "Distinguish empirical observation from theoretical speculation (e.g., dark matter, multiverse, quantum gravity); cite real missions and numbers without exaggerating.",
     },
     cinematography: {
-      lighting: "high-contrast deep-space rim light, volumetric cosmic glow, crisp observatory twilight and clean laboratory key lighting",
+      lighting: "high-contrast deep-space rim light, volumetric cosmic glow, crisp blue-hour atmospheric light and clean laboratory key lighting",
       palette: "deep obsidian void, sapphire cobalt, nebula amber, silver starlight, subtle teal accents",
       lensAndDepth: "wide-angle cinema optics for cosmic scale, macro optics for physical phenomena, deep focus with crisp highlights",
       composition: "monumental scale contrast, astronomical symmetry, clean framing with deep dark skies and luminous focal points",
       cadence: "contemplative",
       harmonyLook: { contrast: 1.07, saturation: 1.03, vignette: 0.22 },
-      preferredMotifs: ["deep-space cosmic structures", "radio telescopes and observatories under night sky", "precision physics laboratories", "light refraction and gravitational scale imagery"],
+      preferredMotifs: [
+        "extreme Earth analogs (hydrothermal vents, salt flats, polar ice, desert craters)",
+        "precision physics laboratories, optical benches and cleanroom instruments",
+        "microscopic biology, cellular structures and extremophile ecosystems",
+        "archival scientific charts, planetary topography and light-refraction macro studies",
+        "deep-space cosmic structures with varied scale and composition",
+      ],
       negativeConstraints: [
         "sci-fi spaceships or aliens",
         "cheesy glowing holographic UI text",
         "stock people pointing at fake floating equations",
         "cartoon planets",
+        "repetitive radio telescope dishes when not explicitly narrated",
       ],
     },
     music: {
@@ -602,6 +609,16 @@ export function buildNichePhotographyPrompt(input: {
   place?: string;
   era?: string;
   isContinuation?: boolean;
+  /** Objetos/conceptos específicos ya usados o saturados en el documental (memoria negativa dinámica). */
+  avoidObjects?: string[];
+  /** Encuadre de la escena previa para forzar alternancia compositiva. */
+  lastFraming?: string;
+  /** Iluminación previa para variar atmósfera y profundidad. */
+  lastLighting?: string;
+  /** Momento del día opcional (ej. blue hour, overcast midday, golden dusk). */
+  timeOfDay?: string;
+  /** Modalidad artística (recreación fotorrealista, archivo, infografía, etc.). */
+  visualModality?: string;
 }): string {
   const intent = input.visualIntent.replace(/\s+/g, " ").trim();
   const framing = input.role
@@ -611,19 +628,31 @@ export function buildNichePhotographyPrompt(input: {
       : "cinematic 16:9 documentary composition";
   const toneKey = (input.emotionalTone ?? "").trim().toLowerCase();
   const toneCue = TONE_LIGHTING_CUES[toneKey];
-  const settingParts = [input.place?.trim(), input.era?.trim() ? `during ${input.era.trim()}` : ""].filter(Boolean);
+  const settingParts = [input.place?.trim(), input.era?.trim() ? `during ${input.era.trim()}` : "", input.timeOfDay?.trim()].filter(Boolean);
   const settingClause = settingParts.length > 0 ? `Setting: ${settingParts.join(", ")} (historically and physically plausible recreation).` : "";
   const continuityClause = input.isContinuation
     ? "Maintain visual continuity in palette, lighting, and environment with the preceding shot while offering a distinct camera angle."
     : "";
-  const avoidList = ["text", "captions", "subtitles", "logos", "watermarks", ...input.bible.negativeConstraints.slice(0, 4)];
+  const variationParts = [
+    input.lastFraming ? `use a distinctly different camera framing than "${input.lastFraming}"` : "",
+    input.lastLighting ? `shift lighting mood relative to "${input.lastLighting}"` : "",
+  ].filter(Boolean);
+  const variationClause = variationParts.length > 0 ? `Visual variety: ${variationParts.join("; ")}.` : "";
+  const modalityLead = input.visualModality === "documentary_archive"
+    ? "Authentic documentary archival photograph feel"
+    : input.visualModality === "infographic_diagram"
+      ? "Clean editorial scientific illustration still"
+      : "Photorealistic feature documentary still";
+  const dynamicAvoid = (input.avoidObjects ?? []).map((t) => t.trim()).filter(Boolean).slice(0, 4);
+  const avoidList = [...new Set(["text", "captions", "subtitles", "logos", "watermarks", ...input.bible.negativeConstraints.slice(0, 5), ...dynamicAvoid])];
 
   return [
-    `Photorealistic feature documentary still, ${framing}: ${intent}.`,
+    `${modalityLead}, ${framing}: ${intent}.`,
     settingClause,
-    `Cinematography: ${input.bible.lensAndDepth}; ${input.bible.composition}.`,
+    `Cinematography: ${input.bible.lensAndDepth}; ${input.bible.composition}; authentic lens optics and natural surface grain.`,
     `Lighting & Palette: ${toneCue ? `${toneCue}; ` : ""}${input.bible.lighting}; cohesive palette of ${input.bible.palette}.`,
     continuityClause,
+    variationClause,
     `Strictly no ${avoidList.join(", ")}.`,
   ]
     .filter(Boolean)

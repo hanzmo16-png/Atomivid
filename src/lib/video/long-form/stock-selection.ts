@@ -29,6 +29,7 @@ import {
   type StockVideoQualityConstraints,
   type StockVideoQualityResult,
 } from "./stock-quality";
+import { diversifyStockQueries, type DocumentConceptTracker } from "./visual-uniqueness-guard";
 
 const EN_STOPWORDS = new Set(
   "a an the of and or to in on at by for with from into over under near is are was were be been being this that these those it its as up down out off some many few more most very large small big little old new".split(
@@ -456,6 +457,8 @@ export type StockSelectionDeps = {
     reason?: string;
     visionReview?: import("./durable-shot-assets").AssetSelectionTrace["visionReview"];
   }>;
+  /** Memoria global de conceptos específicos (anti-cliché: ej. tope de radiotelescopios/antenas). */
+  conceptTracker?: DocumentConceptTracker;
 };
 
 /** Luminancia de los fotogramas muestreados (0 = negro, 1 = blanco) y su desviación típica (0 = imagen plana). */
@@ -598,7 +601,14 @@ export async function searchCandidatesStrict(provider: FootageProvider, query: s
 }
 
 export async function selectStockForShot(
-  input: { shotId: string; visual: BeatVisual; preferVideo: boolean; minDurationSec: number },
+  input: {
+    shotId: string;
+    visual: BeatVisual;
+    preferVideo: boolean;
+    minDurationSec: number;
+    narrationText?: string;
+    variantIndex?: number;
+  },
   deps: StockSelectionDeps,
 ): Promise<StockSelection | StockGap> {
   if (requiresIdentity(input.visual) && !input.visual.identity) {
@@ -609,7 +619,11 @@ export async function selectStockForShot(
   if (requiresEvidence(input.visual) && !input.visual.evidence) {
     return { status: "gap", reason: "PLANNING_FAILURE: escena EVIDENCE sin proposición declarada, no se busca material", queries: [], candidatesConsidered: 0, rejected: [] };
   }
-  const queries = selectionQueries(input.visual);
+  const baseQueries = selectionQueries(input.visual);
+  const queries =
+    input.variantIndex !== undefined && !input.visual.identity && input.visual.beatClass !== "TRANSITION" && baseQueries.length > 0
+      ? [...new Set([...diversifyStockQueries(baseQueries[0], input.variantIndex, baseQueries.slice(1)), ...baseQueries])]
+      : baseQueries;
   const identify = deps.identify ?? contentIdentity;
   const maxDownloads = deps.maxDownloads ?? 6;
   const rejected: RejectedCandidate[] = [];
@@ -642,6 +656,18 @@ export async function selectStockForShot(
           continue;
         }
         reuse = { of: refDup.shotId, justification: verifiedReuse };
+      }
+      // Control de saturación de conceptos específicos (ej. antenas/radiotelescopios).
+      // Nunca bloquea identidades ni evidencias verificadas, y permite dispensa cuando la narración lo nombra.
+      if (deps.conceptTracker && !identity.link && !evidence.link) {
+        const conceptCheck = deps.conceptTracker.checkCandidate(
+          [candidate.description, query].filter(Boolean).join(" "),
+          input.narrationText ?? input.visual.quote,
+        );
+        if (!conceptCheck.allowed) {
+          rejected.push({ sourceId: reference.sourceId, query, reason: `CONCEPT_SATURATED: ${conceptCheck.message}` });
+          continue;
+        }
       }
       if (downloads >= maxDownloads) {
         rejected.push({ sourceId: reference.sourceId, query, reason: "tope de descargas por escena alcanzado" });
@@ -698,6 +724,13 @@ export async function selectStockForShot(
           continue;
         }
         visionReview = px.visionReview;
+      }
+      if (deps.conceptTracker) {
+        deps.conceptTracker.record({
+          sceneId: input.shotId,
+          text: [candidate.description, query].filter(Boolean).join(" "),
+          modality: identity.link || evidence.link ? "documentary_archive" : "cinematic_footage",
+        });
       }
       return {
         status: "selected",

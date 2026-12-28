@@ -220,6 +220,10 @@ export type ShotExecutionDeps = {
    * Default false para conservar replays/planes legacy.
    */
   preferVideoForStock?: boolean;
+  /** Memoria global de conceptos específicos y rotación de cámara/luz (anti-cliché). */
+  conceptTracker?: import("./visual-uniqueness-guard").DocumentConceptTracker;
+  /** Índice secuencial de la escena para rotar consultas de stock diversificadas. */
+  shotIndex?: number;
 };
 
 /** Qué recurso ocupa la escena y por qué (insumo del informe previo al render). */
@@ -444,11 +448,19 @@ async function resolveStockAnchored(shot: AllocatedShot, deps: ShotExecutionDeps
   if (!deps.registry) throw new Error("visualPipeline anchored_v1 requiere un DocumentAssetRegistry");
   const outcome = await selectStockForShot(
     // Margen: el corte puede desplazarse hasta ±0.6 s al alinearse con la voz y un fundido añade cola.
-    { shotId: shot.id, visual, preferVideo, minDurationSec: shot.durationSec + STOCK_CLIP_MARGIN_SEC },
+    {
+      shotId: shot.id,
+      visual,
+      preferVideo,
+      minDurationSec: shot.durationSec + STOCK_CLIP_MARGIN_SEC,
+      narrationText: shot.captionText || visual.quote,
+      variantIndex: deps.shotIndex,
+    },
     {
       footageProvider: deps.verifiedAssets ? deps.verifiedAssets.providerFor(visual, deps.footageProvider) : deps.footageProvider,
       registry: deps.registry,
       identify: deps.identify,
+      conceptTracker: deps.conceptTracker,
       verifyEntityLink: deps.verifiedAssets?.verifyEntityLink ?? deps.verifyEntityLink,
       verifyEvidenceLink: deps.verifiedAssets?.verifyEvidenceLink ?? deps.verifyEvidenceLink,
       ...(deps.verifiedAssets ? { verifyContent: deps.verifiedAssets.verifyContent } : {}),
@@ -522,10 +534,11 @@ async function resolveStockAnchored(shot: AllocatedShot, deps: ShotExecutionDeps
   };
 }
 
-/** Prompt de imagen IA con dirección de fotografía de la Biblia Visual V6 + lugar/época anclados (recreación, nunca "foto histórica"). */
-function aiImagePromptFor(shot: AllocatedShot, deps?: Pick<ShotExecutionDeps, "visualBible" | "beatEmotionalTone">): string {
+/** Prompt de imagen IA con dirección de fotografía de la Biblia Visual V6 + lugar/época anclados + memoria negativa dinámica. */
+function aiImagePromptFor(shot: AllocatedShot, deps?: Pick<ShotExecutionDeps, "visualBible" | "beatEmotionalTone" | "conceptTracker">): string {
   const v = shot.anchoredVisual;
   if (deps?.visualBible) {
+    const prevCam = deps.conceptTracker?.getLastCameraContext();
     return buildNichePhotographyPrompt({
       visualIntent: shot.visualIntent,
       bible: deps.visualBible,
@@ -535,6 +548,10 @@ function aiImagePromptFor(shot: AllocatedShot, deps?: Pick<ShotExecutionDeps, "v
       place: v?.place,
       era: v?.era,
       isContinuation: Boolean((v as { subShot?: unknown } | undefined)?.subShot),
+      avoidObjects: deps.conceptTracker?.avoidPromptTerms(),
+      lastFraming: prevCam?.framing,
+      lastLighting: prevCam?.lighting,
+      visualModality: shot.sequenceSlot?.role === "EVIDENCE" ? "documentary_archive" : "ai_recreation",
     });
   }
   const context = v ? [v.place && `in ${v.place}`, v.era && `during ${v.era}`].filter(Boolean).join(", ") : "";

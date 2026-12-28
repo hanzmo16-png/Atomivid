@@ -67,6 +67,7 @@ import { wrapDurableVideoProvider } from "./ai-video-durable-provider";
 import { emptyAiVideoLedgerState } from "./ai-video-cost-guard";
 import { loadProductionCachedBeatNarration, synthesizeBeatNarrationProductionCached } from "./production-tts-cache";
 import { personActionIndex, visualsForBeat } from "./visual-intents";
+import { DocumentConceptTracker } from "./visual-uniqueness-guard";
 import {
   allocateShotTypes,
   executionAllocation,
@@ -722,6 +723,7 @@ export async function generateLongFormVideoFromScript({
   // vigentes de intentos anteriores (nunca curaduría revocada/alterada ni óvalos V1 por reemplazar).
   const priorTextDeviations = new Set(budget.snapshot().deviations.filter((d) => d.executed === "text").map((d) => d.shotId));
   const registry = anchored ? new DocumentAssetRegistry() : undefined;
+  const conceptTracker = anchored ? new DocumentConceptTracker({ totalPlannedScenes: allocated.shots.length }) : undefined;
   if (registry) {
     for (let i = 0; i < allocated.shots.length; i += 10) {
       await Promise.all(
@@ -732,6 +734,11 @@ export async function generateLongFormVideoFromScript({
             if (kind === "stock" && !isCachedStockStillValid(record, shot.anchoredVisual, verifiedAssets)) continue;
             if (kind === "ai_image" && !isCachedAiImageStillValid(record, shot.id, gapFillBudget)) continue;
             registry.register(shot.id, record.identity);
+            conceptTracker?.record({
+              sceneId: shot.id,
+              text: [shot.visualIntent, record.selection?.candidateDescription].filter(Boolean).join(" "),
+              modality: kind === "stock" ? "cinematic_footage" : "ai_recreation",
+            });
           }
         }),
       );
@@ -787,6 +794,8 @@ export async function generateLongFormVideoFromScript({
         replayOnly,
         visualPipeline: anchored ? "anchored_v1" : undefined,
         registry,
+        conceptTracker,
+        shotIndex: index,
         identify: runtime.identify,
         verifiedAssets,
         ...(visualBible ? { visualBible, beatEmotionalTone } : {}),
@@ -1245,6 +1254,13 @@ export async function generateLongFormVideoFromScript({
     console.info(
       `[atomivid:long-form:produce] ${requestId} — gate creativo pre-render: ${creativeGate.verdict} (TRUE_MOTION=${(creativeGate.metrics.trueMotionShare * 100).toFixed(1)}%, apertura=${(creativeGate.metrics.openingTrueMotionShare * 100).toFixed(1)}%, musicDb=${creativeGate.metrics.effectiveMusicDbUnderVoice ?? "n/a"}dB, pistas=${creativeGate.metrics.distinctMusicTrackCount ?? 0})`,
     );
+    if (conceptTracker) {
+      const cr = conceptTracker.report();
+      const top = cr.topConcepts[0];
+      console.info(
+        `[atomivid:long-form:produce] ${requestId} — diversidad conceptual: distintos=${cr.distinctConcepts}, top=${top ? `${top.concept}:${top.count}(${(top.share * 100).toFixed(1)}%)` : "ninguno"}, consecutivos=${cr.consecutiveConceptRepeats.length}, excesos=${cr.quotaViolations.length}`,
+      );
+    }
   }
 
   storageBytes += timeline.audioBuffer.byteLength;
