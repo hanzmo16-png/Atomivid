@@ -180,10 +180,51 @@ async function main() {
   if (existingRequestId) {
     const { data: reqCheck } = await service
       .from("video_requests")
-      .select("id,status,progress_stage,error_message,video_path,duration_seconds,reel_image_source,reel_recraft_style_id,provider_spend_cap_usd,script_json")
+      .select("id,user_id,status,render_attempts,progress_stage,error_message,video_path,duration_seconds,reel_image_source,reel_recraft_style_id,provider_spend_cap_usd,script_json")
       .eq("id", existingRequestId)
       .maybeSingle();
     if (!reqCheck || reqCheck.status !== "completed" || !reqCheck.video_path) {
+      if (execute && reqCheck && reqCheck.status !== "completed") {
+        const owner = await resolveOwnerUser(service);
+        if (String(reqCheck.user_id) !== owner.id) throw new Error("RESUME_OWNERSHIP_CONFLICT");
+        if (reqCheck.reel_image_source === "recraft" && !recraftAllowedFor(owner)) throw new Error("RECRAFT_NOT_ALLOWED");
+        if (!directorRenderAllowed(owner, { mode: "visual", recorded_audio_path: null })) throw new Error("DIRECTOR_NOT_ALLOWED");
+        const attempt = Math.max(1, Number(reqCheck.render_attempts ?? 1));
+        console.log("[reel-cert:resume]", JSON.stringify({ id: reqCheck.id, attempt, imageSource: reqCheck.reel_image_source, styleId: reqCheck.reel_recraft_style_id, capUsd: reqCheck.provider_spend_cap_usd }));
+        const startedAt = Date.now();
+        await runRenderJob(reqCheck.id, attempt);
+        const elapsedSec = Math.round((Date.now() - startedAt) / 100) / 10;
+        const audit = {
+          ...(await auditFinishedReel(service, reqCheck.id, outDir)),
+          resumedExisting: true,
+          elapsedSeconds: elapsedSec,
+        };
+        await fs.writeFile(path.join(outDir, "audit.json"), JSON.stringify(audit, null, 2));
+        const vStream = audit.probe.streams?.find((s) => s.codec_type === "video");
+        const aStream = audit.probe.streams?.find((s) => s.codec_type === "audio");
+        safeAnnot("notice", "reel-cert-complete", JSON.stringify({
+          id: reqCheck.id.slice(0, 8),
+          resumed: true,
+          elapsedSec,
+          bytes: audit.bytes,
+          att: audit.attestationMatches,
+          res: `${vStream?.width}x${vStream?.height}`,
+          fps: vStream?.avg_frame_rate,
+          vCodec: vStream?.codec_name,
+          aCodec: aStream?.codec_name,
+          sr: aStream?.sample_rate,
+          dur: audit.probe.format?.duration,
+          fastStart: audit.mp4Structure.fastStart,
+          lufs: audit.loudness.integratedLufs,
+          tp: audit.loudness.truePeakDbtp,
+          usd: audit.totalCommittedUsd,
+          withinCap: audit.withinCap,
+          withinTarget: audit.withinTarget,
+          hasUrl: Boolean(audit.signedDownloadUrl),
+        }));
+        console.log(JSON.stringify({ mode: "resume-complete", ...audit, signedDownloadUrl: "[written-to-artifact-only]" }, null, 2));
+        return;
+      }
       const policies: unknown[] = [];
       const snapshots: unknown[] = [];
       const states: unknown[] = [];
