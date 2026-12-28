@@ -631,7 +631,14 @@ async function main() {
     }));
     safeAnnot("notice", "reel-script-text", JSON.stringify(audit.scriptSegments.map((s, i) => ({ i, t: s.text }))));
     safeAnnot("notice", "reel-script-visuals", JSON.stringify(audit.scriptSegments.map((s, i) => ({ i, q: s.visualQuery }))));
-    safeAnnot("notice", "reel-ops-detail", JSON.stringify(audit.operations.filter((o) => o.provider === "elevenlabs" || o.status !== "COMMITTED").map((o) => ({ p: o.provider, m: o.method, st: o.status, r: o.reservedUsd, c: o.committedUsd, rec: o.reconciled }))));
+    safeAnnot("notice", "reel-ops-detail", JSON.stringify(audit.operations.map((o) => ({ p: o.provider, m: o.method, st: o.status, r: o.reservedUsd, c: o.committedUsd }))));
+    const vis = audit.visionAudit as { visualEffective?: string; model?: string; overallScore?: number; visualDiversityScore?: number; approved?: boolean; summary?: string; scenes?: Array<{ sceneIndex: number; correspondenceScore: number; cinematicScore: number; anatomyPhysicsOk: boolean; verticalCompositionOk: boolean; unwantedTextOrArtifacts: boolean; skyHorizonRepetitionRisk: boolean; observedSubject: string }> } | null;
+    if (vis) {
+      safeAnnot("notice", "reel-vision-summary", JSON.stringify({ eff: vis.visualEffective, model: vis.model, overall: vis.overallScore, div: vis.visualDiversityScore, ok: vis.approved, summary: vis.summary }));
+      if (vis.scenes?.length) {
+        safeAnnot("notice", "reel-vision-scenes", JSON.stringify(vis.scenes.map((s) => ({ i: s.sceneIndex, c: s.correspondenceScore, q: s.cinematicScore, an: s.anatomyPhysicsOk, v: s.verticalCompositionOk, tx: s.unwantedTextOrArtifacts, sky: s.skyHorizonRepetitionRisk, sub: s.observedSubject.slice(0, 42) }))));
+      }
+    }
     const capSum = audit.captionsSummary as { count?: number; lastEnd?: number; videoDuration?: number; captions?: Array<{ s: number; e: number; t?: string }> } | null;
     if (capSum) {
       const hit = (capSum.captions ?? []).filter((c) => /bols|colaps/i.test(c.t ?? ""));

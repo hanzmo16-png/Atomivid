@@ -55,7 +55,7 @@ export async function auditImagesWithGeminiVision(
   if (!apiKey) {
     throw new Error("GEMINI_API_KEY ausente para evaluación visual multimodal.");
   }
-  const model = opts.model ?? (process.env.GEMINI_SCRIPT_MODEL?.trim() || "gemini-2.5-flash");
+  const model = opts.model ?? (process.env.GEMINI_SCRIPT_MODEL?.trim() || "gemini-3.5-flash-lite");
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
   const parts: Array<Record<string, unknown>> = [
