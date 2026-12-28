@@ -77,13 +77,14 @@ function buildUserPrompt(input: {
   sourceText?: string;
   correction?: string;
 }): string {
+  const perSceneWords = Math.max(8, Math.round(input.targetWords / Math.max(1, input.sceneCount)));
   const lines = [
     `Idioma de narración y título: ${LANGUAGE_NAME[input.language]}.`,
     `Tema: ${input.topic}`,
     `Estilo visual: ${input.style}`,
     `Duración objetivo: ${input.durationSeconds} segundos.`,
-    `Cantidad EXACTA de palabras habladas (sumando todos los 'text'): ${input.targetWords} palabras (tolerancia máxima ±10%).`,
-    `Número sugerido de escenas dinámicas: ${input.sceneCount} escenas (entre ${Math.max(4, input.sceneCount - 1)} y ${input.sceneCount + 2}, sin cortes lentos > 5 s).`,
+    `Cantidad EXACTA de palabras habladas (sumando todos los 'text'): ${input.targetWords} palabras (tolerancia máxima ±10%, es decir ${Math.floor(input.targetWords * 0.9)}–${Math.ceil(input.targetWords * 1.1)} palabras).`,
+    `Número sugerido de escenas dinámicas: ${input.sceneCount} escenas (~${perSceneWords} palabras por escena, frases cortas y contundentes, sin cortes lentos > 5 s).`,
   ];
   if (input.sourceText?.trim()) {
     lines.push(`Texto base del cliente para adaptar fielmente:\n${input.sourceText.trim()}`);
@@ -102,17 +103,17 @@ export const geminiScriptProvider: ScriptProvider = {
     const targetWords = targetWordsFor(input.durationSeconds);
     const minWords = Math.floor(targetWords * 0.9);
     const maxWords = Math.ceil(targetWords * 1.1);
-    const sceneCount = Math.max(5, Math.min(10, Math.round(input.durationSeconds / 3.8)));
+    const sceneCount = Math.max(5, Math.min(10, Math.round(input.durationSeconds / 4.2)));
     const send = createGeminiScriptSender({ timeoutMs: 60_000 });
 
     let lastScript: GeneratedScript | null = null;
     let lastStopReason: "end_turn" | "max_tokens" | null = null;
     let correction: string | undefined;
 
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < 3; attempt++) {
       const result = await send({
         max_tokens: 2048,
-        temperature: 0.7,
+        temperature: attempt === 0 ? 0.65 : 0.4,
         responseMimeType: "application/json",
         system: buildSystemPrompt(),
         messages: [
@@ -152,7 +153,11 @@ export const geminiScriptProvider: ScriptProvider = {
       if (words >= minWords && words <= maxWords) {
         return requireScriptOutput({ stop_reason: result.stop_reason, parsed_output: script });
       }
-      correction = `El intento anterior tuvo ${words} palabras. Debe tener entre ${minWords} y ${maxWords} palabras exactas (objetivo ${targetWords}).`;
+      const delta = words - targetWords;
+      correction =
+        delta > 0
+          ? `El intento anterior tuvo ${words} palabras (EXCESO de ${delta}). RECORTA al menos ${delta} palabras para quedar exactamente entre ${minWords} y ${maxWords} palabras (objetivo ${targetWords}). Cuenta cada palabra antes de responder.`
+          : `El intento anterior tuvo ${words} palabras (FALTAN ${Math.abs(delta)}). AÑADE ${Math.abs(delta)} palabras para quedar exactamente entre ${minWords} y ${maxWords} palabras (objetivo ${targetWords}). Cuenta cada palabra antes de responder.`;
     }
 
     return requireScriptOutput({ stop_reason: lastStopReason, parsed_output: lastScript });
