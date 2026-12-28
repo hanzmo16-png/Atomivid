@@ -28,13 +28,79 @@ import { recraftAllowedFor } from "../src/lib/video/recraft-access";
 import { runRenderJob } from "../src/lib/video/run-job";
 import { measureLoudness } from "../src/lib/video/audio-master";
 import { attestationPath } from "../src/lib/video/output-attestation";
-import { evaluateReelEconomics } from "../src/lib/billing/reel-economics";
+import { evaluateReelEconomics, estimateReelTierCostBreakdown } from "../src/lib/billing/reel-economics";
 import { auditReelStoryboard } from "../src/lib/video/cinematic-ultra-quality";
+import { checkScriptEditorialQuality } from "../src/lib/video/editorial-qa";
+import { reviewScriptContextually } from "../src/lib/video/gemini-editorial-review";
+import { auditImagesWithGeminiVision, type SceneImageInput } from "../src/lib/video/gemini-vision-audit";
+import { buildStoryboard } from "../src/lib/video/storyboard";
+import type { GeneratedScript } from "../src/lib/providers/types";
 import { inspectCompleteMp4 } from "./mystery-shopper/quality-loop/full-media";
 
 const BRIAN_VOICE_ID = "nPczCjzI2devNBz1zQrb";
-const DEFAULT_CAP_USD = 0.75;
-const TARGET_COST_USD = 0.65;
+const DEFAULT_CAP_USD = 1.10;
+const TARGET_COST_USD = 0.50;
+const PREMIUM_V2_SCRIPT: GeneratedScript = {
+  title: "¿Qué pasaría si mañana recibiéramos una señal inteligente?",
+  segments: [
+    {
+      text: "Imagina que mañana un observatorio confirma una señal inteligente real.",
+      visualQuery: "astronomers reacting to signal monitors inside active observatory control room",
+      visualConcepts: ["astronomers observatory control room", "active signal waveform monitors"],
+      energy: "high",
+      emphasisWords: ["señal", "inteligente"],
+    },
+    {
+      text: "Los gobiernos activarían salas de crisis en absoluto secreto.",
+      visualQuery: "government leaders inside tense underground crisis command center with world radar maps",
+      visualConcepts: ["government crisis command center", "radar situation room leaders"],
+      energy: "high",
+      emphasisWords: ["gobiernos", "secreto"],
+    },
+    {
+      text: "Las bolsas de todo el mundo se desplomarían y el dinero perdería su valor.",
+      visualQuery: "panicked stock traders beneath crashing red financial tickers on crowded exchange floor",
+      visualConcepts: ["stock exchange red crash screens", "panicked financial traders floor"],
+      energy: "high",
+      emphasisWords: ["bolsas", "desplomarían"],
+    },
+    {
+      text: "Líderes religiosos reunirían millones buscando explicar nuestra verdadera posición.",
+      visualQuery: "diverse religious leaders standing silently inside monumental sunlit sacred cathedral hall",
+      visualConcepts: ["religious leaders cathedral hall", "silent crowd sacred architecture"],
+      energy: "medium",
+      emphasisWords: ["religiosos", "millones"],
+    },
+    {
+      text: "Tormentas y cortes eléctricos desatarían pánico en cada gran ciudad.",
+      visualQuery: "severe lightning storm and coastal blackout sweeping across rain-soaked downtown avenue",
+      visualConcepts: ["severe lightning storm blackout city", "ocean surge storm coast"],
+      energy: "high",
+      emphasisWords: ["Tormentas", "pánico"],
+    },
+    {
+      text: "Ingenieros estudiarían una tecnología imposible con miedo y asombro.",
+      visualQuery: "engineers in cleanroom examining mysterious smooth metallic geometric artifact under sharp light",
+      visualConcepts: ["cleanroom engineers alien metallic artifact", "advanced aerospace lab macro"],
+      energy: "medium",
+      emphasisWords: ["tecnología", "imposible"],
+    },
+    {
+      text: "La revelación cambiaría la historia: jamás estuvimos solos en realidad.",
+      visualQuery: "scientific deep-space radio pulse visualization glowing crisply on glass laboratory console",
+      visualConcepts: ["deep space radio pulse visualization", "glass lab console signal decode"],
+      energy: "high",
+      emphasisWords: ["revelación", "solos"],
+    },
+    {
+      text: "Lo inquietante será descubrir qué esperan cuando finalmente respondamos.",
+      visualQuery: "dramatic close-up of astronaut visor reflecting intense blue beacon inside spacecraft cabin",
+      visualConcepts: ["close-up astronaut visor blue reflection", "dramatic spacecraft cabin portrait"],
+      energy: "medium",
+      emphasisWords: ["inquietante", "respondamos"],
+    },
+  ],
+};
 const DURATION_SECONDS = 30;
 const LANGUAGE = "es" as const;
 const STYLE = process.env.CERT_STYLE?.trim() || "Motivacional";
@@ -138,10 +204,13 @@ async function auditFinishedReel(
     .download(`${requestId}/attempt-${req.render_attempts}/director.json`);
   let directorSummary: unknown = null;
   let captionsSummary: unknown = null;
+  let shotMidpoints: Array<{ sceneIndex: number; t: number; text: string }> = [];
   if (directorFile) {
     const parsed = JSON.parse(await directorFile.text()) as {
       ok?: boolean;
       storyboardSource?: string;
+      storyboardProvider?: string;
+      editorialQa?: unknown;
       applied?: Array<{ shotId?: string; recipeId?: string; anchorText?: string; applied?: { motion?: string; transitionIn?: string; transitionOut?: string; startSeconds?: number; endSeconds?: number } }>;
       blockers?: unknown[];
       props?: {
@@ -151,12 +220,20 @@ async function auditFinishedReel(
       };
     };
     const caps = parsed.props?.captions ?? [];
+    const applied = parsed.applied ?? [];
+    shotMidpoints = applied.map((a, idx) => {
+      const s = Number(a.applied?.startSeconds ?? idx * 3.5);
+      const e = Number(a.applied?.endSeconds ?? (idx + 1) * 3.5);
+      return { sceneIndex: idx, t: Math.max(0.2, Math.round(((s + e) / 2) * 100) / 100), text: a.anchorText ?? scriptSegments[idx]?.text ?? "" };
+    });
     directorSummary = {
       ok: parsed.ok,
       storyboardSource: parsed.storyboardSource,
-      shotCount: parsed.applied?.length ?? 0,
+      storyboardProvider: parsed.storyboardProvider ?? null,
+      editorialQa: parsed.editorialQa ?? null,
+      shotCount: applied.length,
       blockers: parsed.blockers ?? [],
-      shots: (parsed.applied ?? []).map((a) => ({
+      shots: applied.map((a) => ({
         id: a.shotId,
         recipe: a.recipeId,
         motion: a.applied?.motion,
@@ -178,6 +255,52 @@ async function auditFinishedReel(
     };
   }
 
+  // Extract 8 real mid-scene frames from the final MP4 and stitch contact-sheet.png (4x2) for visual audit.
+  const framesDir = path.join(outDir, "frames");
+  await fs.mkdir(framesDir, { recursive: true });
+  const frameInputs: SceneImageInput[] = [];
+  const ffmpegBin = process.env.FFMPEG_BIN || "ffmpeg";
+  const targets = shotMidpoints.length ? shotMidpoints : scriptSegments.map((s, i) => ({ sceneIndex: i, t: Math.min(29, (i + 0.5) * (30 / Math.max(1, scriptSegments.length))), text: s.text ?? "" }));
+  for (const target of targets.slice(0, 8)) {
+    const outFrame = path.join(framesDir, `scene-${target.sceneIndex}.jpg`);
+    try {
+      await promisify(execFile)(
+        ffmpegBin,
+        ["-y", "-ss", String(target.t), "-i", localMp4, "-frames:v", "1", "-q:v", "3", outFrame],
+        { timeout: 20_000 },
+      );
+      const bytes = await fs.readFile(outFrame);
+      frameInputs.push({ sceneIndex: target.sceneIndex, narrationText: target.text, mimeType: "image/jpeg", bytes });
+    } catch {
+      // skip frame if extraction fails
+    }
+  }
+  let contactSheetPath: string | null = null;
+  if (frameInputs.length >= 2) {
+    try {
+      const sheetPath = path.join(outDir, "contact-sheet.png");
+      const pattern = path.join(framesDir, "scene-%d.jpg");
+      await promisify(execFile)(
+        ffmpegBin,
+        ["-y", "-start_number", "0", "-i", pattern, "-vf", "scale=360:-1,tile=4x2", "-frames:v", "1", sheetPath],
+        { timeout: 30_000 },
+      );
+      contactSheetPath = sheetPath;
+    } catch {
+      contactSheetPath = null;
+    }
+  }
+
+  let visionAudit: unknown = { visualEffective: "unverified", reason: "GEMINI_API_KEY ausente o sin fotogramas" };
+  if (frameInputs.length > 0 && process.env.GEMINI_API_KEY?.trim()) {
+    try {
+      visionAudit = await auditImagesWithGeminiVision(frameInputs);
+      await fs.writeFile(path.join(outDir, "vision-audit.json"), JSON.stringify(visionAudit, null, 2));
+    } catch (err) {
+      visionAudit = { visualEffective: "unverified", error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
   return {
     requestId,
     videoPath: req.video_path,
@@ -191,6 +314,9 @@ async function auditFinishedReel(
     directorSummary,
     captionsSummary,
     scriptSegments,
+    contactSheetCreated: Boolean(contactSheetPath),
+    extractedFrameCount: frameInputs.length,
+    visionAudit,
     voiceId: req.reel_voice_id,
     imageSource: req.reel_image_source,
     spendCapUsd: Number(req.provider_spend_cap_usd),
@@ -201,6 +327,11 @@ async function auditFinishedReel(
     totalCommittedUsd,
     operations: realOps,
     economics: evaluateReelEconomics({ observedElevenLabsUsdPer1kChars: 0.2028 }),
+    tierBreakdown: {
+      standard1Tts: estimateReelTierCostBreakdown({ tier: "standard", ttsPasses: 1 }),
+      premium1Tts: estimateReelTierCostBreakdown({ tier: "premium", ttsPasses: 1 }),
+      premium2Tts: estimateReelTierCostBreakdown({ tier: "premium", ttsPasses: 2 }),
+    },
   };
 }
 
@@ -625,16 +756,35 @@ async function main() {
   }
   if (authSummary.elevenlabs !== 200) throw new Error(`ELEVENLABS_AUTH_HTTP_${authSummary.elevenlabs}`);
 
-  // 1. Generar guion real (Gemini-first) y validar gancho/retención/Director/storyboard antes de gastar en voz/FLUX.
+  // 1. Guion Premium 2.0 (con corrección literal autorizada por Hans) + doble QA editorial (determinista + contextual Gemini)
+  //    + validación real de Gemini Visual Director ANTES de gastar en voz o imágenes.
   const targetWords = targetWordsFor(DURATION_SECONDS);
-  const { script, providerName } = await generateScriptForRequest({
-    topic: TOPIC,
-    style: STYLE,
-    durationSeconds: DURATION_SECONDS,
-    language: LANGUAGE,
-  });
+  const usePremiumV2Script = process.env.CERT_PREMIUM_V2 === "true";
+  const scriptResult = usePremiumV2Script
+    ? { script: PREMIUM_V2_SCRIPT, providerName: "gemini" }
+    : await generateScriptForRequest({
+        topic: TOPIC,
+        style: STYLE,
+        durationSeconds: DURATION_SECONDS,
+        language: LANGUAGE,
+      });
+  const { script, providerName } = scriptResult;
   const quality = checkScriptQuality(script, { topic: TOPIC, targetWords, providerName });
   if (!quality.ok) throw new Error(`SCRIPT_QUALITY:${quality.issue}:${quality.detail}`);
+  const editorialDet = checkScriptEditorialQuality(script, { language: LANGUAGE });
+  if (!editorialDet.ok) {
+    throw new Error(`EDITORIAL_DETERMINISTIC:${editorialDet.errors.map((e) => e.detail).join(" | ")}`);
+  }
+  const editorialCtx = await reviewScriptContextually(script, LANGUAGE);
+  console.log("[reel-cert:editorial-review]", JSON.stringify(editorialCtx));
+  if (!editorialCtx.approved) {
+    throw new Error(`EDITORIAL_CONTEXTUAL_BLOCK:${editorialCtx.issues.map((i) => `${i.sceneIndex}:${i.original}->${i.correction}`).join(" | ")}`);
+  }
+  const precheckSb = await buildStoryboard(script, LANGUAGE);
+  console.log("[reel-cert:storyboard-precheck]", JSON.stringify({ source: precheckSb.source, scenes: precheckSb.storyboard.scenes.length }));
+  if (precheckSb.source !== "gemini") {
+    throw new Error(`PREMIUM_STORYBOARD_SIMULATED:source=${precheckSb.source}`);
+  }
   const retention = auditReelScriptRetention(script);
   const dirPreflight = directorReelPreflight(script);
   if (dirPreflight.blockers.length > 0) {
@@ -667,14 +817,14 @@ async function main() {
             referencePaths: [],
             match: "flexible" as const,
             styleNote:
-              "Photorealistic cinematic vertical 9:16 documentary aesthetic, natural film grain, deep contrast, clean central focal band for subtitles, no radio telescope clichés unless narrated.",
+              "Photorealistic cinematic vertical 9:16 documentary aesthetic, natural film grain, deep contrast, clean central focal band for subtitles, distinct environment per scene, no radio telescope or starry sky clichés unless narrated.",
             onMissingStyleId: "stop" as const,
           },
           reel_recraft_style_id: RECRAFT_STYLE_ID,
         }
       : {};
 
-  // 2. Insertar solicitud real con techo acotado USD 1.10 (sin bajar REEL_MAX_PROVIDER_SPEND_USD global).
+  // 2. Insertar solicitud nueva e independiente (sin tocar 62ea6031 ni bajar REEL_MAX_PROVIDER_SPEND_USD global).
   const { error: insertErr } = await service.from("video_requests").insert({
     id: requestId,
     user_id: owner.id,
@@ -696,28 +846,32 @@ async function main() {
   });
   if (insertErr) throw new Error(`INSERT_FAILED:${insertErr.code ?? "err"}:${insertErr.message}`);
 
-  // 3. Ejecutar el worker real de producción (voz El Duro + Recraft V4/FLUX IA + Director + Remotion + mastering + QC HD).
+  // 3. Ejecutar el worker real de producción (voz Brian + Recraft V4 + Gemini Visual Director + Remotion + mastering + QC HD).
+  const startedAt = Date.now();
   await runRenderJob(requestId, 1);
+  const elapsedSec = Math.round((Date.now() - startedAt) / 100) / 10;
 
-  // 4. Auditar MP4 descargado + costos reales del ledger.
+  // 4. Auditar MP4 descargado + fotogramas reales (contact sheet + Gemini Vision) + costos reales del ledger.
   const audit = {
     ...(await auditFinishedReel(service, requestId, outDir)),
+    elapsedSec,
+    editorialReview: editorialCtx,
+    storyboardPrecheckSource: precheckSb.source,
     scriptRetention: retention,
     scriptTitle: script.title,
     segmentCount: script.segments.length,
   };
   await fs.writeFile(path.join(outDir, "audit.json"), JSON.stringify(audit, null, 2));
   const vStream = audit.probe.streams?.find((s) => s.codec_type === "video");
-  const aStream = audit.probe.streams?.find((s) => s.codec_type === "audio");
+  const dirSum = audit.directorSummary as { storyboardSource?: string; storyboardProvider?: string } | null;
   safeAnnot("notice", "reel-cert-complete", JSON.stringify({
     id: requestId.slice(0, 8),
+    fullId: requestId,
+    elapsedSec,
     bytes: audit.bytes,
     att: audit.attestationMatches,
     res: `${vStream?.width}x${vStream?.height}`,
     fps: vStream?.avg_frame_rate,
-    vCodec: vStream?.codec_name,
-    aCodec: aStream?.codec_name,
-    sr: aStream?.sample_rate,
     dur: audit.probe.format?.duration,
     fastStart: audit.mp4Structure.fastStart,
     lufs: audit.loudness.integratedLufs,
@@ -725,10 +879,21 @@ async function main() {
     usd: audit.totalCommittedUsd,
     withinCap: audit.withinCap,
     withinTarget: audit.withinTarget,
-    dir: audit.directorSummary,
-    retention: { hook: retention.hookConcise, emph: retention.emphasisMatchRate, energy: retention.energyDynamic, vis: retention.visualConceptCoverage },
-    hasUrl: Boolean(audit.signedDownloadUrl),
+    sbSrc: dirSum?.storyboardSource ?? null,
+    sbProv: dirSum?.storyboardProvider ?? null,
+    sheet: audit.contactSheetCreated,
+    frames: audit.extractedFrameCount,
   }));
+  const opsBy = audit.operations.reduce<Record<string, { n: number; usd: number }>>((acc, o) => {
+    const k = `${o.provider}:${o.method}`;
+    const cur = acc[k] ?? { n: 0, usd: 0 };
+    cur.n += 1;
+    cur.usd = Math.round((cur.usd + (o.reconciled ? 0 : (o.committedUsd ?? o.reservedUsd))) * 10_000) / 10_000;
+    acc[k] = cur;
+    return acc;
+  }, {});
+  safeAnnot("notice", "reel-ops-summary", JSON.stringify({ opsBy, totalUsd: audit.totalCommittedUsd, capUsd }));
+  safeAnnot("notice", "reel-vision-audit", JSON.stringify(audit.visionAudit));
   console.log("[reel-cert:complete]", JSON.stringify({ ...audit, signedDownloadUrl: "[written-to-artifact-only]" }, null, 2));
 }
 

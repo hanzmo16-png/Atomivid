@@ -213,7 +213,9 @@ jobs:
           CERT_STYLE: 'Documental cinematográfico'
           CERT_IMAGE_SOURCE: 'recraft'
           CERT_RECRAFT_STYLE_ID: 'e695e161-21a0-4c9c-9180-1a0e5d064dd1'
-          CERT_MAX_USD: '0.75'
+          CERT_MAX_USD: '1.10'
+          CERT_PREMIUM_V2: 'true'
+          CERT_FORCE_NEW: 'true'
           CERT_OUT_DIR: reel-cert-artifacts
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

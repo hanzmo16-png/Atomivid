@@ -49,6 +49,7 @@ import { footageResultLicense, GENERATED_IMAGE_LICENSE, licenseBlockAfterVoiceMe
 import { cardWindows, dataCardSvg, directorReelPreflight, DirectorPreflightBlockedError, MIN_CARD_SECONDS, neutralCardSvg, tokenSlice, type DataCardPlan } from "@/lib/video/director/data-card";
 import { topicsOf } from "@/lib/video/director/policy";
 import { checkScriptEditorialQuality, verifyCaptionParity } from "@/lib/video/editorial-qa";
+import { adjustVoiceTempoLocally, canAdjustTempoLocally } from "@/lib/video/voice-tempo";
 
 // Deliberadamente separado de generate-script.ts — ver el comentario ahí
 // para la razón exacta (Remotion no debe cargarse en la ruta de guion).
@@ -261,7 +262,18 @@ export async function generateVideoFromScript({
     const fitSpeed = durationResult.withinTolerance ? reelSpeedToFit(targetDurationSeconds, voice.durationSeconds, VIDEO_TAIL_SECONDS) : null;
     if (!durationResult.withinTolerance || fitSpeed !== null) {
       const correctedSpeed = fitSpeed ?? voice.durationSeconds / targetDurationSeconds;
-      const correctedVoice = await synthesizeCounted(fullText, correctedSpeed);
+      let correctedVoice: Awaited<ReturnType<typeof synthesizeCounted>> | null = null;
+      if (canAdjustTempoLocally(correctedSpeed)) {
+        try {
+          correctedVoice = await adjustVoiceTempoLocally(voice, correctedSpeed);
+          console.log("[atomivid:voice-tempo]", JSON.stringify({ requestId, mode: "local_ffmpeg_atempo", tempo: Math.round(correctedSpeed * 1000) / 1000, beforeSec: voice.durationSeconds, afterSec: correctedVoice.durationSeconds, savedSecondTtsCall: true }));
+        } catch (err) {
+          console.warn("[atomivid:voice-tempo] fallback to provider TTS:", err instanceof Error ? err.message : err);
+        }
+      }
+      if (!correctedVoice) {
+        correctedVoice = await synthesizeCounted(fullText, correctedSpeed);
+      }
       const correctedResult = checkDuration(targetDurationSeconds, correctedVoice.durationSeconds);
       if (fitSpeed === null || correctedResult.withinTolerance) {
         voice = correctedVoice;
