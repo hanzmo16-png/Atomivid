@@ -106,6 +106,7 @@ export const geminiScriptProvider: ScriptProvider = {
     const send = createGeminiScriptSender({ timeoutMs: 60_000 });
 
     let lastScript: GeneratedScript | null = null;
+    let lastStopReason: "end_turn" | "max_tokens" | null = null;
     let correction: string | undefined;
 
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -145,15 +146,16 @@ export const geminiScriptProvider: ScriptProvider = {
         })),
       };
       lastScript = script;
+      lastStopReason = result.stop_reason;
 
       const words = countWords(script.segments);
       if (words >= minWords && words <= maxWords) {
-        return requireScriptOutput(script);
+        return requireScriptOutput({ stop_reason: result.stop_reason, parsed_output: script });
       }
       correction = `El intento anterior tuvo ${words} palabras. Debe tener entre ${minWords} y ${maxWords} palabras exactas (objetivo ${targetWords}).`;
     }
 
-    return requireScriptOutput(lastScript!);
+    return requireScriptOutput({ stop_reason: lastStopReason, parsed_output: lastScript });
   },
 
   async planOwnScript(input): Promise<GeneratedScript> {
