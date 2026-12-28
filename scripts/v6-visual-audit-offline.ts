@@ -17,7 +17,7 @@ import {
   PROVIDER_QUALITY_MATRIX,
   type PlannedVisualSlot,
   type VisualModality,
-} from "../src/lib/video/long-form/visual-uniqueness-guard.ts";
+} from "../src/lib/video/long-form/visual-uniqueness-guard";
 
 type ManifestScene = {
   id?: string;
