@@ -73,7 +73,7 @@ export function checkScriptQuality(
     topic: string;
     /** Objetivo calculado con targetWordsFor(durationSeconds) — ver script-pacing.ts. */
     targetWords: number;
-    /** scriptProvider.name en el momento de la generación — "anthropic" es el único proveedor de IA real. */
+    /** scriptProvider.name en el momento de la generación — "gemini" y "anthropic" son proveedores de IA reales. */
     providerName: string;
     /**
      * «Usar mi propio guion»: the narration is the customer's, verbatim. Repetition is their choice and the
@@ -82,7 +82,7 @@ export function checkScriptQuality(
     narrationIsOwn?: boolean;
   },
 ): ScriptQualityResult {
-  if (providerName !== "anthropic") {
+  if (providerName !== "gemini" && providerName !== "anthropic") {
     return {
       ok: false,
       issue: "fallback_provider",
