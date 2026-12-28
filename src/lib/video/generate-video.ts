@@ -265,18 +265,17 @@ export async function generateVideoFromScript({
       let correctedVoice: Awaited<ReturnType<typeof synthesizeCounted>> | null = null;
       if (canAdjustTempoLocally(correctedSpeed)) {
         try {
-          correctedVoice = await adjustVoiceTempoLocally(voice, correctedSpeed);
+          const adjusted = await adjustVoiceTempoLocally(voice, correctedSpeed);
+          correctedVoice = { ...adjusted, reused: voice.reused, costUsd: voice.costUsd };
           console.log("[atomivid:voice-tempo]", JSON.stringify({ requestId, mode: "local_ffmpeg_atempo", tempo: Math.round(correctedSpeed * 1000) / 1000, beforeSec: voice.durationSeconds, afterSec: correctedVoice.durationSeconds, savedSecondTtsCall: true }));
         } catch (err) {
           console.warn("[atomivid:voice-tempo] fallback to provider TTS:", err instanceof Error ? err.message : err);
         }
       }
-      if (!correctedVoice) {
-        correctedVoice = await synthesizeCounted(fullText, correctedSpeed);
-      }
-      const correctedResult = checkDuration(targetDurationSeconds, correctedVoice.durationSeconds);
+      const finalCorrected = correctedVoice ?? await synthesizeCounted(fullText, correctedSpeed);
+      const correctedResult = checkDuration(targetDurationSeconds, finalCorrected.durationSeconds);
       if (fitSpeed === null || correctedResult.withinTolerance) {
-        voice = correctedVoice;
+        voice = finalCorrected;
         durationResult = correctedResult;
       }
     }
