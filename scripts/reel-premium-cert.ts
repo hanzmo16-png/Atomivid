@@ -178,6 +178,126 @@ async function main() {
 
   const service = createServiceClient();
   if (existingRequestId) {
+    const { data: reqCheck } = await service
+      .from("video_requests")
+      .select("id,status,progress_stage,error_message,video_path,duration_seconds,reel_image_source,reel_recraft_style_id,provider_spend_cap_usd,script_json")
+      .eq("id", existingRequestId)
+      .maybeSingle();
+    if (!reqCheck || reqCheck.status !== "completed" || !reqCheck.video_path) {
+      const policies: unknown[] = [];
+      const snapshots: unknown[] = [];
+      const states: unknown[] = [];
+      for (const provider of ["__global__", "elevenlabs", "recraft"]) {
+        const { data: pol } = await service
+          .from("pi_supply_policies")
+          .select("provider,enabled,unit,unit_cost_usd,daily_cap_usd,monthly_cap_usd,max_concurrent,baseline,updated_at")
+          .eq("provider", provider)
+          .maybeSingle();
+        if (pol) policies.push(pol);
+        if (provider !== "__global__") {
+          const { data: snap } = await service
+            .from("pi_capacity_snapshots")
+            .select("provider,unit,available,reserved,pending,health,reliability,status,checked_at")
+            .eq("provider", provider)
+            .order("checked_at", { ascending: false })
+            .limit(3);
+          snapshots.push({ provider, rows: snap ?? [] });
+          const { data: st, error: stErr } = await service.rpc("pi_supply_state", { p_provider: provider });
+          states.push({ provider, state: st ?? null, error: stErr?.message ?? null });
+        }
+      }
+      const { data: openRes } = await service
+        .from("pi_supply_job_reservations")
+        .select("project_id,provider,render_attempt,status,reserved_units,reserved_usd,created_at")
+        .eq("status", "OPEN")
+        .order("created_at", { ascending: false })
+        .limit(15);
+      const { data: reqOps } = await service
+        .from("pi_paid_operations")
+        .select("provider,method,status,reserved_usd,committed_usd,created_at")
+        .eq("project_id", existingRequestId)
+        .order("created_at", { ascending: false })
+        .limit(20);
+      let elevenLive: unknown = null;
+      const elKey = process.env.ELEVENLABS_API_KEY?.trim();
+      if (elKey) {
+        try {
+          const r = await fetch("https://api.elevenlabs.io/v1/user/subscription", {
+            headers: { "xi-api-key": elKey },
+            signal: AbortSignal.timeout(10_000),
+          });
+          if (r.ok) {
+            const sub = (await r.json()) as { tier?: string; status?: string; character_count?: number; character_limit?: number; next_character_count_reset_unix?: number };
+            elevenLive = {
+              http: r.status,
+              tier: sub.tier,
+              status: sub.status,
+              character_count: sub.character_count,
+              character_limit: sub.character_limit,
+              remaining_chars:
+                typeof sub.character_limit === "number" && typeof sub.character_count === "number"
+                  ? sub.character_limit - sub.character_count
+                  : null,
+              reset_iso: sub.next_character_count_reset_unix ? new Date(sub.next_character_count_reset_unix * 1000).toISOString() : null,
+            };
+          } else {
+            elevenLive = { http: r.status };
+          }
+        } catch (err) {
+          elevenLive = { error: err instanceof Error ? err.message : "fetch_failed" };
+        }
+      }
+      const scriptSegments = Array.isArray((reqCheck?.script_json as { segments?: unknown[] } | null)?.segments)
+        ? (reqCheck!.script_json as { segments: Array<{ text?: string }> }).segments
+        : [];
+      const scriptChars = scriptSegments.reduce((s, seg) => s + String(seg.text ?? "").length, 0);
+      const report = {
+        mode: "supply-diag-readonly",
+        request: reqCheck
+          ? {
+              id: reqCheck.id,
+              status: reqCheck.status,
+              stage: reqCheck.progress_stage,
+              error: reqCheck.error_message,
+              imageSource: reqCheck.reel_image_source,
+              styleId: reqCheck.reel_recraft_style_id,
+              capUsd: reqCheck.provider_spend_cap_usd,
+              scriptSegments: scriptSegments.length,
+              scriptChars,
+            }
+          : null,
+        elevenLive,
+        policies,
+        states,
+        snapshots,
+        openReservations: (openRes ?? []).map((x) => ({
+          ...x,
+          project_id: String(x.project_id).slice(0, 8),
+        })),
+        requestLedgerOps: reqOps ?? [],
+      };
+      await fs.writeFile(path.join(outDir, "supply-diag.json"), JSON.stringify(report, null, 2));
+      console.log("[reel-supply-diag]", JSON.stringify(report, null, 2));
+      safeAnnot("notice", "reel-supply-diag-core", JSON.stringify({
+        req: report.request,
+        elevenLive,
+        states,
+        policies: (policies as Array<{ provider: string; enabled: boolean; daily_cap_usd: number; monthly_cap_usd: number; baseline: number }>).map((p) => ({
+          p: p.provider, en: p.enabled, d: p.daily_cap_usd, m: p.monthly_cap_usd, b: p.baseline,
+        })),
+      }));
+      safeAnnot("notice", "reel-supply-diag-snaps", JSON.stringify({
+        snaps: (snapshots as Array<{ provider: string; rows: Array<{ available: number; reserved: number; pending: number; reliability: string; status: string; checked_at: string }> }>).map((s) => ({
+          p: s.provider,
+          top: s.rows[0] ?? null,
+        })),
+        openCount: (openRes ?? []).length,
+        openElevenChars: (openRes ?? []).filter((r) => r.provider === "elevenlabs").reduce((sum, r) => sum + Number(r.reserved_units ?? 0), 0),
+        openRecraftUsd: (openRes ?? []).filter((r) => r.provider === "recraft").reduce((sum, r) => sum + Number(r.reserved_usd ?? 0), 0),
+        reqOpsCount: (reqOps ?? []).length,
+      }));
+      return;
+    }
     const audit = await auditFinishedReel(service, existingRequestId, outDir);
     await fs.writeFile(path.join(outDir, "audit.json"), JSON.stringify(audit, null, 2));
     safeAnnot("notice", "reel-cert-audit", JSON.stringify({
