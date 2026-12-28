@@ -28,6 +28,7 @@ import { runRenderJob } from "../src/lib/video/run-job";
 import { measureLoudness } from "../src/lib/video/audio-master";
 import { attestationPath } from "../src/lib/video/output-attestation";
 import { evaluateReelEconomics } from "../src/lib/billing/reel-economics";
+import { auditReelStoryboard } from "../src/lib/video/cinematic-ultra-quality";
 import { inspectCompleteMp4 } from "./mystery-shopper/quality-loop/full-media";
 
 const EL_DURO_VOICE_ID = "CeFSZuaHs4SxcBxb9nCr";
@@ -35,7 +36,7 @@ const DEFAULT_CAP_USD = 1.1;
 const TARGET_COST_USD = 0.75;
 const DURATION_SECONDS = 30;
 const LANGUAGE = "es" as const;
-const STYLE = "Motivacional";
+const STYLE = process.env.CERT_STYLE?.trim() || "Motivacional";
 const TOPIC =
   process.env.CERT_TOPIC?.trim() ||
   "Por qué la constancia silenciosa supera al talento que se detiene cuando nadie mira";
@@ -187,12 +188,18 @@ async function main() {
   }
 
   const owner = await resolveOwnerUser(service);
+  const scriptProviderMode = process.env.SCRIPT_PROVIDER?.trim();
+  const useGemini =
+    scriptProviderMode === "gemini" ||
+    (scriptProviderMode !== "anthropic" && Boolean(process.env.GEMINI_API_KEY?.trim()));
   const preflight = {
     ownerFound: true,
     ownerEmailConfirmed: Boolean(owner.email_confirmed_at),
     fluxAllowed: fluxAllowedFor(owner),
     directorAllowed: directorRenderAllowed(owner, { mode: "visual", recorded_audio_path: null }),
-    hasAnthropic: Boolean(process.env.ANTHROPIC_API_KEY),
+    scriptProvider: useGemini ? "gemini" : "anthropic",
+    hasGemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    hasAnthropic: Boolean(process.env.ANTHROPIC_API_KEY?.trim()),
     hasElevenLabs: Boolean(process.env.ELEVENLABS_API_KEY),
     hasFal: Boolean(process.env.FAL_KEY),
     hasPexels: Boolean(process.env.PEXELS_API_KEY),
@@ -200,6 +207,7 @@ async function main() {
     targetCostUsd: TARGET_COST_USD,
     voiceId: EL_DURO_VOICE_ID,
     topic: TOPIC,
+    style: STYLE,
     execute,
   };
   console.log("[reel-cert:preflight]", JSON.stringify(preflight, null, 2));
@@ -242,6 +250,12 @@ async function main() {
     try { return { name, status: await fn() }; } catch { return { name, status: -1 }; }
   };
   const authProbes = await Promise.all([
+    probeAuth("gemini", async () => {
+      const k = process.env.GEMINI_API_KEY?.trim();
+      if (!k) return 0;
+      const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models", { headers: { "x-goog-api-key": k }, signal: AbortSignal.timeout(10_000) });
+      return r.status;
+    }),
     probeAuth("anthropic", async () => {
       const k = process.env.ANTHROPIC_API_KEY?.trim();
       if (!k) return 0;
@@ -271,16 +285,20 @@ async function main() {
 
   if (!execute) {
     await fs.writeFile(path.join(outDir, "audit.json"), JSON.stringify({ preflight, authSummary, existingId: existing?.id?.slice(0, 8) ?? null }, null, 2));
-    safeAnnot("notice", "reel-cert-preflight", JSON.stringify({ ok: true, auth: authSummary, existingId: existing?.id?.slice(0, 8) ?? null }));
+    safeAnnot("notice", "reel-cert-preflight", JSON.stringify({ ok: true, scriptProvider: preflight.scriptProvider, auth: authSummary, existingId: existing?.id?.slice(0, 8) ?? null }));
     console.log("[reel-cert] Preflight PASS (execute=false, USD 0 gastados).", authSummary);
     return;
   }
 
   // Fail fast with exact auth statuses before attempting paid generation.
-  if (authSummary.anthropic !== 200) throw new Error(`ANTHROPIC_AUTH_HTTP_${authSummary.anthropic}`);
+  if (useGemini) {
+    if (authSummary.gemini !== 200) throw new Error(`GEMINI_AUTH_HTTP_${authSummary.gemini}`);
+  } else {
+    if (authSummary.anthropic !== 200) throw new Error(`ANTHROPIC_AUTH_HTTP_${authSummary.anthropic}`);
+  }
   if (authSummary.elevenlabs !== 200) throw new Error(`ELEVENLABS_AUTH_HTTP_${authSummary.elevenlabs}`);
 
-  // 1. Generar guion real con Anthropic y validar gancho/retención/Director antes de insertar o gastar en voz/FLUX.
+  // 1. Generar guion real (Gemini-first) y validar gancho/retención/Director/storyboard antes de gastar en voz/FLUX.
   const targetWords = targetWordsFor(DURATION_SECONDS);
   const { script, providerName } = await generateScriptForRequest({
     topic: TOPIC,
@@ -294,6 +312,21 @@ async function main() {
   const dirPreflight = directorReelPreflight(script);
   if (dirPreflight.blockers.length > 0) {
     throw new Error(`DIRECTOR_PREFLIGHT:${dirPreflight.blockers.map((b) => b.policyClass).join(",")}`);
+  }
+  const perSceneDur = DURATION_SECONDS / Math.max(1, script.segments.length);
+  const storyboardAudit = auditReelStoryboard(
+    script.segments.map((seg, i) => ({
+      id: `scene-${i}`,
+      durationSec: perSceneDur,
+      assetKey: seg.visualQuery.trim().toLowerCase(),
+      visualConcept: (seg.visualConcepts?.[0] ?? seg.visualQuery).trim().toLowerCase(),
+      narration: seg.text,
+      hasSafeZoneFraming: true,
+    })),
+  );
+  console.log("[reel-cert:storyboard-audit]", JSON.stringify(storyboardAudit));
+  if (!storyboardAudit.ok) {
+    throw new Error(`STORYBOARD_PREFLIGHT:${storyboardAudit.blockers.join(" | ")}`);
   }
 
   const requestId = randomUUID();

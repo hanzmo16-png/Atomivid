@@ -21,6 +21,11 @@ on:
         required: false
         type: string
         default: ""
+      topic:
+        description: "Optional custom Reel topic override"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -204,10 +209,14 @@ jobs:
           ATOMIVID_RUNTIME: production
           CERT_EXECUTE: ${{ inputs.execute }}
           CERT_REQUEST_ID: ${{ inputs.request_id }}
+          CERT_TOPIC: ${{ inputs.topic }}
+          CERT_STYLE: 'Documental cinematográfico'
           CERT_MAX_USD: '1.10'
           CERT_OUT_DIR: reel-cert-artifacts
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SCRIPT_PROVIDER: 'gemini'
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
           PRICING_ELEVENLABS_USD_PER_1K_CHARS: '0.2'
