@@ -87,7 +87,7 @@ export async function generateStoryboardWithGemini(
   }
 
   const rawText = result.content.map((c) => c.text).join("").trim();
-  const parsedRaw = extractJsonObject(rawText);
+  const parsedRaw = sanitizeStoryboardStrings(extractJsonObject(rawText));
   const parsed = StoryboardSchema.parse(parsedRaw);
 
   if (parsed.scenes.length !== script.segments.length) {
@@ -97,7 +97,7 @@ export async function generateStoryboardWithGemini(
   }
 
   // Enforce exact narrationText parity with the input script (never allow paraphrasing).
-  const aligned: Storyboard = {
+  return {
     ...parsed,
     scenes: parsed.scenes.map((scene, i) => ({
       ...scene,
@@ -106,6 +106,4 @@ export async function generateStoryboardWithGemini(
       narrationText: script.segments[i].text,
     })),
   };
-
-  return sanitizeStoryboardStrings(aligned);
 }
