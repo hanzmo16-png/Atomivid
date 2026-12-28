@@ -199,7 +199,18 @@ async function main() {
         if (String(reqCheck.user_id) !== owner.id) throw new Error("RESUME_OWNERSHIP_CONFLICT");
         if (reqCheck.reel_image_source === "recraft" && !recraftAllowedFor(owner)) throw new Error("RECRAFT_NOT_ALLOWED");
         if (!directorRenderAllowed(owner, { mode: "visual", recorded_audio_path: null })) throw new Error("DIRECTOR_NOT_ALLOWED");
-        const attempt = Math.max(1, Number(reqCheck.render_attempts ?? 1));
+        let attempt = Math.max(1, Number(reqCheck.render_attempts ?? 1));
+        if (reqCheck.status === "failed") {
+          attempt = Number(reqCheck.render_attempts ?? 1) + 1;
+          const { data: claimed, error: claimErr } = await service
+            .from("video_requests")
+            .update({ status: "processing", render_attempts: attempt, progress_stage: "queued", error_message: null })
+            .eq("id", reqCheck.id)
+            .eq("status", "failed")
+            .select("id")
+            .maybeSingle();
+          if (claimErr || !claimed) throw new Error(`RESUME_CLAIM_FAILED: ${claimErr?.message ?? "row_changed"}`);
+        }
         console.log("[reel-cert:resume]", JSON.stringify({ id: reqCheck.id, attempt, imageSource: reqCheck.reel_image_source, styleId: reqCheck.reel_recraft_style_id, capUsd: reqCheck.provider_spend_cap_usd }));
         const startedAt = Date.now();
         await runRenderJob(reqCheck.id, attempt);
