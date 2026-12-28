@@ -32,9 +32,9 @@ import { evaluateReelEconomics } from "../src/lib/billing/reel-economics";
 import { auditReelStoryboard } from "../src/lib/video/cinematic-ultra-quality";
 import { inspectCompleteMp4 } from "./mystery-shopper/quality-loop/full-media";
 
-const EL_DURO_VOICE_ID = "CeFSZuaHs4SxcBxb9nCr";
-const DEFAULT_CAP_USD = 1.1;
-const TARGET_COST_USD = 0.75;
+const BRIAN_VOICE_ID = "nPczCjzI2devNBz1zQrb";
+const DEFAULT_CAP_USD = 0.75;
+const TARGET_COST_USD = 0.65;
 const DURATION_SECONDS = 30;
 const LANGUAGE = "es" as const;
 const STYLE = process.env.CERT_STYLE?.trim() || "Motivacional";
@@ -372,7 +372,7 @@ async function main() {
     hasPexels: Boolean(process.env.PEXELS_API_KEY),
     capUsd,
     targetCostUsd: TARGET_COST_USD,
-    voiceId: EL_DURO_VOICE_ID,
+    voiceId: BRIAN_VOICE_ID,
     topic: TOPIC,
     style: STYLE,
     execute,
@@ -389,7 +389,7 @@ async function main() {
     .select("id,status,progress_stage,error_message,video_path,created_at")
     .eq("user_id", owner.id)
     .eq("topic", TOPIC)
-    .eq("reel_voice_id", EL_DURO_VOICE_ID)
+    .eq("reel_voice_id", BRIAN_VOICE_ID)
     .eq("reel_image_source", IMAGE_SOURCE)
     .gte("created_at", sinceIso)
     .order("created_at", { ascending: false })
@@ -529,7 +529,7 @@ async function main() {
     render_attempts: 1,
     render_started_at: new Date().toISOString(),
     provider_spend_cap_usd: capUsd,
-    reel_voice_id: EL_DURO_VOICE_ID,
+    reel_voice_id: BRIAN_VOICE_ID,
     reel_image_source: IMAGE_SOURCE,
     ...recraftFields,
     director_requested: true,

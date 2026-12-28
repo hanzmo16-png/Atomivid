@@ -103,7 +103,7 @@ export const geminiScriptProvider: ScriptProvider = {
     const targetWords = targetWordsFor(input.durationSeconds);
     const minWords = Math.floor(targetWords * 0.9);
     const maxWords = Math.ceil(targetWords * 1.1);
-    const sceneCount = Math.max(5, Math.min(9, Math.round(input.durationSeconds / 4.8)));
+    const sceneCount = Math.max(7, Math.min(10, Math.round(input.durationSeconds / 3.75)));
     const send = createGeminiScriptSender({ timeoutMs: 60_000 });
 
     let bestScript: GeneratedScript | null = null;
