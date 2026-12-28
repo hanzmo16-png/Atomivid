@@ -24,6 +24,7 @@ import { targetWordsFor } from "../src/lib/video/script-pacing";
 import { directorReelPreflight } from "../src/lib/video/director/data-card";
 import { directorRenderAllowed } from "../src/lib/video/director/render-access";
 import { fluxAllowedFor } from "../src/lib/video/flux-images";
+import { recraftAllowedFor } from "../src/lib/video/recraft-access";
 import { runRenderJob } from "../src/lib/video/run-job";
 import { measureLoudness } from "../src/lib/video/audio-master";
 import { attestationPath } from "../src/lib/video/output-attestation";
@@ -37,6 +38,8 @@ const TARGET_COST_USD = 0.75;
 const DURATION_SECONDS = 30;
 const LANGUAGE = "es" as const;
 const STYLE = process.env.CERT_STYLE?.trim() || "Motivacional";
+const IMAGE_SOURCE: "recraft" | "flux" = process.env.CERT_IMAGE_SOURCE?.trim() === "flux" ? "flux" : "recraft";
+const RECRAFT_STYLE_ID = process.env.CERT_RECRAFT_STYLE_ID?.trim() || "e695e161-21a0-4c9c-9180-1a0e5d064dd1";
 const TOPIC =
   process.env.CERT_TOPIC?.trim() ||
   "Por qué la constancia silenciosa supera al talento que se detiene cuando nadie mira";
@@ -195,6 +198,9 @@ async function main() {
   const preflight = {
     ownerFound: true,
     ownerEmailConfirmed: Boolean(owner.email_confirmed_at),
+    imageSource: IMAGE_SOURCE,
+    recraftStyleId: IMAGE_SOURCE === "recraft" ? RECRAFT_STYLE_ID : null,
+    recraftAllowed: recraftAllowedFor(owner),
     fluxAllowed: fluxAllowedFor(owner),
     directorAllowed: directorRenderAllowed(owner, { mode: "visual", recorded_audio_path: null }),
     scriptProvider: useGemini ? "gemini" : "anthropic",
@@ -212,7 +218,8 @@ async function main() {
   };
   console.log("[reel-cert:preflight]", JSON.stringify(preflight, null, 2));
   if (!preflight.directorAllowed) throw new Error("DIRECTOR_NOT_ALLOWED");
-  if (!preflight.fluxAllowed) throw new Error("FLUX_NOT_ALLOWED");
+  if (IMAGE_SOURCE === "recraft" && !preflight.recraftAllowed) throw new Error("RECRAFT_NOT_ALLOWED");
+  if (IMAGE_SOURCE === "flux" && !preflight.fluxAllowed) throw new Error("FLUX_NOT_ALLOWED");
 
   // Idempotency / anti-duplicate guard: inspect recent matching cert row BEFORE calling any paid provider.
   const sinceIso = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
@@ -222,7 +229,7 @@ async function main() {
     .eq("user_id", owner.id)
     .eq("topic", TOPIC)
     .eq("reel_voice_id", EL_DURO_VOICE_ID)
-    .eq("reel_image_source", "flux")
+    .eq("reel_image_source", IMAGE_SOURCE)
     .gte("created_at", sinceIso)
     .order("created_at", { ascending: false })
     .limit(1);
@@ -332,6 +339,21 @@ async function main() {
   const requestId = randomUUID();
   console.log("[reel-cert:script]", JSON.stringify({ requestId, providerName, segments: script.segments.length, retention }, null, 2));
 
+  const recraftFields =
+    IMAGE_SOURCE === "recraft"
+      ? {
+          reel_recraft_style: {
+            styleId: RECRAFT_STYLE_ID,
+            referencePaths: [],
+            match: "flexible" as const,
+            styleNote:
+              "Photorealistic cinematic vertical 9:16 documentary aesthetic, natural film grain, deep contrast, clean central focal band for subtitles, no radio telescope clichés unless narrated.",
+            onMissingStyleId: "stop" as const,
+          },
+          reel_recraft_style_id: RECRAFT_STYLE_ID,
+        }
+      : {};
+
   // 2. Insertar solicitud real con techo acotado USD 1.10 (sin bajar REEL_MAX_PROVIDER_SPEND_USD global).
   const { error: insertErr } = await service.from("video_requests").insert({
     id: requestId,
@@ -347,13 +369,14 @@ async function main() {
     render_started_at: new Date().toISOString(),
     provider_spend_cap_usd: capUsd,
     reel_voice_id: EL_DURO_VOICE_ID,
-    reel_image_source: "flux",
+    reel_image_source: IMAGE_SOURCE,
+    ...recraftFields,
     director_requested: true,
     script_json: script,
   });
   if (insertErr) throw new Error(`INSERT_FAILED:${insertErr.code ?? "err"}:${insertErr.message}`);
 
-  // 3. Ejecutar el worker real de producción (voz El Duro + FLUX IA + Director + Remotion + mastering + QC HD).
+  // 3. Ejecutar el worker real de producción (voz El Duro + Recraft V4/FLUX IA + Director + Remotion + mastering + QC HD).
   await runRenderJob(requestId, 1);
 
   // 4. Auditar MP4 descargado + costos reales del ledger.
