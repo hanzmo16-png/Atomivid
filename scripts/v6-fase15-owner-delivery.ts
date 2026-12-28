@@ -124,7 +124,7 @@ async function main() {
       language: "es",
       aspect_ratio: "16:9",
       video_path: mp4Obj,
-      provider_spend_cap_usd: 0,
+      provider_spend_cap_usd: null,
       reel_voice_id: "nPczCjzI2devNBz1zQrb",
       script_json: {
         topic: manifest.title,
