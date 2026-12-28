@@ -7,7 +7,7 @@
 import { recipesFor } from "./recipes";
 import { hammingHex, PERCEPTUAL_DUPLICATE_MAX_DISTANCE } from "@/lib/video/long-form/asset-identity";
 import { DirectorInputSchema, DirectorPlanSchema, type DirectorInputRaw, type InventoryAsset, type PlannedShot, type RecipeCatalog } from "./contract";
-import { assetTopics, assetVisualType, factualCorrespondence, NEUTRAL_MAX_PER_SEQUENCE, NEUTRAL_MAX_SHARE, reelPlannedStockCorresponds, hasTextCompanionFor, isApprovedPresenter, topicsOf, treatmentAllowed, unitPolicy, visualFromTopics } from "./policy";
+import { assetTopics, assetVisualType, factualCorrespondence, NEUTRAL_MAX_PER_SEQUENCE, NEUTRAL_MAX_SHARE, reelPlannedGeneratedCorresponds, reelPlannedStockCorresponds, hasTextCompanionFor, isApprovedPresenter, topicsOf, treatmentAllowed, unitPolicy, visualFromTopics } from "./policy";
 
 export type IssueCode =
   | "CONTRACT_INVALID" | "PAID_EXECUTION" | "DURATION_MISMATCH" | "GAP_OR_OVERLAP" | "SEGMENT_NOT_COVERED"
@@ -185,7 +185,7 @@ export function auditPlan(planRaw: unknown, inputRaw: DirectorInputRaw, catalog:
         visual = assetVisualType(asset);
         const at = assetTopics(asset);
         verdict = treatmentAllowed(pol, { provenance: asset.provenance, visual, isNew: false, plannedForSegment: asset.tags.includes(`segment:${seg.id}`),
-          topicMatch: unitTopics.some(t => at.includes(t)) || reelPlannedStockCorresponds(input.genre, asset, seg, s.start, s.end), neutral: false, showsRemains: at.includes("remains") }, hasText);
+          topicMatch: unitTopics.some(t => at.includes(t)) || reelPlannedStockCorresponds(input.genre, asset, seg, s.start, s.end) || reelPlannedGeneratedCorresponds(input.genre, asset, seg, s.start, s.end), neutral: false, showsRemains: at.includes("remains") }, hasText);
       } else if (a.status === "needs_new") {
         visual = neutral ? "landscape" : visualFromTopics(unitTopics);
         verdict = treatmentAllowed(pol, { provenance: "ai_recreation", visual, isNew: true, plannedForSegment: false, topicMatch: false, neutral }, hasText);

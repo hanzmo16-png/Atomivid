@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { loadRecipeCatalog } from "./recipes";
 import { readFileSync } from "node:fs";
 import { proposePlan, splitSpan, anchorFor, unitsFor, compatibleRecipes, hasKeyword } from "./propose";
-import { assetVisualType, claimFor, hasTextCompanionFor, reelPlannedStockCorresponds, topicsOf } from "./policy";
+import { assetVisualType, claimFor, hasTextCompanionFor, reelPlannedGeneratedCorresponds, reelPlannedStockCorresponds, topicsOf } from "./policy";
 import { editorialReport } from "./report";
 import { inputFromStoryboard } from "./from-storyboard";
 import { auditPlan } from "./audit";
@@ -530,6 +530,12 @@ test("reel-only policy rules: subtitles are the text companion; planned illustra
   assert.equal(reelPlannedStockCorresponds("reel", { ...stock, provenance: "ai_recreation" }, seg, 0, 2), false, "AI recreations never qualify");
   assert.equal(reelPlannedStockCorresponds("reel", { ...stock, tags: ["segment:seg-2"] }, seg, 0, 2), false, "only the asset planned for this segment");
   assert.equal(reelPlannedStockCorresponds("reel", { ...stock, content: { ...stock.content!, window: { segmentId: "seg-1", from: 0, to: 0.4 } } }, seg, 3, 4), false, "outside its window");
+  const ai = { ...stock, provenance: "ai_recreation" as const, motion: "still" as const, kind: "image" as const };
+  assert.equal(reelPlannedGeneratedCorresponds("reel", ai, seg, 0, 2), true, "AI image generated for this Reel segment matches within its window");
+  assert.equal(reelPlannedGeneratedCorresponds("documental", ai, seg, 0, 2), false, "documentaries keep the topic-match requirement");
+  assert.equal(reelPlannedGeneratedCorresponds("reel", stock, seg, 0, 2), false, "stock uses reelPlannedStockCorresponds");
+  assert.equal(reelPlannedGeneratedCorresponds("reel", { ...ai, tags: ["segment:seg-2"] }, seg, 0, 2), false, "only the AI image generated for this segment");
+  assert.equal(reelPlannedGeneratedCorresponds("reel", { ...ai, content: { ...ai.content!, window: { segmentId: "seg-1", from: 0, to: 0.4 } } }, seg, 3, 4), false, "outside its window");
   assert.equal(hasTextCompanionFor({ genre: "reel", inventory: [] }, "seg-1"), true);
   assert.equal(hasTextCompanionFor({ genre: "documental", inventory: [] }, "seg-1"), false);
   // The documentary plans of PR105 are unchanged by these rules (same issue codes as before; checked above too).

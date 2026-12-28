@@ -19,7 +19,7 @@ import {
 } from "./contract";
 import { recipesFor } from "./recipes";
 import {
-  assetTopics, assetVisualType, factualCorrespondence, normalize, reelPlannedStockCorresponds, hasTextCompanionFor, NEUTRAL_MAX_PER_SEQUENCE, NEUTRAL_MAX_SHARE, topicsOf, treatmentAllowed, unitPolicy,
+  assetTopics, assetVisualType, factualCorrespondence, normalize, reelPlannedGeneratedCorresponds, reelPlannedStockCorresponds, hasTextCompanionFor, NEUTRAL_MAX_PER_SEQUENCE, NEUTRAL_MAX_SHARE, topicsOf, treatmentAllowed, unitPolicy,
   visualFromTopics, words, type UnitPolicy, type VisualType, isApprovedPresenter } from "./policy";
 
 export { normalize, words };
@@ -229,11 +229,12 @@ export function proposePlan(raw: DirectorInputRaw, catalog: RecipeCatalog): Dire
         // Reels: the storyboard derives each planned stock asset from THAT sentence's own visual concepts, so planned
         // illustrative stock corresponds to its sentence by construction (it is drawn with the visible «ilustrativa»
         // label). Documentaries keep the topic-match requirement; AI recreations are never covered by this rule.
-        const reelPlannedStock = reelPlannedStockCorresponds(input.genre, a, seg, u.start, u.end);
-        const eligible = a === useEvidence || continuation || hitsT.length > 0 || wordHits.length >= 2 || (planned && inWindow && unitTopics.length === 0) || reelPlannedStock;
+        const reelPlannedAsset = reelPlannedStockCorresponds(input.genre, a, seg, u.start, u.end)
+          || reelPlannedGeneratedCorresponds(input.genre, a, seg, u.start, u.end);
+        const eligible = a === useEvidence || continuation || hitsT.length > 0 || wordHits.length >= 2 || (planned && inWindow && unitTopics.length === 0) || reelPlannedAsset;
         if (!eligible) continue;
         const visual = assetVisualType(a);
-        const verdict = treatmentAllowed(policy, { provenance: a.provenance, visual, isNew: false, plannedForSegment: planned, topicMatch: hitsT.length > 0 || reelPlannedStock, neutral: false, showsRemains: at.includes("remains") }, hasTextCompanion);
+        const verdict = treatmentAllowed(policy, { provenance: a.provenance, visual, isNew: false, plannedForSegment: planned, topicMatch: hitsT.length > 0 || reelPlannedAsset, neutral: false, showsRemains: at.includes("remains") }, hasTextCompanion);
         if (!verdict.allowed) continue;
         const basis = [
           ...(a === useEvidence ? ["evidencia auténtica del segmento"] : []),

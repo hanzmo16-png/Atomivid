@@ -47,6 +47,7 @@ import { cinematicDirectorRenderEnabled } from "@/lib/video/director/flag";
 import type { ResolvedBeat } from "@/lib/video/director/reel-render";
 import { footageResultLicense, GENERATED_IMAGE_LICENSE, licenseBlockAfterVoiceMessage } from "@/lib/video/director/beat-license";
 import { cardWindows, dataCardSvg, directorReelPreflight, DirectorPreflightBlockedError, MIN_CARD_SECONDS, neutralCardSvg, tokenSlice, type DataCardPlan } from "@/lib/video/director/data-card";
+import { topicsOf } from "@/lib/video/director/policy";
 
 // Deliberadamente separado de generate-script.ts — ver el comentario ahí
 // para la razón exacta (Remotion no debe cargarse en la ruta de guion).
@@ -368,7 +369,7 @@ export async function generateVideoFromScript({
       if (generated.width && generated.height) usedGeneratedImageSize = `${generated.width}x${generated.height}`;
       if (generated.status === "generated") imagesGeneratedCount += 1; else imagesReusedCount += 1;
       scenes.push({ mediaUrl: generated.url, mediaType: "image", startSeconds: timing.start, endSeconds: timing.end });
-      directorBeats[i].push({ url: generated.url, mediaType: "image", source: "generated", license: GENERATED_IMAGE_LICENSE, start: timing.start, end: timing.end });
+      directorBeats[i].push({ url: generated.url, mediaType: "image", source: "generated", license: GENERATED_IMAGE_LICENSE, start: timing.start, end: timing.end, topics: topicsOf(segment.text) });
       console.log("[atomivid:visual]", JSON.stringify({ requestId, sceneIndex: i, status: generated.status, provider: "flux", costUsd: generated.costUsd, falRequestId: generated.providerJobId ?? null }));
       continue;
     }
@@ -394,7 +395,7 @@ export async function generateVideoFromScript({
       if (generated.width && generated.height) usedGeneratedImageSize = `${generated.width}x${generated.height}`;
       if (generated.status === "generated") imagesGeneratedCount += 1; else imagesReusedCount += 1;
       scenes.push({ mediaUrl: generated.url, mediaType: "image", startSeconds: timing.start, endSeconds: timing.end });
-      directorBeats[i].push({ url: generated.url, mediaType: "image", source: "generated", license: GENERATED_IMAGE_LICENSE, start: timing.start, end: timing.end });
+      directorBeats[i].push({ url: generated.url, mediaType: "image", source: "generated", license: GENERATED_IMAGE_LICENSE, start: timing.start, end: timing.end, topics: topicsOf(segment.text) });
       console.log("[atomivid:visual]", JSON.stringify({ requestId, sceneIndex: i, status: generated.status, provider: "recraft", costUsd: generated.costUsd, falRequestId: generated.providerJobId ?? null }));
       continue;
     }

@@ -177,6 +177,20 @@ export function reelPlannedStockCorresponds(genre: string, a: InventoryAsset, se
 }
 
 /**
+ * Reels only: an AI image (Recraft / FLUX) already generated specifically for THIS segment (with its burned-in
+ * narration subtitle companion and visible «recreación IA» label) corresponds to its own segment within its window.
+ * Kept separate from reelPlannedStockCorresponds so existing stock contracts remain unchanged. Never overrides
+ * treatmentAllowed safeguards for human_remains or documentary genres.
+ */
+export function reelPlannedGeneratedCorresponds(genre: string, a: InventoryAsset, seg: { id: string; start: number; end: number }, start: number, end: number): boolean {
+  if (genre !== "reel" || a.provenance !== "ai_recreation" || !a.tags.includes(`segment:${seg.id}`)) return false;
+  const w = a.content?.window;
+  if (!w || w.segmentId !== seg.id) return false;
+  const len = seg.end - seg.start, mid = len > 0 ? ((start + end) / 2 - seg.start) / len : 0;
+  return mid >= w.from - 1e-9 && mid <= w.to + 1e-9;
+}
+
+/**
  * A text companion carries the nuance of a hypothesis/negation next to its image. In a Reel every sentence is burned
  * in as a subtitle over the image (VerticalReel always draws the captions), so the narration's own words are that
  * companion. Elsewhere it must be an explicit text card planned for the segment. Shared by planner and gate.
