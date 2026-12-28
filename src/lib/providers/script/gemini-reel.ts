@@ -9,6 +9,7 @@
 import { z } from "zod";
 import { targetWordsFor } from "@/lib/video/script-pacing";
 import { requireScriptOutput } from "@/lib/video/script-output";
+import { checkScriptEditorialQuality } from "@/lib/video/editorial-qa";
 import type { GeneratedScript, ScriptLanguage, ScriptProvider, ScriptScene } from "../types";
 import { createGeminiScriptSender } from "./gemini-script";
 
@@ -149,23 +150,30 @@ export const geminiScriptProvider: ScriptProvider = {
       };
 
       const words = countWords(script.segments);
-      const distance = Math.abs(words - targetWords);
+      const editorial = checkScriptEditorialQuality(script, { language });
+      const distance = Math.abs(words - targetWords) + editorial.errors.length * 100;
       if (distance < bestDistance) {
         bestDistance = distance;
         bestScript = script;
         bestStopReason = result.stop_reason;
       }
-      if (words >= minWords && words <= maxWords) {
+      if (words >= minWords && words <= maxWords && editorial.ok) {
         return requireScriptOutput({ stop_reason: result.stop_reason, parsed_output: script });
       }
       const perScene = script.segments
         .map((s, i) => `E${i + 1} (${s.text.split(/\s+/).filter(Boolean).length}p): "${s.text}"`)
         .join("\n");
+      const editorialNote = editorial.ok
+        ? ""
+        : `\nERRORES EDITORIALES/ORTOGRÁFICOS A CORREGIR:\n${editorial.errors.map((e) => `- Escena ${(e.sceneIndex ?? 0) + 1}: ${e.detail}`).join("\n")}`;
       const delta = words - targetWords;
-      correction =
-        delta > 0
-          ? `Tu borrador anterior sumó ${words} palabras (SOBRAN ${delta}). NO inventes escenas nuevas: acorta las mismas frases para que la suma EXACTA quede entre ${minWords} y ${maxWords} palabras (objetivo ${targetWords}, aprox. ${Math.max(8, Math.floor(targetWords / script.segments.length))} palabras por escena).\nBorrador a recortar:\n${perScene}`
-          : `Tu borrador anterior sumó ${words} palabras (FALTAN ${Math.abs(delta)}). Amplía ligeramente las mismas frases para que la suma EXACTA quede entre ${minWords} y ${maxWords} palabras (objetivo ${targetWords}).\nBorrador a ajustar:\n${perScene}`;
+      const lengthNote =
+        words >= minWords && words <= maxWords
+          ? `Mantén la longitud actual (${words} palabras, dentro de ${minWords}–${maxWords}).`
+          : delta > 0
+            ? `Tu borrador anterior sumó ${words} palabras (SOBRAN ${delta}). NO inventes escenas nuevas: acorta las mismas frases para que la suma EXACTA quede entre ${minWords} y ${maxWords} palabras (objetivo ${targetWords}, aprox. ${Math.max(8, Math.floor(targetWords / script.segments.length))} palabras por escena).`
+            : `Tu borrador anterior sumó ${words} palabras (FALTAN ${Math.abs(delta)}). Amplía ligeramente las mismas frases para que la suma EXACTA quede entre ${minWords} y ${maxWords} palabras (objetivo ${targetWords}).`;
+      correction = `${lengthNote}${editorialNote}\nBorrador a corregir:\n${perScene}`;
     }
 
     return requireScriptOutput({ stop_reason: bestStopReason, parsed_output: bestScript });

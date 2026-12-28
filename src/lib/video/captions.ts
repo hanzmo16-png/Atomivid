@@ -1,9 +1,9 @@
 import type { WordTiming } from "@/lib/providers/types";
 import type { Caption } from "../../../remotion/VerticalReel";
 import { isEmphasisWord } from "./caption-emphasis";
-const MAX_CAPTION_WORDS = 7;
+const MAX_CAPTION_WORDS = 6;
 const MIN_CAPTION_WORDS = 2;
-const MAX_CAPTION_CHARS = 52;
+const MAX_CAPTION_CHARS = 42;
 export function buildCaptions(words: WordTiming[], emphasisSet: ReadonlySet<string>): Caption[] {
   const captions: Caption[] = [];
   let group: WordTiming[] = [];

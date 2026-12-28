@@ -168,7 +168,7 @@ function SceneLabelBadge({ text }: { text: string }) {
 // subtítulo que empieza más abajo de esto queda tapado en al menos una
 // de las tres plataformas.
 const SAFE_BOTTOM_PADDING = 280;
-const CAPTION_MAX_WIDTH = 900; // dentro de 1080px de ancho, con margen a los lados (evita el riel de botones lateral de TikTok/Reels)
+const CAPTION_MAX_WIDTH = 920; // dentro de 1080px de ancho, con margen a los lados (evita el riel de botones lateral de TikTok/Reels)
 const CAPTION_APPEAR_FRAMES = 5; // ~165ms a 30fps — sobrio, no instantáneo ni con rebote
 
 function Captions({ captions, accentColor }: { captions: Caption[]; accentColor: string }) {
@@ -216,10 +216,10 @@ function Captions({ captions, accentColor }: { captions: Caption[]; accentColor:
           style={{
             fontFamily: "Arial, Helvetica, sans-serif",
             fontWeight: 800,
-            fontSize: 64,
+            fontSize: 56,
             color: "white",
             textAlign: "center",
-            lineHeight: 1.2,
+            lineHeight: 1.18,
             textShadow: "0 2px 8px rgba(0,0,0,0.9), 0 0 20px rgba(0,0,0,0.7)",
             // -webkit-text-stroke da un contorno fino adicional — mantiene
             // legibilidad sobre fondos claros donde la sombra sola no basta.

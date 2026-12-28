@@ -197,9 +197,10 @@ async function auditFinishedReel(
     targetCostUsd: TARGET_COST_USD,
     withinCap: totalCommittedUsd <= Number(req.provider_spend_cap_usd),
     withinTarget: totalCommittedUsd <= TARGET_COST_USD,
+    storyboardSimulated: (directorSummary as { storyboardSource?: string } | null)?.storyboardSource === "simulated",
     totalCommittedUsd,
     operations: realOps,
-    economics: evaluateReelEconomics({ observedElevenLabsUsdPer1kChars: 0.4055 }),
+    economics: evaluateReelEconomics({ observedElevenLabsUsdPer1kChars: 0.2028 }),
   };
 }
 

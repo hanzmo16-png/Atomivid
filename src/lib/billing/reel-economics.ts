@@ -55,6 +55,67 @@ export function estimateTypical30sReelCostUsd(pricing = getPricingConfig()): num
   return round4(scriptUsd + voiceUsd + renderUsd + musicUsd);
 }
 
+export type ReelTierCostBreakdown = {
+  tier: "standard" | "premium";
+  scriptUsd: number;
+  visualDirectionUsd: number;
+  voiceUsd: number;
+  imagesUsd: number;
+  renderUsd: number;
+  storageUsd: number;
+  egressUsd: number;
+  retryBufferUsd: number;
+  totalUsd: number;
+};
+
+/**
+ * Full unit-cost breakdown separating Standard (stock footage) vs Premium (8× Recraft V4 + Gemini visual director).
+ * Incorporates observed production pilot 62ea6031: $0.1103 per 544-char ElevenLabs pass ($0.2028/1k chars;
+ * note the pilot executed 2 passes = $0.2206 due to speed-fit) + 8× $0.035 Recraft V4 = $0.2800.
+ * Read-only reporting helper — never alters PLAN_CONFIGS, Stripe prices, or REEL_MAX_PROVIDER_SPEND_USD.
+ */
+export function estimateReelTierCostBreakdown(opts: {
+  tier: "standard" | "premium";
+  chars?: number;
+  elevenLabsUsdPer1kChars?: number;
+  ttsPasses?: number;
+  sceneCount?: number;
+  recraftUsdPerImage?: number;
+  geminiScriptUsd?: number;
+  geminiDirectorUsd?: number;
+  renderUsd?: number;
+  storageUsd?: number;
+  egressUsd?: number;
+  retryBufferPct?: number;
+}): ReelTierCostBreakdown {
+  const chars = opts.chars ?? 544;
+  const elRate = opts.elevenLabsUsdPer1kChars ?? 0.2028;
+  const ttsPasses = opts.ttsPasses ?? 1;
+  const sceneCount = opts.sceneCount ?? 8;
+  const recraftRate = opts.recraftUsdPerImage ?? 0.035;
+  const scriptUsd = round4(opts.geminiScriptUsd ?? 0.004);
+  const visualDirectionUsd = round4(opts.tier === "premium" ? (opts.geminiDirectorUsd ?? 0.008) : 0);
+  const voiceUsd = round4((chars / 1000) * elRate * ttsPasses);
+  const imagesUsd = round4(opts.tier === "premium" ? sceneCount * recraftRate : 0);
+  const renderUsd = round4(opts.renderUsd ?? 0.012); // ~2 min Linux runner amortized
+  const storageUsd = round4(opts.storageUsd ?? 0.002); // ~5 MiB MP4 + intermediates
+  const egressUsd = round4(opts.egressUsd ?? 0.001); // ~10 MB downloads/views
+  const subtotal = scriptUsd + visualDirectionUsd + voiceUsd + imagesUsd + renderUsd + storageUsd + egressUsd;
+  const retryBufferUsd = round4(subtotal * (opts.retryBufferPct ?? 0.12));
+  return {
+    tier: opts.tier,
+    scriptUsd,
+    visualDirectionUsd,
+    voiceUsd,
+    imagesUsd,
+    renderUsd,
+    storageUsd,
+    egressUsd,
+    retryBufferUsd,
+    totalUsd: round4(subtotal + retryBufferUsd),
+  };
+}
+
 export function evaluateReelEconomics(opts: {
   env?: Record<string, string | undefined>;
   targetGrossMargin?: number;

@@ -48,6 +48,7 @@ import type { ResolvedBeat } from "@/lib/video/director/reel-render";
 import { footageResultLicense, GENERATED_IMAGE_LICENSE, licenseBlockAfterVoiceMessage } from "@/lib/video/director/beat-license";
 import { cardWindows, dataCardSvg, directorReelPreflight, DirectorPreflightBlockedError, MIN_CARD_SECONDS, neutralCardSvg, tokenSlice, type DataCardPlan } from "@/lib/video/director/data-card";
 import { topicsOf } from "@/lib/video/director/policy";
+import { checkScriptEditorialQuality, verifyCaptionParity } from "@/lib/video/editorial-qa";
 
 // Deliberadamente separado de generate-script.ts — ver el comentario ahí
 // para la razón exacta (Remotion no debe cargarse en la ruta de guion).
@@ -185,11 +186,20 @@ export async function generateVideoFromScript({
   // función existir). Tampoco escribe en video_requests.storyboard_json
   // porque esa columna depende de la migración 0010, que no se aplica
   // sola (ver supabase/migrations/0010_visual_director.sql).
+  const preTtsEditorial = checkScriptEditorialQuality(script, { language });
+  if (!preTtsEditorial.ok || preTtsEditorial.warnings.length > 0) {
+    console.warn(
+      "[atomivid:editorial-qa:pre-tts]",
+      JSON.stringify({ requestId, ok: preTtsEditorial.ok, errors: preTtsEditorial.errors, warnings: preTtsEditorial.warnings }),
+    );
+  }
   let storyboard: Storyboard | undefined;
+  let storyboardProvider: "gemini" | "claude" | "simulated" | "none" = "none";
   if (getFeatureFlags().visualDirectorEnabled) {
     try {
       const built = await buildStoryboard(script, language);
       storyboard = built.storyboard;
+      storyboardProvider = built.source;
       console.log(
         "[atomivid:storyboard]",
         JSON.stringify({
@@ -369,7 +379,8 @@ export async function generateVideoFromScript({
       if (generated.width && generated.height) usedGeneratedImageSize = `${generated.width}x${generated.height}`;
       if (generated.status === "generated") imagesGeneratedCount += 1; else imagesReusedCount += 1;
       scenes.push({ mediaUrl: generated.url, mediaType: "image", startSeconds: timing.start, endSeconds: timing.end });
-      directorBeats[i].push({ url: generated.url, mediaType: "image", source: "generated", license: GENERATED_IMAGE_LICENSE, start: timing.start, end: timing.end, topics: topicsOf(segment.text) });
+      const fluxVisualTopics = topicsOf([storyboard?.scenes[i]?.subject, segment.visualQuery, ...(segment.visualConcepts ?? [])].filter(Boolean).join(" "));
+      directorBeats[i].push({ url: generated.url, mediaType: "image", source: "generated", license: GENERATED_IMAGE_LICENSE, start: timing.start, end: timing.end, ...(fluxVisualTopics.length ? { topics: fluxVisualTopics } : {}) });
       console.log("[atomivid:visual]", JSON.stringify({ requestId, sceneIndex: i, status: generated.status, provider: "flux", costUsd: generated.costUsd, falRequestId: generated.providerJobId ?? null }));
       continue;
     }
@@ -395,7 +406,8 @@ export async function generateVideoFromScript({
       if (generated.width && generated.height) usedGeneratedImageSize = `${generated.width}x${generated.height}`;
       if (generated.status === "generated") imagesGeneratedCount += 1; else imagesReusedCount += 1;
       scenes.push({ mediaUrl: generated.url, mediaType: "image", startSeconds: timing.start, endSeconds: timing.end });
-      directorBeats[i].push({ url: generated.url, mediaType: "image", source: "generated", license: GENERATED_IMAGE_LICENSE, start: timing.start, end: timing.end, topics: topicsOf(segment.text) });
+      const recraftVisualTopics = topicsOf([storyboard?.scenes[i]?.subject, segment.visualQuery, ...(segment.visualConcepts ?? [])].filter(Boolean).join(" "));
+      directorBeats[i].push({ url: generated.url, mediaType: "image", source: "generated", license: GENERATED_IMAGE_LICENSE, start: timing.start, end: timing.end, ...(recraftVisualTopics.length ? { topics: recraftVisualTopics } : {}) });
       console.log("[atomivid:visual]", JSON.stringify({ requestId, sceneIndex: i, status: generated.status, provider: "recraft", costUsd: generated.costUsd, falRequestId: generated.providerJobId ?? null }));
       continue;
     }
@@ -720,11 +732,20 @@ export async function generateVideoFromScript({
         directed = directReel({ script, storyboard, beatsBySegment: result.beatsBySegment, sceneTimings, audioUrl, captions, narrationGaps, durationSeconds: finalDurationSeconds, adapter: directorAdapter });
       }
     }
+    const captionParity = verifyCaptionParity(script, directed.ok ? directed.props.captions : captions);
+    if (!captionParity.ok || captionParity.warnings.length > 0) {
+      console.warn(
+        "[atomivid:editorial-qa:pre-render]",
+        JSON.stringify({ requestId, ok: captionParity.ok, errors: captionParity.errors, warnings: captionParity.warnings }),
+      );
+    }
     const evidence = Buffer.from(JSON.stringify({
       // T-34 B3: binds the record to THIS attempt's MP4 (same prefix) and its real duration; the video page checks both.
       artifactPrefix, durationSeconds: finalDurationSeconds,
       footageSelections,
-      ok: directed.ok, storyboardSource: directed.storyboardSource, input: directed.input, plan: directed.plan,
+      ok: directed.ok, storyboardSource: directed.storyboardSource, storyboardProvider,
+      editorialQa: { preTts: preTtsEditorial, captionParity },
+      input: directed.input, plan: directed.plan,
       ...(fill ? { materialFill: fill } : {}),
       ...(directed.ok ? { applied: directed.applied, props: directed.props } : { blockers: directed.blockers }),
     }, null, 2));
