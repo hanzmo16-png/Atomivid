@@ -103,17 +103,18 @@ export const geminiScriptProvider: ScriptProvider = {
     const targetWords = targetWordsFor(input.durationSeconds);
     const minWords = Math.floor(targetWords * 0.9);
     const maxWords = Math.ceil(targetWords * 1.1);
-    const sceneCount = Math.max(5, Math.min(10, Math.round(input.durationSeconds / 4.2)));
+    const sceneCount = Math.max(5, Math.min(9, Math.round(input.durationSeconds / 4.8)));
     const send = createGeminiScriptSender({ timeoutMs: 60_000 });
 
-    let lastScript: GeneratedScript | null = null;
-    let lastStopReason: "end_turn" | "max_tokens" | null = null;
+    let bestScript: GeneratedScript | null = null;
+    let bestStopReason: "end_turn" | "max_tokens" | null = null;
+    let bestDistance = Number.POSITIVE_INFINITY;
     let correction: string | undefined;
 
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 4; attempt++) {
       const result = await send({
         max_tokens: 2048,
-        temperature: attempt === 0 ? 0.65 : 0.4,
+        temperature: attempt === 0 ? 0.65 : 0.25,
         responseMimeType: "application/json",
         system: buildSystemPrompt(),
         messages: [
@@ -146,21 +147,28 @@ export const geminiScriptProvider: ScriptProvider = {
           ...(s.emphasisWords ? { emphasisWords: s.emphasisWords.map((w) => w.trim()) } : {}),
         })),
       };
-      lastScript = script;
-      lastStopReason = result.stop_reason;
 
       const words = countWords(script.segments);
+      const distance = Math.abs(words - targetWords);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        bestScript = script;
+        bestStopReason = result.stop_reason;
+      }
       if (words >= minWords && words <= maxWords) {
         return requireScriptOutput({ stop_reason: result.stop_reason, parsed_output: script });
       }
+      const perScene = script.segments
+        .map((s, i) => `E${i + 1} (${s.text.split(/\s+/).filter(Boolean).length}p): "${s.text}"`)
+        .join("\n");
       const delta = words - targetWords;
       correction =
         delta > 0
-          ? `El intento anterior tuvo ${words} palabras (EXCESO de ${delta}). RECORTA al menos ${delta} palabras para quedar exactamente entre ${minWords} y ${maxWords} palabras (objetivo ${targetWords}). Cuenta cada palabra antes de responder.`
-          : `El intento anterior tuvo ${words} palabras (FALTAN ${Math.abs(delta)}). AÑADE ${Math.abs(delta)} palabras para quedar exactamente entre ${minWords} y ${maxWords} palabras (objetivo ${targetWords}). Cuenta cada palabra antes de responder.`;
+          ? `Tu borrador anterior sumó ${words} palabras (SOBRAN ${delta}). NO inventes escenas nuevas: acorta las mismas frases para que la suma EXACTA quede entre ${minWords} y ${maxWords} palabras (objetivo ${targetWords}, aprox. ${Math.max(8, Math.floor(targetWords / script.segments.length))} palabras por escena).\nBorrador a recortar:\n${perScene}`
+          : `Tu borrador anterior sumó ${words} palabras (FALTAN ${Math.abs(delta)}). Amplía ligeramente las mismas frases para que la suma EXACTA quede entre ${minWords} y ${maxWords} palabras (objetivo ${targetWords}).\nBorrador a ajustar:\n${perScene}`;
     }
 
-    return requireScriptOutput({ stop_reason: lastStopReason, parsed_output: lastScript });
+    return requireScriptOutput({ stop_reason: bestStopReason, parsed_output: bestScript });
   },
 
   async planOwnScript(input): Promise<GeneratedScript> {
