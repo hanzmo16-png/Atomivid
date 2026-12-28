@@ -52,7 +52,7 @@ function buildSystemPrompt(): string {
   ].join("\n");
 }
 
-function buildUserPrompt(script: GeneratedScript, language: ScriptLanguage): string {
+function buildUserPrompt(script: GeneratedScript, language: ScriptLanguage, correction?: string): string {
   const scenesText = script.segments
     .map((s, i) => `Escena ${i} (id: "scene-${i}", query sugerida: "${s.visualQuery}"): "${s.text}"`)
     .join("\n");
@@ -63,9 +63,58 @@ function buildUserPrompt(script: GeneratedScript, language: ScriptLanguage): str
     "Guion completo:",
     scenesText,
     "",
-    "Genera el JSON completo con `visualIdentity` (aspectRatio: \"9:16\"), `hookDescription`, `closingDescription`, y `scenes` con exactamente una entrada por escena.",
-    "Asegúrate de que `order` sea 0..N-1, `id` sea 'scene-0'..'scene-{N-1}', `resourceType` sea 'generated_image' | 'stock_video' | 'motion_graphic' | 'abstract', `priority` 1..5, `confidence` 0..1, `maxCostUsd` >= 0, y `energy` sea 'low' | 'medium' | 'high'.",
-    "Sé conciso (una frase por campo de texto) para que el JSON no se trunque.",
+    "Devuelve ÚNICAMENTE este objeto JSON exacto (TODOS los campos string deben ser strings simples, NUNCA arrays; colorPalette es un string, NO un array):",
+    JSON.stringify({
+      visualIdentity: {
+        characterAgeAndAppearance: "string",
+        wardrobe: "string",
+        place: "string",
+        colorPalette: "string",
+        lighting: "string",
+        realismLevel: "photorealistic cinematic",
+        aspectRatio: "9:16",
+        emotionalTone: "string",
+        narrativeArc: "string",
+      },
+      hookDescription: "string",
+      closingDescription: "string",
+      scenes: [
+        {
+          id: "scene-0",
+          order: 0,
+          narrationText: "texto exacto de la escena",
+          estimatedDurationSeconds: 3.7,
+          literalMeaning: "string",
+          emotionalSubtext: "string",
+          narrativeGoal: "string",
+          dominantEmotion: "string",
+          energy: "high",
+          subject: "string",
+          visibleAction: "string",
+          environment: "string",
+          timeOfDay: "string",
+          shotType: "string",
+          cameraMovement: "string",
+          lighting: "string",
+          colorPalette: "string",
+          visualStyle: "string",
+          imagePrompt: "string (en inglés, 20-45 palabras)",
+          negativePrompt: "string (en inglés)",
+          stockQueries: ["query 1", "query 2"],
+          resourceType: "generated_image",
+          priority: 1,
+          confidence: 0.9,
+          selectionRationale: "string",
+          continuityWithPrevious: "none",
+          continuityWithNext: "string",
+          maxCostUsd: 0.04,
+          fallbackStrategy: ["retry_prompt", "alternate_provider", "validated_stock", "motion_graphic"],
+        },
+      ],
+    }),
+    `Genera exactamente ${script.segments.length} entradas en scenes (id: "scene-0".."scene-${script.segments.length - 1}", order: 0..${script.segments.length - 1}).`,
+    "energy: 'low'|'medium'|'high'. resourceType: 'stock_video'|'generated_image'|'generated_video'|'motion_graphic'|'abstract'. fallbackStrategy: array con valores 'retry_prompt'|'alternate_provider'|'validated_stock'|'motion_graphic'.",
+    ...(correction ? ["", `CORRECCIÓN OBLIGATORIA DE SCHEMA:\n${correction}`] : []),
   ].join("\n");
 }
 
@@ -74,36 +123,54 @@ export async function generateStoryboardWithGemini(
   language: ScriptLanguage = "es",
 ): Promise<Storyboard> {
   const send = createGeminiScriptSender({ timeoutMs: 60_000 });
-  const result = await send({
-    max_tokens: 8192,
-    temperature: 0.35,
-    responseMimeType: "application/json",
-    system: buildSystemPrompt(),
-    messages: [{ role: "user", content: buildUserPrompt(script, language) }],
-  });
+  let correction: string | undefined;
+  let lastError: unknown;
 
-  if (result.stop_reason === "max_tokens") {
-    throw new Error("Gemini Visual Director truncó el storyboard (max_tokens).");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = await send({
+      max_tokens: 8192,
+      temperature: attempt === 0 ? 0.35 : 0.15,
+      responseMimeType: "application/json",
+      system: buildSystemPrompt(),
+      messages: [{ role: "user", content: buildUserPrompt(script, language, correction) }],
+    });
+
+    if (result.stop_reason === "max_tokens") {
+      throw new Error("Gemini Visual Director truncó el storyboard (max_tokens).");
+    }
+
+    const rawText = result.content.map((c) => c.text).join("").trim();
+    const parsedRaw = sanitizeStoryboardStrings(extractJsonObject(rawText));
+    const check = StoryboardSchema.safeParse(parsedRaw);
+    if (!check.success) {
+      lastError = check.error;
+      correction = check.error.issues
+        .slice(0, 12)
+        .map((iss) => `${iss.path.join(".")}: ${iss.message}`)
+        .join("\n");
+      continue;
+    }
+
+    const parsed = check.data;
+    if (parsed.scenes.length !== script.segments.length) {
+      lastError = new Error(
+        `Gemini Visual Director devolvió ${parsed.scenes.length} escenas; se esperaban ${script.segments.length}.`,
+      );
+      correction = `Se requieren exactamente ${script.segments.length} escenas en scenes[], pero llegaron ${parsed.scenes.length}.`;
+      continue;
+    }
+
+    // Enforce exact narrationText parity with the input script (never allow paraphrasing).
+    return {
+      ...parsed,
+      scenes: parsed.scenes.map((scene, i) => ({
+        ...scene,
+        id: `scene-${i}`,
+        order: i,
+        narrationText: script.segments[i].text,
+      })),
+    };
   }
 
-  const rawText = result.content.map((c) => c.text).join("").trim();
-  const parsedRaw = sanitizeStoryboardStrings(extractJsonObject(rawText));
-  const parsed = StoryboardSchema.parse(parsedRaw);
-
-  if (parsed.scenes.length !== script.segments.length) {
-    throw new Error(
-      `Gemini Visual Director devolvió ${parsed.scenes.length} escenas; se esperaban ${script.segments.length}.`,
-    );
-  }
-
-  // Enforce exact narrationText parity with the input script (never allow paraphrasing).
-  return {
-    ...parsed,
-    scenes: parsed.scenes.map((scene, i) => ({
-      ...scene,
-      id: `scene-${i}`,
-      order: i,
-      narrationText: script.segments[i].text,
-    })),
-  };
+  throw lastError instanceof Error ? lastError : new Error("Gemini Visual Director no pudo producir un storyboard válido.");
 }
