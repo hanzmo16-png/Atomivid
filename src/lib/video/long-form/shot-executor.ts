@@ -689,6 +689,11 @@ async function resolveAiImage(shot: AllocatedShot, deps: ShotExecutionDeps, opts
         selection,
         ...(persistedStyleId ? { styleId: persistedStyleId } : {}),
       });
+      deps.conceptTracker?.record({
+        sceneId: shot.id,
+        text: shot.visualIntent,
+        modality: "ai_recreation",
+      });
       return {
         url,
         mediaType: "image",

@@ -176,6 +176,46 @@ export const VISUAL_CONCEPT_PATTERNS: ReadonlyArray<{ id: string; pattern: RegEx
     pattern: /\b(?:orbiting satellite|space probe|sat[eé]lite en [oó]rbita|sonda espacial)\b/i,
     avoidTerms: "lone metallic satellites in orbit",
   },
+  {
+    id: "ancient_pyramid",
+    pattern: /\b(?:pyramids? of giza|egyptian pyramid|maya pyramid|pir[aá]mides?)\b/i,
+    avoidTerms: "generic wide shots of pyramids at sunset",
+  },
+  {
+    id: "stone_ruins",
+    pattern: /\b(?:stone ruins?|ancient temple ruins?|ruinas? de piedra|ruinas? antiguas?)\b/i,
+    avoidTerms: "repetitive aerial stone ruins",
+  },
+  {
+    id: "glowing_brain",
+    pattern: /\b(?:glowing brain|neural network graphic|digital brain|cerebro iluminado|red neuronal 3d)\b/i,
+    avoidTerms: "glowing blue digital brain graphics",
+  },
+  {
+    id: "hooded_hacker",
+    pattern: /\b(?:hooded hacker|hacker silhouette|matrix code|código verde|hacker con capucha)\b/i,
+    avoidTerms: "hooded hacker silhouettes and falling green code",
+  },
+  {
+    id: "clock_gears",
+    pattern: /\b(?:clockwork gears?|pocket watch|antique clock|engranajes? de reloj|reloj antiguo)\b/i,
+    avoidTerms: "cliché spinning clockwork gears",
+  },
+  {
+    id: "foggy_forest",
+    pattern: /\b(?:foggy forest|misty pines?|bosque brumoso|bosque con niebla)\b/i,
+    avoidTerms: "repetitive foggy pine forest shots",
+  },
+  {
+    id: "city_skyline_night",
+    pattern: /\b(?:city skyline night|neon cityscape|timelapse city|horizonte urbano nocturno)\b/i,
+    avoidTerms: "generic night city skyline timelapses",
+  },
+  {
+    id: "desert_dunes",
+    pattern: /\b(?:sand dunes?|sahara dunes?|dunas? de arena)\b/i,
+    avoidTerms: "empty golden desert sand dunes",
+  },
 ];
 
 const CONCEPT_BY_ID = new Map(VISUAL_CONCEPT_PATTERNS.map((c) => [c.id, c]));

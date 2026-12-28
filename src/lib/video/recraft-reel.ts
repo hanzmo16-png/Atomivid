@@ -1,6 +1,7 @@
 import { RECRAFT_USD_PER_IMAGE, RECRAFT_USD_STYLE_CREATION, isValidStyleId } from "@/lib/providers/image/recraft";
 export { isValidStyleId };
 import type { ScriptScene } from "@/lib/providers/types";
+import { buildVerticalCinematicPrompt, type VerticalPromptInput } from "./cinematic-ultra-quality";
 
 /**
  * «Imágenes IA con Recraft» for a Reel: a per-video, explicit choice of the creator. Pure (no I/O).
@@ -87,30 +88,22 @@ export function recraftReelEstimateUsd(sceneCount: number, hasStyleId: boolean, 
 }
 
 /** Prompt for one scene: the storyboard prompt when present, else the scene's own visual description.
- * When `cinematic` is provided, applies full 9:16 vertical cinematography (lens, lighting, safe zones, anti-cliché). */
+ * When `cinematic` is provided, delegates directly to shared `buildVerticalCinematicPrompt`. */
 export function recraftScenePrompt(
   segment: Pick<ScriptScene, "text" | "visualQuery" | "visualConcepts">,
   storyboardPrompt: string | undefined,
   styleNote: string | null,
-  cinematic?: Omit<import("./cinematic-ultra-quality").VerticalPromptInput, "subject" | "styleNote">,
+  cinematic?: Omit<VerticalPromptInput, "subject" | "styleNote">,
 ): string {
   const base = storyboardPrompt?.trim()
     || [segment.visualQuery, ...(segment.visualConcepts ?? []).slice(0, 2)].filter(Boolean).join("; ")
     || segment.text;
   if (cinematic) {
-    // Lazy sync import avoided: callers using cinematic opt in through pure helper.
-    const avoid = ["text", "subtitles", "captions", "watermarks", "logos", "plastic CGI skin", ...(cinematic.avoidObjects ?? []).slice(0, 4)];
-    const parts = [
-      `Commercial-grade vertical 9:16 photorealistic cinematography: ${base}.`,
-      cinematic.isOpeningHook ? "Immediate high-impact opening hook frame with bold visual depth and clean central subject." : "",
-      "Primary focal subject strictly inside the middle vertical safe band with uncluttered lower third for captions and clean top headroom.",
-      cinematic.previous?.framing ? `Use distinctly different framing than "${cinematic.previous.framing}".` : "",
-      cinematic.previous?.lighting ? `Shift lighting mood relative to "${cinematic.previous.lighting}".` : "",
-      "Authentic natural lens optics, realistic grain, balanced contrast and true surface detail.",
-      styleNote?.trim() ? styleNote.trim() : "",
-      `Strictly no ${[...new Set(avoid)].join(", ")}.`,
-    ];
-    return parts.filter(Boolean).join(" ");
+    return buildVerticalCinematicPrompt({
+      ...cinematic,
+      subject: base,
+      styleNote,
+    });
   }
   const prompt = `${base}. Vertical 9:16 composition, no text, no watermark.`;
   return styleNote ? `${prompt} ${styleNote}` : prompt;
