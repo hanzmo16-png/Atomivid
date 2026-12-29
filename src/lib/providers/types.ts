@@ -382,6 +382,10 @@ export type VideoGenerationRequest = {
   seed?: string;
   /** Metadata de trazabilidad libre (p. ej. shotId, videoId) — nunca interpretada por el proveedor, solo para observabilidad del llamador. */
   metadata?: Record<string, string>;
+  /** Optional provider model override (e.g. "gen4.5", "veo3.1_fast"). Absent = provider default. */
+  model?: string;
+  /** Optional native generated audio toggle for models that support it (e.g. Veo 3.1 on Runway API). */
+  audio?: boolean;
   /**
    * Llamado por el proveedor en cuanto la operación pagada fue ACEPTADA
    * (tiene id), antes de sondear — permite persistir el providerJobId para

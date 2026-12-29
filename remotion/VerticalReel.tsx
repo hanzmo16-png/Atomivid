@@ -18,6 +18,8 @@ export type Scene = {
   endSeconds: number;
   /** Optional per-scene direction from a Director plan (see reel-direction.ts). Absent = historic look. */
   direction?: SceneDirection;
+  /** Optional multiplier (0..1) for native clip audio when direction.audio === "clip". Default 1. */
+  clipAudioVolume?: number;
 };
 
 export type Caption = {
@@ -127,9 +129,12 @@ function SceneMedia({ scene, timing, isFirst }: { scene: Scene; timing: SceneTim
   return (
     <AbsoluteFill style={{ overflow: "hidden", opacity }}>
       {scene.mediaType === "video" ? (
-        // A clip's own sound is heard only when its direction asks for it; its volume follows the scene's fades.
+        // A clip's own sound is heard only when its direction asks for it; its volume follows the scene's fades and optional mix level.
         <OffthreadVideo src={scene.mediaUrl} muted={!clipAudible(scene.direction, "video")}
-          volume={clipAudible(scene.direction, "video") ? (f: number) => sceneOpacity(timing, f) : undefined} style={mediaStyle} />
+          volume={clipAudible(scene.direction, "video")
+            ? (f: number) => sceneOpacity(timing, f) * Math.max(0, Math.min(1, scene.clipAudioVolume ?? 1))
+            : undefined}
+          style={mediaStyle} />
       ) : (
         <Img src={scene.mediaUrl} style={mediaStyle} />
       )}

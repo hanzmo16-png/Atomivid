@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "verify | produce-reel | audit-reel | produce-reel-v5 | preflight-v7"
+        description: "verify | produce-reel | audit-reel | produce-reel-v5 | preflight-v7 | produce-reel-v7"
         required: true
         type: choice
         options:
@@ -13,6 +13,7 @@ on:
           - audit-reel
           - produce-reel-v5
           - preflight-v7
+          - produce-reel-v7
       execute:
         description: "Set true ONLY to run the real USD <= 1.10 Reel generation"
         required: false
@@ -88,7 +89,7 @@ jobs:
           '
           exit $RC
       - name: Consolidated Reels unit tests
-        run: node --import tsx --test src/lib/video/deliverable-check.test.ts src/lib/video/quality-gate.test.ts src/lib/video/script-quality.test.ts src/lib/video/editorial-qa.test.ts src/lib/video/voice-tempo.test.ts src/lib/video/storyboard/persist.test.ts src/lib/providers/image/recraft.test.ts src/lib/video/recraft-reel.test.ts src/lib/video/director/correspondence.test.ts src/lib/video/director/director.test.ts src/lib/billing/reel-economics.test.ts src/app/dashboard/new/draft-key.test.ts src/lib/video/short-faststart.test.ts src/lib/supply/reel-budget.test.ts src/lib/billing/plans.test.ts
+        run: node --import tsx --test src/lib/providers/video-gen/runway.test.ts src/lib/video/deliverable-check.test.ts src/lib/video/quality-gate.test.ts src/lib/video/script-quality.test.ts src/lib/video/editorial-qa.test.ts src/lib/video/voice-tempo.test.ts src/lib/video/storyboard/persist.test.ts src/lib/providers/image/recraft.test.ts src/lib/video/recraft-reel.test.ts src/lib/video/director/correspondence.test.ts src/lib/video/director/director.test.ts src/lib/billing/reel-economics.test.ts src/app/dashboard/new/draft-key.test.ts src/lib/video/short-faststart.test.ts src/lib/supply/reel-budget.test.ts src/lib/billing/plans.test.ts
       - name: Billing persistence PG16 (6b3dcfa migration + concurrency + ACID webhooks + rollback)
         if: hashFiles('scripts/qa/billing-persistence-db.sh') != ''
         run: |
@@ -382,4 +383,51 @@ jobs:
               luma: Boolean(process.env.LUMA_API_KEY),
             });
           '
+
+  produce-reel-v7:
+    if: inputs.mode == 'produce-reel-v7'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Expose bundled ffmpeg/ffprobe
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            test -x node_modules/@ffmpeg-installer/linux-x64/ffmpeg
+            echo "$PWD/node_modules/@ffmpeg-installer/linux-x64" >> "$GITHUB_PATH"
+          fi
+          if ! command -v ffprobe >/dev/null 2>&1; then
+            test -f node_modules/@ffprobe-installer/linux-x64/ffprobe
+            chmod +x node_modules/@ffprobe-installer/linux-x64/ffprobe
+            echo "$PWD/node_modules/@ffprobe-installer/linux-x64" >> "$GITHUB_PATH"
+          fi
+      - name: Run V7 Option B (Runway Gen-4.5 T2V + Veo 3.1 Fast native audio, 14 cuts, USD <= 5.80)
+        run: npx tsx scripts/reel-v7-cinematic.ts
+        env:
+          ATOMIVID_RUNTIME: production
+          V7_EXECUTE: ${{ inputs.execute }}
+          V7_CRF: '20'
+          V7_STORAGE_PREFIX: 'v7-cinematic-pilot'
+          V7_OUT_DIR: reel-v7-artifacts
+          PRICING_ELEVENLABS_USD_PER_1K_CHARS: '0.2'
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          RUNWAY_API_KEY: ${{ secrets.RUNWAY_API_KEY }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          MUSIC_TRACK_URLS: ${{ secrets.MUSIC_TRACK_URLS }}
+          MUSIC_PROVIDER: ${{ secrets.MUSIC_PROVIDER }}
+      - name: Upload V7 Cinematic MP4, contact sheet, and audit JSON
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reel-v7-cinematic
+          path: reel-v7-artifacts/**
+          retention-days: 7
+
 

@@ -107,3 +107,63 @@ test("empty download preserves operation id for recovery", async () => {
 test("portrait payload uses 720:1280 and requested ten seconds", () => {
   assert.equal(buildRunwayPayload({ ...request, aspectRatio: "9:16", durationSeconds: 10, maxCostUsd: 0.5 }).ratio, "720:1280");
 });
+
+test("gen4.5 text-to-video omits promptImage, routes to /text_to_video, and prices at $0.12/s", async () => {
+  const t2vReq: VideoGenerationRequest = {
+    model: "gen4.5",
+    prompt: "Aerial drone plunges through a glass skyscraper avenue as shadow overtakes the city.",
+    aspectRatio: "9:16",
+    durationSeconds: 5,
+    maxCostUsd: 0.60,
+  };
+  await mock((url, init) => {
+    if (init?.method === "POST") {
+      assert.equal(url, "https://api.dev.runwayml.com/v1/text_to_video");
+      assert.deepEqual(JSON.parse(String(init.body)), {
+        model: "gen4.5",
+        promptText: t2vReq.prompt,
+        ratio: "720:1280",
+        duration: 5,
+      });
+      return json({ id: "gen45-task-1" });
+    }
+    if (url.includes("/tasks/")) return json({ status: "SUCCEEDED", output: ["https://media.example.com/gen45.mp4"] });
+    return new Response("gen45-bytes");
+  }, async () => {
+    const asset = await runwayVideoProvider.generateVideo(t2vReq);
+    assert.equal(asset.model, "gen4.5");
+    assert.equal(asset.costUsd, 0.6);
+    assert.equal(asset.sourceHasGeneratedAudio, false);
+  });
+});
+
+test("veo3.1_fast with native audio routes to /text_to_video, sets audio:true, and prices at $0.15/s", async () => {
+  const veoReq: VideoGenerationRequest = {
+    model: "veo3.1_fast",
+    audio: true,
+    prompt: "Massive solar flare erupts in space with deep resonant shockwave rumble.",
+    aspectRatio: "9:16",
+    durationSeconds: 8,
+    maxCostUsd: 1.20,
+  };
+  await mock((url, init) => {
+    if (init?.method === "POST") {
+      assert.equal(url, "https://api.dev.runwayml.com/v1/text_to_video");
+      assert.deepEqual(JSON.parse(String(init.body)), {
+        model: "veo3.1_fast",
+        promptText: veoReq.prompt,
+        ratio: "720:1280",
+        duration: 8,
+        audio: true,
+      });
+      return json({ id: "veo31-task-1" });
+    }
+    if (url.includes("/tasks/")) return json({ status: "SUCCEEDED", output: ["https://media.example.com/veo31.mp4"] });
+    return new Response("veo31-bytes");
+  }, async () => {
+    const asset = await runwayVideoProvider.generateVideo(veoReq);
+    assert.equal(asset.model, "veo3.1_fast");
+    assert.equal(asset.costUsd, 1.2);
+    assert.equal(asset.sourceHasGeneratedAudio, true);
+  });
+});
