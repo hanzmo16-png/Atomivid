@@ -6,6 +6,7 @@ import { AvatarFields } from "./AvatarFields";
 import { autoStyle } from "@/components/dashboard/simple-create/home";
 import { ReelVoicePicker } from "./ReelVoicePicker";
 import { ReelImageSourcePicker } from "./ReelImageSourcePicker";
+import { ReelProfilePicker } from "./ReelProfilePicker";
 import { SubmitButton } from "./SubmitButton";
 import { avatarDurationSelectorApplies } from "./validation";
 import { availableVideoDurations } from "@/lib/video/avatar/duration";
@@ -287,6 +288,7 @@ export function NewVideoForm({
         </select>
       </Field>
 
+      {mode === "visual" && <ReelProfilePicker durationSeconds={selectedDuration} />}
       {mode === "visual" && reelVoiceSelectionEnabled && <ReelVoicePicker key={language} language={language} />}
       {mode === "visual" && (recraftReelEnabled || fluxReelEnabled) && <ReelImageSourcePicker recraftAvailable={recraftReelEnabled} fluxAvailable={fluxReelEnabled} />}
 
