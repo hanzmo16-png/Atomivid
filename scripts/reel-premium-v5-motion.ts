@@ -295,7 +295,6 @@ async function main() {
       aspectRatio: "9:16",
       referenceImageUrl: signed.signedUrl,
       maxCostUsd: clipCost,
-      disableRetries: true,
     });
     const { error: upErr } = await service.storage
       .from(BUCKET)
