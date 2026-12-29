@@ -192,7 +192,7 @@ begin
   on conflict (user_id) do nothing;
 
   if v_inserted > 0 then
-    update public.customer_credit_wallets
+    update customer_credit_wallets
     set balance_credits = balance_credits + p_credits, updated_at = now()
     where user_id = p_user_id;
   end if;
@@ -248,7 +248,7 @@ begin
   get diagnostics v_inserted = row_count;
 
   if v_inserted > 0 then
-    update public.customer_credit_wallets
+    update customer_credit_wallets
     set reserved_credits = reserved_credits + p_credits, updated_at = now()
     where user_id = p_user_id
     returning * into v_wallet;
@@ -283,7 +283,7 @@ begin
   get diagnostics v_inserted = row_count;
 
   if v_inserted > 0 then
-    update public.customer_credit_wallets
+    update customer_credit_wallets
     set
       reserved_credits = greatest(0, reserved_credits - p_credits),
       balance_credits = balance_credits - p_credits,
@@ -321,7 +321,7 @@ begin
   get diagnostics v_inserted = row_count;
 
   if v_inserted > 0 then
-    update public.customer_credit_wallets
+    update customer_credit_wallets
     set reserved_credits = greatest(0, reserved_credits - p_credits), updated_at = now()
     where user_id = p_user_id
     returning * into v_wallet;
@@ -388,7 +388,7 @@ begin
     raise exception 'invalid settlement status: %', p_status;
   end if;
 
-  update public.production_credit_reservations
+  update production_credit_reservations
   set
     status = p_status,
     actual_cost_usd = case when p_status = 'released' then 0 else p_actual_cost_usd end,
