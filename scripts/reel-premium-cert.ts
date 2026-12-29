@@ -751,7 +751,7 @@ async function main() {
   if (recentErr) throw new Error(`RECENT_LOOKUP_FAILED:${recentErr.code ?? recentErr.message}`);
   const existing = recentRows?.[0];
   if (existing) {
-    if (existing.status === "completed" && existing.video_path) {
+    if (existing.status === "completed" && existing.video_path && process.env.CERT_FORCE_NEW !== "true") {
       const audit = await auditFinishedReel(service, existing.id, outDir);
       await fs.writeFile(path.join(outDir, "audit.json"), JSON.stringify(audit, null, 2));
       safeAnnot("notice", "reel-cert-reused", JSON.stringify({
