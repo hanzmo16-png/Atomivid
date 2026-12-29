@@ -12,7 +12,7 @@ import path from "node:path";
 import type { VoiceResult } from "@/lib/providers/types";
 
 export const LOCAL_TEMPO_MIN = 0.88;
-export const LOCAL_TEMPO_MAX = 1.15;
+export const LOCAL_TEMPO_MAX = 1.20;
 
 export function canAdjustTempoLocally(tempo: number): boolean {
   return Number.isFinite(tempo) && tempo >= LOCAL_TEMPO_MIN && tempo <= LOCAL_TEMPO_MAX && Math.abs(tempo - 1) > 0.005;

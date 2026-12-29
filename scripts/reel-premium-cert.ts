@@ -409,7 +409,16 @@ async function main() {
 
   const service = createServiceClient();
   let resolvedRequestId = existingRequestId;
-  if (existingRequestId && existingRequestId.length < 36) {
+  if (existingRequestId === "latest") {
+    const { data: latestRow } = await service
+      .from("video_requests")
+      .select("id")
+      .eq("reel_voice_id", BRIAN_VOICE_ID)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (latestRow) resolvedRequestId = String(latestRow.id);
+  } else if (existingRequestId && existingRequestId.length < 36) {
     const { data: recentRows } = await service
       .from("video_requests")
       .select("id")
@@ -453,18 +462,16 @@ async function main() {
         };
         await fs.writeFile(path.join(outDir, "audit.json"), JSON.stringify(audit, null, 2));
         const vStream = audit.probe.streams?.find((s) => s.codec_type === "video");
-        const aStream = audit.probe.streams?.find((s) => s.codec_type === "audio");
+        const dirSum = audit.directorSummary as { storyboardSource?: string; storyboardProvider?: string } | null;
         safeAnnot("notice", "reel-cert-complete", JSON.stringify({
           id: reqCheck.id.slice(0, 8),
+          fullId: reqCheck.id,
           resumed: true,
           elapsedSec,
           bytes: audit.bytes,
           att: audit.attestationMatches,
           res: `${vStream?.width}x${vStream?.height}`,
           fps: vStream?.avg_frame_rate,
-          vCodec: vStream?.codec_name,
-          aCodec: aStream?.codec_name,
-          sr: aStream?.sample_rate,
           dur: audit.probe.format?.duration,
           fastStart: audit.mp4Structure.fastStart,
           lufs: audit.loudness.integratedLufs,
@@ -472,8 +479,33 @@ async function main() {
           usd: audit.totalCommittedUsd,
           withinCap: audit.withinCap,
           withinTarget: audit.withinTarget,
-          hasUrl: Boolean(audit.signedDownloadUrl),
+          sbSrc: dirSum?.storyboardSource ?? null,
+          sbProv: dirSum?.storyboardProvider ?? null,
+          rawSheet: audit.rawContactSheetCreated,
+          mp4Sheet: audit.contactSheetCreated,
+          rawImgs: audit.rawImageCount,
+          frames: audit.extractedFrameCount,
         }));
+        const opsBy = audit.operations.reduce<Record<string, { n: number; usd: number }>>((acc, o) => {
+          const k = `${o.provider}:${o.method}`;
+          const cur = acc[k] ?? { n: 0, usd: 0 };
+          cur.n += 1;
+          cur.usd = Math.round((cur.usd + (o.reconciled ? 0 : (o.committedUsd ?? o.reservedUsd))) * 10_000) / 10_000;
+          acc[k] = cur;
+          return acc;
+        }, {});
+        safeAnnot("notice", "reel-ops-summary", JSON.stringify({ opsBy, totalUsd: audit.totalCommittedUsd, capUsd: audit.spendCapUsd }));
+        const vRaw = audit.visionRawAudit as { visualEffective?: string; overallScore?: number; visualDiversityScore?: number; approved?: boolean; summary?: string; scenes?: Array<{ sceneIndex: number; correspondenceScore: number; cinematicScore: number; anatomyPhysicsOk: boolean; verticalCompositionOk: boolean; unwantedTextOrArtifacts: boolean; skyHorizonRepetitionRisk: boolean }> } | null;
+        if (vRaw) {
+          safeAnnot("notice", "reel-vision-raw-summary", JSON.stringify({ eff: vRaw.visualEffective, overall: vRaw.overallScore, div: vRaw.visualDiversityScore, ok: vRaw.approved, summary: vRaw.summary }));
+          if (vRaw.scenes?.length) {
+            safeAnnot("notice", "reel-vision-raw-scenes", JSON.stringify(vRaw.scenes.map((s) => ({ i: s.sceneIndex, c: s.correspondenceScore, q: s.cinematicScore, an: s.anatomyPhysicsOk, v: s.verticalCompositionOk, tx: s.unwantedTextOrArtifacts, sky: s.skyHorizonRepetitionRisk }))));
+          }
+        }
+        const vMp4 = audit.visionAudit as { visualEffective?: string; overallScore?: number; visualDiversityScore?: number; approved?: boolean; summary?: string } | null;
+        if (vMp4) {
+          safeAnnot("notice", "reel-vision-mp4-summary", JSON.stringify({ eff: vMp4.visualEffective, overall: vMp4.overallScore, div: vMp4.visualDiversityScore, ok: vMp4.approved, summary: vMp4.summary }));
+        }
         console.log(JSON.stringify({ mode: "resume-complete", ...audit, signedDownloadUrl: "[written-to-artifact-only]" }, null, 2));
         return;
       }
