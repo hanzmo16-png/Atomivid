@@ -224,7 +224,7 @@ export type VerticalPromptInput = {
  * respetando zonas seguras (margen superior para UI y banda inferior limpia para subtítulos)
  * e inyectando memoria negativa anti-repetición.
  */
-export function buildVerticalCinematicPrompt(input: VerticalPromptInput): string {
+export function buildVerticalCinematicPromptWithPlan(input: VerticalPromptInput): { prompt: string; plan: CameraPlan } {
   const cleanSubject = input.subject.replace(/\s+/g, " ").trim();
   const plan = directCinematicShot({
     format: "reel_9_16",
@@ -254,7 +254,11 @@ export function buildVerticalCinematicPrompt(input: VerticalPromptInput): string
     input.styleNote?.trim() ? `Creator style note: ${input.styleNote.trim()}.` : "",
     `Strictly no ${[...new Set(avoid)].join(", ")}.`,
   ];
-  return parts.filter(Boolean).join(" ");
+  return { prompt: parts.filter(Boolean).join(" "), plan };
+}
+
+export function buildVerticalCinematicPrompt(input: VerticalPromptInput): string {
+  return buildVerticalCinematicPromptWithPlan(input).prompt;
 }
 
 export type ReelStoryboardScene = {

@@ -1058,6 +1058,9 @@ async function main() {
 
 main().catch(async (err) => {
   const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+  if (/StoryboardRequiredError|STORYBOARD_REQUIRED|storyboard/i.test(msg)) {
+    safeAnnot("error", "reel-storyboard-failed", msg);
+  }
   safeAnnot("error", "reel-cert-failed", msg);
   console.error("[reel-cert:FAILED]", msg);
   try {

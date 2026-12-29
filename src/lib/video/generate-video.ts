@@ -36,7 +36,9 @@ import { getFeatureFlags } from "@/lib/video/feature-flags";
 import { buildStoryboard } from "@/lib/video/storyboard";
 import type { Storyboard } from "@/lib/video/storyboard/types";
 import { getImageProvider, getRecraftImageProvider, getFluxImageProvider, type ImageGenerationRequest } from "@/lib/providers/image";
-import { recraftScenePrompt } from "@/lib/video/recraft-reel";
+import { recraftScenePrompt, recraftScenePromptWithPlan } from "@/lib/video/recraft-reel";
+import type { CameraPlan } from "@/lib/video/cinematic-ultra-quality";
+import { resolveOrPersistStoryboard, StoryboardRequiredError } from "@/lib/video/storyboard/persist";
 import { checkGeneratedImage } from "@/lib/video/long-form/generated-image-qc";
 import { recraftEstimatedCostUsd } from "@/lib/providers/image/recraft";
 import { fluxEstimatedCostUsd } from "@/lib/providers/image/flux";
@@ -200,27 +202,55 @@ export async function generateVideoFromScript({
       JSON.stringify({ requestId, ok: preTtsEditorial.ok, errors: preTtsEditorial.errors, warnings: preTtsEditorial.warnings }),
     );
   }
+  const isPremiumReel = Boolean(recraft || flux);
   let storyboard: Storyboard | undefined;
   let storyboardProvider: "gemini" | "claude" | "simulated" | "none" = "none";
-  if (getFeatureFlags().visualDirectorEnabled) {
+  if (getFeatureFlags().visualDirectorEnabled || isPremiumReel) {
     try {
-      const built = await buildStoryboard(script, language);
-      storyboard = built.storyboard;
-      storyboardProvider = built.source;
-      console.log(
-        "[atomivid:storyboard]",
-        JSON.stringify({
+      if (isPremiumReel) {
+        const persisted = await resolveOrPersistStoryboard({
+          supabase,
+          bucket: STORAGE_BUCKET,
           requestId,
-          source: built.source,
-          totalScenes: storyboard.scenes.length,
-          hookDescription: storyboard.hookDescription,
-          closingDescription: storyboard.closingDescription,
-          resourceTypes: storyboard.scenes.map((s) => s.resourceType),
-        }),
-      );
+          script,
+          language,
+          requireReal: true,
+          build: () => buildStoryboard(script, language),
+        });
+        storyboard = persisted.storyboard;
+        storyboardProvider = persisted.source;
+        console.log(
+          "[atomivid:storyboard]",
+          JSON.stringify({
+            requestId,
+            source: persisted.source,
+            reused: persisted.reused,
+            totalScenes: storyboard.scenes.length,
+            hookDescription: storyboard.hookDescription,
+            closingDescription: storyboard.closingDescription,
+            resourceTypes: storyboard.scenes.map((s) => s.resourceType),
+          }),
+        );
+      } else {
+        const built = await buildStoryboard(script, language);
+        storyboard = built.storyboard;
+        storyboardProvider = built.source;
+        console.log(
+          "[atomivid:storyboard]",
+          JSON.stringify({
+            requestId,
+            source: built.source,
+            totalScenes: storyboard.scenes.length,
+            hookDescription: storyboard.hookDescription,
+            closingDescription: storyboard.closingDescription,
+            resourceTypes: storyboard.scenes.map((s) => s.resourceType),
+          }),
+        );
+      }
     } catch (err) {
       if (err instanceof SupplyUnavailableError) throw err;
       if (err instanceof ProviderConfigurationError) throw err;
+      if (err instanceof StoryboardRequiredError || isPremiumReel) throw err;
       console.warn(
         `[atomivid:storyboard] ${requestId} — no se pudo generar el storyboard, se continúa con el flujo actual:`,
         err instanceof Error ? err.message : err,
@@ -352,6 +382,7 @@ export async function generateVideoFromScript({
   let usedGeneratedImageModel: string | null = null;
   let usedGeneratedImageSize: string | null = null;
 
+  let previousCameraPlan: CameraPlan | undefined;
   for (let i = 0; i < script.segments.length; i++) {
     const segment = script.segments[i];
     const timing = sceneTimings[i];
@@ -410,10 +441,11 @@ export async function generateVideoFromScript({
     if (recraft && recraftProvider && recraftStyle) {
       // One Recraft image per scene, held for the whole scene. Estimate BEFORE submit = what the ledger reserves and
       // the Reel total cap admits; the fal request_id is recorded before polling (visual-resource-resolver.ts).
-      const prompt = recraftScenePrompt(segment, storyboard?.scenes[i]?.imagePrompt, recraft.styleNote, {
+      const { prompt, plan: cameraPlan } = recraftScenePromptWithPlan(segment, storyboard?.scenes[i]?.imagePrompt, recraft.styleNote, {
         sceneIndex: i,
         isOpeningHook: i === 0,
         emotion: segment.energy === "high" ? "tension" : segment.energy === "low" ? "wonder" : "mystery",
+        previous: previousCameraPlan,
         avoidObjects: [
           "starry night sky",
           "dark domed ceiling",
@@ -423,6 +455,7 @@ export async function generateVideoFromScript({
           ...(segment.excludedTerms ?? []).slice(0, 2),
         ],
       });
+      previousCameraPlan = cameraPlan;
       const estimate = recraftEstimatedCostUsd({ style: recraftStyle });
       imagesRequestedCount += 1;
       const { generated, nextStyle } = await resolveRecraftReelScene({

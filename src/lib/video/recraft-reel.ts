@@ -1,7 +1,7 @@
 import { RECRAFT_STANDARD_USD_PER_IMAGE, RECRAFT_USD_PER_IMAGE, RECRAFT_USD_STYLE_CREATION, isValidStyleId } from "@/lib/providers/image/recraft";
 export { isValidStyleId };
 import type { ScriptScene } from "@/lib/providers/types";
-import { buildVerticalCinematicPrompt, type VerticalPromptInput } from "./cinematic-ultra-quality";
+import { buildVerticalCinematicPromptWithPlan, type CameraPlan, type VerticalPromptInput } from "./cinematic-ultra-quality";
 
 /**
  * «Imágenes IA con Recraft» for a Reel: a per-video, explicit choice of the creator. Pure (no I/O).
@@ -99,22 +99,34 @@ export function recraftReelEstimateUsd(
 
 /** Prompt for one scene: the storyboard prompt when present, else the scene's own visual description.
  * When `cinematic` is provided, delegates directly to shared `buildVerticalCinematicPrompt`. */
+export function recraftScenePromptWithPlan(
+  segment: Pick<ScriptScene, "text" | "visualQuery" | "visualConcepts">,
+  storyboardPrompt: string | undefined,
+  styleNote: string | null,
+  cinematic: Omit<VerticalPromptInput, "subject" | "styleNote">,
+): { prompt: string; plan: CameraPlan } {
+  const base = storyboardPrompt?.trim()
+    || [segment.visualQuery, ...(segment.visualConcepts ?? []).slice(0, 2)].filter(Boolean).join("; ")
+    || segment.text;
+  return buildVerticalCinematicPromptWithPlan({
+    ...cinematic,
+    subject: base,
+    styleNote,
+  });
+}
+
 export function recraftScenePrompt(
   segment: Pick<ScriptScene, "text" | "visualQuery" | "visualConcepts">,
   storyboardPrompt: string | undefined,
   styleNote: string | null,
   cinematic?: Omit<VerticalPromptInput, "subject" | "styleNote">,
 ): string {
+  if (cinematic) {
+    return recraftScenePromptWithPlan(segment, storyboardPrompt, styleNote, cinematic).prompt;
+  }
   const base = storyboardPrompt?.trim()
     || [segment.visualQuery, ...(segment.visualConcepts ?? []).slice(0, 2)].filter(Boolean).join("; ")
     || segment.text;
-  if (cinematic) {
-    return buildVerticalCinematicPrompt({
-      ...cinematic,
-      subject: base,
-      styleNote,
-    });
-  }
   const prompt = `${base}. Vertical 9:16 composition, no text, no watermark.`;
   return styleNote ? `${prompt} ${styleNote}` : prompt;
 }

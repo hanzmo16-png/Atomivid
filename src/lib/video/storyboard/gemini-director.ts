@@ -114,27 +114,54 @@ function buildUserPrompt(script: GeneratedScript, language: ScriptLanguage, corr
       ],
     }),
     `Genera exactamente ${script.segments.length} entradas en scenes (id: "scene-0".."scene-${script.segments.length - 1}", order: 0..${script.segments.length - 1}).`,
+    "Diversidad cinematográfica obligatoria: alterna temperatura de luz (cálida dorada, luz de día neutra, tungsteno ámbar, azul acero, neón contenido) y nunca pongas más de 2 escenas oscuras seguidas. Incluye escala humana real (manos, siluetas, espalda, herramientas) en escenas abstractas (finanzas, religión, ciencia o tecnología).",
     "energy: 'low'|'medium'|'high'. resourceType: 'stock_video'|'generated_image'|'generated_video'|'motion_graphic'|'abstract'. fallbackStrategy: array con valores 'retry_prompt'|'alternate_provider'|'validated_stock'|'motion_graphic'.",
     ...(correction ? ["", `CORRECCIÓN OBLIGATORIA DE SCHEMA:\n${correction}`] : []),
   ].join("\n");
 }
 
+function isTransientGeminiError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /\b(429|500|502|503|504)\b|timeout|timed out|abort|fetch failed|ECONNRESET|ETIMEDOUT|rate.?limit/i.test(msg);
+}
+
+export type GeminiStoryboardOptions = {
+  maxAttempts?: number;
+  baseBackoffMs?: number;
+  sender?: ReturnType<typeof createGeminiScriptSender>;
+  sleep?: (ms: number) => Promise<void>;
+};
+
 export async function generateStoryboardWithGemini(
   script: GeneratedScript,
   language: ScriptLanguage = "es",
+  options: GeminiStoryboardOptions = {},
 ): Promise<Storyboard> {
-  const send = createGeminiScriptSender({ timeoutMs: 60_000 });
+  const maxAttempts = Math.max(1, Math.min(3, options.maxAttempts ?? 3));
+  const baseBackoffMs = Math.max(0, options.baseBackoffMs ?? 600);
+  const send = options.sender ?? createGeminiScriptSender({ timeoutMs: 60_000 });
+  const sleep = options.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
   let correction: string | undefined;
   let lastError: unknown;
 
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const result = await send({
-      max_tokens: 8192,
-      temperature: attempt === 0 ? 0.35 : 0.15,
-      responseMimeType: "application/json",
-      system: buildSystemPrompt(),
-      messages: [{ role: "user", content: buildUserPrompt(script, language, correction) }],
-    });
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    let result: Awaited<ReturnType<typeof send>>;
+    try {
+      result = await send({
+        max_tokens: 8192,
+        temperature: attempt === 0 ? 0.35 : 0.15,
+        responseMimeType: "application/json",
+        system: buildSystemPrompt(),
+        messages: [{ role: "user", content: buildUserPrompt(script, language, correction) }],
+      });
+    } catch (err) {
+      lastError = err;
+      if (isTransientGeminiError(err) && attempt + 1 < maxAttempts) {
+        if (baseBackoffMs > 0) await sleep(baseBackoffMs * (attempt + 1));
+        continue;
+      }
+      throw err;
+    }
 
     if (result.stop_reason === "max_tokens") {
       throw new Error("Gemini Visual Director truncó el storyboard (max_tokens).");
