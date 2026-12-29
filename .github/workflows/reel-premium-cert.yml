@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "verify | produce-reel | audit-reel | produce-reel-v5 | preflight-v7 | produce-reel-v7"
+        description: "verify | produce-reel | audit-reel | produce-reel-v5 | preflight-v7 | produce-reel-v7 | verify-prod-ui | stripe-test-acceptance"
         required: true
         type: choice
         options:
@@ -14,6 +14,8 @@ on:
           - produce-reel-v5
           - preflight-v7
           - produce-reel-v7
+          - verify-prod-ui
+          - stripe-test-acceptance
       execute:
         description: "Set true ONLY to run the real USD <= 1.10 Reel generation"
         required: false
@@ -430,5 +432,55 @@ jobs:
           name: reel-v7-cinematic
           path: reel-v7-artifacts/**
           retention-days: 7
+
+  verify-prod-ui:
+    if: inputs.mode == 'verify-prod-ui'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify live production SHA, routes, and ES/EN SSR
+        run: |
+          node --input-type=module -e '
+            const note = (title, obj) => console.log(`::notice title=${title}::${JSON.stringify(obj).replace(/[\r\n]+/g, " ").slice(0, 1800)}`);
+            const build = await fetch("https://atomicvid.app/api/build-info").then(async r => ({ status: r.status, body: await r.text() }));
+            note("build-info", build);
+
+            const checkPage = async (path, headers = {}) => {
+              const r = await fetch(`https://atomicvid.app${path}`, { headers });
+              const html = await r.text();
+              return {
+                path,
+                status: r.status,
+                hasMotionStudio: html.includes("MOTION STUDIO"),
+                hasCinemaUltra: html.includes("CINEMA ULTRA"),
+                hasEnglishHero: html.includes("cinema-grade video") || html.includes("Sign in"),
+                hasSpanishHero: html.includes("Iniciar sesión") || html.includes("video de cine"),
+                hasLangSwitcher: html.includes("Interface language") || html.includes("Idioma de la interfaz"),
+              };
+            };
+
+            const es = await checkPage("/", { "Accept-Language": "es-MX,es;q=0.9" });
+            const en = await checkPage("/", { "Accept-Language": "en-US,en;q=0.9" });
+            const login = await checkPage("/login");
+            const register = await checkPage("/register");
+            note("prod-ui", { es, en, login, register });
+          '
+
+  stripe-test-acceptance:
+    if: inputs.mode == 'stripe-test-acceptance'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run Stripe Test product setup & E2E financial acceptance
+        run: npx tsx scripts/stripe-test-acceptance.ts
+        env:
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+
 
 
