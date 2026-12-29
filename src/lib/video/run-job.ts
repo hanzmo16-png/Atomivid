@@ -230,6 +230,13 @@ async function runRenderJobWithSupply(requestId: string, expectedAttempt?: numbe
       if (!(await fluxAllowedForWorker(ownerData.user))) throw new FluxAccessError();
       getFluxImageProvider();
     }
+    // Cinema Ultra anti-downgrade guard: checked BEFORE reserveJobSupply so no supply or spend is reserved when T2V worker is disabled.
+    const requestedProfile = (row as { production_quality_profile?: string }).production_quality_profile;
+    if (requestedProfile === "cinema_ultra" && process.env.CINEMA_ULTRA_WORKER_ENABLED !== "true") {
+      throw new Error(
+        "CINEMA_ULTRA_WORKER_NOT_ENABLED: este Reel solicita el perfil CINEMA ULTRA (Runway Gen-4.5 + Veo 3.1 Fast). Nunca se degrada silenciosamente a Motion Studio; no se realizó ninguna llamada pagada.",
+      );
+    }
     let gapFillUsd = 0;
     if (mode === "long_form" && recraft && process.env.LONG_FORM_RECRAFT_GAP_FILL) {
       const { parseScopedGapFill } = await import("./long-form/gap-fill");
@@ -295,14 +302,7 @@ async function runRenderJobWithSupply(requestId: string, expectedAttempt?: numbe
                 } } : {}),
                 ...(flux ? { fluxImages: true } : {}) },
             })
-          : await (async () => {
-              const requestedProfile = (row as { production_quality_profile?: string }).production_quality_profile;
-              if (requestedProfile === "cinema_ultra" && process.env.CINEMA_ULTRA_WORKER_ENABLED !== "true") {
-                throw new Error(
-                  "CINEMA_ULTRA_WORKER_NOT_ENABLED: este Reel solicita el perfil CINEMA ULTRA (Runway Gen-4.5 + Veo 3.1 Fast). Nunca se degrada silenciosamente a Motion Studio; no se realizó ninguna llamada pagada.",
-                );
-              }
-              return generateVideoFromScript({
+          : await generateVideoFromScript({
               supabase: service,
               requestId,
               artifactPrefix: `${requestId}/attempt-${row.render_attempts}`,
@@ -330,7 +330,6 @@ async function runRenderJobWithSupply(requestId: string, expectedAttempt?: numbe
               // Anexo C1: the approved ceiling exists only in THIS attempt's image envelope (reserved by the server).
               ...(ownerTest ? { directorMaterialBudgetUsd: () => directorMaterialBudgetUsd(service, requestId, row.render_attempts) } : {}),
             });
-            })();
 
     const completed = await update({
       supply_wait_started_at: null, supply_not_before: null,
