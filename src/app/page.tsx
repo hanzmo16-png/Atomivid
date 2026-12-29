@@ -1,3 +1,4 @@
+import { cookies, headers } from "next/headers";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
@@ -5,6 +6,9 @@ import { LinkButton } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Logo } from "@/components/ui/Logo";
 import { HeroVisual } from "@/components/ui/HeroVisual";
+import { LanguageSwitcher } from "@/components/i18n/LanguageSwitcher";
+import { LOCALE_COOKIE_NAME, resolveLocale, type AppLocale } from "@/lib/i18n";
+import { getMessages } from "@/lib/i18n/messages";
 import { LandingView, TrackCta } from "@/components/marketing/Tracking";
 import { PLAN_CONFIGS, PLAN_ORDER } from "@/lib/billing/plans";
 import { salesOpen } from "@/lib/billing/sales";
@@ -93,12 +97,20 @@ export default async function Home() {
     redirect("/dashboard");
   }
 
+  const cookieStore = await cookies();
+  const headerStore = await headers();
+  const locale = resolveLocale({
+    cookie: cookieStore.get(LOCALE_COOKIE_NAME)?.value,
+    acceptLanguage: headerStore.get("accept-language"),
+  });
+
   return (
     <div className="flex min-h-screen flex-col">
-      <SiteHeader />
+      <SiteHeader locale={locale} />
 
       <main className="flex-1">
-        <Hero />
+        <Hero locale={locale} />
+        <QualityShowcase locale={locale} />
         <FlowDemo />
         <Benefits />
         <UseCases />
@@ -115,35 +127,37 @@ export default async function Home() {
   );
 }
 
-function SiteHeader() {
+function SiteHeader({ locale }: { locale: AppLocale }) {
+  const t = getMessages(locale);
   return (
     <header className="sticky top-0 z-20 border-b border-border bg-canvas/85 backdrop-blur">
       <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-4">
         <Logo />
         {/* Teléfono: sin «Planes» (la sección está en esta misma página) y con menos relleno, para que la cabecera
             quepa en 320–360 px sin ensanchar el diseño (M3-2, PR #216). */}
-        <nav className="flex items-center gap-1 sm:gap-3">
+        <nav className="flex items-center gap-1.5 sm:gap-3">
+          <LanguageSwitcher locale={locale} compact />
           <Link href="#planes" className="hidden rounded-md px-3 py-2 text-sm font-medium text-ink-muted transition-colors hover:text-ink sm:inline-block">
-            Planes
+            {t.nav.pricing}
           </Link>
           <TrackCta cta="header_login">
             <Link
               href="/login"
               className="rounded-md px-2 py-2 text-sm font-medium text-ink-muted transition-colors hover:text-ink sm:px-3"
             >
-              Iniciar sesión
+              {t.nav.signIn}
             </Link>
           </TrackCta>
           {salesOpen() ? (
             <TrackCta cta="header_register">
               <LinkButton href="/register" size="sm">
-                Crear cuenta
+                {t.nav.createAccount}
               </LinkButton>
             </TrackCta>
           ) : (
             <TrackCta cta="header_waitlist">
               <LinkButton href="/avisame" size="sm">
-                Avisarme
+                {t.nav.waitlist}
               </LinkButton>
             </TrackCta>
           )}
@@ -153,7 +167,8 @@ function SiteHeader() {
   );
 }
 
-function Hero() {
+function Hero({ locale }: { locale: AppLocale }) {
+  const t = getMessages(locale);
   return (
     <section className="bg-atomivid-glow relative overflow-hidden border-b border-border px-5 py-16 sm:py-24">
       <div
@@ -163,33 +178,31 @@ function Hero() {
       <div className="relative mx-auto grid max-w-6xl items-center gap-14 lg:grid-cols-[1.1fr_0.9fr] lg:gap-10">
         <div className="flex flex-col items-center gap-7 text-center lg:items-start lg:text-left">
           <span className="rounded-full border border-accent-border bg-accent-soft px-3 py-1 text-xs font-medium text-accent">
-            Beta pública
+            {t.landing.badge}
           </span>
           <h1 className="max-w-xl text-4xl font-bold tracking-tight text-ink sm:text-5xl lg:text-6xl">
-            De una idea a un video vertical, sin cámara ni edición
+            {t.landing.heroTitle}
           </h1>
           <p className="max-w-lg text-balance text-base text-ink-muted sm:text-lg">
-            Atomicvid convierte un tema en un reel vertical completo — guion, narración,
-            clips, música y subtítulos — que revisas antes de producir y descargas en
-            1080×1920. Para creadores y marcas que necesitan contenido constante.
+            {t.landing.heroSubtitle}
           </p>
           <div className="flex flex-col items-center gap-3 sm:flex-row">
             {salesOpen() ? (
               <TrackCta cta="hero_register">
                 <LinkButton href="/register" size="lg">
-                  Crear cuenta
+                  {t.landing.heroCtaPrimary}
                 </LinkButton>
               </TrackCta>
             ) : (
               <TrackCta cta="hero_waitlist">
                 <LinkButton href="/avisame" size="lg">
-                  Avisarme cuando abran los pagos
+                  {t.landing.heroCtaWaitlist}
                 </LinkButton>
               </TrackCta>
             )}
             <TrackCta cta="hero_pricing">
               <LinkButton href="#planes" size="lg" variant="secondary">
-                Ver planes
+                {t.landing.heroCtaSecondary}
               </LinkButton>
             </TrackCta>
           </div>
@@ -200,6 +213,58 @@ function Hero() {
           </p>
         </div>
         <HeroVisual />
+      </div>
+    </section>
+  );
+}
+
+function QualityShowcase({ locale }: { locale: AppLocale }) {
+  const t = getMessages(locale);
+  const formats = [
+    t.landing.formats.reels,
+    t.landing.formats.longForm,
+    t.landing.formats.videoPodcast,
+    t.landing.formats.audioPodcast,
+  ];
+
+  return (
+    <section className="border-b border-border bg-[#07080f] px-5 py-16 sm:py-20">
+      <div className="mx-auto max-w-6xl space-y-10">
+        <SectionHeading
+          eyebrow={t.landing.showcaseEyebrow}
+          title={t.landing.showcaseTitle}
+        />
+
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {formats.map((f) => (
+            <div key={f.name} className="rounded-xl border border-border bg-surface/80 p-4">
+              <p className="text-sm font-semibold text-ink">{f.name}</p>
+              <p className="mt-1 text-xs text-ink-muted">{f.desc}</p>
+            </div>
+          ))}
+        </div>
+
+        <div className="grid gap-5 lg:grid-cols-2">
+          <div className="rounded-2xl border border-accent-border/50 bg-gradient-to-br from-accent-soft/60 via-surface-raised to-surface p-6 sm:p-7">
+            <span className="inline-flex rounded-full border border-accent-border/50 bg-accent-soft px-3 py-1 text-[11px] font-semibold text-accent">
+              {t.profiles.motionStudio.badge}
+            </span>
+            <h3 className="mt-3 text-2xl font-bold tracking-tight text-ink">MOTION STUDIO</h3>
+            <p className="mt-2 text-sm leading-relaxed text-ink-muted">
+              {t.profiles.motionStudio.summary}
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-[#e6cf9f]/50 bg-gradient-to-br from-[#e6cf9f]/[0.10] via-[#0d1020] to-[#7c6aef]/[0.12] p-6 sm:p-7">
+            <span className="inline-flex rounded-full border border-[#e6cf9f]/45 bg-[#e6cf9f]/15 px-3 py-1 text-[11px] font-semibold text-[#f1dcae]">
+              {t.profiles.cinemaUltra.badge}
+            </span>
+            <h3 className="mt-3 text-2xl font-bold tracking-tight text-ink">CINEMA ULTRA</h3>
+            <p className="mt-2 text-sm leading-relaxed text-ink-muted">
+              {t.profiles.cinemaUltra.summary}
+            </p>
+          </div>
+        </div>
       </div>
     </section>
   );

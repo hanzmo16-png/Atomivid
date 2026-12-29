@@ -11,7 +11,7 @@ import {
 
 function CheckIcon({ className }: { className?: string }) {
   return (
-    <svg width="14" height="14" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" className={className}>
+    <svg width="15" height="15" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" className={className}>
       <path
         fillRule="evenodd"
         d="M16.704 5.29a1 1 0 010 1.42l-7.25 7.25a1 1 0 01-1.415 0l-3.25-3.25a1 1 0 111.414-1.42l2.543 2.544 6.543-6.544a1 1 0 011.415 0z"
@@ -36,14 +36,71 @@ function formatDurationLabel(seconds: number): string {
   return s === 0 ? `${m} min` : `${m}m ${s}s`;
 }
 
+/** Copy orientado al cliente: cero jerga de modelos, APIs ni métricas internas. */
+const CUSTOMER_COPY: Record<
+  QualityProfileId,
+  {
+    name: string;
+    badge: string;
+    tagline: string;
+    summary: string;
+    bullets: Record<CommercialVisualProductId, string[]>;
+  }
+> = {
+  motion_studio: {
+    name: "MOTION STUDIO",
+    badge: "Calidad Profesional",
+    tagline: "Imágenes cinematográficas con movimiento y profundidad",
+    summary:
+      "Ideal para publicar con consistencia y estética profesional: imágenes de alta definición, parallax 3D, transiciones fluidas y narración natural.",
+    bullets: {
+      reels: [
+        "Escenas ilustradas y fotorrealistas en alta definición",
+        "Parallax 3D, zoom suave y dirección de cámara",
+        "Narración natural, música y subtítulos dinámicos",
+      ],
+      long_form: [
+        "Documental Full HD con dirección visual cuidada",
+        "Parallax 3D, mapas y transiciones cinematográficas",
+        "Narración de estudio y mezcla de audio equilibrada",
+      ],
+      video_podcast: [
+        "Tus presentadores con sincronización labial natural",
+        "Escenas visuales animadas entre intervenciones",
+        "Subtítulos limpios y audio listo para publicar",
+      ],
+    },
+  },
+  cinema_ultra: {
+    name: "CINEMA ULTRA",
+    badge: "Estándar Cinematográfico",
+    tagline: "Escenas reales de video con acción física y sonido inmersivo",
+    summary:
+      "Nuestro nivel insignia para lanzamientos y contenido memorable: movimiento real dentro de cada plano, edición ágil y atmósfera sonora de cine.",
+    bullets: {
+      reels: [
+        "Secuencias de video con acción y física real en cada toma",
+        "Edición rápida estilo tráiler pensada para retener atención",
+        "Sonido ambiental inmersivo integrado con tu narración",
+      ],
+      long_form: [
+        "Secuencias cinematográficas reales en momentos clave",
+        "Apertura, giros narrativos y clímax de alto impacto",
+        "Diseño sonoro envolvente en Full HD 1920×1080",
+      ],
+      video_podcast: [
+        "Presentadores intactos con sincronización natural",
+        "Escenas cinematográficas que ilustran los temas clave",
+        "Atmósfera sonora premium durante todo el episodio",
+      ],
+    },
+  },
+};
+
 /**
- * Selector universal de calidad de ATOMIVID reutilizado en:
- *   - Reels / Shorts
- *   - YouTube Long Form
- *   - Video Podcast (preservando avatares y minutos de presentador)
- *
- * Audio Podcast conserva su flujo exclusivamente sonoro y no usa este selector.
- * No altera precios definitivos de Stripe ni genera cobros antes de aprobación de dirección.
+ * Selector visual premium y simple de ATOMIVID.
+ * Permite comprender la diferencia entre Motion Studio y Cinema Ultra en segundos,
+ * ver muestras reales sin costo adicional y confirmar créditos antes de producir.
  */
 export function QualityProfileSelector({
   product,
@@ -86,20 +143,26 @@ export function QualityProfileSelector({
   const activeQuote = quotes[selected];
 
   return (
-    <fieldset className="space-y-3">
+    <fieldset className="space-y-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <legend className="text-sm font-semibold text-ink">Calidad de producción</legend>
+        <legend className="text-base font-semibold tracking-tight text-ink">
+          Elige la calidad de tu producción
+        </legend>
         <span className="text-xs text-ink-muted">
           Duración: <strong className="font-semibold text-ink">{formatDurationLabel(durationSeconds)}</strong>
-          {" · "}tarifas propuestas (pendiente de aprobación de Hans)
         </span>
       </div>
 
       <input type="hidden" name={fieldName} value={selected} />
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2" role="radiogroup" aria-label="Calidad de producción">
+      <div
+        className="grid grid-cols-1 gap-4 lg:grid-cols-2"
+        role="radiogroup"
+        aria-label="Calidad de producción"
+      >
         {QUALITY_PROFILE_IDS.map((id) => {
-          const copy = UNIVERSAL_PROFILES[id];
+          const ui = CUSTOMER_COPY[id];
+          const source = UNIVERSAL_PROFILES[id];
           const quote = quotes[id];
           const active = selected === id;
           const isUltra = id === "cinema_ultra";
@@ -108,30 +171,30 @@ export function QualityProfileSelector({
           return (
             <div
               key={id}
-              className={`relative flex flex-col justify-between rounded-xl border p-5 transition-all ${
+              className={`group relative flex flex-col justify-between rounded-2xl border p-5 transition-all sm:p-6 ${
                 isUltra
                   ? active
-                    ? "border-amber-400/80 bg-gradient-to-br from-amber-500/10 via-surface-raised to-violet-500/10 shadow-[0_0_0_1px_rgba(251,191,36,0.35),0_12px_30px_-12px_rgba(124,58,237,0.35)]"
-                    : "border-border-strong bg-gradient-to-br from-amber-500/5 via-surface-raised to-violet-500/5 hover:border-amber-400/50"
+                    ? "border-[#e6cf9f]/80 bg-gradient-to-br from-[#e6cf9f]/[0.11] via-[#0d1020] to-[#7c6aef]/[0.14] shadow-[0_0_0_1px_rgba(230,207,159,0.35),0_18px_40px_-18px_rgba(230,207,159,0.28)]"
+                    : "border-border-strong bg-gradient-to-br from-[#e6cf9f]/[0.05] via-surface-raised to-[#7c6aef]/[0.07] hover:border-[#e6cf9f]/50"
                   : active
-                    ? "border-accent-border bg-accent-soft/60 shadow-[0_0_0_1px_rgba(143,127,245,0.35)]"
-                    : "border-border-strong bg-surface-raised hover:border-accent-border/50"
+                    ? "border-accent-border bg-gradient-to-br from-accent-soft/80 via-surface-raised to-surface shadow-[0_0_0_1px_rgba(124,106,239,0.35),0_14px_32px_-16px_rgba(124,106,239,0.3)]"
+                    : "border-border-strong bg-surface-raised hover:border-accent-border/60"
               }`}
             >
-              <div className="space-y-3">
+              <div className="space-y-4">
                 <div className="flex items-start justify-between gap-3">
-                  <div className="space-y-1">
+                  <div className="space-y-1.5">
                     <span
-                      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold tracking-wide ${
+                      className={`inline-flex items-center rounded-full px-3 py-1 text-[11px] font-semibold tracking-wide ${
                         isUltra
-                          ? "border border-amber-400/40 bg-amber-500/15 text-amber-200"
+                          ? "border border-[#e6cf9f]/45 bg-[#e6cf9f]/15 text-[#f1dcae]"
                           : "border border-accent-border/50 bg-accent-soft text-accent"
                       }`}
                     >
-                      {copy.badge}
+                      {ui.badge}
                     </span>
-                    <h3 className="text-lg font-bold tracking-tight text-ink">{copy.name}</h3>
-                    <p className="text-xs font-medium text-ink-muted">{copy.tagline}</p>
+                    <h3 className="text-xl font-bold tracking-tight text-ink">{ui.name}</h3>
+                    <p className="text-xs font-medium text-ink-muted">{ui.tagline}</p>
                   </div>
 
                   <button
@@ -139,59 +202,55 @@ export function QualityProfileSelector({
                     role="radio"
                     aria-checked={active}
                     onClick={() => selectProfile(id)}
-                    className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                    className={`inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-full px-4 text-xs font-semibold transition-all ${
                       active
                         ? isUltra
-                          ? "bg-amber-400 text-zinc-950"
-                          : "bg-accent text-accent-ink"
-                        : "border border-border-strong bg-surface text-ink hover:border-accent-border"
+                          ? "bg-[#e6cf9f] text-[#08080c] shadow-sm hover:bg-[#f1dcae]"
+                          : "bg-accent text-accent-ink shadow-sm hover:bg-accent-hover"
+                        : "border border-border-strong bg-surface text-ink hover:border-ink-muted"
                     }`}
                   >
                     {active ? "Seleccionado" : "Elegir"}
                   </button>
                 </div>
 
-                <p className="text-xs leading-relaxed text-ink-muted">{copy.description[product]}</p>
+                <p className="text-sm leading-relaxed text-ink-muted">{ui.summary}</p>
 
-                <ul className="space-y-1.5 pt-1 text-xs text-ink">
-                  {copy.highlights[product].map((item) => (
-                    <li key={item} className="flex items-start gap-2">
-                      <CheckIcon className={`mt-0.5 shrink-0 ${isUltra ? "text-amber-300" : "text-accent"}`} />
+                <ul className="space-y-2 text-sm text-ink">
+                  {ui.bullets[product].map((item) => (
+                    <li key={item} className="flex items-start gap-2.5">
+                      <CheckIcon
+                        className={`mt-1 shrink-0 ${isUltra ? "text-[#e6cf9f]" : "text-accent"}`}
+                      />
                       <span>{item}</span>
                     </li>
                   ))}
                 </ul>
-
-                <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg border border-border bg-surface/60 p-3 text-center">
-                  <div>
-                    <div className="text-[10px] uppercase tracking-wider text-ink-muted">Alcance</div>
-                    <div className="mt-0.5 text-xs font-semibold text-ink">{quote.assetSummary}</div>
-                  </div>
-                  <div>
-                    <div className="text-[10px] uppercase tracking-wider text-ink-muted">Créditos prop.</div>
-                    <div className={`mt-0.5 text-sm font-bold ${isUltra ? "text-amber-300" : "text-accent"}`}>
-                      {quote.proposedCredits}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-[10px] uppercase tracking-wider text-ink-muted">COGS seguro</div>
-                    <div className="mt-0.5 text-xs font-semibold text-ink">
-                      USD {quote.safeCostUsd.toFixed(2)}
-                    </div>
-                  </div>
-                </div>
               </div>
 
-              <div className="mt-4 space-y-2 border-t border-border pt-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] text-ink-muted">{copy.sampleCaption}</span>
+              <div className="mt-5 space-y-3 border-t border-border pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-[11px] uppercase tracking-wider text-ink-muted">
+                      Inversión estimada
+                    </div>
+                    <div className="flex items-baseline gap-1.5">
+                      <span className={`text-2xl font-bold tabular-nums ${isUltra ? "text-[#f1dcae]" : "text-ink"}`}>
+                        {quote.proposedCredits}
+                      </span>
+                      <span className="text-xs text-ink-muted">
+                        créditos {quote.proposedCredits === 1 ? "propuesto" : "propuestos"}
+                      </span>
+                    </div>
+                  </div>
+
                   <button
                     type="button"
                     onClick={() => setPreviewId(isOpen ? null : id)}
-                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                    className={`inline-flex min-h-[44px] items-center gap-2 rounded-full border px-4 text-xs font-semibold transition-colors ${
                       isUltra
-                        ? "border-amber-400/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
-                        : "border-accent-border/40 bg-accent-soft/60 text-ink hover:bg-accent-soft"
+                        ? "border-[#e6cf9f]/45 bg-[#e6cf9f]/10 text-[#f1dcae] hover:bg-[#e6cf9f]/20"
+                        : "border-accent-border/50 bg-accent-soft/70 text-ink hover:bg-accent-soft"
                     }`}
                   >
                     <PlayIcon />
@@ -200,20 +259,20 @@ export function QualityProfileSelector({
                 </div>
 
                 {isOpen && (
-                  <div className="overflow-hidden rounded-lg border border-border-strong bg-black">
+                  <div className="overflow-hidden rounded-xl border border-border-strong bg-black">
                     <video
-                      key={copy.sampleUrl}
-                      src={copy.sampleUrl}
+                      key={source.sampleUrl}
+                      src={source.sampleUrl}
                       controls
                       playsInline
                       preload="metadata"
-                      className="mx-auto aspect-[9/16] max-h-[360px] w-full bg-black object-contain"
+                      className="mx-auto aspect-[9/16] max-h-[380px] w-full bg-black object-contain"
                     >
                       Tu navegador no admite reproducción de video HTML5.
                     </video>
-                    <div className="flex items-center justify-between gap-2 bg-surface-raised px-3 py-1.5 text-[11px] text-ink-muted">
-                      <span>{copy.engineLabel[product]}</span>
-                      <span>Activo existente · USD 0.00</span>
+                    <div className="flex items-center justify-between gap-2 bg-surface-raised px-3.5 py-2 text-[11px] text-ink-muted">
+                      <span>Muestra real de {ui.name}</span>
+                      <span>Sin cargo adicional</span>
                     </div>
                   </div>
                 )}
@@ -223,17 +282,19 @@ export function QualityProfileSelector({
         })}
       </div>
 
-      <div className="rounded-lg border border-border bg-surface-raised/70 px-3.5 py-2.5 text-xs text-ink-muted">
-        <p>
-          <strong className={`font-semibold ${selected === "cinema_ultra" ? "text-amber-200" : "text-ink"}`}>
-            {UNIVERSAL_PROFILES[selected].name}:
-          </strong>{" "}
-          {activeQuote.proposedCredits} créditos propuestos · COGS integral estimado USD {activeQuote.safeCostUsd.toFixed(2)}{" "}
-          (incl. 10% contingencia, voz, renderizado e infraestructura) · precio mínimo sugerido USD {activeQuote.suggestedMinRetailUsd.toFixed(2)}{" "}
-          para margen neto objetivo del {activeQuote.projectedNetMarginPct.toFixed(0)}%.{" "}
-          <span>Las tarifas comerciales vigentes no cambian hasta la aprobación de Hans.</span>
+      {/* Detalle financiero/técnico opcional y plegable: no sobrecarga al cliente promedio */}
+      <details className="rounded-xl border border-border bg-surface-raised/60 px-4 py-3 text-xs text-ink-muted">
+        <summary className="cursor-pointer font-medium text-ink">
+          Ver resumen de créditos y tarifas ({CUSTOMER_COPY[selected].name})
+        </summary>
+        <p className="mt-2 leading-relaxed">
+          Estimación actual para {formatDurationLabel(durationSeconds)}:{" "}
+          <strong className="text-ink">{activeQuote.proposedCredits} créditos propuestos</strong>{" "}
+          (referencia mínima sugerida: USD {activeQuote.suggestedMinRetailUsd.toFixed(2)}).
+          Los precios y cobros definitivos no se activan hasta la aprobación final de dirección;
+          no se realiza ningún cargo al seleccionar este perfil.
         </p>
-      </div>
+      </details>
     </fieldset>
   );
 }
