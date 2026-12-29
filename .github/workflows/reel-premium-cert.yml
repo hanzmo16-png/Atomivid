@@ -271,22 +271,25 @@ jobs:
             chmod +x node_modules/@ffprobe-installer/linux-x64/ffprobe
             echo "$PWD/node_modules/@ffprobe-installer/linux-x64" >> "$GITHUB_PATH"
           fi
-      - name: Run Reels Premium 5.0 Cinematic Motion (USD 1.00 exact cap)
+      - name: Run Reels Quality First (8/8 Runway Gen-4 Turbo, 100% AI motion)
         run: npx tsx scripts/reel-premium-v5-motion.ts
         env:
           ATOMIVID_RUNTIME: production
           V5_EXECUTE: ${{ inputs.execute }}
           V5_SOURCE_REQUEST_ID: 'b6887980-0699-4470-bba0-a5b0f6fdf2fe'
-          V5_MAX_RUNWAY_USD: '1.00'
+          V5_ALL_SCENES: 'true'
+          V5_OUT_TAG: 'v6-quality-first'
+          V5_CRF: '20'
+          V5_MAX_RUNWAY_USD: '1.25'
           V5_OUT_DIR: reel-v5-artifacts
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           RUNWAY_API_KEY: ${{ secrets.RUNWAY_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-      - name: Upload Reels Premium 5.0 MP4 and audit JSON
+      - name: Upload Reels Quality First MP4 and audit JSON
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: reel-premium-v5-motion
+          name: reel-quality-first-8of8
           path: reel-v5-artifacts/**
           retention-days: 7

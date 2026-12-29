@@ -38,18 +38,28 @@ import { getAccentColor, shouldShowLogo } from "../src/lib/video/brand";
 const run = promisify(execFile);
 const BUCKET = "videos";
 const COMPOSITION_ID = "VerticalReel";
-const HARD_CAP_USD = 1.00;
+const HARD_CAP_USD = 2.50;
 const SOURCE_REQUEST_ID = process.env.V5_SOURCE_REQUEST_ID?.trim() || "b6887980-0699-4470-bba0-a5b0f6fdf2fe";
 const OUT_DIR = process.env.V5_OUT_DIR?.trim() || "reel-v5-artifacts";
+const OUT_TAG = process.env.V5_OUT_TAG?.trim() || "v5";
+const RENDER_CRF = Math.max(16, Math.min(28, Number(process.env.V5_CRF || 20)));
 const EXECUTE = process.env.V5_EXECUTE === "true";
 
-// 4 highest-impact scenes animated with real Runway Gen-4 Turbo 9:16 video (50% AI video motion, USD 1.00 exact).
-const RUNWAY_SCENE_PROMPTS: Record<number, string> = {
+// All 8 scenes animated with real Runway Gen-4 Turbo 9:16 video (100% AI video motion).
+// Scenes 0, 2, 4, 7 reuse existing clips from Storage at USD 0.00; only missing clips (1, 3, 5, 6) are generated ($1.00 incremental; $2.4571 full from-scratch).
+const ALL_RUNWAY_SCENE_PROMPTS: Record<number, string> = {
   0: "Slow cinematic dolly-in toward the astronomer from behind inside the daylight observatory control room, warm amber signal pulses rippling across glowing glass telemetry monitors, subtle natural shoulder breathing, fine dust motes drifting through crisp daylight, photorealistic 35mm film.",
+  1: "Smooth slow lateral dolly around the sleek underground government crisis table, cool cyan light reflecting off the illuminated glass world map as subtle data pulses ripple across continents, officials leaning slightly over the glass in tense silence, shallow depth of field, photorealistic 35mm cinema.",
   2: "Smooth forward tracking shot through the modern glass stock exchange hall as crimson financial tickers rapidly fall and reflect vividly on the polished floor, natural subtle motion blur on moving displays, dramatic tension, photorealistic 35mm cinema.",
+  3: "Majestic slow upward tilt through monumental stone cathedral pillars bathed in warm golden volumetric sunbeams, dust motes gently floating through light shafts, silent human silhouettes slowly looking upward from behind in reverent awe, photorealistic 35mm film.",
   4: "Dramatic realistic heavy rain falling across the overcast coastal avenue, a crisp lightning flash illuminating the darkened city skyline and shimmering wet asphalt reflections, wind swaying coastal mist, smooth cinematic handheld movement, photorealistic 35mm film.",
+  5: "Intimate macro tracking shot gliding beside a smooth mysterious geometric titanium artifact resting on a sterile white aerospace lab table, subtle reflections shifting across brushed metal as crisp daylight gleams across precision contours, gentle camera breathing, photorealistic 35mm cinema.",
+  6: "Smooth cinematic push-in toward the transparent glass laboratory console displaying a crisp rhythmic blue radio pulse waveform traveling continuously left to right, faint reflections of lab instruments across glass, dramatic shallow depth of field, photorealistic 35mm cinema.",
   7: "Slow intimate push-in toward the astronaut helmet visor inside the sunlit clean spacecraft corridor, warm amber beacon pulsing softly across the reflective glass visor, subtle natural head turn and breathing, drifting sunlit dust particles, photorealistic 35mm film.",
 };
+const RUNWAY_SCENE_PROMPTS: Record<number, string> = process.env.V5_ALL_SCENES === "false"
+  ? { 0: ALL_RUNWAY_SCENE_PROMPTS[0], 2: ALL_RUNWAY_SCENE_PROMPTS[2], 4: ALL_RUNWAY_SCENE_PROMPTS[4], 7: ALL_RUNWAY_SCENE_PROMPTS[7] }
+  : ALL_RUNWAY_SCENE_PROMPTS;
 
 function safeAnnot(level: "notice" | "warning" | "error", title: string, msg: string) {
   const clean = msg.replace(/[\r\n]+/g, " ").slice(0, 2000);
@@ -363,11 +373,11 @@ async function main() {
       codec: "h264",
       outputLocation: rawMp4,
       inputProps,
-      crf: 22,
+      crf: RENDER_CRF,
     });
 
     // 4. Audio mastering (-16 LUFS, -1.5 dBTP, 48 kHz) + faststart MP4
-    const finalMp4 = path.join(OUT_DIR, "final-v5.mp4");
+    const finalMp4 = path.join(OUT_DIR, `final-${OUT_TAG}.mp4`);
     await masterAudioLoudness(rawMp4, finalMp4, { faststart: true });
     const renderElapsedSec = Math.round((Date.now() - startedRender) / 100) / 10;
 
@@ -380,18 +390,17 @@ async function main() {
     const stat = await fs.stat(finalMp4);
     const vStream = probe.streams?.find((s) => s.codec_type === "video");
 
-    // 6. Upload final V5 MP4 to private Storage (7-day signed download URL written ONLY to artifact JSON)
-    const finalStoragePath = `${v5Prefix}/final-v5.mp4`;
+    // 6. Upload final MP4 to private Storage (7-day signed download URL written ONLY to artifact JSON)
+    const finalStoragePath = `${v5Prefix}/final-${OUT_TAG}.mp4`;
     const finalBytes = await fs.readFile(finalMp4);
     const { error: upFinalErr } = await service.storage
       .from(BUCKET)
       .upload(finalStoragePath, finalBytes, { contentType: "video/mp4", upsert: true });
-    if (upFinalErr) throw new Error(`FINAL_V5_UPLOAD_FAILED: ${upFinalErr.message}`);
+    if (upFinalErr) throw new Error(`FINAL_UPLOAD_FAILED: ${upFinalErr.message}`);
     const { data: dlSigned } = await service.storage.from(BUCKET).createSignedUrl(finalStoragePath, 7 * 24 * 3600);
 
     // 7. Extract 8 keyframes & contact sheet + Gemini Vision MP4 audit (legitimate Recreación IA separated!)
     const frameInputs = await extractFramesAndSheet(finalMp4, scenes, OUT_DIR);
-    // Use real narration text per scene for honest correspondence scoring!
     for (const fi of frameInputs) {
       fi.narrationText = scriptSegs[fi.sceneIndex]?.text ?? fi.narrationText;
     }
@@ -399,55 +408,70 @@ async function main() {
       ? await auditImagesWithGeminiVision(frameInputs, { phase: "mp4" })
       : null;
     if (visionAudit) {
-      await fs.writeFile(path.join(OUT_DIR, "vision-v5.json"), JSON.stringify(visionAudit, null, 2));
+      await fs.writeFile(path.join(OUT_DIR, `vision-${OUT_TAG}.json`), JSON.stringify(visionAudit, null, 2));
     }
 
     const motionSeconds = Math.round(scenes.filter((s) => s.mediaType === "video").reduce((sum, s) => sum + (s.endSeconds - s.startSeconds), 0) * 100) / 100;
     const motionPct = Math.round((motionSeconds / durationSeconds) * 1000) / 10;
+    const reusedClipCount = clipResults.filter((c) => c.reused).length;
+    const reusedRunwayUsd = Math.round(reusedClipCount * 5 * RUNWAY_COST_USD_PER_SECOND * 10_000) / 10_000;
+    const geminiEstUsd = 0.031;
+    const fullFromScratchCostUsd = Math.round((0.4261 + reusedRunwayUsd + totalRunwayUsd + geminiEstUsd) * 10_000) / 10_000;
 
     const audit = {
-      version: "premium-5.0-cinematic-motion",
+      version: `quality-first-${OUT_TAG}`,
       sourceRequestId: SOURCE_REQUEST_ID,
       finalStoragePath,
       signedDownloadUrl: dlSigned?.signedUrl ?? null,
       bytes: stat.size,
+      crf: RENDER_CRF,
       renderElapsedSec,
       motionSeconds,
       motionPct,
       aiVideoScenes: runwayIndices,
       runwayClips: clipResults,
       newRunwayCalls,
+      reusedClipCount,
       incrementalRunwayUsd: totalRunwayUsd,
       reusedV4CostUsd: 0.4261,
-      combinedLedgerUsd: Math.round((0.4261 + totalRunwayUsd) * 10_000) / 10_000,
+      reusedRunwayUsd,
+      geminiEstUsd,
+      fullFromScratchCostUsd,
       probe,
       loudness,
       deliverable,
       visionAudit,
-      comparisonV4VsV5: {
+      comparison: {
         v4: { requestId: SOURCE_REQUEST_ID, run: 52550599984, realVideoMotionPct: 0, visionMp4Overall: 8.5, visionMp4Div: 8.0, costUsd: 0.4261 },
-        v5: {
+        v5: { run: 52563353166, realVideoMotionPct: 48.4, visionMp4Overall: 8.5, visionMp4Div: 9.0, costUsd: 1.4261 },
+        current: {
+          tag: OUT_TAG,
           realVideoMotionPct: motionPct,
           visionMp4Overall: visionAudit?.overallScore ?? null,
           visionMp4Div: visionAudit?.visualDiversityScore ?? null,
           incrementalUsd: totalRunwayUsd,
+          fullFromScratchCostUsd,
         },
       },
     };
-    await fs.writeFile(path.join(OUT_DIR, "audit-v5.json"), JSON.stringify(audit, null, 2));
+    await fs.writeFile(path.join(OUT_DIR, `audit-${OUT_TAG}.json`), JSON.stringify(audit, null, 2));
 
     safeAnnot("notice", "v5-complete", JSON.stringify({
+      tag: OUT_TAG,
       src: SOURCE_REQUEST_ID.slice(0, 8),
       res: `${vStream?.width}x${vStream?.height}`,
       fps: vStream?.avg_frame_rate,
       dur: probe.format?.duration,
       bytes: stat.size,
+      crf: RENDER_CRF,
       lufs: loudness.integratedLufs,
       tp: loudness.truePeakDbtp,
       motionPct,
       aiClips: runwayIndices.length,
+      reusedClips: reusedClipCount,
       newRunwayCalls,
       incUsd: totalRunwayUsd,
+      fullUsd: fullFromScratchCostUsd,
       renderSec: renderElapsedSec,
       delivOk: Boolean(deliverable),
     }));
