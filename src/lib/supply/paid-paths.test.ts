@@ -72,6 +72,7 @@ const REGISTRY: Record<string, Entry> = {
   "scripts/produce-long-form-video.ts": { cls: "owner_unguarded", why: "modo real con tts-cache.ts (sin ledger) salvo el storyboard gobekli-tepe-001 (LONG_FORM_REAL_RUN_CONFIRM)" },
   "scripts/v6-entertainment-sample.ts": { cls: "owner_unguarded", why: "muestra manual V6 de 3 min autorizada por el propietario (realVoiceProviderFor con presupuesto acotado)" },
   "scripts/v6-fase5-produce.ts": { cls: "owner_unguarded", why: "runner manual Fase 5 de 30 min autorizado por el propietario (realVoiceProviderFor con techo USD 15)" },
+  "scripts/reel-v7-cinematic.ts": { cls: "owner_unguarded", why: "piloto manual V7 Opción B autorizado por el propietario (1 sola llamada Brian con caché idempotente y techo USD 5.80)" },
   // ── HeyGen
   "src/lib/providers/avatar/heygen.ts": { cls: "primitive", why: "generateVideo (POST /v3/videos) y createAvatar (POST /v3/assets)" },
   "src/lib/providers/avatar/index.ts": { cls: "primitive", why: "selector de proveedor de avatar" },
