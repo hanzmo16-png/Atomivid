@@ -487,7 +487,8 @@ async function main() {
       clipAudioVolume: cut.useNativeAudio ? cut.clipVolume : 0,
       direction: {
         motion: "real",
-        transition: "cut",
+        transitionIn: i === 0 ? "fade" : "cut",
+        transitionOut: i === CUTS.length - 1 ? "fade" : "cut",
         audio: cut.useNativeAudio ? "clip" : "muted",
         label: "recreacion_ia",
       },
