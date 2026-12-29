@@ -4,13 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "verify | produce-reel | audit-reel"
+        description: "verify | produce-reel | audit-reel | produce-reel-v5"
         required: true
         type: choice
         options:
           - verify
           - produce-reel
           - audit-reel
+          - produce-reel-v5
       execute:
         description: "Set true ONLY to run the real USD <= 1.10 Reel generation"
         required: false
@@ -246,4 +247,46 @@ jobs:
         with:
           name: reel-premium-cert-30s
           path: reel-cert-artifacts/**
+          retention-days: 7
+
+  produce-reel-v5:
+    if: inputs.mode == 'produce-reel-v5'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Expose bundled ffmpeg/ffprobe
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            test -x node_modules/@ffmpeg-installer/linux-x64/ffmpeg
+            echo "$PWD/node_modules/@ffmpeg-installer/linux-x64" >> "$GITHUB_PATH"
+          fi
+          if ! command -v ffprobe >/dev/null 2>&1; then
+            test -f node_modules/@ffprobe-installer/linux-x64/ffprobe
+            chmod +x node_modules/@ffprobe-installer/linux-x64/ffprobe
+            echo "$PWD/node_modules/@ffprobe-installer/linux-x64" >> "$GITHUB_PATH"
+          fi
+      - name: Run Reels Premium 5.0 Cinematic Motion (USD 1.00 exact cap)
+        run: npx tsx scripts/reel-premium-v5-motion.ts
+        env:
+          ATOMIVID_RUNTIME: production
+          V5_EXECUTE: ${{ inputs.execute }}
+          V5_SOURCE_REQUEST_ID: 'b6887980-0699-4470-bba0-a5b0f6fdf2fe'
+          V5_MAX_RUNWAY_USD: '1.00'
+          V5_OUT_DIR: reel-v5-artifacts
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          RUNWAY_API_KEY: ${{ secrets.RUNWAY_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      - name: Upload Reels Premium 5.0 MP4 and audit JSON
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reel-premium-v5-motion
+          path: reel-v5-artifacts/**
           retention-days: 7
