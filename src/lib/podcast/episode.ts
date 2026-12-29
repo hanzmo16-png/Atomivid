@@ -31,6 +31,9 @@ export type PodcastEpisode = {
   /** Supervised pilot (budget, one-shot schedule, review, held publication). Absent before its migration. */
   budget_usd?: number | null; scheduled_at?: string | null; video_checks?: unknown; review_status?: "pending" | "approved" | "rejected";
   review_note?: string | null; reviewed_at?: string | null; publish_status?: "held" | "manual"; retry_count?: number;
+  /** Commercial Video Podcast profile fields (live since 20261229190000 migration). Audio Podcast leaves them untouched. */
+  production_quality_profile?: "motion_studio" | "cinema_ultra"; presenter_minutes?: number | null;
+  quoted_credits?: number | null; quoted_safe_cost_usd?: number | null;
 };
 
 export type PodcastVideoStatus = "none" | "scheduled" | "queued" | "running" | "ready" | "failed" | "blocked";

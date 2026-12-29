@@ -350,11 +350,21 @@ export function ConfigureProduction({
         // Recraft choice (+ optional reference images) or FLUX travels as multipart; the server validates everything.
         const body = new FormData(imageForm.current);
         body.set("strategy", strategy);
+        body.set("quality_profile", qualityProfile);
         if (packaging) body.set("packaging", JSON.stringify(packaging));
         if (voiceId) body.set("voice_id", voiceId);
         confirmInit = { method: "POST", body };
       } else {
-        confirmInit = { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ strategy, ...(packaging ? { packaging } : {}), ...(voiceId ? { voice_id: voiceId } : {}) }) };
+        confirmInit = {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            strategy,
+            quality_profile: qualityProfile,
+            ...(packaging ? { packaging } : {}),
+            ...(voiceId ? { voice_id: voiceId } : {}),
+          }),
+        };
       }
       const confirmRes = await fetch(`/api/generate/${requestId}/confirm-production`, confirmInit);
       const confirmResult = await safeParseJsonResponse(confirmRes);

@@ -34,6 +34,7 @@ import type { FootageProvider } from "@/lib/providers/types";
 import { materialAwarePlan, materialCheckFootageProvider, MATERIAL_CHECK_DEADLINE_MS, withSearchDeadline } from "./material-plan";
 import { materialBlockText } from "./material-gap-message";
 import { budgetUsed, productionBudgetPath, type ProductionBudgetState } from "./production-budget";
+import { estimateUniversalQuote, isQualityProfileId, type QualityProfileId } from "@/lib/video/quality-profiles";
 
 function defaultStaleBudget(service: SupabaseClient, requestId: string) {
   const path = productionBudgetPath(requestId);
@@ -86,6 +87,8 @@ export async function confirmLongFormProduction(
     nowIso?: string;
     /** Cuenta con Cinematic V6 (cinematic-v6-access.ts, decidido server-side). Sin él, el plan es v3. */
     cinematicV6?: boolean;
+    /** Perfil comercial elegido (motion_studio | cinema_ultra). Ausente = motion_studio por compatibilidad. */
+    qualityProfile?: unknown;
     /** Tests only: replaces the visual release check (production always uses visualCheck). */
     visualGate?: (plan: ProductionPlan) => Promise<VisualCheck>;
     /**
@@ -125,6 +128,10 @@ export async function confirmLongFormProduction(
 ): Promise<ConfirmProductionResult> {
   if (!isVisualStrategyValue(input.strategy)) return { ok: false, status: 400, error: "Estrategia visual inválida" };
   const strategy = input.strategy;
+  if (input.qualityProfile !== undefined && input.qualityProfile !== null && input.qualityProfile !== "" && !isQualityProfileId(input.qualityProfile)) {
+    return { ok: false, status: 400, error: "Perfil de calidad inválido. Debe ser motion_studio o cinema_ultra." };
+  }
+  const qualityProfile: QualityProfileId = isQualityProfileId(input.qualityProfile) ? input.qualityProfile : "motion_studio";
   // Presentación (portada/miniatura): revalidada aquí; el navegador nunca decide si es legible.
   const packagingCheck = validatePackagingInput(input.packaging);
   if (!packagingCheck.ok) return { ok: false, status: 400, error: packagingCheck.error };
@@ -230,10 +237,24 @@ export async function confirmLongFormProduction(
     return { ok: false, status: 503, error: "No se pudo comprobar el presupuesto de producción anterior. No se confirmó ni se cobró nada; inténtalo de nuevo." };
   }
 
+  const commercialQuote = estimateUniversalQuote({
+    product: "long_form",
+    profileId: qualityProfile,
+    durationSeconds: plan.durationSeconds || plan.requestedDurationSeconds || data.duration_seconds || 1800,
+  });
+  const planWithProfile = {
+    ...plan,
+    qualityProfile,
+    quotedCredits: commercialQuote.proposedCredits,
+    quotedSafeCostUsd: commercialQuote.safeCostUsd,
+  };
   const confirmedAt = input.nowIso ?? new Date().toISOString();
   const { data: updated, error: updateError } = await service
     .from("video_requests")
-    .update({ long_form_production_plan: plan, long_form_confirmed_at: confirmedAt,
+    .update({ long_form_production_plan: planWithProfile, long_form_confirmed_at: confirmedAt,
+      production_quality_profile: qualityProfile,
+      quoted_credits: commercialQuote.proposedCredits,
+      quoted_safe_cost_usd: commercialQuote.safeCostUsd,
       ...(input.recraft ? { reel_image_source: "recraft", reel_recraft_style: input.recraft } : input.flux ? { reel_image_source: "flux" } : {}),
       ...(input.voiceId ? { reel_voice_id: input.voiceId } : {}) })
     .eq("id", input.requestId)

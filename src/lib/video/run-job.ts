@@ -230,12 +230,17 @@ async function runRenderJobWithSupply(requestId: string, expectedAttempt?: numbe
       if (!(await fluxAllowedForWorker(ownerData.user))) throw new FluxAccessError();
       getFluxImageProvider();
     }
-    // Cinema Ultra anti-downgrade guard: checked BEFORE reserveJobSupply so no supply or spend is reserved when T2V worker is disabled.
-    const requestedProfile = (row as { production_quality_profile?: string }).production_quality_profile;
-    if (requestedProfile === "cinema_ultra" && process.env.CINEMA_ULTRA_WORKER_ENABLED !== "true") {
-      throw new Error(
-        "CINEMA_ULTRA_WORKER_NOT_ENABLED: este Reel solicita el perfil CINEMA ULTRA (Runway Gen-4.5 + Veo 3.1 Fast). Nunca se degrada silenciosamente a Motion Studio; no se realizó ninguna llamada pagada.",
-      );
+    // Cinema Ultra anti-downgrade & engine capability guard: checked BEFORE reserveJobSupply so no supply or spend is reserved when unverified/disabled.
+    const requestedProfile = (row as { production_quality_profile?: string }).production_quality_profile
+      ?? (mode === "long_form" ? (longFormPlan as { qualityProfile?: string } | null)?.qualityProfile : undefined);
+    const { assertProductionEngineRoute } = await import("./engine-router");
+    const routeProduct = mode === "long_form" ? "long_form" : "reels";
+    if (mode === "visual" || mode === "long_form") {
+      assertProductionEngineRoute({
+        product: routeProduct,
+        profileId: requestedProfile,
+        durationSeconds: row.duration_seconds ?? undefined,
+      });
     }
     let gapFillUsd = 0;
     if (mode === "long_form" && recraft && process.env.LONG_FORM_RECRAFT_GAP_FILL) {

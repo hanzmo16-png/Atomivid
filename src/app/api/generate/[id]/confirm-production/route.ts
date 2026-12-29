@@ -33,18 +33,26 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (!user) return NextResponse.json({ error: "No autenticado" }, { status: 401 });
   if (!canAccessLongFormBeta(user)) return NextResponse.json({ error: "Long Form no está disponible para tu cuenta." }, { status: 403 });
 
-  let strategy: unknown, packaging: unknown, rawVoice: unknown, form: FormData | null = null;
+  let strategy: unknown, packaging: unknown, rawVoice: unknown, rawQualityProfile: unknown, form: FormData | null = null;
   try {
     if ((request.headers.get("content-type") ?? "").toLowerCase().startsWith("multipart/form-data")) {
       form = await request.formData();
       strategy = form.get("strategy");
       rawVoice = form.get("voice_id");
+      rawQualityProfile = form.get("quality_profile") ?? form.get("long_form_quality_profile");
       const rawPackaging = form.get("packaging");
       packaging = typeof rawPackaging === "string" && rawPackaging.trim() ? JSON.parse(rawPackaging) : undefined;
     } else {
-      const body = (await request.json()) as { strategy?: unknown; packaging?: unknown; voice_id?: unknown } | null;
+      const body = (await request.json()) as {
+        strategy?: unknown;
+        packaging?: unknown;
+        voice_id?: unknown;
+        quality_profile?: unknown;
+        long_form_quality_profile?: unknown;
+      } | null;
       strategy = body?.strategy;
       rawVoice = body?.voice_id;
+      rawQualityProfile = body?.quality_profile ?? body?.long_form_quality_profile;
       packaging = body?.packaging;
     }
   } catch {
@@ -118,6 +126,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       strategy,
       packaging,
       cinematicV6: cinematicV6Enabled(user),
+      ...(rawQualityProfile !== undefined && rawQualityProfile !== null && rawQualityProfile !== "" ? { qualityProfile: rawQualityProfile } : {}),
       ...(recraft ? { recraft } : {}),
       ...(flux ? { flux: true } : {}),
       ...(voiceId ? { voiceId } : {}),

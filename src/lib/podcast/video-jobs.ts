@@ -3,6 +3,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { isStalledRun, isStalledVideo, PODCAST_BACKGROUND_NARRATION_CHARS, type PodcastEpisode } from "./episode";
 import { attemptsDecision, budgetDecision, runBudgetDecision, scheduleDecision, UNCERTAIN_CHARGE_MESSAGE } from "./pilot";
 import { estimatePodcast } from "./episode";
+import { estimateUniversalQuote, type QualityProfileId } from "@/lib/video/quality-profiles";
+import { resolveProductionEngine } from "@/lib/video/engine-router";
 
 /**
  * In-app podcast production jobs. The web request only records the request and dispatches the worker
@@ -33,7 +35,11 @@ export type VideoRequestResult = { ok: true; status: "queued" | "scheduled" } | 
 /** `spentUsd`: the episode's historical spend from the ledger (null/absent = unreadable → a budget-dependent start is refused). */
 /** `runBudgetUsd`: NEW spend the owner authorises for this run; `runBudgetColumn`: whether its column is readable (migration applied). */
 /** `pendingUsd`/`pendingChunks`: what is still unpaid (server-computed, net of stored chunks); `uncertainCharges` from the ledger. */
-export type ProductionOptions = { budgetUsd?: number | null; scheduleAt?: string | null; spentUsd?: number | null; runBudgetUsd?: number | null; runBudgetColumn?: boolean; pendingUsd?: number; pendingChunks?: number; uncertainCharges?: number };
+export type ProductionOptions = {
+  budgetUsd?: number | null; scheduleAt?: string | null; spentUsd?: number | null; runBudgetUsd?: number | null;
+  runBudgetColumn?: boolean; pendingUsd?: number; pendingChunks?: number; uncertainCharges?: number;
+  qualityProfile?: unknown; presenterMinutes?: unknown;
+};
 
 /**
  * Owner asked for the production (narration if needed + video): checks the episode's total budget, the attempt
@@ -41,19 +47,56 @@ export type ProductionOptions = { budgetUsd?: number | null; scheduleAt?: string
  * worker's scheduled tick (one-shot). Compare-and-set on the row: two requests never start two runs.
  */
 export type VideoRequestValidation =
-  | { ok: true; state: string; budgetUsd: number | null; runBudgetUsd: number | null; attempts: Extract<ReturnType<typeof attemptsDecision>, { ok: true }>; schedule: Extract<ReturnType<typeof scheduleDecision>, { ok: true }> }
+  | {
+      ok: true; state: string; budgetUsd: number | null; runBudgetUsd: number | null;
+      qualityProfile: QualityProfileId; presenterMinutes: number;
+      quotedCredits: number; quotedSafeCostUsd: number;
+      attempts: Extract<ReturnType<typeof attemptsDecision>, { ok: true }>;
+      schedule: Extract<ReturnType<typeof scheduleDecision>, { ok: true }>;
+    }
   | { ok?: false; error: string; status: number };
 
 /**
- * Pure checks of a production request (no writes): episode ready, not already producing, no uncertain charge, total
- * budget, run limit, attempts and schedule. The route runs it BEFORE opening the episode's (immutable) spend
- * authorization, so a refused request never fixes that cap (audit F1, #200).
+ * Pure checks of a production request (no writes): episode ready, not already producing, no uncertain charge,
+ * quality profile / Cinema Ultra capability, presenterMinutes bounds, total budget, run limit, attempts and schedule.
+ * The route runs it BEFORE opening the episode's (immutable) spend authorization, so a refused request never fixes that cap.
  */
 export function validatePodcastVideoRequest(episode: PodcastEpisode, options: ProductionOptions = {}, now = Date.now()): VideoRequestValidation {
   if (episode.source === "upload" && episode.status !== "ready") return { error: "Sube y termina la grabación antes de producir el video.", status: 409 };
   if (episode.source === "tts" && (!episode.script || !episode.voice_id)) return { error: "El episodio no tiene guion o voz.", status: 409 };
   const state = episode.video_status ?? "none";
   if ((state === "queued" || state === "running") && !isStalledVideo(episode, now)) return { error: "El video ya se está produciendo. Puedes cerrar la app y volver más tarde.", status: 409 };
+
+  const durationSeconds = Math.max(
+    300,
+    Math.round(
+      episode.duration_seconds
+      ?? (episode.source === "tts" && episode.script ? estimatePodcast(episode.script).estimatedSeconds : 600),
+    ),
+  );
+  const maxPresenterMinutes = Math.max(1, Math.round((durationSeconds / 60) * 100) / 100);
+  const rawPresenter = options.presenterMinutes === undefined || options.presenterMinutes === null || options.presenterMinutes === ""
+    ? (episode.presenter_minutes ?? Math.min(2, Math.round(maxPresenterMinutes * 0.25 * 10) / 10))
+    : Number(options.presenterMinutes);
+  if (!Number.isFinite(rawPresenter) || rawPresenter < 0 || rawPresenter > maxPresenterMinutes) {
+    return { error: `Los minutos de presentador deben estar entre 0 y ${maxPresenterMinutes}.`, status: 400 };
+  }
+  const presenterMinutes = Math.round(rawPresenter * 100) / 100;
+
+  // Fail-closed engine routing: never silently downgrade cinema_ultra to motion_studio.
+  const route = resolveProductionEngine({
+    product: "video_podcast",
+    profileId: options.qualityProfile ?? episode.production_quality_profile,
+    durationSeconds,
+  });
+  if (!route.ok) return { error: route.message, status: route.httpStatus };
+  const quote = estimateUniversalQuote({
+    product: "video_podcast",
+    profileId: route.profileId,
+    durationSeconds,
+    presenterMinutes,
+  });
+
   const budgetUsd = options.budgetUsd !== undefined ? options.budgetUsd : (episode.budget_usd ?? null);
   // An unconfirmed charge stops everything until it is reconciled (the worker would block it anyway).
   if ((options.uncertainCharges ?? 0) > 0) return { error: UNCERTAIN_CHARGE_MESSAGE, status: 409 };
@@ -67,17 +110,27 @@ export function validatePodcastVideoRequest(episode: PodcastEpisode, options: Pr
   if (!attempts.ok) return { error: attempts.message, status: 429 };
   const schedule = scheduleDecision(options.scheduleAt, now);
   if (!schedule.ok) return { error: schedule.message, status: 400 };
-  return { ok: true, state, budgetUsd: budgetUsd == null ? null : Number(budgetUsd), runBudgetUsd, attempts, schedule };
+  return {
+    ok: true, state, budgetUsd: budgetUsd == null ? null : Number(budgetUsd), runBudgetUsd,
+    qualityProfile: route.profileId, presenterMinutes,
+    quotedCredits: quote.proposedCredits, quotedSafeCostUsd: quote.safeCostUsd,
+    attempts, schedule,
+  };
 }
 
 export async function requestPodcastVideo(service: SupabaseClient, episode: PodcastEpisode, options: ProductionOptions = {}, now = Date.now()): Promise<VideoRequestResult> {
   const v = validatePodcastVideoRequest(episode, options, now);
   if (v.ok !== true) return { error: v.error, status: v.status };
-  const { state, attempts, schedule, runBudgetUsd } = v;
+  const { state, attempts, schedule, runBudgetUsd, qualityProfile, presenterMinutes, quotedCredits, quotedSafeCostUsd } = v;
   const budgetUsd = options.budgetUsd !== undefined ? options.budgetUsd : (episode.budget_usd ?? null);
   const at = new Date(now).toISOString();
   // The run limit is written only where its column exists; without it, only runs with no new spend get here.
-  const common = { budget_usd: budgetUsd, ...(options.runBudgetColumn ? { run_budget_usd: runBudgetUsd ?? 0 } : {}), retry_count: attempts.retryCount, video_error: null, video_checks: null, review_status: "pending", review_note: null, reviewed_at: null, publish_status: "held", updated_at: at };
+  const common = {
+    budget_usd: budgetUsd, ...(options.runBudgetColumn ? { run_budget_usd: runBudgetUsd ?? 0 } : {}),
+    production_quality_profile: qualityProfile, presenter_minutes: presenterMinutes,
+    quoted_credits: quotedCredits, quoted_safe_cost_usd: quotedSafeCostUsd,
+    retry_count: attempts.retryCount, video_error: null, video_checks: null, review_status: "pending", review_note: null, reviewed_at: null, publish_status: "held", updated_at: at,
+  };
   let q = service.from("podcast_episodes").update(schedule.at
     // Scheduled: no run token or attempt yet; the scheduled tick claims it like a fresh request.
     ? { ...common, video_status: "scheduled", video_stage: null, scheduled_at: schedule.at, video_requested_at: at }
