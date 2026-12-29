@@ -49,7 +49,7 @@ function extractJson(raw: string): unknown {
 
 export async function auditImagesWithGeminiVision(
   images: readonly SceneImageInput[],
-  opts: { model?: string; timeoutMs?: number } = {},
+  opts: { model?: string; timeoutMs?: number; phase?: "raw" | "mp4" } = {},
 ): Promise<VisionAuditReport> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
@@ -57,12 +57,19 @@ export async function auditImagesWithGeminiVision(
   }
   const model = opts.model ?? (process.env.GEMINI_SCRIPT_MODEL?.trim() || "gemini-3.5-flash-lite");
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const isMp4 = opts.phase === "mp4";
 
   const parts: Array<Record<string, unknown>> = [
     {
       text: [
         "Eres un director de fotografía y auditor visual multimodal estricto.",
         "Evalúa ÚNICAMENTE lo que REALMENTE VES en los píxeles de cada imagen adjunta (en orden Escena 0..N-1), comparándolo con su narración.",
+        ...(isMp4
+          ? [
+              "CONTEXTO DE DIVULGACIÓN OBLIGATORIA (MP4 final): la etiqueta legal visible «Recreación IA» y los subtítulos de narración en la banda inferior son elementos de interfaz legítimos y obligatorios de AtomicVid. NO los penalices ni marques unwantedTextOrArtifacts=true únicamente por ellos.",
+              "SÍ debes marcar unwantedTextOrArtifacts=true y penalizar si hay texto corrupto, logotipos, marcas de agua o artefactos generados DENTRO de la imagen fotográfica de fondo.",
+            ]
+          : []),
         "Evalúa: correspondencia real narración↔imagen (0-10), calidad cinematográfica (0-10), anatomía y física coherente, composición vertical 9:16 (sin cortes raros ni franjas negras), presencia de texto/artefactos indeseados, riesgo de repetición de cielos nocturnos/estrellas/horizontes, y diversidad visual global (0-10).",
         "No seas complaciente: puntúa con honestidad profesional.",
         'Devuelve ÚNICAMENTE JSON válido: {"overallScore":0-10,"visualDiversityScore":0-10,"approved":boolean,"summary":"...","scenes":[{"sceneIndex":0,"correspondenceScore":0-10,"cinematicScore":0-10,"anatomyPhysicsOk":boolean,"verticalCompositionOk":boolean,"unwantedTextOrArtifacts":boolean,"skyHorizonRepetitionRisk":boolean,"observedSubject":"...","defects":["..."]}]}',

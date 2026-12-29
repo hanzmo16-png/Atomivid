@@ -338,7 +338,7 @@ async function auditFinishedReel(
   let visionRawAudit: unknown = { visualEffective: "unverified", reason: "sin imágenes crudas o GEMINI_API_KEY ausente" };
   if (rawInputs.length > 0 && process.env.GEMINI_API_KEY?.trim()) {
     try {
-      visionRawAudit = await auditImagesWithGeminiVision(rawInputs);
+      visionRawAudit = await auditImagesWithGeminiVision(rawInputs, { phase: "raw" });
       await fs.writeFile(path.join(outDir, "vision-raw.json"), JSON.stringify(visionRawAudit, null, 2));
     } catch (err) {
       visionRawAudit = { visualEffective: "unverified", error: err instanceof Error ? err.message : String(err) };
@@ -348,7 +348,7 @@ async function auditFinishedReel(
   let visionAudit: unknown = { visualEffective: "unverified", reason: "GEMINI_API_KEY ausente o sin fotogramas" };
   if (frameInputs.length > 0 && process.env.GEMINI_API_KEY?.trim()) {
     try {
-      visionAudit = await auditImagesWithGeminiVision(frameInputs);
+      visionAudit = await auditImagesWithGeminiVision(frameInputs, { phase: "mp4" });
       await fs.writeFile(path.join(outDir, "vision-audit.json"), JSON.stringify(visionAudit, null, 2));
     } catch (err) {
       visionAudit = { visualEffective: "unverified", error: err instanceof Error ? err.message : String(err) };

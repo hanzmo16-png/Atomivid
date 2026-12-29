@@ -25,6 +25,8 @@
  * esta fase para el plan de convertirlo en bloqueo una vez calibrado.
  */
 
+export type QualityGateSourceMode = "stock" | "generated" | "mixed";
+
 export type QualityGateInput = {
   totalBeats: number;
   uniqueSourceIds: number;
@@ -35,6 +37,8 @@ export type QualityGateInput = {
   /** Duración de cada beat, en segundos. */
   beatDurations: number[];
   durationWithinTolerance: boolean;
+  /** Origen real del material visual: distingue imágenes IA generadas de stock footage. */
+  sourceMode?: QualityGateSourceMode;
 };
 
 export type QualityGateResult = {
@@ -42,6 +46,7 @@ export type QualityGateResult = {
   diversityScore: number;
   planAdherenceScore: number;
   pacingScore: number;
+  sourceMode: QualityGateSourceMode;
   passed: boolean;
   reasons: string[];
 };
@@ -52,17 +57,21 @@ const MAX_BEAT_SECONDS = 3.8;
 
 export function evaluateQualityGate(input: QualityGateInput): QualityGateResult {
   const reasons: string[] = [];
+  const sourceMode: QualityGateSourceMode = input.sourceMode ?? "stock";
 
-  // Diversidad: fracción de beats con un clip verdaderamente distinto —
-  // debería ser siempre 1.0 (footage-select.ts nunca reutiliza un
-  // sourceId), así que un valor menor indicaría un bug en esa garantía,
-  // no una elección de calidad — se mide igual, como red de seguridad.
+  // Diversidad: fracción de beats con un recurso visual verdaderamente distinto.
+  // Para stock se mide por footageState.usedSourceIds; para imágenes generadas (Recraft/FLUX/OpenAI)
+  // por rutas únicas almacenadas, evitando reportar falsamente 0% cuando no se usó footage-select.ts.
   const diversityScore =
-    input.totalBeats > 0 ? (input.uniqueSourceIds / input.totalBeats) * 100 : 100;
+    input.totalBeats > 0 ? Math.min(100, (input.uniqueSourceIds / input.totalBeats) * 100) : 100;
   if (diversityScore < 100) {
-    reasons.push(
-      `diversidad ${diversityScore.toFixed(0)}% — debería ser 100% (revisar footage-select.ts)`,
-    );
+    const sourceHint =
+      sourceMode === "generated"
+        ? "revisar generador de imágenes / resolver"
+        : sourceMode === "mixed"
+          ? "revisar footage-select.ts y generador de imágenes"
+          : "revisar footage-select.ts";
+    reasons.push(`diversidad ${diversityScore.toFixed(0)}% — debería ser 100% (${sourceHint})`);
   }
 
   // Adherencia al plan: cuánto se usó el concepto PRINCIPAL (tier 0) vs.
@@ -109,6 +118,7 @@ export function evaluateQualityGate(input: QualityGateInput): QualityGateResult 
     diversityScore: Math.round(diversityScore),
     planAdherenceScore: Math.round(planAdherenceScore),
     pacingScore: Math.round(pacingScore),
+    sourceMode,
     passed: score >= QUALITY_GATE_MIN_SCORE,
     reasons,
   };

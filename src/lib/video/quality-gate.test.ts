@@ -81,3 +81,19 @@ test("el score siempre queda entre 0 y 100", () => {
   });
   assert.ok(worst.score >= 0 && worst.score <= 100);
 });
+
+test("imágenes IA generadas (sourceMode='generated'): 8/8 únicas dan diversidad 100%, duplicadas señalan generador", () => {
+  const ok = evaluateQualityGate(baseInput({ sourceMode: "generated", uniqueSourceIds: 8, totalBeats: 8 }));
+  assert.equal(ok.sourceMode, "generated");
+  assert.equal(ok.diversityScore, 100);
+  assert.equal(ok.passed, true);
+
+  const dup = evaluateQualityGate(baseInput({ sourceMode: "generated", uniqueSourceIds: 6, totalBeats: 8 }));
+  assert.equal(dup.diversityScore, 75);
+  assert.ok(dup.reasons.some((r) => /generador de imágenes/.test(r)));
+  assert.ok(dup.reasons.every((r) => !/footage-select/.test(r)));
+
+  const mixed = evaluateQualityGate(baseInput({ sourceMode: "mixed", uniqueSourceIds: 7, totalBeats: 8 }));
+  assert.equal(mixed.sourceMode, "mixed");
+  assert.ok(mixed.reasons.some((r) => /footage-select\.ts y generador/.test(r)));
+});
