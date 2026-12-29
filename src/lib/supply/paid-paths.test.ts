@@ -128,7 +128,7 @@ test("los únicos pagos sin fila en el ledger son scripts manuales del propietar
   const unguarded = Object.entries(REGISTRY).filter(([, e]) => e.cls === "owner_unguarded").map(([f]) => f);
   assert.ok(unguarded.every((f) => f.startsWith("scripts/")), "ningún archivo de src/ puede pagar sin guarda");
   assert.deepEqual(unguarded.sort(), ["scripts/audio-studio/ab-v4-turbo.ts", "scripts/elevenlabs-ab-test.ts", "scripts/generate-music-library.ts",
-    "scripts/produce-long-form-video.ts", "scripts/v6-entertainment-sample.ts", "scripts/v6-fase5-produce.ts", "scripts/voice-comparison.ts"]);
+    "scripts/produce-long-form-video.ts", "scripts/reel-v7-cinematic.ts", "scripts/v6-entertainment-sample.ts", "scripts/v6-fase5-produce.ts", "scripts/voice-comparison.ts"]);
   // La caché de disco sin ledger (tts-cache.ts) solo la usan scripts: ningún archivo de src/ llama a su función de pago.
   const direct = FILES.filter((f) => f.startsWith("src/") && f !== "src/lib/video/long-form/tts-cache.ts" && /synthesizeBeatNarrationCached\(/.test(read(f)));
   assert.deepEqual(direct, [], "código de producción usando la caché sin ledger");
