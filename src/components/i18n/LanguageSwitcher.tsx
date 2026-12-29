@@ -1,12 +1,12 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { LOCALE_COOKIE_MAX_AGE, LOCALE_COOKIE_NAME, type AppLocale } from "@/lib/i18n";
+import { LOCALE_COOKIE_NAME, type AppLocale } from "@/lib/i18n";
 
 /**
  * Selector universal de idioma de interfaz (`ES | EN`).
  * Independiente del idioma del contenido generado (un cliente puede usar la app en español
- * y producir videos en inglés, o viceversa). Persiste en cookie + localStorage.
+ * y producir videos en inglés, o viceversa). Persiste vía POST /api/locale + localStorage.
  */
 export function LanguageSwitcher({
   locale,
@@ -19,13 +19,17 @@ export function LanguageSwitcher({
 }) {
   const router = useRouter();
 
-  const select = (next: AppLocale) => {
+  const select = async (next: AppLocale) => {
     if (next === locale) return;
     try {
-      document.cookie = `${LOCALE_COOKIE_NAME}=${next}; path=/; max-age=${LOCALE_COOKIE_MAX_AGE}; samesite=lax`;
       window.localStorage.setItem(LOCALE_COOKIE_NAME, next);
+      await fetch("/api/locale", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ locale: next }),
+      });
     } catch {
-      // Ignore storage failures in restricted browsing contexts.
+      // Ignore network/storage failures in restricted browsing contexts.
     }
     onChange?.(next);
     router.refresh();
@@ -43,7 +47,7 @@ export function LanguageSwitcher({
           <button
             key={code}
             type="button"
-            onClick={() => select(code)}
+            onClick={() => void select(code)}
             aria-pressed={active}
             className={`inline-flex min-h-[34px] items-center justify-center rounded-full uppercase transition-colors ${
               compact ? "px-2.5" : "px-3"
