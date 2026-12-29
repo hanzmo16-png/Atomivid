@@ -20,10 +20,13 @@ import { GenerativeProviderError, type ImageGenerationRequest, type ImageProvide
  */
 
 export const RECRAFT_MODEL = "recraft/v4/style/text-to-image";
+export const RECRAFT_STANDARD_MODEL = "fal-ai/recraft/v4/text-to-image";
 const QUEUE_BASE = "https://queue.fal.run";
 const APP_PATH = "recraft/v4";
+const STANDARD_APP_PATH = "fal-ai/recraft";
 export const RECRAFT_USD_PER_IMAGE = 0.035;
 export const RECRAFT_USD_STYLE_CREATION = 0.005;
+export const RECRAFT_STANDARD_USD_PER_IMAGE = 0.04;
 const MIN_DIMENSION = 512;
 const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 const ALLOWED_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
@@ -46,6 +49,7 @@ const httpTimeoutMs = (env: Env = process.env) => num(env.RECRAFT_HTTP_TIMEOUT_M
 
 /** Cost BEFORE submitting, from the published price list (no network). */
 export function recraftEstimatedCostUsd(request: Pick<ImageGenerationRequest, "style">): number {
+  if (request.style?.mode === "standard") return RECRAFT_STANDARD_USD_PER_IMAGE;
   return request.style?.styleId ? RECRAFT_USD_PER_IMAGE : RECRAFT_USD_PER_IMAGE + RECRAFT_USD_STYLE_CREATION;
 }
 
@@ -57,14 +61,22 @@ function falKey(): string {
 
 export function recraftInput(request: ImageGenerationRequest): Record<string, unknown> {
   const style = request.style;
+  const prompt = request.negativePrompt ? `${request.prompt}\n\nAvoid: ${request.negativePrompt}` : request.prompt;
+  const imageSize = request.aspectRatio === "16:9" ? "landscape_16_9" : "portrait_16_9";
+  if (style?.mode === "standard") {
+    return {
+      prompt,
+      image_size: imageSize,
+      enable_safety_checker: true,
+    };
+  }
   const refs = style?.referenceImageUrls ?? [];
   if (!style?.styleId && (refs.length < 1 || refs.length > 10)) {
     throw new GenerativeProviderError("Recraft necesita un style_id o entre 1 y 10 imágenes de referencia elegidas para este video.", "recraft", "invalid_request");
   }
-  const prompt = request.negativePrompt ? `${request.prompt}\n\nAvoid: ${request.negativePrompt}` : request.prompt;
   return {
     prompt,
-    image_size: request.aspectRatio === "16:9" ? "landscape_16_9" : "portrait_16_9",
+    image_size: imageSize,
     enable_safety_checker: true,
     ...(style?.styleId ? { style_id: style.styleId } : { image_urls: refs }),
     ...(style?.match ? { style_match: style.match } : {}),
@@ -151,7 +163,7 @@ export const recraftImageProvider: ImageProvider = {
   name: "recraft",
   capabilities: {
     id: "recraft",
-    models: [RECRAFT_MODEL],
+    models: [RECRAFT_MODEL, RECRAFT_STANDARD_MODEL],
     formats: ["image/webp", "image/png", "image/jpeg"],
     aspectRatios: ["portrait_16_9 (9:16)", "landscape_16_9 (16:9)"],
     timeoutMs: recraftTimeoutMs(),
@@ -168,10 +180,12 @@ export const recraftImageProvider: ImageProvider = {
     if (estimate > request.maxCostUsd + 1e-9) {
       throw new GenerativeProviderError(`Costo estimado de Recraft (USD ${estimate.toFixed(3)}) excede el máximo de esta escena (USD ${request.maxCostUsd.toFixed(3)}). No se envió nada.`, "recraft", "budget_exceeded");
     }
+    const isStandard = request.style?.mode === "standard";
+    const model = isStandard ? RECRAFT_STANDARD_MODEL : RECRAFT_MODEL;
     const input = recraftInput(request);
     falKey();
     // X-Fal-No-Retry: fal must not silently re-run (and re-bill) a request we did not resend; our ledger owns retries.
-    const res = await falFetch(`${QUEUE_BASE}/${RECRAFT_MODEL}`, { method: "POST", body: JSON.stringify(input), headers: { "X-Fal-No-Retry": "1" } });
+    const res = await falFetch(`${QUEUE_BASE}/${model}`, { method: "POST", body: JSON.stringify(input), headers: { "X-Fal-No-Retry": "1" } });
     if (!res.ok) throw await httpError(res, "el envío");
     const json = (await res.json().catch(() => null)) as { request_id?: unknown } | null;
     const id = typeof json?.request_id === "string" ? json.request_id : "";
@@ -183,7 +197,10 @@ export const recraftImageProvider: ImageProvider = {
   },
   async resumeImage(providerJobId, request) {
     if (!REQUEST_ID.test(providerJobId)) throw new GenerativeProviderError("request_id de fal.ai inválido.", "recraft", "invalid_request", undefined, providerJobId);
-    const base = `${QUEUE_BASE}/${APP_PATH}/requests/${encodeURIComponent(providerJobId)}`;
+    const isStandard = request.style?.mode === "standard";
+    const appPath = isStandard ? STANDARD_APP_PATH : APP_PATH;
+    const model = isStandard ? RECRAFT_STANDARD_MODEL : RECRAFT_MODEL;
+    const base = `${QUEUE_BASE}/${appPath}/requests/${encodeURIComponent(providerJobId)}`;
     const deadline = Date.now() + recraftTimeoutMs();
     for (;;) {
       const st = await falFetch(`${base}/status`, { method: "GET" }, providerJobId);
@@ -209,19 +226,15 @@ export const recraftImageProvider: ImageProvider = {
     const out = (await r.json().catch(() => null)) as { images?: Array<{ url?: string }>; style_id?: unknown } | null;
     const url = out?.images?.[0]?.url;
     if (!url) throw new GenerativeProviderError("Resultado de Recraft sin imágenes.", "recraft", "invalid_response", undefined, providerJobId);
-    // fal's output schema lists `style_id` but does NOT mark it required (official API page, checked 2026-10-21). A
-    // created style without a valid id is NOT an error here: the image is paid and usable, so it is returned (styleId
-    // undefined) and stored; the CALLER applies the video's coherence policy (stop, or keep the same references) before
-    // any other image. A malformed id or one equal to the request id is treated as absent, never adopted.
-    let styleId: string | undefined = request.style?.styleId;
-    if (!styleId) {
+    let styleId: string | undefined = isStandard ? undefined : request.style?.styleId;
+    if (!isStandard && !styleId) {
       const returned = typeof out?.style_id === "string" ? out.style_id.trim() : "";
       styleId = isValidStyleId(returned) && returned !== providerJobId ? returned : undefined;
     }
     const img = await download(url, providerJobId);
     return {
       buffer: img.buffer, mimeType: img.mimeType, extension: EXT[img.mimeType], width: img.width, height: img.height,
-      model: RECRAFT_MODEL, costUsd: recraftEstimatedCostUsd(request), costBasis: "estimated", providerJobId, styleId,
+      model, costUsd: recraftEstimatedCostUsd(request), costBasis: "estimated", providerJobId, styleId,
     };
   },
   async generateImage(request) {

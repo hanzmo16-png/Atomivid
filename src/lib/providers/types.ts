@@ -335,10 +335,11 @@ export type ImageGenerationRequest = {
   /** Presupuesto máximo para ESTE recurso — el proveedor debe rechazar (BUDGET_EXCEEDED) antes de pedir si lo excedería, no después. */
   maxCostUsd: number;
   /**
-   * Per-video style chosen EXPLICITLY by the user (Recraft V4 Styles only; other providers ignore it).
+   * Per-video style chosen EXPLICITLY by the user (Recraft V4 only; other providers ignore it).
+   * mode="standard" uses fal-ai/recraft/v4/text-to-image without style_id or reference images.
    * styleId reuses a saved style; referenceImageUrls (1-10, PNG/JPG/WEBP) create one on the first call.
    */
-  style?: { styleId?: string; referenceImageUrls?: string[]; match?: "precise" | "flexible" };
+  style?: { mode?: "style" | "standard"; styleId?: string; referenceImageUrls?: string[]; match?: "precise" | "flexible" };
 };
 
 export interface ImageProvider {

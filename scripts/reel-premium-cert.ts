@@ -906,9 +906,23 @@ async function main() {
   console.log("[reel-cert:script]", JSON.stringify({ requestId, providerName, segments: script.segments.length, retention }, null, 2));
 
   const createNewStyle = process.env.CERT_CREATE_NEW_STYLE === "true";
+  const recraftMode = process.env.CERT_RECRAFT_MODE?.trim() === "standard" ? "standard" : "style";
   let recraftFields: Record<string, unknown> = {};
   if (IMAGE_SOURCE === "recraft") {
-    if (createNewStyle) {
+    if (recraftMode === "standard") {
+      recraftFields = {
+        reel_recraft_style: {
+          mode: "standard" as const,
+          styleId: null,
+          referencePaths: [],
+          match: null,
+          styleNote:
+            "Photorealistic 35mm documentary cinema aesthetic, natural film grain, distinct real-world location and lighting palette per scene, zero text, zero watermarks, anatomically accurate humans.",
+          onMissingStyleId: "stop" as const,
+        },
+        reel_recraft_style_id: null,
+      };
+    } else if (createNewStyle) {
       const refDir = path.join(process.cwd(), "scripts", "assets", "recraft-style-v3");
       const refFiles = ["ref-1-daylight.jpg", "ref-2-interior.jpg", "ref-3-exterior.jpg"];
       const referencePaths: string[] = [];

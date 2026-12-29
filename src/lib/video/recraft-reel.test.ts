@@ -148,3 +148,13 @@ test("huella de intención: sin Recraft idéntica a la anterior; con Recraft dis
   assert.equal(b.reel_image_source, "recraft");
   assert.notDeepEqual(b, a);
 });
+
+test("modo standard: persistencia sin styleId/refs y reserva exacta USD 0.32 para 8 escenas", async () => {
+  const parsed = parseStoredRecraftStyle({ mode: "standard", styleId: null, referencePaths: [], styleNote: "35mm" }, null);
+  assert.deepEqual(parsed, { mode: "standard", styleId: null, referencePaths: [], match: null, styleNote: "35mm", onMissingStyleId: "stop" });
+  assert.equal(recraftReelEstimateUsd(8, false, "stop", "standard"), 0.32);
+  const { recraftDemandUsd } = await import("./recraft-reel-server");
+  const demand = recraftDemandUsd({ style: parsed!, styleId: null }, { title: "t", segments: Array.from({ length: 8 }, () => ({ text: "x", visualQuery: "q" })) });
+  assert.equal(demand, 0.32, "exact 8 * $0.04 with ZERO hidden +1 regen reserve");
+});
+

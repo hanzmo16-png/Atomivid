@@ -117,7 +117,7 @@ export async function resolveGeneratedImageForScene({
   qc?: (asset: GenerativeAsset) => Promise<GeneratedImageQc>;
 }): Promise<GeneratedImageOutcome> {
   const existing = await findExistingGeneratedImage(supabase, bucket, artifactPrefix, sceneIndex, objectKey, { strict: Boolean(style) });
-  if (existing && style) {
+  if (existing && style && style.mode !== "standard") {
     // R1: an already-paid image must hand back the style it used/created before the next scene is allowed to run.
     // An image stored without style_id (fal returned none): reusable as is; whether the VIDEO may continue is the
     // caller's coherence policy (resolveRecraftReelScene). It is never paid again.
@@ -201,10 +201,9 @@ export async function resolveGeneratedImageForScene({
         method: "generate_image",
         inputFingerprint: style
           ? { prompt: request.prompt, negativePrompt: request.negativePrompt ?? null, aspectRatio: request.aspectRatio,
-              // R2: stable identity of the paid scene. The per-video style moves from references (first scene) to the
-              // style_id fal returned; that switch must NOT open a second ledger key for the same scene. Compatibility
-              // of the stored image with the video's style is checked on reuse (style-tagged object name).
-              style: "recraft-video-style", match: style.match ?? null }
+              // R2: stable identity of the paid scene. Separate tag for V4 standard so it never collides with /style rows.
+              style: style.mode === "standard" ? "recraft-v4-standard" : "recraft-video-style",
+              match: style.mode === "standard" ? null : (style.match ?? null) }
           : { prompt: request.prompt, negativePrompt: request.negativePrompt ?? null, aspectRatio: request.aspectRatio },
         // Two-phase providers price BEFORE submit (estimateCostUsd): that exact estimate is what the ledger reserves
         // and the reel total cap (pi_submit_with_supply) admits or refuses before fal is called.
@@ -266,20 +265,32 @@ export async function resolveRecraftReelScene(
     style: NonNullable<ImageGenerationRequest["style"]>;
     match?: "precise" | "flexible" | null;
     onStyleId?: (styleId: string) => Promise<void>;
+    /** When false (standard mode), a QC reject stops immediately instead of paying for a 9th regeneration image. */
+    allowQcRegen?: boolean;
   },
 ): Promise<{ generated: GeneratedImageOutcome; nextStyle: NonNullable<ImageGenerationRequest["style"]> }> {
-  const { match, onStyleId, onMissingStyleId = "stop", ...rest } = args;
+  const { match, onStyleId, onMissingStyleId = "stop", allowQcRegen = args.style.mode !== "standard", ...rest } = args;
   let style = args.style;
   const key = `scene-${rest.sceneIndex}-recraft`;
   const regenKey = `${key}-r1`;
   const artifactPrefix = rest.artifactPrefix ?? rest.requestId;
+  if (!allowQcRegen) {
+    const generated = await resolveGeneratedImageForScene({ ...rest, style, onMissingStyleId, objectKey: key });
+    if (style.mode === "standard" || style.styleId) return { generated, nextStyle: style };
+    if (!generated.styleId) {
+      if (onMissingStyleId === "same_references") return { generated, nextStyle: style };
+      throw new RecraftStyleMissingError(generated.providerJobId);
+    }
+    await onStyleId?.(generated.styleId);
+    return { generated, nextStyle: { styleId: generated.styleId, ...(match ? { match } : {}) } };
+  }
   // A scene whose image the automatic check rejected regenerates ONCE under its own key (own ledger row); a second
   // rejection stops the Reel (never a third image, never stock). The rejected objects are the durable markers.
   const rejectedKeys = await rejectedQcKeys(rest.supabase, rest.bucket, artifactPrefix, key);
   if (rejectedKeys.has(regenKey)) throw new GeneratedImageRejectedError(rest.sceneIndex, { passed: false, checks: [] });
   let generated: GeneratedImageOutcome;
   const adopt = async (styleId: string | undefined) => {
-    if (style.styleId || !styleId) return;
+    if (style.mode === "standard" || style.styleId || !styleId) return;
     await onStyleId?.(styleId);
     style = { styleId, ...(match ? { match } : {}) };
   };
@@ -291,7 +302,7 @@ export async function resolveRecraftReelScene(
     await adopt(err.styleId);
     generated = await resolveGeneratedImageForScene({ ...rest, style, onMissingStyleId, objectKey: regenKey });
   }
-  if (style.styleId) return { generated, nextStyle: style };
+  if (style.mode === "standard" || style.styleId) return { generated, nextStyle: style };
   if (!generated.styleId) {
     // fal returned no style_id (optional in its schema). The paid image is stored and kept; coherence policy decides.
     if (onMissingStyleId === "same_references") return { generated, nextStyle: style };

@@ -1,18 +1,20 @@
-import { RECRAFT_USD_PER_IMAGE, RECRAFT_USD_STYLE_CREATION, isValidStyleId } from "@/lib/providers/image/recraft";
+import { RECRAFT_STANDARD_USD_PER_IMAGE, RECRAFT_USD_PER_IMAGE, RECRAFT_USD_STYLE_CREATION, isValidStyleId } from "@/lib/providers/image/recraft";
 export { isValidStyleId };
 import type { ScriptScene } from "@/lib/providers/types";
 import { buildVerticalCinematicPrompt, type VerticalPromptInput } from "./cinematic-ultra-quality";
 
 /**
  * «Imágenes IA con Recraft» for a Reel: a per-video, explicit choice of the creator. Pure (no I/O).
- * The style comes ONLY from what the user gave for THIS video (a saved style_id or 1-10 reference images, plus an
- * optional free-text note). There is no house aesthetic: nothing «Roman/ancient» or otherwise is ever added.
+ * In "style" mode (default), style comes from a saved style_id or 1-10 reference images.
+ * In "standard" mode, Recraft V4 standard (fal-ai/recraft/v4/text-to-image) runs with NO style_id and NO references.
  */
 export type ReelImageSource = "default" | "recraft";
 export type ReelRecraftStyle = {
-  /** A Recraft V4 style id given by the user, or null when the style is created from the reference images. */
+  /** "style" (default, recraft/v4/style/text-to-image) or "standard" (fal-ai/recraft/v4/text-to-image, no refs). */
+  mode?: "style" | "standard";
+  /** A Recraft V4 style id given by the user, or null when using references or mode="standard". */
   styleId: string | null;
-  /** Storage paths (our bucket) of the user's reference images, 0 when styleId is given. */
+  /** Storage paths (our bucket) of the user's reference images, 0 when styleId is given or mode="standard". */
   referencePaths: string[];
   match: "precise" | "flexible" | null;
   /** Optional user note appended to every prompt (their words only). */
@@ -80,9 +82,17 @@ export function parseRecraftSelection(input: RecraftSelectionInput, enabled: boo
 
 /** Estimated provider cost of the Recraft images of one Reel: one image per scene, plus style creation once — or once
  * per image when the video keeps sending its references because fal returned no style_id ("same_references"). */
-export function recraftReelEstimateUsd(sceneCount: number, hasStyleId: boolean, onMissingStyleId: ReelRecraftStyle["onMissingStyleId"] = "stop"): number {
+export function recraftReelEstimateUsd(
+  sceneCount: number,
+  hasStyleId: boolean,
+  onMissingStyleId: ReelRecraftStyle["onMissingStyleId"] = "stop",
+  mode: ReelRecraftStyle["mode"] = "style",
+): number {
   if (!Number.isInteger(sceneCount) || sceneCount < 0) throw new Error("scene count invalid");
   if (sceneCount === 0) return 0;
+  if (mode === "standard") {
+    return Math.round(sceneCount * RECRAFT_STANDARD_USD_PER_IMAGE * 10_000) / 10_000;
+  }
   const creations = hasStyleId ? 0 : onMissingStyleId === "same_references" ? sceneCount : 1;
   return Math.round((sceneCount * RECRAFT_USD_PER_IMAGE + creations * RECRAFT_USD_STYLE_CREATION) * 10_000) / 10_000;
 }
@@ -112,13 +122,16 @@ export function recraftScenePrompt(
 export function parseStoredRecraftStyle(raw: unknown, persistedStyleId?: string | null): ReelRecraftStyle | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
+  const styleNote = typeof r.styleNote === "string" && r.styleNote.trim() ? r.styleNote.trim().slice(0, 300) : null;
+  if (r.mode === "standard") {
+    return { mode: "standard", styleId: null, referencePaths: [], match: null, styleNote, onMissingStyleId: "stop" };
+  }
   const storedStyleId = typeof r.styleId === "string" && isValidStyleId(r.styleId) ? r.styleId : null;
   const validPersisted = typeof persistedStyleId === "string" && isValidStyleId(persistedStyleId) ? persistedStyleId : null;
   const styleId = storedStyleId ?? validPersisted;
   const referencePaths = Array.isArray(r.referencePaths) ? r.referencePaths.filter((p): p is string => typeof p === "string").slice(0, RECRAFT_MAX_REFERENCES) : [];
   if (!styleId && referencePaths.length === 0) return null;
   const match = r.match === "precise" || r.match === "flexible" ? r.match : null;
-  const styleNote = typeof r.styleNote === "string" && r.styleNote.trim() ? r.styleNote.trim().slice(0, 300) : null;
   return { styleId, referencePaths, match, styleNote, onMissingStyleId: r.onMissingStyleId === "same_references" ? "same_references" : "stop" };
 }
 

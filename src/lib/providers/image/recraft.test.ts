@@ -278,3 +278,42 @@ test("integración: sin ledger un proveedor real nunca se llama", async () => {
     assert.equal(m.calls.length, 0);
   } finally { m.restore(); }
 });
+
+test("Recraft V4 standard: USD 0.04, sin style_id ni image_urls, polling en fal-ai/recraft y fingerprint separado", async () => {
+  assert.equal(recraftEstimatedCostUsd({ style: { mode: "standard" } }), 0.04);
+  const ledger = memoryLedgerStore();
+  const { sb, objects } = fakeStorage();
+  const m = mockFal((c) => {
+    if (c.method === "POST") return json({ request_id: RID });
+    if (c.url.endsWith("/status")) return json({ status: "COMPLETED", request_id: RID });
+    if (c.url === `https://queue.fal.run/fal-ai/recraft/requests/${RID}`) {
+      return json({ images: [{ url: "https://v3b.fal.media/files/std.webp", content_type: "image/webp" }] });
+    }
+    if (c.url.startsWith("https://v3b.fal.media/")) return new Response(new Uint8Array(webp(1080, 1920)), { status: 200, headers: { "content-type": "image/webp" } });
+    return new Response(null, { status: 404 });
+  });
+  try {
+    await withEnv(FAST, async () => {
+      const out = await resolveGeneratedImageForScene({
+        ledger, supabase: sb, bucket: "videos", requestId: "req-std", sceneIndex: 0, scene,
+        imageProvider: recraftImageProvider, remainingBudgetUsd: 0.04, signedUrlTtlSeconds: 60,
+        style: { mode: "standard" }, objectKey: "scene-0-recraft",
+      });
+      assert.equal(out.status, "generated");
+      assert.equal(out.styleId, undefined);
+      assert.equal(out.costUsd, 0.04);
+      assert.equal(out.model, "fal-ai/recraft/v4/text-to-image");
+    });
+    const post = m.calls.find((c) => c.method === "POST")!;
+    assert.equal(post.url, "https://queue.fal.run/fal-ai/recraft/v4/text-to-image");
+    assert.equal(post.headers["X-Fal-No-Retry"], "1");
+    assert.deepEqual(post.body, { prompt: "a lighthouse at dawn\n\nAvoid: text", image_size: "portrait_16_9", enable_safety_checker: true });
+    assert.ok(m.calls.some((c) => c.url === `https://queue.fal.run/fal-ai/recraft/requests/${RID}/status`));
+    assert.ok(objects.has("req-std/scene-0-recraft.webp"));
+    const row = [...ledger.ops.values()][0];
+    assert.equal(row.reservedUsd, 0.04);
+    assert.equal(row.committedUsd, 0.04);
+    assert.equal(row.status, "COMMITTED");
+  } finally { m.restore(); }
+});
+

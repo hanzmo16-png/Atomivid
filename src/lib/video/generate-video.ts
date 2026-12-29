@@ -113,13 +113,16 @@ export async function generateVideoFromScript({
    * fixture, no other provider). Absent = the existing behaviour, unchanged.
    */
   recraft?: {
+    mode?: "style" | "standard";
     styleId: string | null;
-    /** Short-lived signed URLs of the user's reference images (only used while no style_id exists yet). */
+    /** Short-lived signed URLs of the user's reference images (only used while no style_id exists yet in style mode). */
     referenceImageUrls: string[];
     match: "precise" | "flexible" | null;
     styleNote: string | null;
     /** Coherence policy if fal returns no style_id (recraft-reel.ts). Default "stop". */
     onMissingStyleId?: "stop" | "same_references";
+    /** Automatic paid QC regeneration on reject (default true for legacy style mode, false for standard mode). */
+    allowQcRegen?: boolean;
     /** Persists the style_id fal returned (created from the references) so later scenes and retries reuse it. */
     onStyleId?: (styleId: string) => Promise<void>;
     /** Test seam only. */
@@ -164,8 +167,11 @@ export async function generateVideoFromScript({
   // Same rule for FLUX: without FAL_KEY the Reel fails BEFORE any voice is paid.
   const fluxProvider = flux ? (flux.provider ?? getFluxImageProvider()) : undefined;
   let recraftStyle: ImageGenerationRequest["style"] | undefined = recraft
-    ? (recraft.styleId ? { styleId: recraft.styleId, ...(recraft.match ? { match: recraft.match } : {}) }
-      : { referenceImageUrls: recraft.referenceImageUrls, ...(recraft.match ? { match: recraft.match } : {}) })
+    ? (recraft.mode === "standard"
+      ? { mode: "standard" }
+      : recraft.styleId
+        ? { styleId: recraft.styleId, ...(recraft.match ? { match: recraft.match } : {}) }
+        : { referenceImageUrls: recraft.referenceImageUrls, ...(recraft.match ? { match: recraft.match } : {}) })
     : undefined;
   const gate: PaidCallDeps = {
     ledger: beforeNewPaidCall ? guardNewPaidCalls(paidCalls?.ledger ?? supabaseLedgerStore(supabase), beforeNewPaidCall)
@@ -261,7 +267,9 @@ export async function generateVideoFromScript({
     // conserva la narración original (que ya era válida) y el video dura lo que dura.
     const fitSpeed = durationResult.withinTolerance ? reelSpeedToFit(targetDurationSeconds, voice.durationSeconds, VIDEO_TAIL_SECONDS) : null;
     if (!durationResult.withinTolerance || fitSpeed !== null) {
-      const correctedSpeed = fitSpeed ?? voice.durationSeconds / targetDurationSeconds;
+      const targetWithTail = targetDurationSeconds - VIDEO_TAIL_SECONDS;
+      const tailAwareSpeed = targetWithTail > 1 ? voice.durationSeconds / targetWithTail : voice.durationSeconds / targetDurationSeconds;
+      const correctedSpeed = fitSpeed ?? (canAdjustTempoLocally(tailAwareSpeed) ? tailAwareSpeed : voice.durationSeconds / targetDurationSeconds);
       const singleTtsOnly = Boolean(recraft || flux);
       let correctedVoice: Awaited<ReturnType<typeof synthesizeCounted>> | null = null;
       if (canAdjustTempoLocally(correctedSpeed)) {
@@ -422,7 +430,8 @@ export async function generateVideoFromScript({
         scene: { imagePrompt: prompt, negativePrompt: storyboard?.scenes[i]?.negativePrompt ?? "text, watermark, logo" } as StoryboardScene,
         imageProvider: recraftProvider, remainingBudgetUsd: estimate, signedUrlTtlSeconds: ASSET_SIGNED_URL_TTL_SECONDS,
         style: recraftStyle, match: recraft.match, onStyleId: recraft.onStyleId, onMissingStyleId: recraft.onMissingStyleId ?? "stop",
-        // "Generated" is not "approved": framing/resolution/blank check; one regeneration per scene, never stock.
+        allowQcRegen: recraft.allowQcRegen ?? (recraft.mode !== "standard"),
+        // "Generated" is not "approved": framing/resolution/blank check; standard mode stops on reject (0 paid retries).
         qc: (asset) => checkGeneratedImage(asset, "9:16", recraft.imageStats ? { stats: recraft.imageStats } : {}),
       });
       recraftStyle = nextStyle;
