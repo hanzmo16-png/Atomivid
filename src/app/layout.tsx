@@ -1,5 +1,8 @@
 import type { Metadata } from "next";
+import { cookies, headers } from "next/headers";
 import { Geist, Geist_Mono } from "next/font/google";
+import { LocaleProvider } from "@/components/i18n/LocaleProvider";
+import { LOCALE_COOKIE_NAME, resolveLocale } from "@/lib/i18n";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -13,9 +16,9 @@ const geistMono = Geist_Mono({
 });
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
-const TITLE = "Atomicvid — Videos verticales con IA";
+const TITLE = "Atomicvid — Estudio audiovisual con IA";
 const DESCRIPTION =
-  "Convierte una idea en un video vertical listo para publicar: guion, narración, clips y subtítulos generados con IA.";
+  "Convierte una idea en Reels, documentales de YouTube, Video Podcasts y Audio Podcasts listos para publicar.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
@@ -37,17 +40,26 @@ export const metadata: Metadata = {
   },
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default async function RootLayout({ children }: LayoutProps<"/">) {
+  const cookieStore = await cookies();
+  const headerStore = await headers();
+  const locale = resolveLocale({
+    cookie: cookieStore.get(LOCALE_COOKIE_NAME)?.value,
+    acceptLanguage: headerStore.get("accept-language"),
+  });
+
   return (
     <html
-      lang="es"
+      lang={locale}
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
       <body className="flex min-h-full flex-col bg-canvas text-ink">
         {/* min-w-0: sin esto, un flex item por defecto no encoge por debajo
             del ancho mínimo de su contenido, lo que puede desbordar la
             página en móvil si algún descendiente tiene contenido ancho. */}
-        <div className="min-w-0">{children}</div>
+        <LocaleProvider initialLocale={locale}>
+          <div className="min-w-0">{children}</div>
+        </LocaleProvider>
       </body>
     </html>
   );

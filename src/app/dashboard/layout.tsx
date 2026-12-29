@@ -9,6 +9,10 @@ import { isCommandCenterAdmin } from "@/lib/command-center/access";
 import { canAccessLongFormBeta } from "@/lib/video/long-form/private-access";
 import { studioFlagFor } from "@/lib/podcast/v3/studio";
 import { canAccessAudioStudio } from "@/lib/audio-studio/access";
+import { cookies, headers } from "next/headers";
+import { LanguageSwitcher } from "@/components/i18n/LanguageSwitcher";
+import { LOCALE_COOKIE_NAME, resolveLocale } from "@/lib/i18n";
+import { getMessages } from "@/lib/i18n/messages";
 import { MobileDock } from "@/components/cinematic/MobileDock";
 
 export default async function DashboardLayout({
@@ -24,6 +28,14 @@ export default async function DashboardLayout({
   if (!user) {
     redirect("/login");
   }
+
+  const cookieStore = await cookies();
+  const headerStore = await headers();
+  const locale = resolveLocale({
+    cookie: cookieStore.get(LOCALE_COOKIE_NAME)?.value,
+    acceptLanguage: headerStore.get("accept-language"),
+  });
+  const t = getMessages(locale);
 
   // Herramienta interna de Visual Test V2: solo owner/admin. La allowlist de
   // Long Form no la muestra. El enlace es navegación; no llama a ningún API.
@@ -46,18 +58,19 @@ export default async function DashboardLayout({
             <span className="hidden max-[379px]:inline"><Logo iconOnly /></span>
           </Link>
           <nav className="flex items-center gap-1 sm:gap-2">
+            <LanguageSwitcher locale={locale} compact />
             <NavLink
               href="/dashboard"
               exact
               className="hidden rounded-md px-3 py-2 text-sm font-medium transition-colors sm:inline-block"
             >
-              Historial
+              {t.nav.library}
             </NavLink>
             <NavLink
               href="/dashboard/billing"
               className="hidden rounded-md px-3 py-2 text-sm font-medium transition-colors sm:inline-block"
             >
-              Facturación
+              {t.nav.billing}
             </NavLink>
             {showLongFormDryRun && (
               // xl, not sm: at 640px this label wrapped the header and the help click missed (M3-1).

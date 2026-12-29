@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useAppLocale } from "@/components/i18n/LocaleProvider";
 import {
   QUALITY_PROFILE_IDS,
   UNIVERSAL_PROFILES,
@@ -36,71 +37,10 @@ function formatDurationLabel(seconds: number): string {
   return s === 0 ? `${m} min` : `${m}m ${s}s`;
 }
 
-/** Copy orientado al cliente: cero jerga de modelos, APIs ni métricas internas. */
-const CUSTOMER_COPY: Record<
-  QualityProfileId,
-  {
-    name: string;
-    badge: string;
-    tagline: string;
-    summary: string;
-    bullets: Record<CommercialVisualProductId, string[]>;
-  }
-> = {
-  motion_studio: {
-    name: "MOTION STUDIO",
-    badge: "Calidad Profesional",
-    tagline: "Imágenes cinematográficas con movimiento y profundidad",
-    summary:
-      "Ideal para publicar con consistencia y estética profesional: imágenes de alta definición, parallax 3D, transiciones fluidas y narración natural.",
-    bullets: {
-      reels: [
-        "Escenas ilustradas y fotorrealistas en alta definición",
-        "Parallax 3D, zoom suave y dirección de cámara",
-        "Narración natural, música y subtítulos dinámicos",
-      ],
-      long_form: [
-        "Documental Full HD con dirección visual cuidada",
-        "Parallax 3D, mapas y transiciones cinematográficas",
-        "Narración de estudio y mezcla de audio equilibrada",
-      ],
-      video_podcast: [
-        "Tus presentadores con sincronización labial natural",
-        "Escenas visuales animadas entre intervenciones",
-        "Subtítulos limpios y audio listo para publicar",
-      ],
-    },
-  },
-  cinema_ultra: {
-    name: "CINEMA ULTRA",
-    badge: "Estándar Cinematográfico",
-    tagline: "Escenas reales de video con acción física y sonido inmersivo",
-    summary:
-      "Nuestro nivel insignia para lanzamientos y contenido memorable: movimiento real dentro de cada plano, edición ágil y atmósfera sonora de cine.",
-    bullets: {
-      reels: [
-        "Secuencias de video con acción y física real en cada toma",
-        "Edición rápida estilo tráiler pensada para retener atención",
-        "Sonido ambiental inmersivo integrado con tu narración",
-      ],
-      long_form: [
-        "Secuencias cinematográficas reales en momentos clave",
-        "Apertura, giros narrativos y clímax de alto impacto",
-        "Diseño sonoro envolvente en Full HD 1920×1080",
-      ],
-      video_podcast: [
-        "Presentadores intactos con sincronización natural",
-        "Escenas cinematográficas que ilustran los temas clave",
-        "Atmósfera sonora premium durante todo el episodio",
-      ],
-    },
-  },
-};
-
 /**
- * Selector visual premium y simple de ATOMIVID.
+ * Selector visual premium y completamente bilingüe (ES / EN) de ATOMIVID.
  * Permite comprender la diferencia entre Motion Studio y Cinema Ultra en segundos,
- * ver muestras reales sin costo adicional y confirmar créditos antes de producir.
+ * reproducir muestras reales sin costo adicional y confirmar créditos antes de producir.
  */
 export function QualityProfileSelector({
   product,
@@ -117,6 +57,7 @@ export function QualityProfileSelector({
   fieldName?: string;
   onProfileChange?: (profile: QualityProfileId) => void;
 }) {
+  const { locale, t } = useAppLocale();
   const [selected, setSelected] = useState<QualityProfileId>(initialProfile);
   const [previewId, setPreviewId] = useState<QualityProfileId | null>(null);
 
@@ -141,15 +82,20 @@ export function QualityProfileSelector({
   };
 
   const activeQuote = quotes[selected];
+  const copyFor = (id: QualityProfileId) =>
+    id === "cinema_ultra" ? t.profiles.cinemaUltra : t.profiles.motionStudio;
+  const brandName = (id: QualityProfileId) =>
+    id === "cinema_ultra" ? "CINEMA ULTRA" : "MOTION STUDIO";
 
   return (
     <fieldset className="space-y-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <legend className="text-base font-semibold tracking-tight text-ink">
-          Elige la calidad de tu producción
+          {t.profiles.chooseTitle}
         </legend>
         <span className="text-xs text-ink-muted">
-          Duración: <strong className="font-semibold text-ink">{formatDurationLabel(durationSeconds)}</strong>
+          {t.profiles.durationLabel}:{" "}
+          <strong className="font-semibold text-ink">{formatDurationLabel(durationSeconds)}</strong>
         </span>
       </div>
 
@@ -158,10 +104,10 @@ export function QualityProfileSelector({
       <div
         className="grid grid-cols-1 gap-4 lg:grid-cols-2"
         role="radiogroup"
-        aria-label="Calidad de producción"
+        aria-label={t.profiles.chooseTitle}
       >
         {QUALITY_PROFILE_IDS.map((id) => {
-          const ui = CUSTOMER_COPY[id];
+          const ui = copyFor(id);
           const source = UNIVERSAL_PROFILES[id];
           const quote = quotes[id];
           const active = selected === id;
@@ -193,7 +139,7 @@ export function QualityProfileSelector({
                     >
                       {ui.badge}
                     </span>
-                    <h3 className="text-xl font-bold tracking-tight text-ink">{ui.name}</h3>
+                    <h3 className="text-xl font-bold tracking-tight text-ink">{brandName(id)}</h3>
                     <p className="text-xs font-medium text-ink-muted">{ui.tagline}</p>
                   </div>
 
@@ -210,7 +156,7 @@ export function QualityProfileSelector({
                         : "border border-border-strong bg-surface text-ink hover:border-ink-muted"
                     }`}
                   >
-                    {active ? "Seleccionado" : "Elegir"}
+                    {active ? t.profiles.selected : t.profiles.choose}
                   </button>
                 </div>
 
@@ -232,14 +178,14 @@ export function QualityProfileSelector({
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <div className="text-[11px] uppercase tracking-wider text-ink-muted">
-                      Inversión estimada
+                      {t.profiles.estimatedInvestment}
                     </div>
                     <div className="flex items-baseline gap-1.5">
                       <span className={`text-2xl font-bold tabular-nums ${isUltra ? "text-[#f1dcae]" : "text-ink"}`}>
                         {quote.proposedCredits}
                       </span>
                       <span className="text-xs text-ink-muted">
-                        créditos {quote.proposedCredits === 1 ? "propuesto" : "propuestos"}
+                        {quote.proposedCredits === 1 ? t.profiles.creditSingular : t.profiles.creditPlural}
                       </span>
                     </div>
                   </div>
@@ -254,7 +200,7 @@ export function QualityProfileSelector({
                     }`}
                   >
                     <PlayIcon />
-                    {isOpen ? "Ocultar muestra" : "Ver muestra real"}
+                    {isOpen ? t.profiles.hideSample : t.profiles.showSample}
                   </button>
                 </div>
 
@@ -268,11 +214,13 @@ export function QualityProfileSelector({
                       preload="metadata"
                       className="mx-auto aspect-[9/16] max-h-[380px] w-full bg-black object-contain"
                     >
-                      Tu navegador no admite reproducción de video HTML5.
+                      {locale === "en"
+                        ? "Your browser does not support HTML5 video playback."
+                        : "Tu navegador no admite reproducción de video HTML5."}
                     </video>
                     <div className="flex items-center justify-between gap-2 bg-surface-raised px-3.5 py-2 text-[11px] text-ink-muted">
-                      <span>Muestra real de {ui.name}</span>
-                      <span>Sin cargo adicional</span>
+                      <span>{`${t.profiles.realSamplePrefix} ${brandName(id)}`}</span>
+                      <span>{t.profiles.noExtraCharge}</span>
                     </div>
                   </div>
                 )}
@@ -282,17 +230,15 @@ export function QualityProfileSelector({
         })}
       </div>
 
-      {/* Detalle financiero/técnico opcional y plegable: no sobrecarga al cliente promedio */}
       <details className="rounded-xl border border-border bg-surface-raised/60 px-4 py-3 text-xs text-ink-muted">
         <summary className="cursor-pointer font-medium text-ink">
-          Ver resumen de créditos y tarifas ({CUSTOMER_COPY[selected].name})
+          {`${t.profiles.summarySummaryPrefix} (${brandName(selected)})`}
         </summary>
         <p className="mt-2 leading-relaxed">
-          Estimación actual para {formatDurationLabel(durationSeconds)}:{" "}
-          <strong className="text-ink">{activeQuote.proposedCredits} créditos propuestos</strong>{" "}
-          (referencia mínima sugerida: USD {activeQuote.suggestedMinRetailUsd.toFixed(2)}).
-          Los precios y cobros definitivos no se activan hasta la aprobación final de dirección;
-          no se realiza ningún cargo al seleccionar este perfil.
+          {locale === "en"
+            ? `Current estimate for ${formatDurationLabel(durationSeconds)}: ${activeQuote.proposedCredits} proposed credits (minimum reference: USD ${activeQuote.suggestedMinRetailUsd.toFixed(2)}). `
+            : `Estimación actual para ${formatDurationLabel(durationSeconds)}: ${activeQuote.proposedCredits} créditos propuestos (referencia mínima sugerida: USD ${activeQuote.suggestedMinRetailUsd.toFixed(2)}). `}
+          {t.profiles.summaryNote}
         </p>
       </details>
     </fieldset>
