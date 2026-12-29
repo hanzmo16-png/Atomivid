@@ -8,6 +8,7 @@ import { safeParseJsonResponse } from "@/lib/http/safe-json";
 import { classifyClientFetchError } from "@/lib/http/client-error";
 import type { PodcastVideoStatus } from "@/lib/podcast/episode";
 import { minimumBudgetUsd, type VideoChecks } from "@/lib/podcast/pilot";
+import { QualityProfileSelector } from "@/components/video/QualityProfileSelector";
 
 /**
  * Supervised production of the episode: the owner sets the episode's total budget (what it already spent plus what
@@ -32,6 +33,9 @@ export function VideoPanel(props: {
   const minimum = minimumBudgetUsd(props.historicalUsd ?? 0, props.remainingUsd);
   const [budget, setBudget] = useState(String(props.budgetUsd ?? minimum));
   const [runBudget, setRunBudget] = useState(String(props.minimumRunUsd));
+  const episodeDurationSeconds = Math.max(300, Math.round(props.seconds ?? 600));
+  const maxPresenterMinutes = Math.max(1, Math.floor(episodeDurationSeconds / 60));
+  const [presenterMinutes, setPresenterMinutes] = useState(Math.min(2, Math.max(1, Math.round(maxPresenterMinutes * 0.25))));
   const [when, setWhen] = useState("");
   const [note, setNote] = useState(props.reviewNote ?? "");
   const working = (props.status === "queued" || props.status === "running") && !props.stalled;
@@ -75,6 +79,29 @@ export function VideoPanel(props: {
 
       {canStart && (
         <div className="mt-3 space-y-3">
+          <div className="space-y-2 rounded-lg border border-border bg-surface/50 p-3">
+            <label className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-ink">Minutos de aparición de presentadores (avatares sincronizados)</span>
+              <span className="inline-flex items-center gap-2">
+                <input
+                  type="number"
+                  min={0}
+                  max={maxPresenterMinutes}
+                  step={0.5}
+                  value={presenterMinutes}
+                  onChange={(e) => setPresenterMinutes(Math.max(0, Math.min(maxPresenterMinutes, Number(e.target.value) || 0)))}
+                  className="w-20 rounded-md border border-border bg-surface px-2 py-1 text-right text-sm text-ink"
+                />
+                <span className="text-ink-muted">/ {maxPresenterMinutes} min</span>
+              </span>
+            </label>
+          </div>
+          <QualityProfileSelector
+            product="video_podcast"
+            durationSeconds={episodeDurationSeconds}
+            presenterMinutes={presenterMinutes}
+            fieldName="podcast_quality_profile"
+          />
           <dl className="grid grid-cols-1 gap-1 text-ink-muted sm:grid-cols-3">
             <div><dt className="inline">Ya gastado: </dt><dd className="inline text-ink">{props.historicalUsd == null ? "no disponible" : fmt4(props.historicalUsd)}</dd></div>
             <div><dt className="inline">Pendiente: </dt><dd className="inline text-ink">{props.remainingUsd > 0 ? `hasta ${fmt(props.remainingUsd)} (narración)` : "USD 0 (narración pagada; el video no tiene costo de proveedores)"}</dd></div>

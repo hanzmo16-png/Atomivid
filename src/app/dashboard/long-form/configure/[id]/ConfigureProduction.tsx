@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ReelImageSourcePicker, type ImageSourceChoice } from "@/app/dashboard/new/ReelImageSourcePicker";
 import { ReelVoicePicker } from "@/app/dashboard/new/ReelVoicePicker";
+import { QualityProfileSelector } from "@/components/video/QualityProfileSelector";
 import { useRouter } from "next/navigation";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
@@ -387,6 +388,14 @@ export function ConfigureProduction({
 
   return (
     <div className="mt-6">
+      <div className="mb-5">
+        <QualityProfileSelector
+          product="long_form"
+          durationSeconds={plans[strategy].durationSeconds || plans[strategy].requestedDurationSeconds || 1800}
+          fieldName="long_form_quality_profile"
+        />
+      </div>
+
       <fieldset className="grid gap-3" disabled={loading}>
         <legend className="mb-1 text-sm font-medium text-ink">Estrategia visual</legend>
         {VISUAL_STRATEGIES.map((option) => {
