@@ -154,6 +154,7 @@ jobs:
       - name: Reel budget & ledger PostgreSQL checks
         run: |
           node --import tsx scripts/qa/quality-profiles-postgres.ts
+          node --import tsx scripts/qa/stripe-webhook-credits-postgres.ts
           node --import tsx scripts/qa/reel-budget-postgres.ts
           node --import tsx scripts/qa/reel-budget-ledger-integration.ts
           node --import tsx scripts/qa/reconcile-not-charged-postgres.ts
@@ -480,7 +481,7 @@ jobs:
       - name: Run Stripe Test product setup & E2E financial acceptance
         run: npx tsx scripts/stripe-test-acceptance.ts
         env:
-          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+          STRIPE_TEST_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
 
 
 

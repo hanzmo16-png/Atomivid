@@ -2,7 +2,8 @@
  * ATOMIVID — Stripe Test Product Setup & End-to-End Financial Acceptance Runner.
  *
  * SAFETY:
- * - Unconditionally REFUSES live keys (`!key.startsWith("sk_test_")`).
+ * - Uses ONLY the independent secret `STRIPE_TEST_SECRET_KEY` (never touches live `STRIPE_SECRET_KEY`).
+ * - Unconditionally REFUSES non-test keys (`!key.startsWith("sk_test_")`).
  * - Idempotent via Stripe `lookup_key` — safe to re-run without duplicate products/prices.
  * - Cleans up the synthetic test customer & subscription at the end of the run.
  * - Verifies:
@@ -11,9 +12,10 @@
  *        - Creator: USD 79/mo (48 credits)
  *        - Studio:  USD 199/mo (130 credits)
  *        - Cinema Pack: USD 149 one-time add-on (90 credits)
- *     2. Successful PaymentIntent with `pm_card_visa` + idempotent replay (zero double charge).
- *     3. Declined PaymentIntent with `pm_card_chargeDeclined` (handled cleanly, zero credit grant).
- *     4. Subscription creation, active check, and cancellation in Stripe Test.
+ *     2. Stripe Checkout Session creation (recurring Starter + one-time Cinema Pack).
+ *     3. Successful PaymentIntent with `pm_card_visa` + idempotent replay (zero double charge).
+ *     4. Declined PaymentIntent with `pm_card_chargeDeclined` (handled cleanly, zero credit grant).
+ *     5. Subscription creation, active check, and cancellation in Stripe Test.
  */
 import "dotenv/config";
 
@@ -27,10 +29,12 @@ const APPROVED_PACKAGES = [
 const API_BASE = "https://api.stripe.com/v1";
 
 function requireTestKey(): string {
-  const key = process.env.STRIPE_SECRET_KEY?.trim() || "";
-  if (!key) throw new Error("MISSING_STRIPE_SECRET_KEY: configura una clave sk_test_... en Stripe Test.");
+  const key = process.env.STRIPE_TEST_SECRET_KEY?.trim() || "";
+  if (!key) {
+    throw new Error("MISSING_STRIPE_TEST_SECRET_KEY: configura el secreto independiente STRIPE_TEST_SECRET_KEY (sk_test_...).");
+  }
   if (!key.startsWith("sk_test_")) {
-    throw new Error("REFUSED_NON_TEST_KEY: este runner SOLO acepta claves Stripe Test (sk_test_...). Nunca claves live.");
+    throw new Error("REFUSED_NON_TEST_KEY: STRIPE_TEST_SECRET_KEY debe iniciar con sk_test_. Nunca claves live.");
   }
   return key;
 }
@@ -123,7 +127,30 @@ async function main() {
   const customerId = customer.data.id;
 
   try {
-    // 3. Successful charge + idempotent replay (must return the exact same PaymentIntent ID)
+    // 3. Checkout Session verification (recurring Starter + one-time Cinema Pack)
+    const subCheckout = await stripeRequest<{ id: string; url?: string }>(key, "POST", "/checkout/sessions", {
+      mode: "subscription",
+      customer: customerId,
+      "line_items[0][price]": createdPrices.atomivid_starter_monthly_29,
+      "line_items[0][quantity]": "1",
+      success_url: "https://atomicvid.app/dashboard/billing?qa=ok",
+      cancel_url: "https://atomicvid.app/dashboard/billing?qa=cancel",
+      "metadata[credits]": "16",
+    });
+    const packCheckout = await stripeRequest<{ id: string; url?: string }>(key, "POST", "/checkout/sessions", {
+      mode: "payment",
+      customer: customerId,
+      "line_items[0][price]": createdPrices.atomivid_cinema_pack_149,
+      "line_items[0][quantity]": "1",
+      success_url: "https://atomicvid.app/dashboard/billing?qa=pack_ok",
+      cancel_url: "https://atomicvid.app/dashboard/billing?qa=pack_cancel",
+      "metadata[credits]": "90",
+    });
+    if (subCheckout.status >= 400 || !subCheckout.data.id || packCheckout.status >= 400 || !packCheckout.data.id) {
+      throw new Error(`STRIPE_CHECKOUT_SESSION_FAILED: sub=${subCheckout.status} pack=${packCheckout.status}`);
+    }
+
+    // 4. Successful charge + idempotent replay (must return the exact same PaymentIntent ID)
     const idem = `atomivid-qa-pi-${Date.now()}`;
     const pi1 = await stripeRequest<{ id: string; status: string }>(
       key,
@@ -161,7 +188,7 @@ async function main() {
       throw new Error(`STRIPE_IDEMPOTENCY_CHECK_FAILED: pi1=${pi1.data.id}/${pi1.data.status} pi2=${pi2.data.id}`);
     }
 
-    // 4. Declined card check
+    // 5. Declined card check
     const declined = await stripeRequest<{ error?: { code?: string; decline_code?: string } }>(
       key,
       "POST",
@@ -180,7 +207,7 @@ async function main() {
       throw new Error("STRIPE_DECLINED_CARD_EXPECTED_FAILURE");
     }
 
-    // 5. Subscription creation + cancellation check
+    // 6. Subscription creation + cancellation check
     const sub = await stripeRequest<{ id: string; status: string }>(key, "POST", "/subscriptions", {
       customer: customerId,
       "items[0][price]": createdPrices.atomivid_starter_monthly_29,
@@ -195,9 +222,23 @@ async function main() {
     }
 
     console.log(
-      `::notice title=stripe-test-acceptance::PASS prices=${Object.keys(createdPrices).length} pi_succeeded=true idempotent_replay=true declined_handled=true sub_created_and_canceled=true`,
+      `::notice title=stripe-test-acceptance::PASS secret=STRIPE_TEST_SECRET_KEY prices=${Object.keys(createdPrices).length} checkout_sessions=2 pi_succeeded=true idempotent_replay=true declined_handled=true sub_created_and_canceled=true`,
     );
-    console.log(JSON.stringify({ ok: true, mode: "test", prices: createdPrices, samplePiId: pi1.data.id, subId: sub.data.id }, null, 2));
+    console.log(
+      JSON.stringify(
+        {
+          ok: true,
+          mode: "test",
+          secretVar: "STRIPE_TEST_SECRET_KEY",
+          prices: createdPrices,
+          checkoutSessions: { starter: subCheckout.data.id, cinemaPack: packCheckout.data.id },
+          samplePiId: pi1.data.id,
+          subId: sub.data.id,
+        },
+        null,
+        2,
+      ),
+    );
   } finally {
     await stripeRequest(key, "DELETE", `/customers/${customerId}`).catch(() => {});
   }
