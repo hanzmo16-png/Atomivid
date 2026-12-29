@@ -452,8 +452,20 @@ async function main() {
           if (claimErr || !claimed) throw new Error(`RESUME_CLAIM_FAILED: ${claimErr?.message ?? "row_changed"}`);
         }
         console.log("[reel-cert:resume]", JSON.stringify({ id: reqCheck.id, attempt, imageSource: reqCheck.reel_image_source, styleId: reqCheck.reel_recraft_style_id, capUsd: reqCheck.provider_spend_cap_usd }));
+        const supplyLines: string[] = [];
+        const origConsoleError = console.error;
+        console.error = (...args: unknown[]) => {
+          const line = args.map((a) => String(a)).join(" ");
+          if (line.includes("[atomivid:supply]")) supplyLines.push(line);
+          origConsoleError(...args);
+        };
         const startedAt = Date.now();
-        await runRenderJob(reqCheck.id, attempt);
+        try {
+          await runRenderJob(reqCheck.id, attempt);
+        } finally {
+          console.error = origConsoleError;
+        }
+        if (supplyLines.length) safeAnnot("error", "reel-supply-wait", supplyLines.join(" | "));
         const elapsedSec = Math.round((Date.now() - startedAt) / 100) / 10;
         const audit = {
           ...(await auditFinishedReel(service, reqCheck.id, outDir)),
