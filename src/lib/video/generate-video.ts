@@ -405,7 +405,7 @@ export async function generateVideoFromScript({
       const prompt = recraftScenePrompt(segment, storyboard?.scenes[i]?.imagePrompt, recraft.styleNote, {
         sceneIndex: i,
         isOpeningHook: i === 0,
-        emotion: segment.energy === "high" ? "tension" : segment.energy === "low" ? "wonder" : "awe",
+        emotion: segment.energy === "high" ? "tension" : segment.energy === "low" ? "wonder" : "mystery",
         avoidObjects: [
           "starry night sky",
           "dark domed ceiling",
