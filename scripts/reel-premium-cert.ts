@@ -44,7 +44,7 @@ const PREMIUM_V2_SCRIPT: GeneratedScript = {
   title: "¿Qué pasaría si mañana recibiéramos una señal inteligente?",
   segments: [
     {
-      text: "Mañana un observatorio confirma una señal inteligente real.",
+      text: "Imagina que mañana un observatorio confirma una señal inteligente real.",
       visualQuery: "over-the-shoulder view of single astronomer back beside glowing telemetry monitor inside daylight observatory control room",
       visualConcepts: ["daylight observatory control room monitor", "single astronomer back over shoulder"],
       energy: "high",
@@ -72,14 +72,14 @@ const PREMIUM_V2_SCRIPT: GeneratedScript = {
       emphasisWords: ["religiosos", "millones"],
     },
     {
-      text: "Tormentas y apagones desatarían pánico en cada ciudad.",
+      text: "Tormentas y apagones desatarían pánico en cada gran ciudad.",
       visualQuery: "dramatic overcast coastal avenue during heavy rain and lightning flash over darkened city skyline wet asphalt reflections",
       visualConcepts: ["overcast coastal avenue heavy rain", "lightning flash darkened city skyline"],
       energy: "high",
       emphasisWords: ["Tormentas", "pánico"],
     },
     {
-      text: "Ingenieros estudiarían una tecnología imposible con miedo real.",
+      text: "Ingenieros estudiarían una tecnología imposible con miedo y asombro.",
       visualQuery: "macro detail of smooth mysterious geometric titanium artifact resting on sterile white aerospace lab table crisp daylight",
       visualConcepts: ["geometric titanium artifact white lab", "aerospace cleanroom macro daylight"],
       energy: "medium",
@@ -93,11 +93,11 @@ const PREMIUM_V2_SCRIPT: GeneratedScript = {
       emphasisWords: ["revelación", "solos"],
     },
     {
-      text: "Lo inquietante será descubrir qué esperan ahora.",
+      text: "Lo inquietante será descubrir qué esperan cuando respondamos.",
       visualQuery: "dramatic side profile of single astronaut helmet visor reflecting warm amber beacon inside sunlit clean spacecraft corridor",
       visualConcepts: ["astronaut visor warm amber reflection", "sunlit clean spacecraft corridor profile"],
       energy: "medium",
-      emphasisWords: ["inquietante", "esperan"],
+      emphasisWords: ["inquietante", "respondamos"],
     },
   ],
 };
