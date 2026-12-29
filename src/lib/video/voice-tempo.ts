@@ -41,7 +41,9 @@ export async function adjustVoiceTempoLocally(voice: VoiceResult, tempo: number)
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "atomivid-tempo-"));
   const ext = voice.extension || "mp3";
   const inPath = path.join(tmpDir, `in.${ext}`);
-  const outPath = path.join(tmpDir, `out.${ext}`);
+  // pcm_s16le WAV is universally compiled into minimal FFmpeg builds (unlike libmp3lame)
+  // and avoids lossy double-encoding artifacts before final mastering.
+  const outPath = path.join(tmpDir, "out.wav");
   try {
     await fs.writeFile(inPath, voice.audioBuffer);
     const args = [
@@ -49,7 +51,8 @@ export async function adjustVoiceTempoLocally(voice: VoiceResult, tempo: number)
       "-i", inPath,
       "-filter:a", `atempo=${tempo.toFixed(4)}`,
       "-vn",
-      ...(ext === "mp3" ? ["-c:a", "libmp3lame", "-q:a", "2"] : []),
+      "-c:a", "pcm_s16le",
+      "-ar", "48000",
       outPath,
     ];
     await runFfmpeg(args);
@@ -63,6 +66,8 @@ export async function adjustVoiceTempoLocally(voice: VoiceResult, tempo: number)
     return {
       ...voice,
       audioBuffer: outBuffer,
+      mimeType: "audio/wav",
+      extension: "wav",
       durationSeconds: newDuration,
       words: scaledWords,
     };

@@ -42,13 +42,14 @@ function buildSystemPrompt(): string {
     "   - Catástrofes → fenómenos naturales intensos, tormentas, mareas, infraestructura afectada.",
     "   - Tecnología → ingeniería desconocida, laboratorio avanzado, artefacto metálico real.",
     "   - Revelación → señal de espacio profundo o visualización científica limpia.",
-    "2. CERO REPETICIÓN VISUAL: prohibido repetir cielos nocturnos, estrellas, horizontes vacíos, galaxias o antenas parabólicas en escenas consecutivas o más de 1 vez por Reel salvo que la narración lo exija literalmente.",
-    "3. VARIEDAD DE PLANOS Y ÓPTICA: alterna obligatoriamente entre extreme close-up, close-up, medium shot, wide establishing shot, macro detail, low-angle y over-the-shoulder.",
-    "4. `imagePrompt` (en inglés, 20–45 palabras): sujeto principal + acción visible + escenario concreto + tipo de plano + iluminación cinematográfica + atmósfera + composición vertical 9:16 con centro despejado para subtítulos + sin texto/marcas de agua.",
-    "5. `negativePrompt` (en inglés): excluye texto, logos, marcas de agua, manos deformes y explícitamente los clichés de la escena anterior.",
-    "6. `stockQueries`: 2–4 consultas concretas en inglés (sujeto + acción + entorno).",
-    "7. `fallbackStrategy`: array no vacío terminando en \"motion_graphic\".",
-    "8. `narrationText`: copia EXACTA y literal del `text` de cada escena del guion, mismo orden y cantidad.",
+    "2. CERO REPETICIÓN VISUAL: prohibido repetir cielos nocturnos, estrellas, horizontes vacíos, techos abovedados oscuros, galaxias o antenas parabólicas en escenas consecutivas o más de 1 vez por Reel salvo que la narración lo exija literalmente.",
+    "3. CERO DEFECTOS ANATÓMICOS: evita multitudes densas de rostros frontales y manos en primer plano complejo. Para salas de crisis, bolsa, observatorio o templos usa planos de espaldas, siluetas a contraluz, un único sujeto claro, o planos detalle de monitores/arquitectura/objetos.",
+    "4. VARIEDAD DE PLANOS, LUZ Y COLOR: alterna obligatoriamente entre extreme close-up, close-up, medium shot, wide establishing shot, macro detail, low-angle y over-the-shoulder. Alterna también iluminación (luz natural de día, tungsteno cálido interior, fluorescente frío laboratorio, tormenta gris azulada, luz roja bursátil, rayo dorado sagrado).",
+    "5. `imagePrompt` (en inglés, 20–45 palabras): sujeto principal + acción visible + escenario concreto + tipo de plano + iluminación cinematográfica + atmósfera + composición vertical 9:16 con centro despejado para subtítulos + sin texto/marcas de agua.",
+    "6. `negativePrompt` (en inglés): excluye texto, logos, marcas de agua, manos deformes, rostros deformes, multitudes caóticas, cuerpos fusionados, techos abovedados oscuros repetitivos y explícitamente los clichés de la escena anterior.",
+    "7. `stockQueries`: 2–4 consultas concretas en inglés (sujeto + acción + entorno).",
+    "8. `fallbackStrategy`: array no vacío terminando en \"motion_graphic\".",
+    "9. `narrationText`: copia EXACTA y literal del `text` de cada escena del guion, mismo orden y cantidad.",
   ].join("\n");
 }
 

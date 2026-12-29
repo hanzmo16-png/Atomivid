@@ -86,7 +86,7 @@ jobs:
           '
           exit $RC
       - name: Consolidated Reels unit tests
-        run: node --import tsx --test src/lib/video/deliverable-check.test.ts src/lib/video/script-quality.test.ts src/lib/video/editorial-qa.test.ts src/lib/video/director/correspondence.test.ts src/lib/video/director/director.test.ts src/lib/billing/reel-economics.test.ts src/app/dashboard/new/draft-key.test.ts src/lib/video/short-faststart.test.ts src/lib/supply/reel-budget.test.ts src/lib/billing/plans.test.ts
+        run: node --import tsx --test src/lib/video/deliverable-check.test.ts src/lib/video/script-quality.test.ts src/lib/video/editorial-qa.test.ts src/lib/video/voice-tempo.test.ts src/lib/video/director/correspondence.test.ts src/lib/video/director/director.test.ts src/lib/billing/reel-economics.test.ts src/app/dashboard/new/draft-key.test.ts src/lib/video/short-faststart.test.ts src/lib/supply/reel-budget.test.ts src/lib/billing/plans.test.ts
       - name: Billing persistence PG16 (6b3dcfa migration + concurrency + ACID webhooks + rollback)
         if: hashFiles('scripts/qa/billing-persistence-db.sh') != ''
         run: |
@@ -213,8 +213,9 @@ jobs:
           CERT_STYLE: 'Documental cinematográfico'
           CERT_IMAGE_SOURCE: 'recraft'
           CERT_RECRAFT_STYLE_ID: 'e695e161-21a0-4c9c-9180-1a0e5d064dd1'
-          CERT_MAX_USD: '1.10'
+          CERT_MAX_USD: '0.60'
           CERT_PREMIUM_V2: 'true'
+          CERT_CREATE_NEW_STYLE: 'true'
           CERT_FORCE_NEW: 'true'
           CERT_OUT_DIR: reel-cert-artifacts
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}

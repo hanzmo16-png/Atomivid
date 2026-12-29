@@ -262,15 +262,19 @@ export async function generateVideoFromScript({
     const fitSpeed = durationResult.withinTolerance ? reelSpeedToFit(targetDurationSeconds, voice.durationSeconds, VIDEO_TAIL_SECONDS) : null;
     if (!durationResult.withinTolerance || fitSpeed !== null) {
       const correctedSpeed = fitSpeed ?? voice.durationSeconds / targetDurationSeconds;
+      const singleTtsOnly = Boolean(recraft || flux);
       let correctedVoice: Awaited<ReturnType<typeof synthesizeCounted>> | null = null;
       if (canAdjustTempoLocally(correctedSpeed)) {
         try {
           const adjusted = await adjustVoiceTempoLocally(voice, correctedSpeed);
           correctedVoice = { ...adjusted, reused: voice.reused, costUsd: voice.costUsd };
-          console.log("[atomivid:voice-tempo]", JSON.stringify({ requestId, mode: "local_ffmpeg_atempo", tempo: Math.round(correctedSpeed * 1000) / 1000, beforeSec: voice.durationSeconds, afterSec: correctedVoice.durationSeconds, savedSecondTtsCall: true }));
+          console.log("[atomivid:voice-tempo]", JSON.stringify({ requestId, mode: "local_ffmpeg_atempo_wav", tempo: Math.round(correctedSpeed * 1000) / 1000, beforeSec: voice.durationSeconds, afterSec: correctedVoice.durationSeconds, savedSecondTtsCall: true }));
         } catch (err) {
-          console.warn("[atomivid:voice-tempo] fallback to provider TTS:", err instanceof Error ? err.message : err);
+          console.warn("[atomivid:voice-tempo] local atempo failed:", err instanceof Error ? err.message : err);
         }
+      }
+      if (!correctedVoice && singleTtsOnly) {
+        throw new Error(`SINGLE_TTS_DURATION_OUT_OF_RANGE: voice=${voice.durationSeconds.toFixed(2)}s target=${targetDurationSeconds}s tempo=${correctedSpeed.toFixed(3)} (fallback pagado bloqueado en Premium)`);
       }
       const finalCorrected = correctedVoice ?? await synthesizeCounted(fullText, correctedSpeed);
       const correctedResult = checkDuration(targetDurationSeconds, finalCorrected.durationSeconds);
@@ -398,7 +402,19 @@ export async function generateVideoFromScript({
     if (recraft && recraftProvider && recraftStyle) {
       // One Recraft image per scene, held for the whole scene. Estimate BEFORE submit = what the ledger reserves and
       // the Reel total cap admits; the fal request_id is recorded before polling (visual-resource-resolver.ts).
-      const prompt = recraftScenePrompt(segment, storyboard?.scenes[i]?.imagePrompt, recraft.styleNote);
+      const prompt = recraftScenePrompt(segment, storyboard?.scenes[i]?.imagePrompt, recraft.styleNote, {
+        sceneIndex: i,
+        isOpeningHook: i === 0,
+        emotion: segment.energy === "high" ? "tension" : segment.energy === "low" ? "wonder" : "awe",
+        avoidObjects: [
+          "starry night sky",
+          "dark domed ceiling",
+          "deformed faces",
+          "dense crowd of frontal faces",
+          "merged bodies",
+          ...(segment.excludedTerms ?? []).slice(0, 2),
+        ],
+      });
       const estimate = recraftEstimatedCostUsd({ style: recraftStyle });
       imagesRequestedCount += 1;
       const { generated, nextStyle } = await resolveRecraftReelScene({

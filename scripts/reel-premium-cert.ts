@@ -38,66 +38,66 @@ import type { GeneratedScript } from "../src/lib/providers/types";
 import { inspectCompleteMp4 } from "./mystery-shopper/quality-loop/full-media";
 
 const BRIAN_VOICE_ID = "nPczCjzI2devNBz1zQrb";
-const DEFAULT_CAP_USD = 1.10;
-const TARGET_COST_USD = 0.50;
+const DEFAULT_CAP_USD = 0.60;
+const TARGET_COST_USD = 0.484;
 const PREMIUM_V2_SCRIPT: GeneratedScript = {
   title: "¿Qué pasaría si mañana recibiéramos una señal inteligente?",
   segments: [
     {
-      text: "Imagina que mañana un observatorio confirma una señal inteligente real.",
-      visualQuery: "astronomers reacting to signal monitors inside active observatory control room",
-      visualConcepts: ["astronomers observatory control room", "active signal waveform monitors"],
+      text: "Mañana un observatorio confirma una señal inteligente real.",
+      visualQuery: "over-the-shoulder view of single astronomer back beside glowing telemetry monitor inside daylight observatory control room",
+      visualConcepts: ["daylight observatory control room monitor", "single astronomer back over shoulder"],
       energy: "high",
       emphasisWords: ["señal", "inteligente"],
     },
     {
       text: "Los gobiernos activarían salas de crisis en absoluto secreto.",
-      visualQuery: "government leaders inside tense underground crisis command center with world radar maps",
-      visualConcepts: ["government crisis command center", "radar situation room leaders"],
+      visualQuery: "low-angle view of sleek underground government crisis table with illuminated glass world map cool fluorescent light",
+      visualConcepts: ["underground crisis table glass map", "cool fluorescent command room architecture"],
       energy: "high",
       emphasisWords: ["gobiernos", "secreto"],
     },
     {
       text: "Las bolsas de todo el mundo se desplomarían y el dinero perdería su valor.",
-      visualQuery: "panicked stock traders beneath crashing red financial tickers on crowded exchange floor",
-      visualConcepts: ["stock exchange red crash screens", "panicked financial traders floor"],
+      visualQuery: "macro close-up of red falling financial ticker displays inside modern glass stock exchange hall crimson reflections",
+      visualConcepts: ["red falling financial ticker displays", "modern glass stock exchange hall"],
       energy: "high",
       emphasisWords: ["bolsas", "desplomarían"],
     },
     {
-      text: "Líderes religiosos reunirían millones buscando explicar nuestra verdadera posición.",
-      visualQuery: "diverse religious leaders standing silently inside monumental sunlit sacred cathedral hall",
-      visualConcepts: ["religious leaders cathedral hall", "silent crowd sacred architecture"],
+      text: "Líderes religiosos reunirían millones buscando explicar nuestro lugar.",
+      visualQuery: "wide architectural shot of golden sunlight streaming through monumental cathedral pillars silent silhouettes from behind",
+      visualConcepts: ["golden sunlight monumental cathedral pillars", "silent silhouettes seen from behind"],
       energy: "medium",
       emphasisWords: ["religiosos", "millones"],
     },
     {
-      text: "Tormentas y cortes eléctricos desatarían pánico en cada gran ciudad.",
-      visualQuery: "severe lightning storm and coastal blackout sweeping across rain-soaked downtown avenue",
-      visualConcepts: ["severe lightning storm blackout city", "ocean surge storm coast"],
+      text: "Tormentas y apagones desatarían pánico en cada ciudad.",
+      visualQuery: "dramatic overcast coastal avenue during heavy rain and lightning flash over darkened city skyline wet asphalt reflections",
+      visualConcepts: ["overcast coastal avenue heavy rain", "lightning flash darkened city skyline"],
       energy: "high",
       emphasisWords: ["Tormentas", "pánico"],
     },
     {
-      text: "Ingenieros estudiarían una tecnología imposible con miedo y asombro.",
-      visualQuery: "engineers in cleanroom examining mysterious smooth metallic geometric artifact under sharp light",
-      visualConcepts: ["cleanroom engineers alien metallic artifact", "advanced aerospace lab macro"],
+      text: "Ingenieros estudiarían una tecnología imposible con miedo real.",
+      visualQuery: "macro detail of smooth mysterious geometric titanium artifact resting on sterile white aerospace lab table crisp daylight",
+      visualConcepts: ["geometric titanium artifact white lab", "aerospace cleanroom macro daylight"],
       energy: "medium",
       emphasisWords: ["tecnología", "imposible"],
     },
     {
-      text: "La revelación cambiaría la historia: jamás estuvimos solos en realidad.",
-      visualQuery: "scientific deep-space radio pulse visualization glowing crisply on glass laboratory console",
-      visualConcepts: ["deep space radio pulse visualization", "glass lab console signal decode"],
+      text: "La revelación cambiaría la historia: jamás estuvimos solos.",
+      visualQuery: "close-up of crisp blue rhythmic radio pulse waveform displayed on modern transparent laboratory glass console",
+      visualConcepts: ["blue radio pulse waveform console", "transparent laboratory glass display"],
       energy: "high",
       emphasisWords: ["revelación", "solos"],
     },
     {
-      text: "Lo inquietante será descubrir qué esperan cuando finalmente respondamos.",
-      visualQuery: "dramatic close-up of astronaut visor reflecting intense blue beacon inside spacecraft cabin",
-      visualConcepts: ["close-up astronaut visor blue reflection", "dramatic spacecraft cabin portrait"],
+      text: "Lo inquietante será descubrir qué esperan ahora.",
+      visualQuery: "dramatic side profile of single astronaut helmet visor reflecting warm amber beacon inside sunlit clean spacecraft corridor",
+      visualConcepts: ["astronaut visor warm amber reflection", "sunlit clean spacecraft corridor profile"],
       energy: "medium",
-      emphasisWords: ["inquietante", "respondamos"],
+      emphasisWords: ["inquietante", "esperan"],
     },
   ],
 };
@@ -291,6 +291,60 @@ async function auditFinishedReel(
     }
   }
 
+  // Fase A: download the 8 ORIGINAL raw Recraft images (zero subtitles burned in) and audit them independently.
+  const rawFramesDir = path.join(outDir, "raw-images");
+  await fs.mkdir(rawFramesDir, { recursive: true });
+  const rawInputs: SceneImageInput[] = [];
+  const { data: reqFiles } = await service.storage.from("videos").list(requestId, { limit: 100 });
+  const allNames = (reqFiles ?? []).map((f) => f.name);
+  for (let i = 0; i < scriptSegments.length; i++) {
+    const match = allNames.find((n) => n.startsWith(`scene-${i}-recraft.`));
+    if (!match) continue;
+    const dl = await service.storage.from("videos").download(`${requestId}/${match}`);
+    if (dl.error || !dl.data) continue;
+    const bytes = Buffer.from(await dl.data.arrayBuffer());
+    const ext = match.split(".").pop()?.toLowerCase() ?? "webp";
+    const mimeType = ext === "png" ? "image/png" : ext === "jpg" || ext === "jpeg" ? "image/jpeg" : "image/webp";
+    await fs.writeFile(path.join(rawFramesDir, `raw-${i}.${ext}`), bytes);
+    rawInputs.push({ sceneIndex: i, narrationText: scriptSegments[i]?.text ?? "", mimeType, bytes });
+  }
+  let rawContactSheetPath: string | null = null;
+  if (rawInputs.length >= 2) {
+    try {
+      const sheetPath = path.join(outDir, "contact-sheet-raw.png");
+      const rawPaths: string[] = [];
+      for (const inp of rawInputs) {
+        const ext = inp.mimeType === "image/png" ? "png" : inp.mimeType === "image/jpeg" ? "jpg" : "webp";
+        rawPaths.push(path.join(rawFramesDir, `raw-${inp.sceneIndex}.${ext}`));
+      }
+      await promisify(execFile)(
+        ffmpegBin,
+        [
+          "-y",
+          ...rawPaths.flatMap((p) => ["-i", p]),
+          "-filter_complex",
+          `${rawPaths.map((_, idx) => `[${idx}:v]scale=360:640:force_original_aspect_ratio=increase,crop=360:640[v${idx}]`).join(";")};${rawPaths.map((_, idx) => `[v${idx}]`).join("")}xstack=inputs=${rawPaths.length}:layout=0_0|360_0|720_0|1080_0|0_640|360_640|720_640|1080_640[out]`,
+          "-map", "[out]",
+          "-frames:v", "1",
+          sheetPath,
+        ],
+        { timeout: 30_000 },
+      );
+      rawContactSheetPath = sheetPath;
+    } catch {
+      rawContactSheetPath = null;
+    }
+  }
+  let visionRawAudit: unknown = { visualEffective: "unverified", reason: "sin imágenes crudas o GEMINI_API_KEY ausente" };
+  if (rawInputs.length > 0 && process.env.GEMINI_API_KEY?.trim()) {
+    try {
+      visionRawAudit = await auditImagesWithGeminiVision(rawInputs);
+      await fs.writeFile(path.join(outDir, "vision-raw.json"), JSON.stringify(visionRawAudit, null, 2));
+    } catch (err) {
+      visionRawAudit = { visualEffective: "unverified", error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
   let visionAudit: unknown = { visualEffective: "unverified", reason: "GEMINI_API_KEY ausente o sin fotogramas" };
   if (frameInputs.length > 0 && process.env.GEMINI_API_KEY?.trim()) {
     try {
@@ -315,7 +369,10 @@ async function auditFinishedReel(
     captionsSummary,
     scriptSegments,
     contactSheetCreated: Boolean(contactSheetPath),
+    rawContactSheetCreated: Boolean(rawContactSheetPath),
+    rawImageCount: rawInputs.length,
     extractedFrameCount: frameInputs.length,
+    visionRawAudit,
     visionAudit,
     voiceId: req.reel_voice_id,
     imageSource: req.reel_image_source,
@@ -816,20 +873,47 @@ async function main() {
   const requestId = randomUUID();
   console.log("[reel-cert:script]", JSON.stringify({ requestId, providerName, segments: script.segments.length, retention }, null, 2));
 
-  const recraftFields =
-    IMAGE_SOURCE === "recraft"
-      ? {
-          reel_recraft_style: {
-            styleId: RECRAFT_STYLE_ID,
-            referencePaths: [],
-            match: "flexible" as const,
-            styleNote:
-              "Photorealistic cinematic vertical 9:16 documentary aesthetic, natural film grain, deep contrast, clean central focal band for subtitles, distinct environment per scene, no radio telescope or starry sky clichés unless narrated.",
-            onMissingStyleId: "stop" as const,
-          },
-          reel_recraft_style_id: RECRAFT_STYLE_ID,
-        }
-      : {};
+  const createNewStyle = process.env.CERT_CREATE_NEW_STYLE === "true";
+  let recraftFields: Record<string, unknown> = {};
+  if (IMAGE_SOURCE === "recraft") {
+    if (createNewStyle) {
+      const refDir = path.join(process.cwd(), "scripts", "assets", "recraft-style-v3");
+      const refFiles = ["ref-1-daylight.jpg", "ref-2-interior.jpg", "ref-3-exterior.jpg"];
+      const referencePaths: string[] = [];
+      for (const f of refFiles) {
+        const bytes = await fs.readFile(path.join(refDir, f));
+        const dest = `${requestId}/style-refs/${f}`;
+        const { error: upErr } = await service.storage
+          .from("videos")
+          .upload(dest, bytes, { contentType: "image/jpeg", upsert: true });
+        if (upErr) throw new Error(`STYLE_REF_UPLOAD_FAILED:${f}:${upErr.message}`);
+        referencePaths.push(dest);
+      }
+      recraftFields = {
+        reel_recraft_style: {
+          styleId: null,
+          referencePaths,
+          match: "flexible" as const,
+          styleNote:
+            "Photorealistic 35mm documentary cinema aesthetic, Kodak Portra grain, varied natural lighting per scene, zero text, zero dark starry sky, zero domed ceiling, avoid dense crowds of frontal faces.",
+          onMissingStyleId: "stop" as const,
+        },
+        reel_recraft_style_id: null,
+      };
+    } else {
+      recraftFields = {
+        reel_recraft_style: {
+          styleId: RECRAFT_STYLE_ID,
+          referencePaths: [],
+          match: "flexible" as const,
+          styleNote:
+            "Photorealistic cinematic vertical 9:16 documentary aesthetic, natural film grain, deep contrast, clean central focal band for subtitles, distinct environment per scene, no radio telescope or starry sky clichés unless narrated.",
+          onMissingStyleId: "stop" as const,
+        },
+        reel_recraft_style_id: RECRAFT_STYLE_ID,
+      };
+    }
+  }
 
   // 2. Insertar solicitud nueva e independiente (sin tocar 62ea6031 ni bajar REEL_MAX_PROVIDER_SPEND_USD global).
   const { error: insertErr } = await service.from("video_requests").insert({
@@ -900,7 +984,17 @@ async function main() {
     return acc;
   }, {});
   safeAnnot("notice", "reel-ops-summary", JSON.stringify({ opsBy, totalUsd: audit.totalCommittedUsd, capUsd }));
-  safeAnnot("notice", "reel-vision-audit", JSON.stringify(audit.visionAudit));
+  const vRaw = audit.visionRawAudit as { visualEffective?: string; model?: string; overallScore?: number; visualDiversityScore?: number; approved?: boolean; summary?: string; scenes?: Array<{ sceneIndex: number; correspondenceScore: number; cinematicScore: number; anatomyPhysicsOk: boolean; verticalCompositionOk: boolean; unwantedTextOrArtifacts: boolean; skyHorizonRepetitionRisk: boolean }> } | null;
+  if (vRaw) {
+    safeAnnot("notice", "reel-vision-raw-summary", JSON.stringify({ eff: vRaw.visualEffective, overall: vRaw.overallScore, div: vRaw.visualDiversityScore, ok: vRaw.approved, summary: vRaw.summary }));
+    if (vRaw.scenes?.length) {
+      safeAnnot("notice", "reel-vision-raw-scenes", JSON.stringify(vRaw.scenes.map((s) => ({ i: s.sceneIndex, c: s.correspondenceScore, q: s.cinematicScore, an: s.anatomyPhysicsOk, v: s.verticalCompositionOk, tx: s.unwantedTextOrArtifacts, sky: s.skyHorizonRepetitionRisk }))));
+    }
+  }
+  const vMp4 = audit.visionAudit as { visualEffective?: string; overallScore?: number; visualDiversityScore?: number; approved?: boolean; summary?: string } | null;
+  if (vMp4) {
+    safeAnnot("notice", "reel-vision-mp4-summary", JSON.stringify({ eff: vMp4.visualEffective, overall: vMp4.overallScore, div: vMp4.visualDiversityScore, ok: vMp4.approved, summary: vMp4.summary }));
+  }
   console.log("[reel-cert:complete]", JSON.stringify({ ...audit, signedDownloadUrl: "[written-to-artifact-only]" }, null, 2));
 }
 
