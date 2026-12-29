@@ -1,7 +1,7 @@
 /**
  * Local pitch-preserving voice tempo adjustment via FFmpeg `atempo` (USD 0.00).
  *
- * Used for moderate duration fits (0.88 <= tempo <= 1.20) so a 30s Reel whose
+ * Used for moderate duration fits (0.88 <= tempo <= 1.25) so a 30s Reel whose
  * narration lands slightly over 29.5s (or slightly short) never triggers a
  * second paid ElevenLabs TTS call ($0.1103 saved per Reel = -50% voice cost).
  */
@@ -14,7 +14,7 @@ import ffprobeInstaller from "@ffprobe-installer/ffprobe";
 import type { VoiceResult } from "@/lib/providers/types";
 
 export const LOCAL_TEMPO_MIN = 0.88;
-export const LOCAL_TEMPO_MAX = 1.20;
+export const LOCAL_TEMPO_MAX = 1.25;
 
 export function canAdjustTempoLocally(tempo: number): boolean {
   return Number.isFinite(tempo) && tempo >= LOCAL_TEMPO_MIN && tempo <= LOCAL_TEMPO_MAX && Math.abs(tempo - 1) > 0.005;

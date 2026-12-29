@@ -8,7 +8,7 @@ test("canAdjustTempoLocally allows natural tempo range and rejects extremes or n
   assert.equal(canAdjustTempoLocally(1.05), true);
   assert.equal(canAdjustTempoLocally(LOCAL_TEMPO_MAX), true);
   assert.equal(canAdjustTempoLocally(LOCAL_TEMPO_MIN), true);
-  assert.equal(canAdjustTempoLocally(1.25), false, "too fast sounds robotic");
+  assert.equal(canAdjustTempoLocally(1.30), false, "too fast sounds robotic");
   assert.equal(canAdjustTempoLocally(0.8), false, "too slow sounds unnatural");
   assert.equal(canAdjustTempoLocally(Number.NaN), false);
 });
