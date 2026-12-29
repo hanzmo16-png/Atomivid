@@ -262,6 +262,7 @@ export function ConfigureProduction({
   // Recraft first for new productions when this account may use it (owner decision 2026-10-21).
   const [imageSource, setImageSource] = useState<ImageSourceChoice>(recraftPlans ? "recraft" : "default");
   const [voiceId, setVoiceId] = useState("");
+  const [qualityProfile, setQualityProfile] = useState<"motion_studio" | "cinema_ultra">("motion_studio");
   const useRecraft = imageSource === "recraft" && !!recraftPlans;
   const useFlux = imageSource === "flux" && !!fluxPlans;
   const [liveDefaultPlans, setLiveDefaultPlans] = useState(defaultPlans);
@@ -393,6 +394,8 @@ export function ConfigureProduction({
           product="long_form"
           durationSeconds={plans[strategy].durationSeconds || plans[strategy].requestedDurationSeconds || 1800}
           fieldName="long_form_quality_profile"
+          initialProfile={qualityProfile}
+          onProfileChange={setQualityProfile}
         />
       </div>
 

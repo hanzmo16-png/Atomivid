@@ -36,6 +36,7 @@ export function VideoPanel(props: {
   const episodeDurationSeconds = Math.max(300, Math.round(props.seconds ?? 600));
   const maxPresenterMinutes = Math.max(1, Math.floor(episodeDurationSeconds / 60));
   const [presenterMinutes, setPresenterMinutes] = useState(Math.min(2, Math.max(1, Math.round(maxPresenterMinutes * 0.25))));
+  const [qualityProfile, setQualityProfile] = useState<"motion_studio" | "cinema_ultra">("motion_studio");
   const [when, setWhen] = useState("");
   const [note, setNote] = useState(props.reviewNote ?? "");
   const working = (props.status === "queued" || props.status === "running") && !props.stalled;
@@ -56,7 +57,7 @@ export function VideoPanel(props: {
     } catch (e) { setMessage({ ok: false, text: e instanceof Error && e.message ? e.message : classifyClientFetchError(e) }); }
     finally { setBusy(false); router.refresh(); }
   }
-  const produce = (schedule: boolean) => post("video", { budgetUsd: budget === "" ? null : Number(budget), runBudgetUsd: props.remainingUsd > 0 && runBudget !== "" ? Number(runBudget) : null, scheduleAt: schedule && when ? new Date(when).toISOString() : null },
+  const produce = (schedule: boolean) => post("video", { budgetUsd: budget === "" ? null : Number(budget), runBudgetUsd: props.remainingUsd > 0 && runBudget !== "" ? Number(runBudget) : null, scheduleAt: schedule && when ? new Date(when).toISOString() : null, qualityProfile, presenterMinutes },
     schedule ? "Producción programada. Puedes cerrar la app: te avisaremos al entregar o si se detiene." : "Producción iniciada. Puedes cerrar la app: te avisaremos al entregar o si se detiene.");
 
   const retry = props.status === "failed" || props.status === "blocked" || props.stalled;
@@ -101,6 +102,8 @@ export function VideoPanel(props: {
             durationSeconds={episodeDurationSeconds}
             presenterMinutes={presenterMinutes}
             fieldName="podcast_quality_profile"
+            initialProfile={qualityProfile}
+            onProfileChange={setQualityProfile}
           />
           <dl className="grid grid-cols-1 gap-1 text-ink-muted sm:grid-cols-3">
             <div><dt className="inline">Ya gastado: </dt><dd className="inline text-ink">{props.historicalUsd == null ? "no disponible" : fmt4(props.historicalUsd)}</dd></div>

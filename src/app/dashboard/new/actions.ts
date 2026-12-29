@@ -1,6 +1,8 @@
 "use server";
 import { gatedVoiceSynthesize } from "@/lib/paid-calls/gated-providers";
-import { reelProviderSpendCap } from "@/lib/supply/reel-budget";
+import { reelProviderSpendCap, reelProviderSpendCapForProfile } from "@/lib/supply/reel-budget";
+import { isQualityProfileId, type QualityProfileId } from "@/lib/video/quality-profiles";
+import { createValidatedReservation } from "@/lib/billing/credit-ledger";
 import { resolveReelVoiceSelection } from "@/lib/video/reel-voices-server";
 import { supabaseLedgerStore } from "@/lib/paid-calls/supabase-ledger-store";
 import { supabaseResultStore } from "@/lib/paid-calls/result-store";
@@ -163,17 +165,39 @@ export async function createVideoRequest(formData: FormData) {
       recraftColumns = { reel_image_source: "recraft", reel_recraft_style: { styleId: recraftChoice.styleId, referencePaths,
         match: recraftChoice.match, styleNote: recraftChoice.styleNote, onMissingStyleId: recraftChoice.onMissingStyleId } };
     }
+    // Resolve and validate the customer's selected production profile (Motion Studio | Cinema Ultra).
+    const rawProfile = String(formData.get("reel_production_profile") ?? "motion_studio").trim();
+    const qualityProfile: QualityProfileId = isQualityProfileId(rawProfile) ? rawProfile : "motion_studio";
+
     // Persist the server's total provider limit before any script, voice or image can be paid.
     // Invalid configuration or an absent schema must stop creation, never silently drop the cap.
     let providerSpendCap: number;
-    try { providerSpendCap = reelProviderSpendCap(); } catch {
+    try {
+      providerSpendCap = qualityProfile === "cinema_ultra"
+        ? reelProviderSpendCapForProfile("cinema_ultra", durationSeconds)
+        : reelProviderSpendCap();
+    } catch {
       redirect(errorUrl("No se pudo verificar el presupuesto del Reel. No se ha creado ni cobrado nada. Contacta al soporte."));
     }
+
+    // Validate quote ↔ reservation parity before inserting (prevents credit/cap discrepancies).
+    let reservation: ReturnType<typeof createValidatedReservation>["reservation"];
+    try {
+      reservation = createValidatedReservation({
+        product: "reels",
+        requestId,
+        userId: user.id,
+        profileId: qualityProfile,
+        durationSeconds,
+        overrideCapUsd: providerSpendCap,
+      }).reservation;
+    } catch {
+      redirect(errorUrl("La reserva de créditos no cubre el presupuesto de esta producción. No se ha creado ni cobrado nada."));
+    }
+
     // Only the server can insert requests. Never let a browser write output paths,
     // paid-production approvals or worker state through the Data API.
-    // «Usar mi propio guion»: the text is stored now, split into scenes without changing a word; the first
-    // paid step (POST /script) only adds the visuals of each scene.
-    const { error } = await createServiceClient().from("video_requests").insert({
+    const baseInsert = {
       id: requestId,
       user_id: user.id,
       topic,
@@ -186,12 +210,30 @@ export async function createVideoRequest(formData: FormData) {
       ...(reelVoiceId ? { reel_voice_id: reelVoiceId } : {}),
       ...recraftColumns,
       script_json: form.draft,
+    };
+    let { error } = await createServiceClient().from("video_requests").insert({
+      ...baseInsert,
+      production_quality_profile: qualityProfile,
+      quoted_credits: reservation.reservedCredits,
+      quoted_safe_cost_usd: reservation.quotedSafeCostUsd,
+      settlement_status: "reserved",
     });
+
+    // Safe backwards-compatibility during phased rollout:
+    // Motion Studio may fall back if the additive profile columns are not yet migrated.
+    // Cinema Ultra MUST fail closed (never downgrade or drop profile persistence!).
+    if (error && (error.code === "42703" || error.code === "PGRST204") && qualityProfile === "motion_studio") {
+      ({ error } = await createServiceClient().from("video_requests").insert(baseInsert));
+    }
 
     if (error) {
       // A concurrent identical submit lost the insert race: the request exists, nothing was paid.
       if (error.code === "23505") redirect(created);
-      if (error.code === "42703" || error.code === "PGRST204") redirect(errorUrl("El control de presupuesto necesita una actualización. No se ha creado ni cobrado nada. Contacta al soporte."));
+      if (error.code === "42703" || error.code === "PGRST204") {
+        redirect(errorUrl(qualityProfile === "cinema_ultra"
+          ? "Cinema Ultra requiere aplicar la migración de perfiles y créditos antes de crear solicitudes. No se ha cobrado nada."
+          : "El control de presupuesto necesita una actualización. No se ha creado ni cobrado nada. Contacta al soporte."));
+      }
       redirect(insertFailedRedirect("visual", error));
     }
 
