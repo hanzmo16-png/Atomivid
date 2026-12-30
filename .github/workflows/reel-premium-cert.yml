@@ -312,6 +312,8 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
           FAL_KEY: ${{ secrets.FAL_KEY }}
+          FAL_ADMIN_KEY: ${{ secrets.FAL_ADMIN_KEY }}
+          HEYGEN_API_KEY: ${{ secrets.HEYGEN_API_KEY }}
           LUMA_API_KEY: ${{ secrets.LUMA_API_KEY }}
         run: |
           node --input-type=module -e '
@@ -381,7 +383,40 @@ jobs:
               });
             }
 
-            // 4. Other keys presence only
+            // 4. Fal/Recraft USD balance (zero spend GET with Admin key)
+            if (!process.env.FAL_ADMIN_KEY) {
+              note("fal_recraft", { configured: Boolean(process.env.FAL_KEY), adminKey: false });
+            } else {
+              const r = await fetch("https://api.fal.ai/v1/account/billing?expand=credits", {
+                headers: { Authorization: `Key ${process.env.FAL_ADMIN_KEY}` },
+              });
+              const body = await r.json().catch(() => ({}));
+              note("fal_recraft", {
+                configured: true,
+                status: r.status,
+                currentBalanceUsd: body.credits?.current_balance ?? null,
+                currency: body.credits?.currency ?? null,
+              });
+            }
+
+            // 5. HeyGen wallet balance (zero spend GET)
+            if (!process.env.HEYGEN_API_KEY) {
+              note("heygen", { configured: false });
+            } else {
+              const r = await fetch("https://api.heygen.com/v3/users/me", {
+                headers: { "X-Api-Key": process.env.HEYGEN_API_KEY },
+              });
+              const body = await r.json().catch(() => ({}));
+              note("heygen", {
+                configured: true,
+                status: r.status,
+                billingType: body.data?.billing_type ?? null,
+                remainingBalanceUsd: body.data?.wallet?.remaining_balance ?? null,
+                currency: body.data?.wallet?.currency ?? null,
+              });
+            }
+
+            // 6. Other keys presence only
             note("other_keys", {
               fal: Boolean(process.env.FAL_KEY),
               luma: Boolean(process.env.LUMA_API_KEY),
