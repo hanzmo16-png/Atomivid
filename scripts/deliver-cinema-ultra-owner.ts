@@ -96,10 +96,24 @@ async function main() {
     throw new Error("ROW_OWNERSHIP_CONFLICT");
   }
 
-  // 3. Cargar metadatos existentes (sin regenerar nada)
-  const { data: repBlob } = await supabase.storage.from(BUCKET).download(`${cfg.prefix}/audit-report.json`);
+  // 3. Cargar metadatos existentes (preferir v2 si el MP4 es v2, sin regenerar nada)
+  const isV2 = cfg.mp4Path.includes("-v2.mp4");
+  const { data: repV2Blob } = isV2
+    ? await supabase.storage.from(BUCKET).download(`${cfg.prefix}/audit-report-v2.json`)
+    : { data: null };
+  const { data: repV1Blob } = !repV2Blob
+    ? await supabase.storage.from(BUCKET).download(`${cfg.prefix}/audit-report.json`)
+    : { data: null };
+  const repBlob = repV2Blob ?? repV1Blob;
   const rep = repBlob ? (JSON.parse(await repBlob.text()) as AuditReport) : null;
-  const { data: scriptBlob } = await supabase.storage.from(BUCKET).download(`${cfg.prefix}/script.json`);
+
+  const { data: scriptV2Blob } = isV2
+    ? await supabase.storage.from(BUCKET).download(`${cfg.prefix}/script-v2.json`)
+    : { data: null };
+  const { data: scriptV1Blob } = !scriptV2Blob
+    ? await supabase.storage.from(BUCKET).download(`${cfg.prefix}/script.json`)
+    : { data: null };
+  const scriptBlob = scriptV2Blob ?? scriptV1Blob;
   const script = scriptBlob ? (JSON.parse(await scriptBlob.text()) as ScriptFile) : null;
 
   const durationSec = Math.round(rep?.durationSeconds || cfg.fallbackDurationSec);
@@ -110,8 +124,14 @@ async function main() {
   const ytDst = youtubeMetadataPath(cfg.requestId);
   const stateDst = outputStateObjectPath(cfg.requestId);
 
-  const { data: srtBlob, error: srtErr } = await supabase.storage.from(BUCKET).download(`${cfg.prefix}/subtitles.srt`);
-  if (srtErr || !srtBlob) throw new Error(`SRT download failed: ${srtErr?.message ?? "empty"}`);
+  const { data: srtV2Blob } = isV2
+    ? await supabase.storage.from(BUCKET).download(`${cfg.prefix}/subtitles-v2.srt`)
+    : { data: null };
+  const { data: srtV1Blob, error: srtErr } = !srtV2Blob
+    ? await supabase.storage.from(BUCKET).download(`${cfg.prefix}/subtitles.srt`)
+    : { data: null, error: null };
+  const srtBlob = srtV2Blob ?? srtV1Blob;
+  if (!srtBlob) throw new Error(`SRT download failed: ${srtErr?.message ?? "empty"}`);
   const { error: srtUpErr } = await supabase.storage.from(BUCKET).upload(srtDst, await srtBlob.arrayBuffer(), {
     contentType: "text/plain; charset=utf-8",
     upsert: true,
