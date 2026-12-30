@@ -17,6 +17,7 @@ on:
           - verify-prod-ui
           - stripe-test-acceptance
           - produce-cinema-ultra-a
+          - produce-extraterrestres
       execute:
         description: "Set true ONLY to run the real USD <= 1.10 Reel generation"
         required: false
@@ -557,6 +558,48 @@ jobs:
         with:
           name: cinema-ultra-long-form-a
           path: cinema-ultra-lf-artifacts/
+          retention-days: 30
+
+  produce-extraterrestres:
+    if: inputs.mode == 'produce-extraterrestres' && inputs.execute == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: chmod +x node_modules/@ffprobe-installer/linux-x64/ffprobe
+      - name: Produce Extraterrestres CINEMA ULTRA Option B (25 min, Brian, 120s hero, cap USD 26.00)
+        run: |
+          set +e
+          npx tsx scripts/produce-extraterrestres-cert.ts 2>&1 | tee /tmp/cu-ext.log
+          RC=${PIPESTATUS[0]}
+          if [ "$RC" -ne 0 ]; then
+            MSG=$(tail -n 18 /tmp/cu-ext.log | tr '\r\n' ' ' | cut -c1-1500)
+            echo "::error title=cu_ext_failure::$MSG"
+          fi
+          exit "$RC"
+        env:
+          EXTRATER_EXECUTE: "true"
+          EXTRATER_HERO_MODE: "120s"
+          EXTRATER_HARD_CAP_USD: "26.00"
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          RUNWAY_API_KEY: ${{ secrets.RUNWAY_API_KEY }}
+          FAL_KEY: ${{ secrets.FAL_KEY }}
+      - name: Upload Extraterrestres Cinema Ultra artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cinema-ultra-extraterrestres-01
+          path: cinema-ultra-extraterrestres-artifacts/
           retention-days: 30
 
 
