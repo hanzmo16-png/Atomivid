@@ -402,7 +402,7 @@ async function main() {
         `iw/2-(iw/zoom/2)`;
       await run("ffmpeg", [
         "-y", "-loop", "1", "-i", localImages[i],
-        "-vf", `scale=2560:1440:force_original_aspect_ratio=increase,crop=2560:1440,zoompan=z='${zExpr}':x='${xExpr}':y='ih/2-(ih/zoom/2)':d=${frames}:s=1920x1080:fps=30,format=yuv420p`,
+        "-vf", `scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,zoompan=z='${zExpr}':x='${xExpr}':y='ih/2-(ih/zoom/2)':d=${frames}:s=1920x1080:fps=30,format=yuv420p`,
         "-t", perImageSec.toFixed(3),
         "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-g", "60", segPath,
       ]);
@@ -421,7 +421,7 @@ async function main() {
       topic: TOPIC,
       scriptText: script.chapters.map((c) => c.narration).join("\n"),
     });
-    const musicLocal = path.join(tmp, "music.mp3");
+    const musicLocal = path.join(tmp, `music.${musicTrack.extension || "mp3"}`);
     await fs.writeFile(musicLocal, musicTrack.audioBuffer);
 
     const mixedWav = path.join(tmp, "mixed.wav");
@@ -431,17 +431,22 @@ async function main() {
       `[1:a]volume=0.14,aformat=sample_rates=48000:channel_layouts=stereo[bg];[0:a]aformat=sample_rates=48000:channel_layouts=stereo[vox];[bg][vox]sidechaincompress=threshold=0.03:ratio=6:attack=40:release=450[duck];[vox][duck]amix=inputs=2:duration=first:dropout_transition=2[out]`,
       "-map", "[out]", "-ar", "48000", "-ac", "2", mixedWav,
     ]);
-    const masteredWav = path.join(tmp, "mastered.wav");
-    await masterAudioLoudness(mixedWav, masteredWav);
-    const loudness = await measureLoudness(masteredWav);
+
+    const premasterMp4 = path.join(tmp, "premaster.mp4");
+    await run("ffmpeg", [
+      "-y", "-i", silentVideo, "-i", mixedWav,
+      "-map", "0:v:0", "-map", "1:a:0",
+      "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-shortest",
+      premasterMp4,
+    ]);
 
     const finalMp4 = path.join(OUT_DIR, "youtube-long-form-cinema-ultra.mp4");
-    await run("ffmpeg", [
-      "-y", "-i", silentVideo, "-i", masteredWav,
-      "-map", "0:v:0", "-map", "1:a:0",
-      "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",
-      finalMp4,
-    ]);
+    const masterResult = await masterAudioLoudness(premasterMp4, finalMp4, {
+      faststart: true,
+      truePeakMarginDb: 0.2,
+      sampleRate: 48000,
+    });
+    const loudness = masterResult.after;
     timings.renderSec = Math.round((Date.now() - t0) / 1000);
 
     // Auditoría técnica real con ffprobe + upload a Supabase Storage
