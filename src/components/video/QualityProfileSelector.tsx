@@ -9,6 +9,7 @@ import {
   type CommercialVisualProductId,
   type QualityProfileId,
 } from "@/lib/video/quality-profiles";
+import { getClientProfileAvailability } from "@/lib/video/engine-router";
 
 function CheckIcon({ className }: { className?: string }) {
   return (
@@ -41,6 +42,7 @@ function formatDurationLabel(seconds: number): string {
  * Selector visual premium y completamente bilingüe (ES / EN) de ATOMIVID.
  * Permite comprender la diferencia entre Motion Studio y Cinema Ultra en segundos,
  * reproducir muestras reales sin costo adicional y confirmar créditos antes de producir.
+ * Nunca permite contratar una capacidad que aún no esté certificada.
  */
 export function QualityProfileSelector({
   product,
@@ -48,6 +50,8 @@ export function QualityProfileSelector({
   presenterMinutes,
   initialProfile = "motion_studio",
   fieldName = "production_quality_profile",
+  cinemaUltraEnabled = false,
+  cinemaUltraAllProductsVerified = false,
   onProfileChange,
 }: {
   product: CommercialVisualProductId;
@@ -55,13 +59,26 @@ export function QualityProfileSelector({
   presenterMinutes?: number;
   initialProfile?: QualityProfileId;
   fieldName?: string;
+  cinemaUltraEnabled?: boolean;
+  cinemaUltraAllProductsVerified?: boolean;
   onProfileChange?: (profile: QualityProfileId) => void;
 }) {
   const { locale, t } = useAppLocale();
-  const [selected, setSelected] = useState<QualityProfileId>(initialProfile);
+  const availability = getClientProfileAvailability(product, {
+    cinemaUltraEnabled,
+    cinemaUltraAllProductsVerified,
+  });
+  const safeInitial: QualityProfileId = availability[initialProfile].selectable
+    ? initialProfile
+    : "motion_studio";
+  const [selected, setSelected] = useState<QualityProfileId>(safeInitial);
   const [previewId, setPreviewId] = useState<QualityProfileId | null>(null);
+  const effectiveSelected: QualityProfileId = availability[selected].selectable
+    ? selected
+    : "motion_studio";
 
   const selectProfile = (id: QualityProfileId) => {
+    if (!availability[id].selectable) return;
     setSelected(id);
     onProfileChange?.(id);
   };
@@ -81,7 +98,7 @@ export function QualityProfileSelector({
     }),
   };
 
-  const activeQuote = quotes[selected];
+  const activeQuote = quotes[effectiveSelected];
   const copyFor = (id: QualityProfileId) =>
     id === "cinema_ultra" ? t.profiles.cinemaUltra : t.profiles.motionStudio;
   const brandName = (id: QualityProfileId) =>
@@ -99,7 +116,7 @@ export function QualityProfileSelector({
         </span>
       </div>
 
-      <input type="hidden" name={fieldName} value={selected} />
+      <input type="hidden" name={fieldName} value={effectiveSelected} />
 
       <div
         className="grid grid-cols-1 gap-4 lg:grid-cols-2"
@@ -110,7 +127,8 @@ export function QualityProfileSelector({
           const ui = copyFor(id);
           const source = UNIVERSAL_PROFILES[id];
           const quote = quotes[id];
-          const active = selected === id;
+          const profAvail = availability[id];
+          const active = effectiveSelected === id;
           const isUltra = id === "cinema_ultra";
           const isOpen = previewId === id;
 
@@ -118,13 +136,15 @@ export function QualityProfileSelector({
             <div
               key={id}
               className={`group relative flex flex-col justify-between rounded-2xl border p-5 transition-all sm:p-6 ${
-                isUltra
-                  ? active
-                    ? "border-[#e6cf9f]/80 bg-gradient-to-br from-[#e6cf9f]/[0.11] via-[#0d1020] to-[#7c6aef]/[0.14] shadow-[0_0_0_1px_rgba(230,207,159,0.35),0_18px_40px_-18px_rgba(230,207,159,0.28)]"
-                    : "border-border-strong bg-gradient-to-br from-[#e6cf9f]/[0.05] via-surface-raised to-[#7c6aef]/[0.07] hover:border-[#e6cf9f]/50"
-                  : active
-                    ? "border-accent-border bg-gradient-to-br from-accent-soft/80 via-surface-raised to-surface shadow-[0_0_0_1px_rgba(124,106,239,0.35),0_14px_32px_-16px_rgba(124,106,239,0.3)]"
-                    : "border-border-strong bg-surface-raised hover:border-accent-border/60"
+                !profAvail.selectable
+                  ? "border-border bg-surface-raised/60 opacity-90"
+                  : isUltra
+                    ? active
+                      ? "border-[#e6cf9f]/80 bg-gradient-to-br from-[#e6cf9f]/[0.11] via-[#0d1020] to-[#7c6aef]/[0.14] shadow-[0_0_0_1px_rgba(230,207,159,0.35),0_18px_40px_-18px_rgba(230,207,159,0.28)]"
+                      : "border-border-strong bg-gradient-to-br from-[#e6cf9f]/[0.05] via-surface-raised to-[#7c6aef]/[0.07] hover:border-[#e6cf9f]/50"
+                    : active
+                      ? "border-accent-border bg-gradient-to-br from-accent-soft/80 via-surface-raised to-surface shadow-[0_0_0_1px_rgba(124,106,239,0.35),0_14px_32px_-16px_rgba(124,106,239,0.3)]"
+                      : "border-border-strong bg-surface-raised hover:border-accent-border/60"
               }`}
             >
               <div className="space-y-4">
@@ -137,7 +157,11 @@ export function QualityProfileSelector({
                           : "border border-accent-border/50 bg-accent-soft text-accent"
                       }`}
                     >
-                      {ui.badge}
+                      {profAvail.selectable
+                        ? ui.badge
+                        : locale === "en"
+                          ? "In certification · Preview only"
+                          : "En certificación · Solo vista previa"}
                     </span>
                     <h3 className="text-xl font-bold tracking-tight text-ink">{brandName(id)}</h3>
                     <p className="text-xs font-medium text-ink-muted">{ui.tagline}</p>
@@ -147,18 +171,34 @@ export function QualityProfileSelector({
                     type="button"
                     role="radio"
                     aria-checked={active}
+                    aria-disabled={!profAvail.selectable}
+                    disabled={!profAvail.selectable}
                     onClick={() => selectProfile(id)}
                     className={`inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-full px-4 text-xs font-semibold transition-all ${
-                      active
-                        ? isUltra
-                          ? "bg-[#e6cf9f] text-[#08080c] shadow-sm hover:bg-[#f1dcae]"
-                          : "bg-accent text-accent-ink shadow-sm hover:bg-accent-hover"
-                        : "border border-border-strong bg-surface text-ink hover:border-ink-muted"
+                      !profAvail.selectable
+                        ? "cursor-not-allowed border border-border bg-surface text-ink-muted"
+                        : active
+                          ? isUltra
+                            ? "bg-[#e6cf9f] text-[#08080c] shadow-sm hover:bg-[#f1dcae]"
+                            : "bg-accent text-accent-ink shadow-sm hover:bg-accent-hover"
+                          : "border border-border-strong bg-surface text-ink hover:border-ink-muted"
                     }`}
                   >
-                    {active ? t.profiles.selected : t.profiles.choose}
+                    {!profAvail.selectable
+                      ? locale === "en"
+                        ? "Unavailable"
+                        : "Próximamente"
+                      : active
+                        ? t.profiles.selected
+                        : t.profiles.choose}
                   </button>
                 </div>
+
+                {!profAvail.selectable && profAvail.reason && (
+                  <p className="rounded-lg border border-border bg-surface px-3 py-2 text-xs text-ink-muted">
+                    {locale === "en" ? profAvail.reason.en : profAvail.reason.es}
+                  </p>
+                )}
 
                 <p className="text-sm leading-relaxed text-ink-muted">{ui.summary}</p>
 
@@ -232,7 +272,7 @@ export function QualityProfileSelector({
 
       <details className="rounded-xl border border-border bg-surface-raised/60 px-4 py-3 text-xs text-ink-muted">
         <summary className="cursor-pointer font-medium text-ink">
-          {`${t.profiles.summarySummaryPrefix} (${brandName(selected)})`}
+          {`${t.profiles.summarySummaryPrefix} (${brandName(effectiveSelected)})`}
         </summary>
         <p className="mt-2 leading-relaxed">
           {locale === "en"

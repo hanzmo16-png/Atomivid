@@ -38,6 +38,55 @@ export type EngineRouteResult =
       requestedProfile: string;
     };
 
+export type ProfileAvailability = {
+  selectable: boolean;
+  status: "certified" | "worker_disabled" | "certifying";
+  reason: { es: string; en: string } | null;
+};
+
+/**
+ * Client-safe capability matrix used by the UI selector.
+ * Ensures customers can NEVER contract a capability that is not certified/enabled
+ * while still allowing them to preview real reference samples.
+ */
+export function getClientProfileAvailability(
+  product: CommercialVisualProductId,
+  options?: { cinemaUltraEnabled?: boolean; cinemaUltraAllProductsVerified?: boolean },
+): Record<QualityProfileId, ProfileAvailability> {
+  const ultraEnabled = options?.cinemaUltraEnabled === true;
+  const allVerified = options?.cinemaUltraAllProductsVerified === true;
+
+  if (product === "reels") {
+    return {
+      motion_studio: { selectable: true, status: "certified", reason: null },
+      cinema_ultra: ultraEnabled
+        ? { selectable: true, status: "certified", reason: null }
+        : {
+            selectable: false,
+            status: "worker_disabled",
+            reason: {
+              es: "Disponible próximamente para contratar. Puedes ver la muestra real aprobada V7.",
+              en: "Coming soon for booking. You can preview the approved V7 reference sample.",
+            },
+          },
+    };
+  }
+
+  return {
+    motion_studio: { selectable: true, status: "certified", reason: null },
+    cinema_ultra: ultraEnabled && allVerified
+      ? { selectable: true, status: "certified", reason: null }
+      : {
+          selectable: false,
+          status: "certifying",
+          reason: {
+            es: "En certificación para este formato. Aún no disponible para contratar; nunca se degrada a Motion Studio.",
+            en: "Currently certifying for this format. Not yet available to book; never downgraded to Motion Studio.",
+          },
+        },
+  };
+}
+
 /**
  * Capability flags required to run CINEMA ULTRA in a worker without ever
  * silently downgrading to Motion Studio.

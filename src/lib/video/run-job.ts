@@ -236,11 +236,14 @@ async function runRenderJobWithSupply(requestId: string, expectedAttempt?: numbe
     const { assertProductionEngineRoute } = await import("./engine-router");
     const routeProduct = mode === "long_form" ? "long_form" : "reels";
     if (mode === "visual" || mode === "long_form") {
-      assertProductionEngineRoute({
+      const engineRoute = assertProductionEngineRoute({
         product: routeProduct,
         profileId: requestedProfile,
         durationSeconds: row.duration_seconds ?? undefined,
       });
+      console.info(
+        `[atomivid:engine] product=${engineRoute.product} profile=${engineRoute.profileId} engine=${engineRoute.engineId} aiVideoSec=${engineRoute.plannedAiVideoSeconds}`,
+      );
     }
     let gapFillUsd = 0;
     if (mode === "long_form" && recraft && process.env.LONG_FORM_RECRAFT_GAP_FILL) {

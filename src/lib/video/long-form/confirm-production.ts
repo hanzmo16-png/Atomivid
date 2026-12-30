@@ -35,6 +35,7 @@ import { materialAwarePlan, materialCheckFootageProvider, MATERIAL_CHECK_DEADLIN
 import { materialBlockText } from "./material-gap-message";
 import { budgetUsed, productionBudgetPath, type ProductionBudgetState } from "./production-budget";
 import { estimateUniversalQuote, isQualityProfileId, type QualityProfileId } from "@/lib/video/quality-profiles";
+import { resolveProductionEngine } from "@/lib/video/engine-router";
 
 function defaultStaleBudget(service: SupabaseClient, requestId: string) {
   const path = productionBudgetPath(requestId);
@@ -237,14 +238,25 @@ export async function confirmLongFormProduction(
     return { ok: false, status: 503, error: "No se pudo comprobar el presupuesto de producción anterior. No se confirmó ni se cobró nada; inténtalo de nuevo." };
   }
 
+  const effectiveDurationSeconds = plan.durationSeconds || plan.requestedDurationSeconds || data.duration_seconds || 1800;
+  const engineRoute = resolveProductionEngine({
+    product: "long_form",
+    profileId: qualityProfile,
+    durationSeconds: effectiveDurationSeconds,
+  });
+  if (!engineRoute.ok) {
+    return { ok: false, status: engineRoute.httpStatus, error: engineRoute.message };
+  }
   const commercialQuote = estimateUniversalQuote({
     product: "long_form",
     profileId: qualityProfile,
-    durationSeconds: plan.durationSeconds || plan.requestedDurationSeconds || data.duration_seconds || 1800,
+    durationSeconds: effectiveDurationSeconds,
   });
   const planWithProfile = {
     ...plan,
     qualityProfile,
+    engineId: engineRoute.engineId,
+    heroVideoSecondsPlanned: commercialQuote.aiVideoSecondsGenerated,
     quotedCredits: commercialQuote.proposedCredits,
     quotedSafeCostUsd: commercialQuote.safeCostUsd,
   };
