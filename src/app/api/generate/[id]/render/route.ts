@@ -70,6 +70,7 @@ type VideoRequestRow = {
   long_form_production_plan: ProductionPlan | null;
   recorded_audio_path: string | null;
   supply_wait_started_at: string | null;
+  production_quality_profile?: string | null;
 };
 
 export async function POST(
@@ -107,7 +108,7 @@ export async function POST(
     try {
       const { data, error: fetchError } = await service
         .from("video_requests")
-        .select("id, mode, duration_seconds, user_id, status, script_json, render_attempts, render_started_at, created_at, error_message, avatar_provider_video_job_id, long_form_confirmed_at, long_form_progress, long_form_production_plan, recorded_audio_path, supply_wait_started_at")
+        .select("id, mode, duration_seconds, user_id, status, script_json, render_attempts, render_started_at, created_at, error_message, avatar_provider_video_job_id, long_form_confirmed_at, long_form_progress, long_form_production_plan, recorded_audio_path, supply_wait_started_at, production_quality_profile")
         .eq("id", id)
         .single<VideoRequestRow>();
 
@@ -169,6 +170,25 @@ export async function POST(
         { error: "Todavía no se confirmó el plan de producción para este video." },
         { status: 409 },
       );
+    }
+    if (videoRequest.mode === "visual" || videoRequest.mode === "long_form") {
+      const { resolveProductionEngine } = await import("@/lib/video/engine-router");
+      const profileId =
+        videoRequest.production_quality_profile
+        ?? (videoRequest.mode === "long_form"
+          ? (videoRequest.long_form_production_plan as { qualityProfile?: string } | null)?.qualityProfile
+          : undefined);
+      const route = resolveProductionEngine({
+        product: videoRequest.mode === "long_form" ? "long_form" : "reels",
+        profileId,
+        durationSeconds: videoRequest.duration_seconds,
+      });
+      if (!route.ok) {
+        return NextResponse.json(
+          { error: route.message, code: route.code, outcome: nothingStarted(videoRequest) },
+          { status: route.httpStatus },
+        );
+      }
     }
 
     // Detenido por falta de material antes de gastar: el mismo plan se detendría otra vez. La salida es «Volver a

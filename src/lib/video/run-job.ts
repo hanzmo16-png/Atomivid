@@ -70,6 +70,7 @@ type JobRow = {
   avatar_provider_video_job_id: string | null;
   long_form_production_plan: ProductionPlan | null;
   long_form_confirmed_at: string | null;
+  production_quality_profile?: string | null;
   /** T-34 B3: whether the web requested the Director for this attempt (migration 20261017140000). */
   director_requested?: boolean | null;
 };
@@ -98,7 +99,7 @@ async function runRenderJobWithSupply(requestId: string, expectedAttempt?: numbe
   const { data: row, error: readError } = await service
     .from("video_requests")
     .select(
-      "status, render_attempts, progress_stage, user_id, script_json, style, topic, language, duration_seconds, mode, avatar_id, avatar_voice_id, avatar_provider_video_job_id, recorded_audio_path, avatar_narration_source, long_form_production_plan, long_form_confirmed_at, director_requested, reel_voice_id",
+      "status, render_attempts, progress_stage, user_id, script_json, style, topic, language, duration_seconds, mode, avatar_id, avatar_voice_id, avatar_provider_video_job_id, recorded_audio_path, avatar_narration_source, long_form_production_plan, long_form_confirmed_at, director_requested, reel_voice_id, production_quality_profile",
     )
     .eq("id", requestId)
     .single<JobRow>();
@@ -231,7 +232,7 @@ async function runRenderJobWithSupply(requestId: string, expectedAttempt?: numbe
       getFluxImageProvider();
     }
     // Cinema Ultra anti-downgrade & engine capability guard: checked BEFORE reserveJobSupply so no supply or spend is reserved when unverified/disabled.
-    const requestedProfile = (row as { production_quality_profile?: string }).production_quality_profile
+    const requestedProfile = row.production_quality_profile
       ?? (mode === "long_form" ? (longFormPlan as { qualityProfile?: string } | null)?.qualityProfile : undefined);
     const { assertProductionEngineRoute, dispatchByEngine } = await import("./engine-router");
     const routeProduct = mode === "long_form" ? "long_form" : "reels";
