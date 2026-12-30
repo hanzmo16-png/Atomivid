@@ -20,6 +20,7 @@ on:
           - produce-extraterrestres
           - sign-cinema-ultra-a
           - deliver-owner
+          - upgrade-cinema-ultra-v2
       execute:
         description: "Set true ONLY to run the real USD <= 1.10 Reel generation"
         required: false
@@ -40,7 +41,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: reel-premium-cert-${{ inputs.mode }}
+  group: reel-premium-cert-${{ inputs.mode }}-${{ inputs.topic || 'default' }}
   cancel-in-progress: false
 
 jobs:
@@ -675,6 +676,45 @@ jobs:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: npx tsx scripts/deliver-cinema-ultra-owner.ts
+
+  upgrade-cinema-ultra-v2:
+    if: inputs.mode == 'upgrade-cinema-ultra-v2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: chmod +x node_modules/@ffprobe-installer/linux-x64/ffprobe
+      - name: Upgrade Cinema Ultra v2 (Pexels HD + Veo audio + 4-track music)
+        env:
+          CU_V2_TARGET: ${{ inputs.topic || 'long-form-a' }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+        run: |
+          set +e
+          npx tsx scripts/upgrade-cinema-ultra-v2.ts 2>&1 | tee /tmp/cu-v2.log
+          RC=${PIPESTATUS[0]}
+          if [ "$RC" -ne 0 ]; then
+            MSG=$(tail -n 18 /tmp/cu-v2.log | tr '\r\n' ' ' | cut -c1-1500)
+            echo "::error title=cu_v2_failure::$MSG"
+          fi
+          exit "$RC"
+      - name: Upload Cinema Ultra v2 artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cinema-ultra-v2-${{ inputs.topic || 'long-form-a' }}
+          path: cinema-ultra-*-v2-artifacts/
+          retention-days: 30
 
 
 

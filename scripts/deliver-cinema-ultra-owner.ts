@@ -32,10 +32,17 @@ const TARGETS: Record<string, TargetConfig> = {
     fallbackTitle: "Las civilizaciones que pudieron existir antes de la humanidad: ¿qué huellas encontraríamos?",
     fallbackDurationSec: 1346,
   },
+  "long-form-a-v2": {
+    requestId: "c1a0000c-0000-4000-8000-000000002026",
+    prefix: "cinema-ultra-cert/long-form-a",
+    mp4Path: "cinema-ultra-cert/long-form-a/final/youtube-long-form-cinema-ultra-v2.mp4",
+    fallbackTitle: "Las civilizaciones que pudieron existir antes de la humanidad (CINEMA ULTRA v2)",
+    fallbackDurationSec: 1346,
+  },
   "extraterrestres-01": {
     requestId: "c1a0000b-0000-4000-8000-000000002026",
     prefix: "cinema-ultra-cert/extraterrestres-01",
-    mp4Path: "cinema-ultra-cert/extraterrestres-01/final/extraterrestres-cinema-ultra.mp4",
+    mp4Path: "cinema-ultra-cert/extraterrestres-01/final/extraterrestres-cinema-ultra-v2.mp4",
     fallbackTitle: "¿Y si los extraterrestres diseñaron a la humanidad?",
     fallbackDurationSec: 1500,
   },
