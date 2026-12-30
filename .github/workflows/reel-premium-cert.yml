@@ -16,6 +16,7 @@ on:
           - produce-reel-v7
           - verify-prod-ui
           - stripe-test-acceptance
+          - produce-cinema-ultra-a
       execute:
         description: "Set true ONLY to run the real USD <= 1.10 Reel generation"
         required: false
@@ -517,6 +518,37 @@ jobs:
         run: npx tsx scripts/stripe-test-acceptance.ts
         env:
           STRIPE_TEST_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
+
+  produce-cinema-ultra-a:
+    if: inputs.mode == 'produce-cinema-ultra-a' && inputs.execute == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: chmod +x node_modules/@ffprobe-installer/linux-x64/ffprobe
+      - name: Produce YouTube Long Form CINEMA ULTRA A (cap USD 32.04)
+        run: npx tsx scripts/produce-cinema-ultra-cert.ts
+        env:
+          CINEMA_ULTRA_EXECUTE: "true"
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          RUNWAY_API_KEY: ${{ secrets.RUNWAY_API_KEY }}
+          FAL_KEY: ${{ secrets.FAL_KEY }}
+      - name: Upload Cinema Ultra Long Form A artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cinema-ultra-long-form-a
+          path: cinema-ultra-lf-artifacts/
+          retention-days: 30
 
 
 
