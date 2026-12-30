@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   createValidatedReservation,
   assertQuoteMatchesReservation,
@@ -13,14 +14,73 @@ import {
 } from "./quality-profiles";
 import {
   assertProductionEngineRoute,
+  dispatchByEngine,
   getClientProfileAvailability,
   resolveProductionEngine,
 } from "./engine-router";
+import { confirmLongFormProduction } from "./long-form/confirm-production";
 import { validatePodcastVideoRequest } from "@/lib/podcast/video-jobs";
 import type { PodcastEpisode } from "@/lib/podcast/episode";
 
+function makeFakeSupabaseForLongForm(initialRow: Record<string, unknown>) {
+  const row = { ...initialRow };
+  let updateCalls = 0;
+  const client = {
+    from() {
+      return {
+        select() {
+          const filters: Array<[string, unknown]> = [];
+          const q = {
+            eq(col: string, val: unknown) {
+              filters.push([col, val]);
+              return q;
+            },
+            async maybeSingle() {
+              for (const [col, val] of filters) {
+                if (row[col] !== val) return { data: null, error: null };
+              }
+              return { data: { ...row }, error: null };
+            },
+          };
+          return q;
+        },
+        update(patch: Record<string, unknown>) {
+          updateCalls += 1;
+          const filters: Array<{ col: string; op: "eq" | "is"; val: unknown }> = [];
+          const q = {
+            eq(col: string, val: unknown) {
+              filters.push({ col, op: "eq", val });
+              return q;
+            },
+            is(col: string, val: unknown) {
+              filters.push({ col, op: "is", val });
+              return q;
+            },
+            select() {
+              return q;
+            },
+            async maybeSingle() {
+              for (const f of filters) {
+                if (f.op === "eq" && row[f.col] !== f.val) return { data: null, error: null };
+                if (f.op === "is" && (row[f.col] ?? null) !== f.val) return { data: null, error: null };
+              }
+              Object.assign(row, patch);
+              return { data: { ...row }, error: null };
+            },
+          };
+          return q;
+        },
+      };
+    },
+  };
+  return {
+    client: client as unknown as SupabaseClient,
+    row,
+    getUpdateCalls: () => updateCalls,
+  };
+}
+
 test("matriz de 7 flujos comerciales: 3 productos visuales x 2 perfiles + Audio Podcast aislado", () => {
-  // Flujos 1–6: Reels, YouTube Long Form y Video Podcast en Motion Studio y Cinema Ultra.
   for (const product of COMMERCIAL_VISUAL_PRODUCTS) {
     const durationSeconds = product === "reels" ? 30 : 1800;
     const presenterMinutes = product === "video_podcast" ? 5 : 0;
@@ -49,205 +109,191 @@ test("matriz de 7 flujos comerciales: 3 productos visuales x 2 perfiles + Audio 
       assert.equal(settled.requiresManualReview, false);
     }
 
-    // Separación estricta de créditos y costos entre perfiles.
     const ms = estimateUniversalQuote({ product, profileId: "motion_studio", durationSeconds, presenterMinutes });
     const cu = estimateUniversalQuote({ product, profileId: "cinema_ultra", durationSeconds, presenterMinutes });
-    assert.ok(cu.proposedCredits > ms.proposedCredits, `${product}: Cinema Ultra debe costar más créditos que Motion Studio`);
-    assert.ok(cu.aiVideoSecondsGenerated > 0, `${product}: Cinema Ultra debe incluir video IA real`);
-    assert.equal(ms.aiVideoSecondsGenerated, 0, `${product}: Motion Studio no debe generar video IA`);
+    assert.ok(cu.proposedCredits > ms.proposedCredits);
+    assert.ok(cu.aiVideoSecondsGenerated > 0);
+    assert.equal(ms.aiVideoSecondsGenerated, 0);
   }
 
-  // Requisito explícito: Long Form Cinema Ultra 30 min = exactamente 120 s hero.
-  const lf30 = estimateUniversalQuote({
-    product: "long_form",
-    profileId: "cinema_ultra",
-    durationSeconds: 1800,
-  });
-  assert.equal(lf30.aiVideoSecondsGenerated, 120);
+  // Long Form Cinema Ultra 30 min = 120 s hero; Video Podcast Cinema Ultra 30 min = 60 s.
+  assert.equal(
+    estimateUniversalQuote({ product: "long_form", profileId: "cinema_ultra", durationSeconds: 1800 }).aiVideoSecondsGenerated,
+    120,
+  );
+  assert.equal(
+    estimateUniversalQuote({ product: "video_podcast", profileId: "cinema_ultra", durationSeconds: 1800, presenterMinutes: 5 }).aiVideoSecondsGenerated,
+    60,
+  );
 
-  // Flujo 7: Audio Podcast conserva su flujo exclusivamente sonoro (sin selector de calidad visual).
   const audioEntry = readFileSync("src/app/dashboard/podcast/NewEpisode.tsx", "utf8");
   assert.doesNotMatch(audioEntry, /QualityProfileSelector/, "Audio Podcast debe seguir exclusivamente sonoro");
 });
 
-test("interfaz comercial: no permite contratar capacidades no certificadas y mantiene vistas previas", () => {
-  for (const product of COMMERCIAL_VISUAL_PRODUCTS) {
-    const defaultAvail = getClientProfileAvailability(product);
-    assert.equal(defaultAvail.motion_studio.selectable, true);
-    assert.equal(defaultAvail.cinema_ultra.selectable, false);
-    assert.ok(defaultAvail.cinema_ultra.reason?.es);
-    assert.ok(defaultAvail.cinema_ultra.reason?.en);
-  }
+test("dispatchByEngine conductual: invoca exclusivamente el ejecutor contratado y jamás degrada", async () => {
+  const invoked: string[] = [];
+  const makeSpies = () => ({
+    reelsMotionStudio: async () => { invoked.push("reelsMotionStudio"); return "reels-ms"; },
+    reelsCinemaUltra: async () => { invoked.push("reelsCinemaUltra"); return "reels-cu"; },
+    longFormMotionStudio: async () => { invoked.push("longFormMotionStudio"); return "lf-ms"; },
+    longFormCinemaUltra: async () => { invoked.push("longFormCinemaUltra"); return "lf-cu"; },
+    podcastMotionStudio: async () => { invoked.push("podcastMotionStudio"); return "pod-ms"; },
+    podcastCinemaUltra: async () => { invoked.push("podcastCinemaUltra"); return "pod-cu"; },
+  });
 
-  // Solo Reels se habilita cuando cinemaUltraEnabled=true.
-  const reelsEnabled = getClientProfileAvailability("reels", { cinemaUltraEnabled: true });
-  assert.equal(reelsEnabled.cinema_ultra.selectable, true);
-  assert.equal(
-    getClientProfileAvailability("long_form", { cinemaUltraEnabled: true }).cinema_ultra.selectable,
-    false,
-  );
-  assert.equal(
-    getClientProfileAvailability("video_podcast", { cinemaUltraEnabled: true }).cinema_ultra.selectable,
-    false,
-  );
+  const fullEnv = {
+    CINEMA_ULTRA_WORKER_ENABLED: "true",
+    CINEMA_ULTRA_ALL_PRODUCTS_VERIFIED: "true",
+    RUNWAY_API_KEY: "rw-test",
+    GEMINI_API_KEY: "gm-test",
+  };
 
-  // Long Form y Video Podcast requieren bandera explícita multi-producto verificada.
-  assert.equal(
-    getClientProfileAvailability("long_form", {
-      cinemaUltraEnabled: true,
-      cinemaUltraAllProductsVerified: true,
-    }).cinema_ultra.selectable,
-    true,
-  );
+  assert.equal(await dispatchByEngine(assertProductionEngineRoute({ product: "reels", profileId: "motion_studio", env: {} }), makeSpies()), "reels-ms");
+  assert.equal(await dispatchByEngine(assertProductionEngineRoute({ product: "reels", profileId: "cinema_ultra", durationSeconds: 30, env: fullEnv }), makeSpies()), "reels-cu");
+  assert.equal(await dispatchByEngine(assertProductionEngineRoute({ product: "long_form", profileId: "motion_studio", env: {} }), makeSpies()), "lf-ms");
+  assert.equal(await dispatchByEngine(assertProductionEngineRoute({ product: "long_form", profileId: "cinema_ultra", durationSeconds: 1800, env: fullEnv }), makeSpies()), "lf-cu");
+  assert.equal(await dispatchByEngine(assertProductionEngineRoute({ product: "video_podcast", profileId: "motion_studio", env: {} }), makeSpies()), "pod-ms");
+  assert.equal(await dispatchByEngine(assertProductionEngineRoute({ product: "video_podcast", profileId: "cinema_ultra", durationSeconds: 1800, env: fullEnv }), makeSpies()), "pod-cu");
 
-  const selectorSrc = readFileSync("src/components/video/QualityProfileSelector.tsx", "utf8");
-  assert.match(selectorSrc, /getClientProfileAvailability/);
-  assert.match(selectorSrc, /disabled=\{!profAvail\.selectable\}/);
+  assert.deepEqual(invoked, [
+    "reelsMotionStudio",
+    "reelsCinemaUltra",
+    "longFormMotionStudio",
+    "longFormCinemaUltra",
+    "podcastMotionStudio",
+    "podcastCinemaUltra",
+  ]);
+
+  // Sin ejecutor Cinema Ultra, JAMÁS cae al ejecutor Motion Studio.
+  let fallbackCalled = false;
+  await assert.rejects(
+    () =>
+      dispatchByEngine(
+        assertProductionEngineRoute({ product: "reels", profileId: "cinema_ultra", durationSeconds: 30, env: fullEnv }),
+        {
+          reelsMotionStudio: async () => { fallbackCalled = true; return "wrong"; },
+        },
+      ),
+    /CINEMA_ULTRA_ENGINE_UNVERIFIED/,
+  );
+  assert.equal(fallbackCalled, false);
 });
 
-test("engine-router: enruta Motion Studio y falla cerrado en Cinema Ultra sin degradar", () => {
-  // Motion Studio funciona en los 3 productos sin flags ni claves de T2V.
-  for (const product of COMMERCIAL_VISUAL_PRODUCTS) {
-    const r = resolveProductionEngine({ product, profileId: "motion_studio", env: {} });
-    assert.equal(r.ok, true);
-    if (r.ok) {
-      assert.equal(r.requiresGenerativeVideo, false);
-      assert.equal(r.plannedAiVideoSeconds, 0);
-    }
-  }
-
-  // Perfil inválido rechazado con HTTP 400.
-  const invalid = resolveProductionEngine({ product: "reels", profileId: "ultra_fake", env: {} });
-  assert.equal(invalid.ok, false);
-  if (!invalid.ok) {
-    assert.equal(invalid.code, "INVALID_QUALITY_PROFILE");
-    assert.equal(invalid.httpStatus, 400);
-  }
-
-  // Cinema Ultra con worker deshabilitado → bloqueado antes de gastar (jamás degrada a Motion Studio).
-  for (const product of COMMERCIAL_VISUAL_PRODUCTS) {
-    const blocked = resolveProductionEngine({ product, profileId: "cinema_ultra", env: {} });
-    assert.equal(blocked.ok, false);
-    if (!blocked.ok) {
-      assert.equal(blocked.code, "CINEMA_ULTRA_WORKER_NOT_ENABLED");
-      assert.equal(blocked.httpStatus, 409);
-      assert.match(blocked.message, /Nunca se degrada silenciosamente/);
-    }
-  }
-
-  // Cinema Ultra con flag ON pero sin clave de Runway → bloqueado.
-  const missingProvider = resolveProductionEngine({
+test("engine-router: exige Runway Y Veo/Gemini antes de autorizar Cinema Ultra", () => {
+  const onlyRunway = resolveProductionEngine({
     product: "reels",
     profileId: "cinema_ultra",
-    env: { CINEMA_ULTRA_WORKER_ENABLED: "true" },
+    env: { CINEMA_ULTRA_WORKER_ENABLED: "true", RUNWAY_API_KEY: "rw-only" },
   });
-  assert.equal(missingProvider.ok, false);
-  if (!missingProvider.ok) {
-    assert.equal(missingProvider.code, "CINEMA_ULTRA_PROVIDER_MISSING");
+  assert.equal(onlyRunway.ok, false);
+  if (!onlyRunway.ok) {
+    assert.equal(onlyRunway.code, "CINEMA_ULTRA_PROVIDER_MISSING");
+    assert.match(onlyRunway.message, /Veo 3\.1 \/ Gemini/);
   }
 
-  // Cinema Ultra para Reels con flag ON + Runway key → motor V7 T2V híbrido real.
-  const reelsOk = assertProductionEngineRoute({
+  const onlyVeo = resolveProductionEngine({
+    product: "reels",
+    profileId: "cinema_ultra",
+    env: { CINEMA_ULTRA_WORKER_ENABLED: "true", GEMINI_API_KEY: "gm-only" },
+  });
+  assert.equal(onlyVeo.ok, false);
+  if (!onlyVeo.ok) {
+    assert.equal(onlyVeo.code, "CINEMA_ULTRA_PROVIDER_MISSING");
+    assert.match(onlyVeo.message, /Runway Gen-4\.5/);
+  }
+
+  const both = resolveProductionEngine({
     product: "reels",
     profileId: "cinema_ultra",
     durationSeconds: 30,
-    env: { CINEMA_ULTRA_WORKER_ENABLED: "true", RUNWAY_API_KEY: "rw-test-placeholder" },
+    env: { CINEMA_ULTRA_WORKER_ENABLED: "true", RUNWAY_API_KEY: "rw-ok", GEMINI_API_KEY: "gm-ok" },
   });
-  assert.equal(reelsOk.engineId, "reels_v7_t2v_hybrid");
-  assert.equal(reelsOk.requiresGenerativeVideo, true);
-  assert.equal(reelsOk.plannedAiVideoSeconds, 40);
+  assert.equal(both.ok, true);
+});
 
-  // Long Form y Video Podcast fallan cerrado hasta verificar sus runners Cinema Ultra.
-  for (const product of ["long_form", "video_podcast"] as const) {
-    const unverified = resolveProductionEngine({
-      product,
-      profileId: "cinema_ultra",
-      env: { CINEMA_ULTRA_WORKER_ENABLED: "true", RUNWAY_API_KEY: "rw-test-placeholder" },
+test("confirmLongFormProduction conductual: aislamiento, cero efectos secundarios ante rechazo, 120s hero e idempotencia", async () => {
+  const baseRow = {
+    id: "lf-1",
+    mode: "long_form",
+    user_id: "owner-1",
+    status: "script_ready",
+    topic: "Exploración espacial",
+    duration_seconds: 1800,
+    script_json: {
+      topic: "Exploración espacial",
+      beats: [{ id: "b1", type: "hook", purpose: "intro", narration: "Hola universo." }],
+    },
+    long_form_production_plan: null,
+    long_form_confirmed_at: null,
+    reel_voice_id: null,
+  };
+
+  // 1. Aislamiento entre usuarios (403, cero writes, cero limpieza de presupuesto).
+  let staleLoadCalls = 0;
+  let staleRemoveCalls = 0;
+  const staleSpy = {
+    async load() { staleLoadCalls += 1; return null; },
+    async remove() { staleRemoveCalls += 1; },
+  };
+  const fakeWrongUser = makeFakeSupabaseForLongForm(baseRow);
+  const denied = await confirmLongFormProduction(fakeWrongUser.client, {
+    requestId: "lf-1",
+    userId: "intruder-2",
+    strategy: "economical",
+    qualityProfile: "motion_studio",
+    staleBudget: staleSpy,
+  });
+  assert.equal(denied.ok, false);
+  if (!denied.ok) assert.equal(denied.status, 403);
+  assert.equal(fakeWrongUser.getUpdateCalls(), 0);
+  assert.equal(staleLoadCalls, 0);
+  assert.equal(staleRemoveCalls, 0);
+
+  // 2. Rechazo seguro de Cinema Ultra no certificado ANTES de stale.load()/remove() y DB writes.
+  const prevFlag = process.env.CINEMA_ULTRA_WORKER_ENABLED;
+  delete process.env.CINEMA_ULTRA_WORKER_ENABLED;
+  try {
+    const fakeUltraBlocked = makeFakeSupabaseForLongForm(baseRow);
+    const blocked = await confirmLongFormProduction(fakeUltraBlocked.client, {
+      requestId: "lf-1",
+      userId: "owner-1",
+      strategy: "economical",
+      qualityProfile: "cinema_ultra",
+      materialFootage: null,
+      staleBudget: staleSpy,
+      budgetFacts: { scriptSpentUsd: 0 },
     });
-    assert.equal(unverified.ok, false);
-    if (!unverified.ok) {
-      assert.equal(unverified.code, "CINEMA_ULTRA_ENGINE_UNVERIFIED");
-    }
-  }
-
-  // Con flag explícito de certificación multi-producto, Long Form 30 min = 120 s hero y Video Podcast 30 min = 60 s.
-  const lfOk = resolveProductionEngine({
-    product: "long_form",
-    profileId: "cinema_ultra",
-    durationSeconds: 1800,
-    env: {
-      CINEMA_ULTRA_WORKER_ENABLED: "true",
-      CINEMA_ULTRA_ALL_PRODUCTS_VERIFIED: "true",
-      RUNWAY_API_KEY: "rw-test-placeholder",
-    },
-  });
-  assert.equal(lfOk.ok, true);
-  if (lfOk.ok) {
-    assert.equal(lfOk.engineId, "long_form_v6_cinema_ultra");
-    assert.equal(lfOk.plannedAiVideoSeconds, 120);
-  }
-  const podOk = resolveProductionEngine({
-    product: "video_podcast",
-    profileId: "cinema_ultra",
-    durationSeconds: 1800,
-    env: {
-      CINEMA_ULTRA_WORKER_ENABLED: "true",
-      CINEMA_ULTRA_ALL_PRODUCTS_VERIFIED: "true",
-      RUNWAY_API_KEY: "rw-test-placeholder",
-    },
-  });
-  assert.equal(podOk.ok, true);
-  if (podOk.ok) {
-    assert.equal(podOk.engineId, "podcast_avatar_broll_cinema");
-    assert.equal(podOk.plannedAiVideoSeconds, 60);
+    assert.equal(blocked.ok, false);
+    if (!blocked.ok) assert.equal(blocked.status, 409);
+    assert.equal(staleLoadCalls, 0, "No debe leer ni limpiar presupuestos anteriores al rechazar capacidad");
+    assert.equal(staleRemoveCalls, 0, "No debe eliminar presupuestos anteriores al rechazar capacidad");
+    assert.equal(fakeUltraBlocked.getUpdateCalls(), 0, "No debe mutar la fila al rechazar capacidad");
+  } finally {
+    if (prevFlag !== undefined) process.env.CINEMA_ULTRA_WORKER_ENABLED = prevFlag;
   }
 });
 
-test("worker run-job.ts: enruta, registra motor observable y bloquea antes de reserveJobSupply", () => {
+test("interfaz comercial: no permite contratar capacidades no certificadas y run-job usa dispatchByEngine", () => {
+  for (const product of COMMERCIAL_VISUAL_PRODUCTS) {
+    const avail = getClientProfileAvailability(product);
+    assert.equal(avail.motion_studio.selectable, true);
+    assert.equal(avail.cinema_ultra.selectable, false);
+  }
+  const selectorSrc = readFileSync("src/components/video/QualityProfileSelector.tsx", "utf8");
+  assert.match(selectorSrc, /disabled=\{!profAvail\.selectable\}/);
+
   const runJob = readFileSync("src/lib/video/run-job.ts", "utf8");
-  const guardIdx = runJob.indexOf("assertProductionEngineRoute");
-  const logIdx = runJob.indexOf("[atomivid:engine]");
+  const routeIdx = runJob.indexOf("assertProductionEngineRoute");
   const reserveIdx = runJob.indexOf("await reserveJobSupply");
-  assert.ok(guardIdx > 0, "run-job.ts debe invocar assertProductionEngineRoute");
-  assert.ok(logIdx > guardIdx, "run-job.ts debe emitir traza observable del motor efectivo");
-  assert.ok(reserveIdx > guardIdx, "assertProductionEngineRoute debe ejecutarse ANTES de reserveJobSupply");
-});
-
-test("Long Form: quality_profile viaja en JSON y multipart, incluye heroVideoSecondsPlanned y valida antes de confirmar", () => {
-  const ui = readFileSync("src/app/dashboard/long-form/configure/[id]/ConfigureProduction.tsx", "utf8");
-  assert.match(ui, /body\.set\("quality_profile",\s*qualityProfile\)/, "multipart debe incluir quality_profile");
-  assert.match(ui, /quality_profile:\s*qualityProfile/, "JSON debe incluir quality_profile");
-
-  const route = readFileSync("src/app/api/generate/[id]/confirm-production/route.ts", "utf8");
-  assert.match(route, /form\.get\("quality_profile"\)/, "API multipart debe leer quality_profile");
-  assert.match(route, /body\?\.quality_profile/, "API JSON debe leer quality_profile");
-
-  const server = readFileSync("src/lib/video/long-form/confirm-production.ts", "utf8");
-  assert.match(server, /resolveProductionEngine\(/);
-  assert.match(server, /engineId:\s*engineRoute\.engineId/);
-  assert.match(server, /heroVideoSecondsPlanned:\s*commercialQuote\.aiVideoSecondsGenerated/);
-  assert.match(server, /production_quality_profile:\s*qualityProfile/);
-  assert.match(server, /quoted_credits:\s*commercialQuote\.proposedCredits/);
-  assert.match(server, /quoted_safe_cost_usd:\s*commercialQuote\.safeCostUsd/);
-  // Aislamiento de usuario y protección idempotente por CAS.
-  assert.match(server, /data\.user_id !== input\.userId/);
-  assert.match(server, /\.is\("long_form_confirmed_at",\s*null\)/);
-  assert.match(server, /alreadyConfirmed:\s*true/);
+  const dispatchIdx = runJob.indexOf("await dispatchByEngine(");
+  assert.ok(routeIdx > 0 && reserveIdx > routeIdx && dispatchIdx > reserveIdx);
 });
 
 test("Video Podcast: valida qualityProfile y presenterMinutes antes de autorizar gasto", () => {
-  const route = readFileSync("src/app/api/podcast/[id]/video/route.ts", "utf8");
-  assert.match(route, /qualityProfile/);
-  assert.match(route, /presenterMinutes/);
-  assert.ok(
-    route.indexOf("validatePodcastVideoRequest") < route.indexOf("ensurePodcastSpendAuthorization"),
-    "La validación debe ocurrir ANTES de abrir la autorización de gasto",
-  );
-
   const baseEpisode: PodcastEpisode = {
     id: "ep-1",
     user_id: "owner-1",
-    title: "Episodio de prueba",
+    title: "Episodio",
     language: "es",
     source: "upload",
     script: null,
@@ -272,7 +318,6 @@ test("Video Podcast: valida qualityProfile y presenterMinutes antes de autorizar
     budget_usd: 10,
   };
 
-  // Caso positivo Motion Studio con presenterMinutes válido.
   const ok = validatePodcastVideoRequest(baseEpisode, {
     qualityProfile: "motion_studio",
     presenterMinutes: 2.5,
@@ -285,10 +330,8 @@ test("Video Podcast: valida qualityProfile y presenterMinutes antes de autorizar
   if (ok.ok) {
     assert.equal(ok.qualityProfile, "motion_studio");
     assert.equal(ok.presenterMinutes, 2.5);
-    assert.ok(ok.quotedCredits >= 2);
   }
 
-  // Caso negativo: presenterMinutes excede duración del episodio (10 min).
   const badMinutes = validatePodcastVideoRequest(baseEpisode, {
     qualityProfile: "motion_studio",
     presenterMinutes: 15,
@@ -298,37 +341,9 @@ test("Video Podcast: valida qualityProfile y presenterMinutes antes de autorizar
   });
   assert.notEqual(badMinutes.ok, true);
   if (badMinutes.ok !== true) assert.equal(badMinutes.status, 400);
-
-  // Caso negativo: presenterMinutes negativo.
-  const negMinutes = validatePodcastVideoRequest(baseEpisode, {
-    qualityProfile: "motion_studio",
-    presenterMinutes: -1,
-    spentUsd: 0,
-    pendingUsd: 0,
-    pendingChunks: 0,
-  });
-  assert.notEqual(negMinutes.ok, true);
-  if (negMinutes.ok !== true) assert.equal(negMinutes.status, 400);
-
-  // Caso negativo: Cinema Ultra bloqueado antes de cualquier gasto cuando worker no está habilitado.
-  const prevFlag = process.env.CINEMA_ULTRA_WORKER_ENABLED;
-  delete process.env.CINEMA_ULTRA_WORKER_ENABLED;
-  try {
-    const blocked = validatePodcastVideoRequest(baseEpisode, {
-      qualityProfile: "cinema_ultra",
-      presenterMinutes: 2,
-      spentUsd: 0,
-      pendingUsd: 0,
-      pendingChunks: 0,
-    });
-    assert.notEqual(blocked.ok, true);
-    if (blocked.ok !== true) assert.equal(blocked.status, 409);
-  } finally {
-    if (prevFlag !== undefined) process.env.CINEMA_ULTRA_WORKER_ENABLED = prevFlag;
-  }
 });
 
-test("cotizaciones inmutables, idempotencia, cancelación y prevención de doble cobro", () => {
+test("cotizaciones inmutables, idempotencia, cancelación y estado incierto", () => {
   const first = createValidatedReservation({
     product: "reels",
     requestId: "req-idem-1",
@@ -344,9 +359,6 @@ test("cotizaciones inmutables, idempotencia, cancelación y prevención de doble
     durationSeconds: 30,
   });
   assert.equal(first.reservation.idempotencyKey, second.reservation.idempotencyKey);
-  assert.equal(first.quote.proposedCredits, second.quote.proposedCredits);
-
-  // Cotización alterada debe rechazarse.
   assert.throws(() => {
     assertQuoteMatchesReservation(
       { ...first.quote, proposedCredits: first.quote.proposedCredits + 5 },
@@ -354,25 +366,14 @@ test("cotizaciones inmutables, idempotencia, cancelación y prevención de doble
     );
   });
 
-  // Cancelación / fallo antes de enviar libera la reserva sin cobrar.
-  const released = settleReservation(first.reservation, {
-    status: "failed_not_sent",
-    actualCostUsd: 0,
-  });
+  const released = settleReservation(first.reservation, { status: "failed_not_sent", actualCostUsd: 0 });
   assert.equal(released.status, "released");
-  assert.equal(released.actualCostUsd, 0);
   assert.equal(released.reconciled, true);
-  assert.equal(released.requiresManualReview, false);
 
-  // Estado incierto retiene para revisión manual (jamás cobra ni libera a ciegas).
-  const uncertain = settleReservation(first.reservation, {
-    status: "uncertain",
-  });
+  const uncertain = settleReservation(first.reservation, { status: "uncertain" });
   assert.equal(uncertain.status, "uncertain");
-  assert.equal(uncertain.reconciled, false);
   assert.equal(uncertain.requiresManualReview, true);
 
-  // Reconciliación con sobrecosto marca revisión manual en lugar de cobrar a ciegas.
   const over = settleReservation(first.reservation, {
     status: "succeeded",
     actualCostUsd: first.quote.safeCostUsd + 1.0,

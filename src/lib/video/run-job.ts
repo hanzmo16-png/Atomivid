@@ -233,14 +233,16 @@ async function runRenderJobWithSupply(requestId: string, expectedAttempt?: numbe
     // Cinema Ultra anti-downgrade & engine capability guard: checked BEFORE reserveJobSupply so no supply or spend is reserved when unverified/disabled.
     const requestedProfile = (row as { production_quality_profile?: string }).production_quality_profile
       ?? (mode === "long_form" ? (longFormPlan as { qualityProfile?: string } | null)?.qualityProfile : undefined);
-    const { assertProductionEngineRoute } = await import("./engine-router");
+    const { assertProductionEngineRoute, dispatchByEngine } = await import("./engine-router");
     const routeProduct = mode === "long_form" ? "long_form" : "reels";
-    if (mode === "visual" || mode === "long_form") {
-      const engineRoute = assertProductionEngineRoute({
-        product: routeProduct,
-        profileId: requestedProfile,
-        durationSeconds: row.duration_seconds ?? undefined,
-      });
+    const engineRoute = mode === "visual" || mode === "long_form"
+      ? assertProductionEngineRoute({
+          product: routeProduct,
+          profileId: requestedProfile,
+          durationSeconds: row.duration_seconds ?? undefined,
+        })
+      : null;
+    if (engineRoute) {
       console.info(
         `[atomivid:engine] product=${engineRoute.product} profile=${engineRoute.profileId} engine=${engineRoute.engineId} aiVideoSec=${engineRoute.plannedAiVideoSeconds}`,
       );
@@ -285,59 +287,62 @@ async function runRenderJobWithSupply(requestId: string, expectedAttempt?: numbe
             existingProviderVideoJobId: row.avatar_provider_video_job_id,
             onProgress,
           })
-        : mode === "long_form"
-          ? await generateLongFormVideoFromScript({
-              supabase: service,
-              requestId,
-              artifactPrefix: `${requestId}/attempt-${row.render_attempts}`,
-              topic: (row.script_json as unknown as { topic: string; beats: LongFormScriptBeatInput[] }).topic,
-              beats: (row.script_json as unknown as { topic: string; beats: LongFormScriptBeatInput[] }).beats,
-              language: row.language ?? undefined,
-              plan: longFormPlan as ProductionPlan,
-              onProgress: onLongFormProgress,
-              runtime: { attempt: row.render_attempts, requestedDurationSeconds: row.duration_seconds,
-                ...((row.script_json as { styleMode?: string } | null)?.styleMode === "entertainment" ? { entertainmentMode: true } : {}),
-                ...(row.reel_voice_id ? { voiceId: row.reel_voice_id } : {}),
-                ...(recraft ? { recraftStyle: {
-                  styleId: recraft.styleId,
-                  // A documentary may reach its first AI image hours after start: references stay signed for 6 h.
-                  referenceImageUrls: recraft.styleId ? [] : await signReferenceUrls(service, recraft.style.referencePaths, 6 * 3600),
-                  match: recraft.style.match, styleNote: recraft.style.styleNote,
-                  onStyleId: (styleId: string) => persistReelStyleId(service, requestId, styleId),
+        : await dispatchByEngine(engineRoute!, {
+            longFormMotionStudio: async () =>
+              generateLongFormVideoFromScript({
+                supabase: service,
+                requestId,
+                artifactPrefix: `${requestId}/attempt-${row.render_attempts}`,
+                topic: (row.script_json as unknown as { topic: string; beats: LongFormScriptBeatInput[] }).topic,
+                beats: (row.script_json as unknown as { topic: string; beats: LongFormScriptBeatInput[] }).beats,
+                language: row.language ?? undefined,
+                plan: longFormPlan as ProductionPlan,
+                onProgress: onLongFormProgress,
+                runtime: { attempt: row.render_attempts, requestedDurationSeconds: row.duration_seconds,
+                  ...((row.script_json as { styleMode?: string } | null)?.styleMode === "entertainment" ? { entertainmentMode: true } : {}),
+                  ...(row.reel_voice_id ? { voiceId: row.reel_voice_id } : {}),
+                  ...(recraft ? { recraftStyle: {
+                    styleId: recraft.styleId,
+                    // A documentary may reach its first AI image hours after start: references stay signed for 6 h.
+                    referenceImageUrls: recraft.styleId ? [] : await signReferenceUrls(service, recraft.style.referencePaths, 6 * 3600),
+                    match: recraft.style.match, styleNote: recraft.style.styleNote,
+                    onStyleId: (styleId: string) => persistReelStyleId(service, requestId, styleId),
+                    onMissingStyleId: recraft.style.onMissingStyleId,
+                    styleMissing: recraft.styleId ? false : await loadStyleMissing(service, requestId),
+                    onStyleMissing: (providerJobId: string | undefined) => persistStyleMissing(service, requestId, providerJobId),
+                  } } : {}),
+                  ...(flux ? { fluxImages: true } : {}) },
+              }),
+            reelsMotionStudio: async () =>
+              generateVideoFromScript({
+                supabase: service,
+                requestId,
+                artifactPrefix: `${requestId}/attempt-${row.render_attempts}`,
+                script: row.script_json as GeneratedScript,
+                style: row.style ?? undefined,
+                topic: row.topic ?? undefined,
+                language: row.language ?? undefined,
+                voiceId: row.reel_voice_id ?? undefined,
+                ...(recraft ? { recraft: {
+                  mode: recraft.style.mode,
+                  styleId: recraft.style.mode === "standard" ? null : recraft.styleId,
+                  referenceImageUrls: recraft.style.mode === "standard" || recraft.styleId ? [] : await signReferenceUrls(service, recraft.style.referencePaths),
+                  match: recraft.style.mode === "standard" ? null : recraft.style.match,
+                  styleNote: recraft.style.styleNote,
                   onMissingStyleId: recraft.style.onMissingStyleId,
-                  styleMissing: recraft.styleId ? false : await loadStyleMissing(service, requestId),
-                  onStyleMissing: (providerJobId: string | undefined) => persistStyleMissing(service, requestId, providerJobId),
+                  allowQcRegen: recraft.style.mode !== "standard",
+                  ...(recraft.style.mode === "standard" ? {} : { onStyleId: (styleId: string) => persistReelStyleId(service, requestId, styleId) }),
                 } } : {}),
-                ...(flux ? { fluxImages: true } : {}) },
-            })
-          : await generateVideoFromScript({
-              supabase: service,
-              requestId,
-              artifactPrefix: `${requestId}/attempt-${row.render_attempts}`,
-              script: row.script_json as GeneratedScript,
-              style: row.style ?? undefined,
-              topic: row.topic ?? undefined,
-              language: row.language ?? undefined,
-              voiceId: row.reel_voice_id ?? undefined,
-              ...(recraft ? { recraft: {
-                mode: recraft.style.mode,
-                styleId: recraft.style.mode === "standard" ? null : recraft.styleId,
-                referenceImageUrls: recraft.style.mode === "standard" || recraft.styleId ? [] : await signReferenceUrls(service, recraft.style.referencePaths),
-                match: recraft.style.mode === "standard" ? null : recraft.style.match,
-                styleNote: recraft.style.styleNote,
-                onMissingStyleId: recraft.style.onMissingStyleId,
-                allowQcRegen: recraft.style.mode !== "standard",
-                ...(recraft.style.mode === "standard" ? {} : { onStyleId: (styleId: string) => persistReelStyleId(service, requestId, styleId) }),
-              } } : {}),
-              ...(flux ? { flux: {} } : {}),
-              targetDurationSeconds: row.duration_seconds ?? undefined,
-              // END GAME C: a cancelled (or replaced) attempt sends no new paid call, even inside one stage.
-              beforeNewPaidCall: assertActive,
-              onProgress,
-              directorRender,
-              // Anexo C1: the approved ceiling exists only in THIS attempt's image envelope (reserved by the server).
-              ...(ownerTest ? { directorMaterialBudgetUsd: () => directorMaterialBudgetUsd(service, requestId, row.render_attempts) } : {}),
-            });
+                ...(flux ? { flux: {} } : {}),
+                targetDurationSeconds: row.duration_seconds ?? undefined,
+                // END GAME C: a cancelled (or replaced) attempt sends no new paid call, even inside one stage.
+                beforeNewPaidCall: assertActive,
+                onProgress,
+                directorRender,
+                // Anexo C1: the approved ceiling exists only in THIS attempt's image envelope (reserved by the server).
+                ...(ownerTest ? { directorMaterialBudgetUsd: () => directorMaterialBudgetUsd(service, requestId, row.render_attempts) } : {}),
+              }),
+          });
 
     const completed = await update({
       supply_wait_started_at: null, supply_not_before: null,

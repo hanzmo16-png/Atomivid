@@ -165,6 +165,16 @@ export async function confirmLongFormProduction(
     return { ok: false, status: 409, error: "Este documental ya tiene fijada la voz de su primera confirmación; elige esa misma voz o deja la predeterminada (se usará la ya fijada). No se confirmó ni se cobró nada." };
   }
 
+  // Engine capability gate runs BEFORE any material lookup, budget check, visual gate, or stale budget cleanup.
+  const preRoute = resolveProductionEngine({
+    product: "long_form",
+    profileId: qualityProfile,
+    durationSeconds: data.duration_seconds ?? 1800,
+  });
+  if (!preRoute.ok) {
+    return { ok: false, status: preRoute.httpStatus, error: preRoute.message };
+  }
+
   const beats = data.script_json.beats.map((b) => ({
     id: b.id,
     type: b.type,
