@@ -1,15 +1,16 @@
 {
   "version": "supabase-usage-snapshot/1",
-  "source": "Owner dashboard capture (Hans), 2026-12-27; verified real billing cycle metrics",
+  "source": "Owner dashboard capture (Hans), 2026-12-30 08:23 America/Cancun; verified real billing cycle metrics",
   "organization": "jgdorjmzcbalyxhrgbvi",
   "plan": "pro",
   "projects": 2,
   "cycleStart": "2026-12-27T00:00:00Z",
   "cycleEnd": "2027-01-27T00:00:00Z",
-  "capturedAt": "2026-12-27T22:05:00Z",
-  "egress": { "usedGb": 12.096, "quotaGb": 250 },
-  "cachedEgress": { "usedGb": 0.001, "quotaGb": 250 },
-  "storage": { "usedGb": 28.006, "quotaGb": 100 },
+  "capturedAt": "2026-12-30T13:23:00Z",
+  "egress": { "usedGb": 12.526, "quotaGb": 250 },
+  "cachedEgress": { "usedGb": 0.710, "quotaGb": 250 },
+  "storage": { "usedGb": 32.286, "quotaGb": 100 },
+  "logIngestion": { "usedGb": 0.082, "quotaGb": 20 },
   "spendCap": "disabled",
-  "note": "Point-in-time snapshot of the whole organization, not live telemetry and not authorization for overage. Additional budget USD 0."
+  "note": "Point-in-time manual snapshot of the whole organization (2026-12-30 08:23 America/Cancun), not live telemetry and not authorization for overage."
 }
