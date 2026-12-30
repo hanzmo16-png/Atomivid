@@ -241,7 +241,7 @@ async function main() {
 
     // 2. Narración ElevenLabs Brian (cacheada por chunk)
     t0 = Date.now();
-    const voice = realVoiceProviderFor("elevenlabs", BRIAN_VOICE_ID);
+    const voice = realVoiceProviderFor(BRIAN_VOICE_ID);
     const audioFiles: string[] = [];
     const chapterTimestamps: Array<{ title: string; startSec: number }> = [];
     const srtSegments: Array<{ start: number; end: number; text: string }> = [];
