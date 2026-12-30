@@ -289,7 +289,7 @@ async function runRenderJobWithSupply(requestId: string, expectedAttempt?: numbe
           })
         : await dispatchByEngine(engineRoute!, {
             longFormMotionStudio: async () =>
-              generateLongFormVideoFromScript({
+              await generateLongFormVideoFromScript({
                 supabase: service,
                 requestId,
                 artifactPrefix: `${requestId}/attempt-${row.render_attempts}`,
@@ -313,8 +313,8 @@ async function runRenderJobWithSupply(requestId: string, expectedAttempt?: numbe
                   } } : {}),
                   ...(flux ? { fluxImages: true } : {}) },
               }),
-            reelsMotionStudio: async () =>
-              generateVideoFromScript({
+            reelsMotionStudio: async () => {
+              return await generateVideoFromScript({
                 supabase: service,
                 requestId,
                 artifactPrefix: `${requestId}/attempt-${row.render_attempts}`,
@@ -341,7 +341,8 @@ async function runRenderJobWithSupply(requestId: string, expectedAttempt?: numbe
                 directorRender,
                 // Anexo C1: the approved ceiling exists only in THIS attempt's image envelope (reserved by the server).
                 ...(ownerTest ? { directorMaterialBudgetUsd: () => directorMaterialBudgetUsd(service, requestId, row.render_attempts) } : {}),
-              }),
+              });
+            },
           });
 
     const completed = await update({
