@@ -13,6 +13,13 @@
  * 3. Después del render: duración medida del MP4 contra la compuesta.
  */
 import { countWords, evaluateNarrationDuration, LONG_FORM_DURATION_HARD_TOLERANCE } from "./duration-budget";
+export {
+  buildDurationTargetSpec,
+  canAffordEditorialExpansion,
+  evaluateStrictNarrationDuration,
+  type DurationEvaluationResult,
+  type DurationTargetSpec,
+} from "./duration-target-guard";
 
 /** Por debajo de esta fracción de lo pedido (75 %, el −25 % duro del guion) no se produce ni se entrega. */
 export const LONG_FORM_MIN_DURATION_RATIO = 1 - LONG_FORM_DURATION_HARD_TOLERANCE;

@@ -28,6 +28,11 @@ import { realVoiceProviderFor } from "../src/lib/providers/voice/real";
 import { curatedLibraryMusicProvider } from "../src/lib/providers/music/real";
 import { splitNarrationIntoSafeChunks } from "../src/lib/video/long-form/timeline";
 import { masterAudioLoudness } from "../src/lib/video/audio-master";
+import {
+  buildDurationTargetSpec,
+  canAffordEditorialExpansion,
+  evaluateStrictNarrationDuration,
+} from "../src/lib/video/long-form/duration-target-guard";
 import type { WordTiming } from "../src/lib/providers/types";
 
 const run = promisify(execFile);
@@ -410,6 +415,29 @@ async function main() {
     timings.voiceSec = Math.round((Date.now() - t0) / 1000);
     console.log(`Voice ready: ${totalDurationSec.toFixed(1)}s (${(totalDurationSec / 60).toFixed(2)} min), $${ledger.voiceUsd.toFixed(4)}`);
 
+    // Control B + C: duración real medida con ffprobe + presupuesto disponible para ampliación editorial
+    const voiceGate = evaluateStrictNarrationDuration({
+      measuredSeconds: totalDurationSec,
+      totalWords,
+      spec: buildDurationTargetSpec(25, 30),
+    });
+    const expansionBudget = voiceGate.status === "too_short"
+      ? canAffordEditorialExpansion({
+          additionalWords: voiceGate.recommendedAdditionalWords,
+          remainingBudgetUsd: Math.max(0, HARD_CAP_USD - ledger.totalUsd),
+          elevenUsdPer1kChars: ELEVENLABS_USD_PER_1K,
+        })
+      : { allowed: true, estimatedUsd: 0, reason: "Duración dentro de tolerancia." };
+    note("extraterrestres_duration_gate", {
+      stage: "after_voice",
+      measuredSec: +totalDurationSec.toFixed(1),
+      measuredMin: +(totalDurationSec / 60).toFixed(2),
+      observedWpm: voiceGate.observedWordsPerMinute,
+      status: voiceGate.status,
+      recommendedAdditionalWords: voiceGate.recommendedAdditionalWords,
+      expansionBudget,
+    });
+
     // 3. Video generativo hero (Veo 3.1 Fast en 4/6/8 s + Runway Gen-4.5 en 10 s)
     t0 = Date.now();
     const heroClips: Array<{ localPath: string; model: string; billedSec: number }> = [];
@@ -575,12 +603,32 @@ async function main() {
     ]);
     const probe = JSON.parse(probeOut);
 
+    const finalDurationSec = await ffprobeDuration(finalMp4);
+    const durationSpec = buildDurationTargetSpec(25, 30); // 24:30–25:30 exacto
+    const durationGate = evaluateStrictNarrationDuration({
+      measuredSeconds: finalDurationSec,
+      totalWords,
+      spec: durationSpec,
+    });
+
+    // Hoja de contacto real 4x3 (12 muestras repartidas a lo largo de todo el documental)
+    const contactSheetLocal = path.join(OUT_DIR, "contact-sheet.jpg");
+    const sampleInterval = Math.max(10, finalDurationSec / 12);
+    await run("ffmpeg", [
+      "-y", "-i", finalMp4,
+      "-vf", `fps=1/${sampleInterval.toFixed(2)},scale=480:270,tile=4x3:margin=6:padding=4:color=black`,
+      "-frames:v", "1", "-q:v", "3",
+      contactSheetLocal,
+    ]).catch(() => undefined);
+    const contactSheetKey = `${PREFIX}/contact-sheet.jpg`;
+    const contactBuf = await fs.readFile(contactSheetLocal).catch(() => null);
+    if (contactBuf) {
+      await storageWrite(supabase, contactSheetKey, contactBuf, "image/jpeg");
+    }
+
     const mp4Key = `${PREFIX}/final/extraterrestres-cinema-ultra.mp4`;
     const mp4Buf = await fs.readFile(finalMp4);
     await storageWrite(supabase, mp4Key, mp4Buf, "video/mp4");
-    const { data: signedMp4 } = await supabase.storage.from(BUCKET).createSignedUrl(mp4Key, 7 * 86400);
-    const { data: signedSrt } = await supabase.storage.from(BUCKET).createSignedUrl(`${PREFIX}/subtitles.srt`, 7 * 86400);
-    const { data: signedThumb } = await supabase.storage.from(BUCKET).createSignedUrl(thumbKey, 7 * 86400);
 
     const ytPackage = {
       channel: CHANNEL,
@@ -607,18 +655,19 @@ async function main() {
       withinCap: ledger.totalUsd <= HARD_CAP_USD,
       bytes: stat.size,
       sizeMiB: +(stat.size / 1048576).toFixed(2),
-      durationSeconds: +totalDurationSec.toFixed(2),
-      durationMinutes: +(totalDurationSec / 60).toFixed(2),
-      withinDurationTolerance: totalDurationSec >= 24.5 * 60 && totalDurationSec <= 25.5 * 60,
+      durationSeconds: +finalDurationSec.toFixed(2),
+      durationMinutes: +(finalDurationSec / 60).toFixed(2),
+      withinDurationTolerance: durationGate.status === "within_tolerance",
+      durationGate,
       heroClips: heroClips.length,
       heroBilledSeconds: totalHeroSec,
       imagesCount: localImages.length,
       loudness,
       probe,
       storagePath: mp4Key,
-      signedUrl7d: signedMp4?.signedUrl ?? null,
-      srtSignedUrl7d: signedSrt?.signedUrl ?? null,
-      thumbnailSignedUrl7d: signedThumb?.signedUrl ?? null,
+      srtStoragePath: `${PREFIX}/subtitles.srt`,
+      thumbnailStoragePath: thumbKey,
+      contactSheetStoragePath: contactBuf ? contactSheetKey : null,
       youtubePackage: ytPackage,
     };
 
@@ -627,16 +676,23 @@ async function main() {
     await storageWrite(supabase, `${PREFIX}/audit-report.json`, JSON.stringify(report, null, 2), "application/json");
 
     note("extraterrestres_report", {
-      ok: true,
+      ok: durationGate.status === "within_tolerance",
       durationMin: report.durationMinutes,
+      durationStatus: durationGate.status,
+      recommendedAdditionalWords: durationGate.recommendedAdditionalWords,
       sizeMiB: report.sizeMiB,
       totalUsd: ledger.totalUsd,
       hardCapUsd: HARD_CAP_USD,
       lufs: loudness.integratedLufs,
       truePeak: loudness.truePeakDbtp,
       storagePath: mp4Key,
+      contactSheetStoragePath: contactBuf ? contactSheetKey : null,
       elapsedMin: +(report.totalElapsedSec / 60).toFixed(2),
     });
+
+    if (durationGate.status !== "within_tolerance" && process.env.ALLOW_SHORT_ARCHIVE !== "true") {
+      throw new Error(`DURATION_OUT_OF_TOLERANCE: ${report.durationMinutes} min (${durationGate.status}); faltan ~${durationGate.recommendedAdditionalWords} palabras para 24:30–25:30.`);
+    }
   } finally {
     await fs.rm(tmp, { recursive: true, force: true }).catch(() => undefined);
   }
