@@ -96,15 +96,13 @@ async function main() {
     throw new Error("ROW_OWNERSHIP_CONFLICT");
   }
 
-  // 3. Cargar metadatos existentes (preferir v2 si el MP4 es v2, sin regenerar nada)
+  // 3. Cargar metadatos existentes (SIN fallback silencioso de V2 a V1)
   const isV2 = cfg.mp4Path.includes("-v2.mp4");
-  const { data: repV2Blob } = isV2
-    ? await supabase.storage.from(BUCKET).download(`${cfg.prefix}/audit-report-v2.json`)
-    : { data: null };
-  const { data: repV1Blob } = !repV2Blob
-    ? await supabase.storage.from(BUCKET).download(`${cfg.prefix}/audit-report.json`)
-    : { data: null };
-  const repBlob = repV2Blob ?? repV1Blob;
+  const reportKey = isV2 ? `${cfg.prefix}/audit-report-v2.json` : `${cfg.prefix}/audit-report.json`;
+  const { data: repBlob, error: repErr } = await supabase.storage.from(BUCKET).download(reportKey);
+  if (isV2 && (!repBlob || repErr)) {
+    throw new Error(`MISSING_V2_METADATA: ${reportKey} no existe (${repErr?.message ?? "empty"}); se prohíbe fallback silencioso a V1.`);
+  }
   const rep = repBlob ? (JSON.parse(await repBlob.text()) as AuditReport) : null;
 
   const { data: scriptV2Blob } = isV2
@@ -114,7 +112,14 @@ async function main() {
     ? await supabase.storage.from(BUCKET).download(`${cfg.prefix}/script.json`)
     : { data: null };
   const scriptBlob = scriptV2Blob ?? scriptV1Blob;
-  const script = scriptBlob ? (JSON.parse(await scriptBlob.text()) as ScriptFile) : null;
+  const script = scriptBlob ? (JSON.parse(await scriptBlob.text()) as ScriptFile & {
+    channel?: string;
+    titles?: string[];
+    description?: string;
+    tags?: string[];
+    sources?: string[];
+    nextEpisodeTeaser?: string;
+  }) : null;
 
   const durationSec = Math.round(rep?.durationSeconds || cfg.fallbackDurationSec);
   const title = script?.topic || cfg.fallbackTitle;
@@ -124,28 +129,50 @@ async function main() {
   const ytDst = youtubeMetadataPath(cfg.requestId);
   const stateDst = outputStateObjectPath(cfg.requestId);
 
-  const { data: srtV2Blob } = isV2
-    ? await supabase.storage.from(BUCKET).download(`${cfg.prefix}/subtitles-v2.srt`)
-    : { data: null };
-  const { data: srtV1Blob, error: srtErr } = !srtV2Blob
-    ? await supabase.storage.from(BUCKET).download(`${cfg.prefix}/subtitles.srt`)
-    : { data: null, error: null };
-  const srtBlob = srtV2Blob ?? srtV1Blob;
-  if (!srtBlob) throw new Error(`SRT download failed: ${srtErr?.message ?? "empty"}`);
+  const srtSrc = isV2 ? `${cfg.prefix}/subtitles-v2.srt` : `${cfg.prefix}/subtitles.srt`;
+  const { data: srtBlob, error: srtErr } = await supabase.storage.from(BUCKET).download(srtSrc);
+  if (!srtBlob) {
+    throw new Error(`MISSING_SRT (${srtSrc}): ${srtErr?.message ?? "empty"}; se prohíbe fallback silencioso.`);
+  }
   const { error: srtUpErr } = await supabase.storage.from(BUCKET).upload(srtDst, await srtBlob.arrayBuffer(), {
     contentType: "text/plain; charset=utf-8",
     upsert: true,
   });
   if (srtUpErr) throw new Error(`SRT copy failed: ${srtUpErr.message}`);
 
-  if (rep?.youtubePackage) {
-    const { error: ytUpErr } = await supabase.storage.from(BUCKET).upload(
-      ytDst,
-      Buffer.from(JSON.stringify(rep.youtubePackage, null, 2)),
-      { contentType: "application/json; charset=utf-8", upsert: true },
-    );
-    if (ytUpErr) throw new Error(`YT package copy failed: ${ytUpErr.message}`);
+  // Paquete YouTube V2: usar el del reporte V2 o reconstruirlo explícitamente desde script-v2/script
+  let ytPackage: unknown = rep?.youtubePackage ?? null;
+  let ytSource = rep?.youtubePackage ? (isV2 ? "audit-report-v2" : "audit-report-v1") : "missing";
+  if (!ytPackage && script?.chapters?.length) {
+    const totalWords = script.chapters.reduce((a, c) => a + (c.narration ?? "").split(/\s+/).filter(Boolean).length, 0) || 1;
+    let cursorSec = 0;
+    const chapters = script.chapters.map((c) => {
+      const ts = `${String(Math.floor(cursorSec / 60)).padStart(2, "0")}:${String(Math.floor(cursorSec % 60)).padStart(2, "0")}`;
+      const w = (c.narration ?? "").split(/\s+/).filter(Boolean).length;
+      cursorSec += (w / totalWords) * durationSec;
+      return { title: c.title, timestamp: ts };
+    });
+    ytPackage = {
+      channel: script.channel ?? "Crónicas y Misterios del Universo",
+      titles: script.titles ?? [title],
+      description: script.description ?? title,
+      chapters,
+      tags: script.tags ?? [],
+      sources: script.sources ?? [],
+      nextEpisodeTeaser: script.nextEpisodeTeaser ?? null,
+      metadataSource: scriptV2Blob ? "reconstructed-from-script-v2" : "reconstructed-from-script",
+    };
+    ytSource = scriptV2Blob ? "reconstructed-from-script-v2" : "reconstructed-from-script";
   }
+  if (!ytPackage) {
+    throw new Error("MISSING_YOUTUBE_PACKAGE: no existe youtubePackage en el reporte ni capítulos en el guion.");
+  }
+  const { error: ytUpErr } = await supabase.storage.from(BUCKET).upload(
+    ytDst,
+    Buffer.from(JSON.stringify(ytPackage, null, 2)),
+    { contentType: "application/json; charset=utf-8", upsert: true },
+  );
+  if (ytUpErr) throw new Error(`YT package copy failed: ${ytUpErr.message}`);
 
   const outState = {
     status: "UPLOADED",
@@ -160,6 +187,10 @@ async function main() {
       audioCodec: "aac",
     },
     profile: "cinema-ultra",
+    version: isV2 ? "v2" : "v1",
+    metadataReportKey: reportKey,
+    srtSourceKey: srtSrc,
+    youtubePackageSource: ytSource,
   };
   const { error: stUpErr } = await supabase.storage.from(BUCKET).upload(
     stateDst,
@@ -209,7 +240,7 @@ async function main() {
   const access = {
     mp4: await checkObj(cfg.mp4Path),
     srt: await checkObj(srtDst),
-    yt: rep?.youtubePackage ? await checkObj(ytDst) : { ok: false, status: 0 },
+    yt: await checkObj(ytDst),
     state: await checkObj(stateDst),
   };
 
@@ -217,9 +248,16 @@ async function main() {
     target: targetKey,
     requestId: cfg.requestId,
     durationSeconds: durationSec,
+    reportKey,
+    srtSrc,
+    ytSource,
     appUrl: `https://atomicvid.app/dashboard/videos/${cfg.requestId}`,
     access,
   });
+
+  if (!access.mp4.ok || !access.srt.ok || !access.yt.ok || !access.state.ok) {
+    throw new Error(`DELIVERY_ACCESS_INCOMPLETE: ${JSON.stringify(access)}`);
+  }
 }
 
 main().catch((err) => {
