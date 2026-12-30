@@ -293,7 +293,10 @@ async function fetchUniquePexelsClips(queries: string[], targetCount: number, tm
   return downloaded;
 }
 
-async function fetchArcMusicTracks(tmpDir: string): Promise<Array<{ id: string; localPath: string }>> {
+async function fetchArcMusicTracks(
+  sb: ReturnType<typeof createServiceClient>,
+  tmpDir: string,
+): Promise<Array<{ id: string; localPath: string }>> {
   const desiredIds = [
     "elevenlabs-cinematic-1",
     "elevenlabs-tension-1",
@@ -305,7 +308,7 @@ async function fetchArcMusicTracks(tmpDir: string): Promise<Array<{ id: string; 
     const entry = MUSIC_MANIFEST.find((t) => t.id === id);
     if (!entry) continue;
     try {
-      const signed = await signMusicLibraryUrl(entry.storagePath, 600);
+      const signed = await signMusicLibraryUrl(sb, entry.storagePath);
       const res = await fetch(signed, { signal: AbortSignal.timeout(30_000) });
       if (!res.ok) continue;
       const buf = Buffer.from(await res.arrayBuffer());
@@ -313,8 +316,9 @@ async function fetchArcMusicTracks(tmpDir: string): Promise<Array<{ id: string; 
       const localPath = path.join(tmpDir, `music-${id}${ext}`);
       await fs.writeFile(localPath, buf);
       tracks.push({ id, localPath });
-    } catch {
-      // intentar siguiente pista
+      console.log(`[v2] Music track loaded: ${id}`);
+    } catch (err) {
+      console.warn(`[v2] Music track failed (${id}):`, err instanceof Error ? err.message : String(err));
     }
   }
   return tracks;
@@ -536,7 +540,7 @@ async function main() {
     await run("ffmpeg", ["-y", "-f", "concat", "-safe", "0", "-i", concatList, "-c", "copy", silentMp4]);
 
     // 6. Música cinematográfica multi-pista (4 pistas distintas con acrossfade) + audio nativo Veo + ducking
-    const arcTracks = await fetchArcMusicTracks(tmp);
+    const arcTracks = await fetchArcMusicTracks(sb, tmp);
     const musicBedWav = path.join(tmp, "music-bed.wav");
     if (arcTracks.length >= 2) {
       const segDur = totalDurationSec / arcTracks.length + 4;
