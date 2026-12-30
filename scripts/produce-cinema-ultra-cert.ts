@@ -501,6 +501,8 @@ async function main() {
 }
 
 main().catch((err) => {
+  const msg = err instanceof Error ? err.message : String(err);
+  console.log(`::error title=cinema_ultra_lf_error::${msg.replace(/[\r\n]+/g, " ").slice(0, 1500)}`);
   console.error("[cinema-ultra-lf] FAILED:", err);
   process.exit(1);
 });

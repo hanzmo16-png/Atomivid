@@ -533,7 +533,15 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: chmod +x node_modules/@ffprobe-installer/linux-x64/ffprobe
       - name: Produce YouTube Long Form CINEMA ULTRA A (cap USD 32.04)
-        run: npx tsx scripts/produce-cinema-ultra-cert.ts
+        run: |
+          set +e
+          npx tsx scripts/produce-cinema-ultra-cert.ts 2>&1 | tee /tmp/cu-a.log
+          RC=${PIPESTATUS[0]}
+          if [ "$RC" -ne 0 ]; then
+            MSG=$(tail -n 18 /tmp/cu-a.log | tr '\r\n' ' ' | cut -c1-1500)
+            echo "::error title=cu_a_failure::$MSG"
+          fi
+          exit "$RC"
         env:
           CINEMA_ULTRA_EXECUTE: "true"
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
