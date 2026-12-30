@@ -31,6 +31,7 @@ import { curatedLibraryMusicProvider } from "../src/lib/providers/music/real";
 import { splitNarrationIntoSafeChunks } from "../src/lib/video/long-form/timeline";
 import { buildCinemaUltraShotPlan } from "../src/lib/video/cinema-ultra-executor";
 import { masterAudioLoudness, measureLoudness } from "../src/lib/video/audio-master";
+import { buildDurationTargetSpec, evaluateStrictNarrationDuration } from "../src/lib/video/long-form/duration-target-guard";
 import type { WordTiming } from "../src/lib/providers/types";
 
 const run = promisify(execFile);
@@ -456,12 +457,16 @@ async function main() {
     ]);
     const probe = JSON.parse(probeOut);
 
+    const finalDurationSec = await ffprobeDuration(finalMp4);
+    const durationGate = evaluateStrictNarrationDuration({
+      measuredSeconds: finalDurationSec,
+      totalWords,
+      spec: buildDurationTargetSpec(30, 60),
+    });
+
     const mp4Key = `${PREFIX}/final/youtube-long-form-cinema-ultra.mp4`;
     const mp4Buf = await fs.readFile(finalMp4);
     await storageWrite(supabase, mp4Key, mp4Buf, "video/mp4");
-    const { data: signedMp4 } = await supabase.storage.from(BUCKET).createSignedUrl(mp4Key, 7 * 86400);
-    const { data: signedSrt } = await supabase.storage.from(BUCKET).createSignedUrl(`${PREFIX}/subtitles.srt`, 7 * 86400);
-    const { data: signedThumb } = await supabase.storage.from(BUCKET).createSignedUrl(thumbKey, 7 * 86400);
 
     const ytPackage = {
       channel: CHANNEL,
@@ -484,16 +489,16 @@ async function main() {
       withinCap: ledger.totalUsd <= HARD_CAP_USD,
       bytes: stat.size,
       sizeMiB: +(stat.size / 1048576).toFixed(2),
-      durationSeconds: +totalDurationSec.toFixed(2),
+      durationSeconds: +finalDurationSec.toFixed(2),
+      durationGate,
       heroClips: heroClips.length,
       heroBilledSeconds: totalHeroSec,
       imagesCount: localImages.length,
       loudness,
       probe,
       storagePath: mp4Key,
-      signedUrl7d: signedMp4?.signedUrl ?? null,
-      srtSignedUrl7d: signedSrt?.signedUrl ?? null,
-      thumbnailSignedUrl7d: signedThumb?.signedUrl ?? null,
+      srtStoragePath: `${PREFIX}/subtitles.srt`,
+      thumbnailStoragePath: thumbKey,
       youtubePackage: ytPackage,
     };
     await fs.writeFile(path.join(OUT_DIR, "audit-report.json"), JSON.stringify(report, null, 2));
