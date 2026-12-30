@@ -18,6 +18,7 @@ on:
           - stripe-test-acceptance
           - produce-cinema-ultra-a
           - produce-extraterrestres
+          - sign-cinema-ultra-a
       execute:
         description: "Set true ONLY to run the real USD <= 1.10 Reel generation"
         required: false
@@ -601,6 +602,59 @@ jobs:
           name: cinema-ultra-extraterrestres-01
           path: cinema-ultra-extraterrestres-artifacts/
           retention-days: 30
+
+  sign-cinema-ultra-a:
+    if: inputs.mode == 'sign-cinema-ultra-a'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Emit Production A signed URLs & audit report (read-only, USD 0)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          npx tsx -e '
+            import { createServiceClient } from "./src/lib/supabase/service";
+            async function main() {
+              const sb = createServiceClient();
+              const bucket = "videos";
+              const prefix = "cinema-ultra-cert/long-form-a";
+              const { data: repData } = await sb.storage.from(bucket).download(`${prefix}/audit-report.json`);
+              const rep = repData ? JSON.parse(await repData.text()) : null;
+              const { data: mp4 } = await sb.storage.from(bucket).createSignedUrl(`${prefix}/final/youtube-long-form-cinema-ultra.mp4`, 7 * 86400);
+              const { data: srt } = await sb.storage.from(bucket).createSignedUrl(`${prefix}/subtitles.srt`, 7 * 86400);
+              const { data: thumb } = await sb.storage.from(bucket).createSignedUrl(`${prefix}/thumbnail.png`, 7 * 86400);
+              const note = (t: string, o: unknown) => console.log(`::notice title=${t}::${JSON.stringify(o).replace(/[\r\n]+/g, " ").slice(0, 1800)}`);
+              note("prod_a_urls", { mp4: mp4?.signedUrl ?? null, srt: srt?.signedUrl ?? null, thumb: thumb?.signedUrl ?? null });
+              note("prod_a_metrics", {
+                durationSeconds: rep?.durationSeconds ?? null,
+                sizeMiB: rep?.sizeMiB ?? null,
+                integratedLufs: rep?.loudness?.integratedLufs ?? null,
+                truePeakDbtp: rep?.loudness?.truePeakDbtp ?? null,
+                lra: rep?.loudness?.lra ?? null,
+                ledger: rep?.ledger ?? null,
+                titles: rep?.youtubePackage?.titles ?? null,
+              });
+              // Also check if Extraterrestres voice/script already cached (read-only)
+              const { data: extFiles } = await sb.storage.from(bucket).list("cinema-ultra-cert/extraterrestres-01/voice", { limit: 100 });
+              const { data: extScript } = await sb.storage.from(bucket).download("cinema-ultra-cert/extraterrestres-01/script.json");
+              let extWords = 0, extChapters = 0;
+              if (extScript) {
+                const sc = JSON.parse(await extScript.text());
+                extChapters = sc.chapters?.length ?? 0;
+                extWords = (sc.chapters ?? []).reduce((a: number, c: { narration?: string }) => a + (c.narration ?? "").split(/\s+/).filter(Boolean).length, 0);
+              }
+              note("extrater_readonly_status", { extChapters, extWords, cachedVoiceChunks: extFiles?.length ?? 0 });
+            }
+            main().catch((e) => { console.log(`::error title=sign_err::${e}`); process.exit(1); });
+          '
 
 
 

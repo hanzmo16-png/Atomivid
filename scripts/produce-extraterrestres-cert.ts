@@ -388,7 +388,7 @@ async function main() {
           await storageWrite(supabase, mp3Key, buf, "audio/mpeg");
           ledger.voiceUsd = Math.round((ledger.voiceUsd + estUsd) * 10000) / 10000;
           ledger.totalUsd = Math.round((ledger.totalUsd + estUsd) * 10000) / 10000;
-          const _unused: WordTiming[] = res.timings;
+          const _unused: WordTiming[] = res.words;
           void _unused;
         }
         await fs.writeFile(localMp3, buf);
