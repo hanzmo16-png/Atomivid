@@ -132,7 +132,12 @@ function buildSrtFromSegments(segments: Array<{ start: number; end: number; text
 async function generateScriptWithGemini(): Promise<ScriptPackage> {
   const key = process.env.GEMINI_API_KEY?.trim();
   if (!key) throw new Error("GEMINI_API_KEY faltante");
-  const model = "gemini-2.5-flash";
+  const candidates = [
+    process.env.GEMINI_SCRIPT_MODEL?.trim(),
+    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.6-flash",
+  ].filter((m): m is string => Boolean(m));
   const prompt = `Eres guionista y director de documentales cinematográficos de ciencia e historia para YouTube ("${CHANNEL}").
 Escribe un guion documental completo, intrigante, riguroso y emotivo en ESPAÑOL LATINO (natural, sin anglicismos forzados) sobre:
 "${TOPIC}"
@@ -163,21 +168,29 @@ Devuelve ÚNICAMENTE JSON válido con esta forma exacta:
   ]
 }`;
 
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-      generationConfig: { responseMimeType: "application/json", temperature: 0.7, maxOutputTokens: 32768 },
-    }),
-  });
-  if (!res.ok) {
-    const errText = await res.text().catch(() => "");
-    throw new Error(`Gemini error HTTP ${res.status}: ${errText.slice(0, 300)}`);
+  let lastErr = "";
+  let raw = "";
+  for (const model of candidates) {
+    console.log(`[1/5] Trying Gemini model: ${model}`);
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        generationConfig: { responseMimeType: "application/json", temperature: 0.7, maxOutputTokens: 32768 },
+      }),
+    });
+    if (!res.ok) {
+      lastErr = `HTTP ${res.status} (${model}): ${(await res.text().catch(() => "")).slice(0, 260)}`;
+      if (res.status === 404) continue;
+      throw new Error(`Gemini error ${lastErr}`);
+    }
+    const data = (await res.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
+    raw = data.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+    if (raw.trim()) break;
+    lastErr = `Respuesta vacía (${model})`;
   }
-  const data = (await res.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
-  const raw = data.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
-  if (!raw.trim()) throw new Error("Gemini devolvió respuesta vacía");
+  if (!raw.trim()) throw new Error(`Gemini no devolvió guion: ${lastErr}`);
   const parsed = JSON.parse(raw) as ScriptPackage;
   if (!Array.isArray(parsed.chapters) || parsed.chapters.length < 8) {
     throw new Error(`Guion Gemini incompleto: ${parsed.chapters?.length ?? 0} capítulos`);
