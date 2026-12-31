@@ -46,6 +46,13 @@ const TARGETS: Record<string, TargetConfig> = {
     fallbackTitle: "¿Y si los extraterrestres diseñaron a la humanidad?",
     fallbackDurationSec: 1500,
   },
+  "nefilim-podcast-01": {
+    requestId: "c1a0000d-0000-4000-8000-000000002026",
+    prefix: "cinema-ultra-cert/nefilim-podcast-01",
+    mp4Path: "cinema-ultra-cert/nefilim-podcast-01/final.mp4",
+    fallbackTitle: "NEFILIM: ¿Existieron gigantes en la Tierra? — Decodificando el Misterio",
+    fallbackDurationSec: 1755,
+  },
 };
 
 function reqEnv(name: string): string {
@@ -98,12 +105,17 @@ async function main() {
 
   // 3. Cargar metadatos existentes (SIN fallback silencioso de V2 a V1)
   const isV2 = cfg.mp4Path.includes("-v2.mp4");
-  const reportKey = isV2 ? `${cfg.prefix}/audit-report-v2.json` : `${cfg.prefix}/audit-report.json`;
+  const isNefilim = targetKey === "nefilim-podcast-01";
+  const reportKey = isNefilim
+    ? `${cfg.prefix}/audit.json`
+    : isV2
+      ? `${cfg.prefix}/audit-report-v2.json`
+      : `${cfg.prefix}/audit-report.json`;
   const { data: repBlob, error: repErr } = await supabase.storage.from(BUCKET).download(reportKey);
-  if (isV2 && (!repBlob || repErr)) {
-    throw new Error(`MISSING_V2_METADATA: ${reportKey} no existe (${repErr?.message ?? "empty"}); se prohíbe fallback silencioso a V1.`);
+  if ((isV2 || isNefilim) && (!repBlob || repErr)) {
+    throw new Error(`MISSING_METADATA: ${reportKey} no existe (${repErr?.message ?? "empty"}); se prohíbe fallback silencioso.`);
   }
-  const rep = repBlob ? (JSON.parse(await repBlob.text()) as AuditReport) : null;
+  const rep = repBlob ? (JSON.parse(await repBlob.text()) as AuditReport & { sizeBytes?: number; turns?: unknown }) : null;
 
   const { data: scriptV2Blob } = isV2
     ? await supabase.storage.from(BUCKET).download(`${cfg.prefix}/script-v2.json`)
@@ -114,15 +126,18 @@ async function main() {
   const scriptBlob = scriptV2Blob ?? scriptV1Blob;
   const script = scriptBlob ? (JSON.parse(await scriptBlob.text()) as ScriptFile & {
     channel?: string;
+    title?: string;
+    subtitle?: string;
     titles?: string[];
     description?: string;
     tags?: string[];
     sources?: string[];
     nextEpisodeTeaser?: string;
+    turns?: Array<{ chapter?: number; text?: string }>;
   }) : null;
 
   const durationSec = Math.round(rep?.durationSeconds || cfg.fallbackDurationSec);
-  const title = script?.topic || cfg.fallbackTitle;
+  const title = script?.topic || script?.title || cfg.fallbackTitle;
 
   // 4. Copiar auxiliares a las rutas canónicas del request (conservando originales intactos)
   const srtDst = canonicalSubtitlePath(cfg.requestId, "es");
@@ -140,7 +155,7 @@ async function main() {
   });
   if (srtUpErr) throw new Error(`SRT copy failed: ${srtUpErr.message}`);
 
-  // Paquete YouTube V2: usar el del reporte V2 o reconstruirlo explícitamente desde script-v2/script
+  // Paquete YouTube: usar el del reporte o reconstruirlo explícitamente desde script-v2/script
   let ytPackage: unknown = rep?.youtubePackage ?? null;
   let ytSource = rep?.youtubePackage ? (isV2 ? "audit-report-v2" : "audit-report-v1") : "missing";
   if (!ytPackage && script?.chapters?.length) {
@@ -163,6 +178,41 @@ async function main() {
       metadataSource: scriptV2Blob ? "reconstructed-from-script-v2" : "reconstructed-from-script",
     };
     ytSource = scriptV2Blob ? "reconstructed-from-script-v2" : "reconstructed-from-script";
+  } else if (!ytPackage && isNefilim) {
+    ytPackage = {
+      channel: "Decodificando el Misterio",
+      titles: [
+        "NEFILIM: ¿Existieron gigantes en la Tierra? El Libro de Enoc y la verdad arqueológica",
+        "¿Qué oculta el Libro de los Gigantes de Qumrán?",
+      ],
+      description:
+        "Episodio especial de 30 minutos de Decodificando el Misterio (Video Podcast Cinema Ultra, Hans y Valeria Montclair). Análisis de Génesis 6, Números 13, 1 Enoc, Semjaza, Azazel, Goliat, Og de Basán, Qumrán, mitologías comparadas, gigantismo real, fraudes fotográficos e hipótesis especulativas.",
+      chapters: [
+        { timestamp: "00:00", title: "Gancho e introducción" },
+        { timestamp: "01:30", title: "Génesis 6:1-4 y Números 13:33" },
+        { timestamp: "04:15", title: "El Libro de Enoc y los Vigilantes" },
+        { timestamp: "07:00", title: "Semjaza y Azazel" },
+        { timestamp: "09:45", title: "Descendencia celestial-humana" },
+        { timestamp: "12:00", title: "Goliat, anaquitas, refaítas y Og de Basán" },
+        { timestamp: "14:45", title: "El diluvio universal en Enoc" },
+        { timestamp: "17:00", title: "Manuscritos del mar Muerto y Libro de los Gigantes" },
+        { timestamp: "19:30", title: "Mitologías griega, nórdica y mesoamericana" },
+        { timestamp: "22:15", title: "Arqueología real y gigantismo humano" },
+        { timestamp: "24:45", title: "Fotografías fraudulentas y manipulación" },
+        { timestamp: "26:45", title: "Hipótesis especulativas: hibridación y extraterrestres" },
+        { timestamp: "28:00", title: "Reflexión final y cierre" },
+      ],
+      tags: ["nefilim", "libro de enoc", "vigilantes", "qumran", "gigantes", "decodificando el misterio", "podcast"],
+      sources: [
+        "Biblia Hebraica Stuttgartensia (Génesis 6:1-4; Números 13:33; Deuteronomio 3:11)",
+        "Septuaginta (LXX) y 4QSamª",
+        "Nickelsburg, G. W. E., 1 Enoch 1 (Fortress Press, 2001)",
+        "Stuckenbruck, L. T., The Book of Giants from Qumran (Mohr Siebeck, 1997)",
+        "Mayor, A., The First Fossil Hunters (Princeton University Press, 2000)",
+      ],
+      metadataSource: "nefilim-cinema-ultra-pack",
+    };
+    ytSource = "nefilim-cinema-ultra-pack";
   }
   if (!ytPackage) {
     throw new Error("MISSING_YOUTUBE_PACKAGE: no existe youtubePackage en el reporte ni capítulos en el guion.");

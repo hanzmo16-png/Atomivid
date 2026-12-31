@@ -300,10 +300,12 @@ async function main() {
     let expTurns: Turn[] = [];
     if (cachedExp) {
       expTurns = JSON.parse(cachedExp.toString("utf8"));
+      addCost("scriptUsd", 0.05);
       console.log(`[1b] Ampliación editorial cargada de caché: ${expTurns.length} turnos`);
     } else {
       const baseWords = script.turns.reduce((n, t) => n + t.text.split(/\s+/).filter(Boolean).length, 0);
       if (baseWords < 4050) {
+        checkCap(0.05, "script-expansion-gemini");
         console.log(`[1b] Guion base tiene ${baseWords} palabras (<4050); generando ampliación editorial de ~650 palabras...`);
         const apiKey = process.env.GEMINI_API_KEY?.trim();
         const prompts = [
@@ -499,24 +501,26 @@ async function main() {
     }
 
     // 6. Mezcla de audio (música curada + narración masterizada -16 LUFS) y composición 1080p
-    const musicAssets = await curatedLibraryMusicProvider.list?.() ?? [];
     let finalAudio = voiceWav;
-    if (musicAssets.length > 0) {
-      const bedPath = path.join(tmp, "music-bed.mp3");
-      const first = musicAssets[0] as { path?: string; url?: string };
-      if (first.url) {
-        const mr = await fetch(first.url, { signal: AbortSignal.timeout(30000) });
-        if (mr.ok) {
-          await fs.writeFile(bedPath, Buffer.from(await mr.arrayBuffer()));
-          const mixedWav = path.join(tmp, "mixed.wav");
-          await run("ffmpeg", [
-            "-y", "-i", voiceWav, "-stream_loop", "-1", "-i", bedPath,
-            "-filter_complex", "[1:a]volume=0.10[m];[0:a][m]amix=inputs=2:duration=first:normalize=0[a]",
-            "-map", "[a]", "-ar", "48000", "-ac", "2", mixedWav,
-          ]);
-          finalAudio = mixedWav;
-        }
-      }
+    try {
+      const musicTrack = await curatedLibraryMusicProvider.getTrack({
+        durationSeconds: totalAudioSec,
+        style: "misterio cinematografico",
+        topic: script.title,
+        scriptText: script.turns.slice(0, 6).map((t) => t.text).join(" "),
+        seed: "nefilim-podcast-01",
+      });
+      const bedPath = path.join(tmp, `music-bed.${musicTrack.extension || "mp3"}`);
+      await fs.writeFile(bedPath, musicTrack.audioBuffer);
+      const mixedWav = path.join(tmp, "mixed.wav");
+      await run("ffmpeg", [
+        "-y", "-i", voiceWav, "-stream_loop", "-1", "-i", bedPath,
+        "-filter_complex", "[1:a]volume=0.10[m];[0:a][m]amix=inputs=2:duration=first:normalize=0[a]",
+        "-map", "[a]", "-ar", "48000", "-ac", "2", mixedWav,
+      ]);
+      finalAudio = mixedWav;
+    } catch (e) {
+      console.warn(`[6/6] Música curada omitida (${(e as Error).message}); se masteriza narración.`);
     }
     const masteredWav = path.join(tmp, "mastered.wav");
     await run("ffmpeg", [
