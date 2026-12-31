@@ -759,8 +759,8 @@ jobs:
             } catch (e) { out.runway = { status: "UNVERIFIED", err: "timeout_or_net" }; }
             try {
               if (process.env.HEYGEN_API_KEY) {
-                const r = await fetch("https://api.heygen.com/v2/user/remaining_quota", { headers: { "x-api-key": process.env.HEYGEN_API_KEY }, signal: AbortSignal.timeout(15000) });
-                if (r.ok) { const j = await r.json(); const q = j?.data?.remaining_quota ?? null; out.heygen = { status: "VERIFIED", remainingQuota: q, usdApprox: typeof q === "number" ? Math.round((q / 60) * 100) / 100 : null, http: r.status }; }
+                const r = await fetch("https://api.heygen.com/v3/users/me", { headers: { "x-api-key": process.env.HEYGEN_API_KEY }, redirect: "error", signal: AbortSignal.timeout(15000) });
+                if (r.ok) { const j = await r.json(); const bal = j?.data?.wallet_balance ?? j?.data?.credits ?? j?.wallet_balance ?? null; out.heygen = { status: "VERIFIED", rawKeys: Object.keys(j?.data ?? j ?? {}), balanceUsd: typeof bal === "number" ? bal : null, http: r.status }; }
                 else out.heygen = { status: "UNVERIFIED", http: r.status };
               }
             } catch (e) { out.heygen = { status: "UNVERIFIED", err: "timeout_or_net" }; }
@@ -773,8 +773,8 @@ jobs:
             } catch (e) { out.elevenlabs = { status: "UNVERIFIED", err: "timeout_or_net" }; }
             try {
               if (process.env.FAL_ADMIN_KEY) {
-                const r = await fetch("https://rest.alpha.fal.ai/account/billing", { headers: { Authorization: `Key ${process.env.FAL_ADMIN_KEY}` }, signal: AbortSignal.timeout(15000) });
-                if (r.ok) { const j = await r.json(); out.fal = { status: "VERIFIED", credits: j.credits ?? j.balance ?? null, http: r.status }; }
+                const r = await fetch("https://api.fal.ai/v1/account/billing?expand=credits", { headers: { Authorization: `Key ${process.env.FAL_ADMIN_KEY}`, Accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(15000) });
+                if (r.ok) { const j = await r.json(); const c = j?.credits; out.fal = { status: "VERIFIED", currentBalanceUsd: typeof c?.current_balance === "number" ? c.current_balance : null, currency: c?.currency ?? null, http: r.status }; }
                 else out.fal = { status: "UNVERIFIED", http: r.status };
               }
             } catch (e) { out.fal = { status: "UNVERIFIED", err: "timeout_or_net" }; }

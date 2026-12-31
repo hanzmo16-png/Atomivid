@@ -319,6 +319,21 @@ export function resultPlayerMatchesProduct(className:string|null,product:string)
  * Topic/style text is ignored: a Reel titled "Documental …" must not be taken as Long Form. Runs in the page via toString().
  */
 export function pickExistingVideoHref(root:ParentNode,product:string):string|null {
+  // Contrato semántico estable (ProjectCard.tsx): desacoplado de clases CSS y traducciones.
+  const semanticCards=Array.from(root.querySelectorAll('[data-testid="project-card"][data-product]'));
+  const semanticHit=semanticCards.find((card)=>{
+    const p=card.getAttribute('data-product');
+    const ratio=card.getAttribute('data-aspect-ratio');
+    const state=card.getAttribute('data-delivery-state');
+    if(state!=='delivered')return false;
+    if(product==='youtube')return p==='youtube'&&ratio==='16:9';
+    return p==='reels'&&ratio==='9:16';
+  });
+  if(semanticHit){
+    const link=semanticHit.querySelector('a[href^="/dashboard/videos/"]');
+    if(link)return link.getAttribute('href');
+  }
+  // Fallback compatible con tarjetas heredadas (RequestCard).
   const links=Array.from(root.querySelectorAll('a[href^="/dashboard/videos/"]'));
   const hit=links.find((a)=>{
     const card=a.closest('div.rounded-lg');

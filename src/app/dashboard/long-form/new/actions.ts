@@ -64,6 +64,8 @@ export async function createLongFormVideoRequest(formData: FormData) {
     nicheRaw && nicheRaw !== "general" && isDocumentaryNiche(nicheRaw) ? nicheRaw : undefined;
   const styleModeRaw = String(formData.get("style_mode") ?? "").trim();
   const styleMode = styleModeRaw === "entertainment" ? ("entertainment" as const) : undefined;
+  const voiceIdRaw = String(formData.get("voice_id") ?? "").trim();
+  const voiceId = voiceIdRaw.length > 0 && voiceIdRaw.length <= 120 ? voiceIdRaw : undefined;
   const submittedFields = {
     topic,
     durationMinutes: durationMinutesRaw,
@@ -72,6 +74,7 @@ export async function createLongFormVideoRequest(formData: FormData) {
     language,
     ...(niche ? { niche } : {}),
     ...(styleMode ? { styleMode } : {}),
+    ...(voiceId ? { voiceId } : {}),
   };
 
   if (language !== "es" && language !== "en") {

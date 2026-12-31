@@ -24,7 +24,16 @@ export function ProjectCard({ request, videoUrl, archived, deletable, deleteConf
   const vertical = request.aspect_ratio !== "16:9";
   const longFormConfirmed = request.mode === "long_form" && Boolean(request.long_form_confirmed_at);
   return (
-    <Card className="p-3 sm:p-4" data-testid="project-card" data-status={request.status} data-archived={archived ? "1" : "0"}>
+    <Card
+      className="p-3 sm:p-4"
+      data-testid="project-card"
+      data-status={request.status}
+      data-archived={archived ? "1" : "0"}
+      data-product={request.mode === "long_form" ? "youtube" : request.mode === "avatar" ? "avatar" : "reels"}
+      data-mode={request.mode}
+      data-aspect-ratio={vertical ? "9:16" : "16:9"}
+      data-delivery-state={videoUrl ? "delivered" : request.status}
+    >
       <div className="flex min-w-0 gap-3">
         <Link href={href} className={`relative shrink-0 overflow-hidden rounded-lg bg-surface ${vertical ? "h-24 w-14" : "h-16 w-28"}`} aria-label={`Abrir «${title}»`}>
           {videoUrl ? <video src={`${videoUrl}#t=1`} preload="metadata" muted playsInline className="h-full w-full object-cover" aria-hidden />
