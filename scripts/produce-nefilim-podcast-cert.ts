@@ -165,55 +165,81 @@ async function resolveHansAvatar(sb: ReturnType<typeof createServiceClient>): Pr
   return { id: null, source: "missing_hans_avatar" };
 }
 
-async function generateScriptWithGemini(targetWords = 4150): Promise<ScriptJson> {
+const CHAPTER_BRIEFS: Array<{ chapter: number; words: number; title: string; brief: string }> = [
+  { chapter: 0, words: 220, title: "Gancho e introducción", brief: "Presenta el misterio de Génesis 6 y la promesa de separar hechos documentados, tradiciones religiosas, hipótesis y recreaciones imaginarias en Decodificando el Misterio." },
+  { chapter: 1, words: 360, title: "Génesis 6:1-4 y Números 13:33", brief: "Los bnei ha-elohim, la raíz hebrea n-f-l ('los caídos'), la Septuaginta traduciendo 'gigantes', el informe aterrorizado de los espías y el enigma de su aparición tras el diluvio." },
+  { chapter: 2, words: 360, title: "El Libro de Enoc y los Vigilantes", brief: "1 Enoc (siglos III–I a.C.), preservado íntegro en Etiopía en lengua ge'ez, los 200 Vigilantes (Grigori) y su pacto irreversible en la cima del monte Hermón." },
+  { chapter: 3, words: 360, title: "Semjaza y Azazel", brief: "Semjaza liderando el juramento; Azazel enseñando metalurgia, espadas, escudos, cosmética y artes prohibidas; contraste moral con el mito griego de Prometeo." },
+  { chapter: 4, words: 330, title: "Descendencia celestial-humana", brief: "Las tres interpretaciones clásicas: ángeles rebeldes (Enoc/Josefo), línea piadosa de Set vs Caín, y reyes antiguos divinizados como Gilgamesh." },
+  { chapter: 5, words: 370, title: "Goliat, anaquitas, refaítas y Og de Basán", brief: "Clanes de gran talla; Goliat en 4QSamª/LXX (2,06 m) vs Texto Masorético (2,90 m); el lecho de hierro o sarcófago de basalto de Og en Deuteronomio 3:11." },
+  { chapter: 6, words: 320, title: "El diluvio universal en Enoc", brief: "Vínculo directo entre los gigantes y el diluvio en 1 Enoc 15 (espíritus errantes/demonios), paralelos mesopotámicos Atrahasis y Utnapishtim e inundaciones postglaciales." },
+  { chapter: 7, words: 350, title: "Manuscritos del mar Muerto y Libro de los Gigantes", brief: "Qumrán 1947, fragmentos 4Q203, 4Q530, 4Q531, gigantes con nombre (Ohya, Hahya, Mahway), pesadillas proféticas y la mención de Gilgamesh (glgmš)." },
+  { chapter: 8, words: 360, title: "Mitologías griega, nórdica y mesoamericana", brief: "Titanes y Gigantes griegos, Jötnar e Ymir nórdicos, Quinametzin y Teotihuacán en Mesoamérica, y el papel de fósiles de megafauna (mamuts, mastodontes, elefantes enanos)." },
+  { chapter: 9, words: 330, title: "Arqueología real y gigantismo humano", brief: "Robert Wadlow (2,72 m, hiperplasia hipofisaria), casos antiguos verificados (Roma 2,02 m, Sanajt ~1,98 m) y por qué la ley cuadrático-cúbica impide humanos sanos de 5 m." },
+  { chapter: 10, words: 280, title: "Fotografías fraudulentas y manipulación", brief: "El concurso Worth1000 de 2002 ('Archaeological Anomalies'), montajes virales atribuidos al Smithsoniano y cómo los fraudes perjudican la investigación histórica seria." },
+  { chapter: 11, words: 280, title: "Hipótesis especulativas: hibridación y extraterrestres", brief: "Teoría de antiguos astronautas e hibridación genética presentada claramente como hipótesis/ciencia ficción, contrastada con millones de genomas humanos, neandertales y denisovanos secuenciados." },
+  { chapter: 12, words: 280, title: "Reflexión final y cierre", brief: "¿Memorias antiguas transformadas en mitología? Conclusión cinematográfica emotiva entre Hans y Valeria, invitación a comentar y despedida de Decodificando el Misterio." },
+];
+
+async function generateScriptWithGemini(_targetWords = 4200): Promise<ScriptJson> {
+  void _targetWords;
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) throw new Error("GEMINI_API_KEY faltante");
-  const prompt = `Escribe el guion COMPLETO de un episodio de 30 minutos del video podcast en español latino "Decodificando el Misterio".
-Título: "NEFILIM: ¿Existieron gigantes en la Tierra?"
-Subtítulo: "El Libro de Enoc, los ángeles caídos y el misterio de una raza olvidada."
-Presentadores (conversación natural, dinámica, intrigante, NO académica ni monólogos largos):
-- HANS: conduce la investigación, preguntas provocadoras, misterio y tensión narrativa.
-- VALERIA: contrapuntos históricos, arqueológicos, filológicos y científicos; cuestiona sin matar el asombro.
+  const turns: Turn[] = [];
+  let seq = 1;
 
-Cubre en orden los 13 bloques (chapter 0 a 12):
-0. Gancho + introducción sobre la línea más inquietante del Génesis.
-1. Génesis 6:1-4 y Números 13:33 (raíz hebrea n-f-l, Septuaginta "gigantes", contexto de los espías).
-2. El Libro de Enoc (1 Enoc) y el juramento de los 200 Vigilantes en el monte Hermón.
-3. Semjaza, Azazel y el conocimiento prohibido (metalurgia, armas, astrología, paralelo con Prometeo).
-4. La supuesta descendencia celestial-humana (lectura angelical, línea de Set, reyes divinizados como Gilgamesh).
-5. Goliat (2,06 m en 4QSamª/LXX vs 2,90 m en Masorético), anaquitas, refaítas y Og rey de Basán (sarcófago/basalto).
-6. El diluvio universal y los gigantes en 1 Enoc (espíritus errantes, Atrahasis, Utnapishtim).
-7. Manuscritos del mar Muerto y el Libro de los Gigantes (4Q203, 4Q530, 4Q531, Ohya, Hahya, Mahway, Gilgamesh).
-8. Gigantes en Grecia (Titanes/Gigantes), Escandinavia (Jötnar/Ymir) y Mesoamérica (Quinametzin/Teotihuacán) + fósiles de megafauna.
-9. Arqueología real, gigantismo humano (Robert Wadlow 2,72 m, Roma, Sanajt) y ley cuadrático-cúbica.
-10. Fotografías fraudulentas y evidencias manipuladas (concurso Worth1000 de 2002).
-11. Hipótesis especulativas: hibridación genética y visitantes extraterrestres (contraste con ADN secuenciado moderno).
-12. Reflexión final: ¿memorias antiguas transformadas en mitología? Cierre cinematográfico.
+  for (const ch of CHAPTER_BRIEFS) {
+    const prompt = `Escribe únicamente el bloque ${ch.chapter} ("${ch.title}") del video podcast en español latino "Decodificando el Misterio" sobre "NEFILIM: ¿Existieron gigantes en la Tierra?".
+Presentadores (conversación natural, dinámica, intrigante y entretenida):
+- HANS: conduce la investigación, preguntas provocadoras y misterio.
+- VALERIA: contrapuntos históricos, arqueológicos, filológicos y científicos.
+Objetivo de este bloque: ${ch.brief}
+Requisitos:
+- Entre 5 y 6 turnos alternando HANS y VALERIA (~${ch.words} palabras en total).
+- Solo texto hablado natural para TTS (sin corchetes, sin acotaciones, sin asteriscos, sin emojis).
+- Distingue de forma natural hechos comprobados, tradiciones, hipótesis y recreaciones imaginarias.
+Devuelve EXCLUSIVAMENTE un JSON válido: {"turns":[{"speaker":"HANS","text":"..."},{"speaker":"VALERIA","text":"..."}]}`;
 
-REQUISITOS ESTRICTOS:
-- Longitud TOTAL de todo el texto hablado: entre ${targetWords} y ${targetWords + 300} palabras (OBLIGATORIO para durar 30 minutos reales a 140 palabras/min).
-- Entre 64 y 80 turnos alternando HANS y VALERIA (~55-75 palabras por turno).
-- Sin acotaciones escénicas, sin corchetes [HECHO], sin asteriscos, sin emojis: SOLO texto hablado natural para TTS.
-- Distingue naturalmente hechos documentados, tradiciones religiosas, hipótesis y recreaciones imaginarias dentro del propio diálogo.
+    let parsed: { turns?: Array<{ speaker?: string; text?: string }> } | null = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { responseMimeType: "application/json", temperature: 0.75, maxOutputTokens: 4096 },
+        }),
+        signal: AbortSignal.timeout(90000),
+      });
+      if (!r.ok) throw new Error(`Gemini HTTP ${r.status} en capítulo ${ch.chapter}`);
+      const j = await r.json();
+      const raw = String(j?.candidates?.[0]?.content?.parts?.[0]?.text ?? "").trim();
+      try {
+        parsed = JSON.parse(raw);
+        if (Array.isArray(parsed?.turns) && parsed.turns.length >= 3) break;
+      } catch {
+        parsed = null;
+      }
+    }
+    if (!parsed?.turns?.length) throw new Error(`No se pudo parsear JSON de Gemini en capítulo ${ch.chapter}`);
+    for (const t of parsed.turns) {
+      const text = String(t.text ?? "").trim();
+      if (!text) continue;
+      turns.push({
+        id: `t${String(seq++).padStart(3, "0")}`,
+        speaker: String(t.speaker).toUpperCase().includes("VALERIA") ? "VALERIA" : "HANS",
+        chapter: ch.chapter,
+        text,
+      });
+    }
+    console.log(`[script] Capítulo ${ch.chapter}/12 listo (${parsed.turns.length} turnos, total ${turns.length})`);
+  }
 
-Devuelve EXCLUSIVAMENTE un objeto JSON válido con esta estructura exacta:
-{"title":"NEFILIM: ¿Existieron gigantes en la Tierra?","subtitle":"El Libro de Enoc, los ángeles caídos y el misterio de una raza olvidada.","turns":[{"id":"t01","speaker":"HANS","chapter":0,"text":"..."}]}`;
-
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: { responseMimeType: "application/json", temperature: 0.85, maxOutputTokens: 16384 },
-    }),
-    signal: AbortSignal.timeout(180000),
-  });
-  if (!r.ok) throw new Error(`Gemini HTTP ${r.status}`);
-  const j = await r.json();
-  const raw = j?.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
-  const parsed = JSON.parse(raw) as ScriptJson;
-  if (!Array.isArray(parsed?.turns) || parsed.turns.length < 30) throw new Error("Guion Gemini incompleto");
-  return parsed;
+  return {
+    title: "NEFILIM: ¿Existieron gigantes en la Tierra?",
+    subtitle: "El Libro de Enoc, los ángeles caídos y el misterio de una raza olvidada.",
+    turns,
+  };
 }
 
 async function main() {
