@@ -50,7 +50,7 @@ const TARGETS: Record<string, TargetConfig> = {
     requestId: "c1a0000d-0000-4000-8000-000000002026",
     prefix: "cinema-ultra-cert/nefilim-podcast-01",
     mp4Path: "cinema-ultra-cert/nefilim-podcast-01/final.mp4",
-    fallbackTitle: "NEFILIM: ¿Existieron gigantes en la Tierra? — Decodificando el Misterio",
+    fallbackTitle: "NEFILIM: ¿Existieron gigantes en la Tierra? — Crónicas y Misterios del Universo",
     fallbackDurationSec: 1755,
   },
   "nefilim-podcast-v2": {
@@ -189,13 +189,13 @@ async function main() {
     ytSource = scriptV2Blob ? "reconstructed-from-script-v2" : "reconstructed-from-script";
   } else if (!ytPackage && isNefilim) {
     ytPackage = {
-      channel: "Decodificando el Misterio",
+      channel: "Crónicas y Misterios del Universo",
       titles: [
         "NEFILIM: ¿Existieron gigantes en la Tierra? El Libro de Enoc y la verdad arqueológica",
         "¿Qué oculta el Libro de los Gigantes de Qumrán?",
       ],
       description:
-        "Episodio especial de 30 minutos de Decodificando el Misterio (Video Podcast Cinema Ultra, Hans y Valeria Montclair). Análisis de Génesis 6, Números 13, 1 Enoc, Semjaza, Azazel, Goliat, Og de Basán, Qumrán, mitologías comparadas, gigantismo real, fraudes fotográficos e hipótesis especulativas.",
+        "Episodio especial de 30 minutos de Crónicas y Misterios del Universo (Video Podcast Cinema Ultra, Hans y Valeria Montclair). Análisis de Génesis 6, Números 13, 1 Enoc, Semjaza, Azazel, Goliat, Og de Basán, Qumrán, mitologías comparadas, gigantismo real, fraudes fotográficos e hipótesis especulativas.",
       chapters: [
         { timestamp: "00:00", title: "Gancho e introducción" },
         { timestamp: "01:30", title: "Génesis 6:1-4 y Números 13:33" },
@@ -211,7 +211,7 @@ async function main() {
         { timestamp: "26:45", title: "Hipótesis especulativas: hibridación y extraterrestres" },
         { timestamp: "28:00", title: "Reflexión final y cierre" },
       ],
-      tags: ["nefilim", "libro de enoc", "vigilantes", "qumran", "gigantes", "decodificando el misterio", "podcast"],
+      tags: ["nefilim", "libro de enoc", "vigilantes", "qumran", "gigantes", "cronicas y misterios del universo", "video podcast"],
       sources: [
         "Biblia Hebraica Stuttgartensia (Génesis 6:1-4; Números 13:33; Deuteronomio 3:11)",
         "Septuaginta (LXX) y 4QSamª",

@@ -12,6 +12,38 @@ export const PREFERRED_SHOT_MIN_SEC = 4;
 export const PREFERRED_SHOT_MAX_SEC = 8;
 export const ABSOLUTE_MAX_STILL_HOLD_SEC = 12;
 
+/**
+ * Regla permanente de identidad editorial de AtomicVid:
+ * - Podcast de audio: "Decodificando el Misterio"
+ * - Podcast de video: "Crónicas y Misterios del Universo"
+ */
+export const SHOW_BRAND_BY_FORMAT = {
+  "audio-podcast": "Decodificando el Misterio",
+  "video-podcast": "Crónicas y Misterios del Universo",
+} as const;
+
+export type PodcastBrandFormat = keyof typeof SHOW_BRAND_BY_FORMAT;
+
+export function getShowBrandForFormat(format: PodcastBrandFormat): string {
+  return SHOW_BRAND_BY_FORMAT[format];
+}
+
+export function assertShowBrandMatchesFormat(
+  format: PodcastBrandFormat,
+  text: string,
+): { ok: boolean; expectedBrand: string; forbiddenBrand: string; violations: string[] } {
+  const expectedBrand = SHOW_BRAND_BY_FORMAT[format];
+  const forbiddenBrand = format === "video-podcast"
+    ? SHOW_BRAND_BY_FORMAT["audio-podcast"]
+    : SHOW_BRAND_BY_FORMAT["video-podcast"];
+  const norm = normalizeText(text);
+  const violations: string[] = [];
+  if (norm.includes(normalizeText(forbiddenBrand))) {
+    violations.push(`Marca incorrecta detectada ("${forbiddenBrand}") en formato ${format}; debe usarse "${expectedBrand}".`);
+  }
+  return { ok: violations.length === 0, expectedBrand, forbiddenBrand, violations };
+}
+
 export type StillAsset = {
   id: string;
   label: string;

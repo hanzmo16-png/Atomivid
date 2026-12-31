@@ -1,6 +1,6 @@
 /**
  * ATOMIVID — Producción real Video Podcast CINEMA ULTRA (end-to-end)
- * Serie: Decodificando el Misterio
+ * Serie: Crónicas y Misterios del Universo
  * Título: NEFILIM: ¿Existieron gigantes en la Tierra?
  * Presentadores: Hans (Brian) y Valeria Montclair (Callie)
  * Duración objetivo: 30:00 (tolerancia ±3%: 29:06–30:54 / 1746–1854 s)
@@ -166,7 +166,7 @@ async function resolveHansAvatar(sb: ReturnType<typeof createServiceClient>): Pr
 }
 
 const CHAPTER_BRIEFS: Array<{ chapter: number; words: number; title: string; brief: string }> = [
-  { chapter: 0, words: 220, title: "Gancho e introducción", brief: "Presenta el misterio de Génesis 6 y la promesa de separar hechos documentados, tradiciones religiosas, hipótesis y recreaciones imaginarias en Decodificando el Misterio." },
+  { chapter: 0, words: 220, title: "Gancho e introducción", brief: "Presenta el misterio de Génesis 6 y la promesa de separar hechos documentados, tradiciones religiosas, hipótesis y recreaciones imaginarias en Crónicas y Misterios del Universo." },
   { chapter: 1, words: 360, title: "Génesis 6:1-4 y Números 13:33", brief: "Los bnei ha-elohim, la raíz hebrea n-f-l ('los caídos'), la Septuaginta traduciendo 'gigantes', el informe aterrorizado de los espías y el enigma de su aparición tras el diluvio." },
   { chapter: 2, words: 360, title: "El Libro de Enoc y los Vigilantes", brief: "1 Enoc (siglos III–I a.C.), preservado íntegro en Etiopía en lengua ge'ez, los 200 Vigilantes (Grigori) y su pacto irreversible en la cima del monte Hermón." },
   { chapter: 3, words: 360, title: "Semjaza y Azazel", brief: "Semjaza liderando el juramento; Azazel enseñando metalurgia, espadas, escudos, cosmética y artes prohibidas; contraste moral con el mito griego de Prometeo." },
@@ -178,7 +178,7 @@ const CHAPTER_BRIEFS: Array<{ chapter: number; words: number; title: string; bri
   { chapter: 9, words: 330, title: "Arqueología real y gigantismo humano", brief: "Robert Wadlow (2,72 m, hiperplasia hipofisaria), casos antiguos verificados (Roma 2,02 m, Sanajt ~1,98 m) y por qué la ley cuadrático-cúbica impide humanos sanos de 5 m." },
   { chapter: 10, words: 280, title: "Fotografías fraudulentas y manipulación", brief: "El concurso Worth1000 de 2002 ('Archaeological Anomalies'), montajes virales atribuidos al Smithsoniano y cómo los fraudes perjudican la investigación histórica seria." },
   { chapter: 11, words: 280, title: "Hipótesis especulativas: hibridación y extraterrestres", brief: "Teoría de antiguos astronautas e hibridación genética presentada claramente como hipótesis/ciencia ficción, contrastada con millones de genomas humanos, neandertales y denisovanos secuenciados." },
-  { chapter: 12, words: 280, title: "Reflexión final y cierre", brief: "¿Memorias antiguas transformadas en mitología? Conclusión cinematográfica emotiva entre Hans y Valeria, invitación a comentar y despedida de Decodificando el Misterio." },
+  { chapter: 12, words: 280, title: "Reflexión final y cierre", brief: "¿Memorias antiguas transformadas en mitología? Conclusión cinematográfica emotiva entre Hans y Valeria, invitación a comentar y despedida de Crónicas y Misterios del Universo." },
 ];
 
 async function generateScriptWithGemini(_targetWords = 4200): Promise<ScriptJson> {
@@ -189,7 +189,7 @@ async function generateScriptWithGemini(_targetWords = 4200): Promise<ScriptJson
   let seq = 1;
 
   for (const ch of CHAPTER_BRIEFS) {
-    const prompt = `Escribe únicamente el bloque ${ch.chapter} ("${ch.title}") del video podcast en español latino "Decodificando el Misterio" sobre "NEFILIM: ¿Existieron gigantes en la Tierra?".
+    const prompt = `Escribe únicamente el bloque ${ch.chapter} ("${ch.title}") del video podcast en español latino "Crónicas y Misterios del Universo" sobre "NEFILIM: ¿Existieron gigantes en la Tierra?".
 Presentadores (conversación natural, dinámica, intrigante y entretenida):
 - HANS: conduce la investigación, preguntas provocadoras y misterio.
 - VALERIA: contrapuntos históricos, arqueológicos, filológicos y científicos.
@@ -319,7 +319,7 @@ async function main() {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              contents: [{ parts: [{ text: `Escribe un bloque adicional de ~220 palabras (4 turnos alternando HANS y VALERIA, sin corchetes ni acotaciones) para "NEFILIM: ¿Existieron gigantes en la Tierra?" (Decodificando el Misterio). Tema: ${p.brief}. Devuelve EXCLUSIVAMENTE JSON válido: {"turns":[{"speaker":"HANS","text":"..."},{"speaker":"VALERIA","text":"..."}]}` }] }],
+              contents: [{ parts: [{ text: `Escribe un bloque adicional de ~220 palabras (4 turnos alternando HANS y VALERIA, sin corchetes ni acotaciones) para "NEFILIM: ¿Existieron gigantes en la Tierra?" (Crónicas y Misterios del Universo). Tema: ${p.brief}. Devuelve EXCLUSIVAMENTE JSON válido: {"turns":[{"speaker":"HANS","text":"..."},{"speaker":"VALERIA","text":"..."}]}` }] }],
               generationConfig: { responseMimeType: "application/json", temperature: 0.75, maxOutputTokens: 2048 },
             }),
             signal: AbortSignal.timeout(90000),
@@ -595,7 +595,7 @@ async function main() {
 
     const audit = {
       episode: "NEFILIM: ¿Existieron gigantes en la Tierra?",
-      series: "Decodificando el Misterio",
+      series: "Crónicas y Misterios del Universo",
       format: "Video Podcast Cinema Ultra 16:9 1080p",
       durationSeconds: Number(finalDur.toFixed(2)),
       durationMinutes: Number((finalDur / 60).toFixed(2)),

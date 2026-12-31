@@ -45,3 +45,26 @@ test("P1 + P3: turnos largos se dividen en planos <= 12 s con correspondencia se
   assert.equal(audit.overlongShots, 0);
   assert.equal(audit.strictDomainMismatches.length, 0);
 });
+
+test("identidad editorial: audio-podcast vs video-podcast nunca mezclan marca", async () => {
+  const { getShowBrandForFormat, assertShowBrandMatchesFormat } = await import("./cinema-ultra-direction");
+  assert.equal(getShowBrandForFormat("audio-podcast"), "Decodificando el Misterio");
+  assert.equal(getShowBrandForFormat("video-podcast"), "Crónicas y Misterios del Universo");
+
+  assert.equal(
+    assertShowBrandMatchesFormat("video-podcast", "Bienvenidos a Crónicas y Misterios del Universo.").ok,
+    true,
+  );
+  assert.equal(
+    assertShowBrandMatchesFormat("video-podcast", "Bienvenidos a Decodificando el Misterio.").ok,
+    false,
+  );
+  assert.equal(
+    assertShowBrandMatchesFormat("audio-podcast", "Bienvenidos a Decodificando el Misterio.").ok,
+    true,
+  );
+  assert.equal(
+    assertShowBrandMatchesFormat("audio-podcast", "Bienvenidos a Crónicas y Misterios del Universo.").ok,
+    false,
+  );
+});
