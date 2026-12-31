@@ -74,7 +74,7 @@ export async function runScriptJobStep(id:string, service=createServiceClient(),
       ...(explicitStyleMode?{styleMode:explicitStyleMode}:{}),
     });
     const beats=await generateDocumentaryScript({researchPack,creativeHistory:input.creativeHistory,referenceContract:input.referenceContract,writerContract:input.writerContract,extraEditorialRounds:job.editorial_rounds??0,mode:"curiosity_documentary",language:fields.language,
-     targetDurationSeconds:durationMin*60,cinematicV6:cinematicV6Enabled(owner.user),...(explicitNiche?{niche:explicitNiche}:{}),...(explicitStyleMode?{styleMode:explicitStyleMode}:{}),allowVisualSceneRepair:(job.retry_count??0)>0,writerAttempt:job.retry_count??0,onStage:stage=>update({stage}),
+     targetDurationSeconds:durationMin*60,cinematicV6:cinematicV6Enabled(owner.user),...(explicitNiche?{niche:explicitNiche}:{}),...(explicitStyleMode?{styleMode:explicitStyleMode}:{}),...(fields.voiceId?{voiceId:fields.voiceId}:{}),allowVisualSceneRepair:(job.retry_count??0)>0,writerAttempt:job.retry_count??0,onStage:stage=>update({stage}),
      onDraft:draft=>update({editorial_checkpoint:draft}),onEditorialApproved:r=>{editorial=r;}});
     if(!editorial) throw new Error("Editorial approval missing");
     // Owner corrections (e8048599) apply to the FINISHED script, after every paid response was reused or made:

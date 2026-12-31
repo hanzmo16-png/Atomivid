@@ -11,6 +11,7 @@ export const ScriptJobFieldsSchema = z.object({
  sources: z.string().max(12000), openQuestions: z.string().max(4000), language: z.enum(["en","es"]),
  niche: z.enum(DOCUMENTARY_NICHES).optional(),
  styleMode: z.enum(["documentary","entertainment"]).optional(),
+ voiceId: z.string().trim().min(1).max(120).optional(),
 });
 export type ScriptJobFields = z.infer<typeof ScriptJobFieldsSchema>;
 export type ScriptJobInput = { fields: ScriptJobFields; creativeHistory: CreativeHistoryEntry[]; recoverLegacyOperator: boolean; referenceContract?: "catalog-v1"; writerContract?: "fragments-v1";
