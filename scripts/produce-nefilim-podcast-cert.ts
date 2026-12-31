@@ -199,7 +199,7 @@ REQUISITOS ESTRICTOS:
 Devuelve EXCLUSIVAMENTE un objeto JSON válido con esta estructura exacta:
 {"title":"NEFILIM: ¿Existieron gigantes en la Tierra?","subtitle":"El Libro de Enoc, los ángeles caídos y el misterio de una raza olvidada.","turns":[{"id":"t01","speaker":"HANS","chapter":0,"text":"..."}]}`;
 
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`, {
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
