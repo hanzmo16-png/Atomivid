@@ -142,6 +142,22 @@ export default async function NewLongFormVideoPage({
             />
           </Field>
 
+          <Field
+            id="voice_id"
+            label="Voz de narración (calibración de duración)"
+            hint="Determina el ritmo real de palabras por minuto para ajustar la extensión exacta del guion."
+          >
+            <select
+              id="voice_id"
+              name="voice_id"
+              defaultValue="nPczCjzI2devNBz1zQrb"
+              className={INPUT_CLASS}
+            >
+              <option value="nPczCjzI2devNBz1zQrb">Brian — documental (140 palabras/min en ES)</option>
+              <option value="">Elegir más adelante (ritmo conservador)</option>
+            </select>
+          </Field>
+
           {/* Opciones avanzadas (T-LF100, interfaz sencilla): plegadas por defecto; abiertas si ya traen valores (reenvío tras un error). */}
           <details className="rounded-md border border-border px-3 py-2" open={Boolean(sources || openQuestions) || undefined}>
             <summary className="cursor-pointer text-sm font-medium text-ink">Opciones avanzadas (opcional)</summary>

@@ -46,10 +46,10 @@ export async function locateIsolatedSource(sha, { token, fetchImpl = fetch } = {
  * Fixed at three lookups and at most20s sleep; existing10s request timeouts remain.
  * Transport/auth/invalid-input errors propagate immediately, not as readiness delays. */
 export async function waitForIsolatedSource(sha, { pause = ms => new Promise(resolve => setTimeout(resolve, ms)), ...options } = {}) {
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 6; attempt++) {
     const id = await locateIsolatedSource(sha, options);
     if (id) return id;
-    if (attempt < 2) await pause(10_000);
+    if (attempt < 5) await pause(15_000);
   }
   return null;
 }
