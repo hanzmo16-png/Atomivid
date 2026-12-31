@@ -20,6 +20,7 @@ on:
           - produce-extraterrestres
           - produce-nefilim-podcast
           - remaster-nefilim-v2
+          - remaster-nefilim-v3
           - sign-cinema-ultra-a
           - deliver-owner
           - upgrade-cinema-ultra-v2
@@ -626,6 +627,45 @@ jobs:
         with:
           name: nefilim-podcast-v2
           path: nefilim-v2-artifacts/
+          retention-days: 30
+
+  remaster-nefilim-v3:
+    if: inputs.mode == 'remaster-nefilim-v3'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: chmod +x node_modules/@ffprobe-installer/linux-x64/ffprobe
+      - name: Remaster NEFILIM V3 Epica Cinematografica (Cap USD 5.10, target USD 4.15)
+        run: |
+          set +e
+          npx tsx scripts/remaster-nefilim-v3.ts 2>&1 | tee /tmp/nefilim-v3.log
+          RC=${PIPESTATUS[0]}
+          if [ "$RC" -ne 0 ]; then
+            MSG=$(tail -n 18 /tmp/nefilim-v3.log | tr '\r\n' ' ' | cut -c1-1500)
+            echo "::error title=nefilim_v3_failure::$MSG"
+          fi
+          exit "$RC"
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          RUNWAY_API_KEY: ${{ secrets.RUNWAY_API_KEY }}
+          FAL_KEY: ${{ secrets.FAL_KEY }}
+          NEFILIM_V3_CAP_USD: "5.10"
+      - name: Upload NEFILIM V3 artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nefilim-podcast-v3
+          path: nefilim-v3-artifacts/
           retention-days: 30
 
   sign-cinema-ultra-a:

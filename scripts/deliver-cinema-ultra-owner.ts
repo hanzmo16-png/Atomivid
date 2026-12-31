@@ -60,6 +60,13 @@ const TARGETS: Record<string, TargetConfig> = {
     fallbackTitle: "NEFILIM: ¿Existieron gigantes en la Tierra? (V2 Cinema Ultra)",
     fallbackDurationSec: 1755,
   },
+  "nefilim-podcast-v3": {
+    requestId: "c1a0000f-0000-4000-8000-000000002026",
+    prefix: "cinema-ultra-cert/nefilim-podcast-01",
+    mp4Path: "cinema-ultra-cert/nefilim-podcast-01/final-v3.mp4",
+    fallbackTitle: "NEFILIM: ¿Existieron gigantes en la Tierra? (V3 Épica Cinematográfica) — Crónicas y Misterios del Universo",
+    fallbackDurationSec: 1755,
+  },
 };
 
 function reqEnv(name: string): string {
@@ -110,18 +117,21 @@ async function main() {
     throw new Error("ROW_OWNERSHIP_CONFLICT");
   }
 
-  // 3. Cargar metadatos existentes (SIN fallback silencioso de V2 a V1)
+  // 3. Cargar metadatos existentes (SIN fallback silencioso de V2/V3 a V1)
   const isV2 = cfg.mp4Path.includes("-v2.mp4");
-  const isNefilim = targetKey === "nefilim-podcast-01" || targetKey === "nefilim-podcast-v2";
-  const reportKey = targetKey === "nefilim-podcast-v2"
-    ? `${cfg.prefix}/audit-v2.json`
-    : targetKey === "nefilim-podcast-01"
-      ? `${cfg.prefix}/audit.json`
-      : isV2
-        ? `${cfg.prefix}/audit-report-v2.json`
-        : `${cfg.prefix}/audit-report.json`;
+  const isV3 = cfg.mp4Path.includes("-v3.mp4");
+  const isNefilim = targetKey === "nefilim-podcast-01" || targetKey === "nefilim-podcast-v2" || targetKey === "nefilim-podcast-v3";
+  const reportKey = targetKey === "nefilim-podcast-v3"
+    ? `${cfg.prefix}/audit-v3.json`
+    : targetKey === "nefilim-podcast-v2"
+      ? `${cfg.prefix}/audit-v2.json`
+      : targetKey === "nefilim-podcast-01"
+        ? `${cfg.prefix}/audit.json`
+        : isV2
+          ? `${cfg.prefix}/audit-report-v2.json`
+          : `${cfg.prefix}/audit-report.json`;
   const { data: repBlob, error: repErr } = await supabase.storage.from(BUCKET).download(reportKey);
-  if ((isV2 || isNefilim) && (!repBlob || repErr)) {
+  if ((isV2 || isV3 || isNefilim) && (!repBlob || repErr)) {
     throw new Error(`MISSING_METADATA: ${reportKey} no existe (${repErr?.message ?? "empty"}); se prohíbe fallback silencioso.`);
   }
   const rep = repBlob ? (JSON.parse(await repBlob.text()) as AuditReport & { sizeBytes?: number; turns?: unknown }) : null;
@@ -153,7 +163,11 @@ async function main() {
   const ytDst = youtubeMetadataPath(cfg.requestId);
   const stateDst = outputStateObjectPath(cfg.requestId);
 
-  const srtSrc = isV2 && !isNefilim ? `${cfg.prefix}/subtitles-v2.srt` : `${cfg.prefix}/subtitles.srt`;
+  const srtSrc = targetKey === "nefilim-podcast-v3"
+    ? `${cfg.prefix}/subtitles-v3.srt`
+    : isV2 && !isNefilim
+      ? `${cfg.prefix}/subtitles-v2.srt`
+      : `${cfg.prefix}/subtitles.srt`;
   const { data: srtBlob, error: srtErr } = await supabase.storage.from(BUCKET).download(srtSrc);
   if (!srtBlob) {
     throw new Error(`MISSING_SRT (${srtSrc}): ${srtErr?.message ?? "empty"}; se prohíbe fallback silencioso.`);
