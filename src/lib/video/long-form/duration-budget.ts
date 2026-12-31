@@ -47,9 +47,28 @@ export type NarrationWordBudget = {
 export const LONG_FORM_MIN_BEATS = 5;
 export const LONG_FORM_MAX_BEATS = 20;
 
+import {
+  buildStrictPercentDurationSpec,
+  getCalibratedWordsPerMinute,
+} from "./duration-target-guard";
+
+export type VoiceCalibrationOpts = {
+  voiceId?: string | null;
+  language?: string;
+};
+
+/** Resuelve palabras/s efectivas: calibración real por voz/idioma si se aporta, o 2.5 conservador por defecto. */
+export function resolveWordsPerSecond(opts?: VoiceCalibrationOpts): number {
+  if (opts?.voiceId || opts?.language) {
+    return getCalibratedWordsPerMinute(opts.voiceId, opts.language) / 60;
+  }
+  return LONG_FORM_NARRATION_WORDS_PER_SECOND;
+}
+
 /** Palabras de narración para `targetSeconds` y su reparto en beats (5-20). */
-export function narrationWordBudget(targetSeconds: number): NarrationWordBudget {
-  const totalWords = Math.round(targetSeconds * LONG_FORM_NARRATION_WORDS_PER_SECOND);
+export function narrationWordBudget(targetSeconds: number, opts?: VoiceCalibrationOpts): NarrationWordBudget {
+  const wps = resolveWordsPerSecond(opts);
+  const totalWords = Math.round(targetSeconds * wps);
   const beats = Math.max(LONG_FORM_MIN_BEATS, Math.min(LONG_FORM_MAX_BEATS, Math.round(targetSeconds / 90)));
   return {
     targetSeconds,
@@ -68,16 +87,28 @@ export type DurationEvaluation = {
   ratio: number;
   withinTolerance: boolean;
   withinHardTolerance: boolean;
+  withinStrict3Pct?: boolean;
+  wordsPerSecondUsed?: number;
 };
 
-export function evaluateNarrationDuration(words: number, targetSeconds: number): DurationEvaluation {
-  const estimatedSeconds = words / LONG_FORM_NARRATION_WORDS_PER_SECOND;
+export function evaluateNarrationDuration(
+  words: number,
+  targetSeconds: number,
+  opts?: VoiceCalibrationOpts,
+): DurationEvaluation {
+  const wps = resolveWordsPerSecond(opts);
+  const estimatedSeconds = words / wps;
   const ratio = targetSeconds > 0 ? estimatedSeconds / targetSeconds : 1;
+  const strictSpec = targetSeconds > 0 ? buildStrictPercentDurationSpec(targetSeconds / 60, 0.03) : null;
   return {
     words,
     estimatedSeconds,
     ratio,
     withinTolerance: Math.abs(ratio - 1) <= LONG_FORM_DURATION_TOLERANCE,
     withinHardTolerance: Math.abs(ratio - 1) <= LONG_FORM_DURATION_HARD_TOLERANCE,
+    withinStrict3Pct: strictSpec
+      ? estimatedSeconds >= strictSpec.minSeconds && estimatedSeconds <= strictSpec.maxSeconds
+      : true,
+    wordsPerSecondUsed: Math.round(wps * 10000) / 10000,
   };
 }
