@@ -30,12 +30,40 @@ export type DurationEvaluationResult = {
   recommendedExpansionBeats: number;
 };
 
+/** Velocidades reales medidas en producción (palabras/minuto). */
+export const CALIBRATED_WPM_BY_VOICE: Record<string, number> = {
+  // Brian (nPczCjzI2devNBz1zQrb), español latino documental: 3,140 palabras / 1,345.55 s = 140.0 WPM
+  "nPczCjzI2devNBz1zQrb:es": 140,
+  "default:es": 145,
+  "default:en": 150,
+};
+
+/** Obtiene WPM calibrado para voz + idioma, evitando guiones cortos por sobreestimar velocidad. */
+export function getCalibratedWordsPerMinute(voiceId: string | null | undefined, language = "es"): number {
+  const lang = language === "en" ? "en" : "es";
+  if (voiceId && CALIBRATED_WPM_BY_VOICE[`${voiceId}:${lang}`]) {
+    return CALIBRATED_WPM_BY_VOICE[`${voiceId}:${lang}`];
+  }
+  return CALIBRATED_WPM_BY_VOICE[`default:${lang}`] ?? 140;
+}
+
 /** Calcula el rango permitido en segundos (tolerancia por defecto: ±2 % o ±30 s mínimo). */
 export function buildDurationTargetSpec(targetMinutes: number, toleranceSeconds?: number): DurationTargetSpec {
   const targetSeconds = Math.round(targetMinutes * 60);
   const tol = typeof toleranceSeconds === "number" && toleranceSeconds > 0
     ? toleranceSeconds
     : Math.max(30, Math.round(targetSeconds * 0.02));
+  return {
+    targetSeconds,
+    minSeconds: Math.max(60, targetSeconds - tol),
+    maxSeconds: targetSeconds + tol,
+  };
+}
+
+/** Tolerancia comercial porcentual (±3 % por defecto → 29:06–30:54 para 30 min). */
+export function buildStrictPercentDurationSpec(targetMinutes: number, toleranceRatio = 0.03): DurationTargetSpec {
+  const targetSeconds = Math.round(targetMinutes * 60);
+  const tol = Math.round(targetSeconds * toleranceRatio);
   return {
     targetSeconds,
     minSeconds: Math.max(60, targetSeconds - tol),
