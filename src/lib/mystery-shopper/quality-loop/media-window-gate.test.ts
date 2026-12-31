@@ -47,6 +47,9 @@ function makeCycle(
     runnerSha: opts.sha ?? SHA,
     startedAt,
     finishedAt: startedAt,
+    url: 'https://github.com/hanzmo16-png/Atomivid/actions/runs/1',
+    sentinel: 'READ',
+    spendUsd: 0,
     checks,
   };
 }
