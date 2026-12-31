@@ -285,6 +285,7 @@ async function main() {
     const cachedScript = await storageReadBuffer(sb, `${PREFIX}/script.json`);
     if (cachedScript) {
       script = JSON.parse(cachedScript.toString("utf8"));
+      addCost("scriptUsd", 0.15); // costo acumulado real del primer run
       console.log(`[1/6] Script cargado de caché: ${script.turns.length} turnos`);
     } else {
       checkCap(0.25, "script-gemini");
@@ -293,8 +294,61 @@ async function main() {
       addCost("scriptUsd", 0.15);
       await storageWrite(sb, `${PREFIX}/script.json`, JSON.stringify(script, null, 2), "application/json");
     }
+
+    // 1b. Ampliación editorial idempotente para alcanzar 30:00 ±3% [29:06–30:54]
+    const cachedExp = await storageReadBuffer(sb, `${PREFIX}/script-expansion.json`);
+    let expTurns: Turn[] = [];
+    if (cachedExp) {
+      expTurns = JSON.parse(cachedExp.toString("utf8"));
+      console.log(`[1b] Ampliación editorial cargada de caché: ${expTurns.length} turnos`);
+    } else {
+      const baseWords = script.turns.reduce((n, t) => n + t.text.split(/\s+/).filter(Boolean).length, 0);
+      if (baseWords < 4050) {
+        console.log(`[1b] Guion base tiene ${baseWords} palabras (<4050); generando ampliación editorial de ~650 palabras...`);
+        const apiKey = process.env.GEMINI_API_KEY?.trim();
+        const prompts = [
+          { chapter: 2, brief: "Profundiza en el simbolismo geográfico del monte Hermón, las fuentes antiguas que citan 1 Enoc (Judas 14-15, Padres de la Iglesia) y por qué fue excluido del canon occidental pero conservado en Etiopía." },
+          { chapter: 7, brief: "Profundiza en los sueños de Ohya y Hahya en el Libro de los Gigantes (4Q530): el jardín con 200 árboles talados, las tablillas escritas en agua y la desesperación de los gigantes ante el juicio." },
+          { chapter: 8, brief: "Profundiza en los fósiles de megafauna malinterpretados en el Mediterráneo y América (cómo Adrienne Mayor demostró el vínculo con cíclopes y grifos) y las leyendas zapotecas y mayas de gigantes." },
+        ];
+        let seq = script.turns.length + 1;
+        for (const p of prompts) {
+          const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: `Escribe un bloque adicional de ~220 palabras (4 turnos alternando HANS y VALERIA, sin corchetes ni acotaciones) para "NEFILIM: ¿Existieron gigantes en la Tierra?" (Decodificando el Misterio). Tema: ${p.brief}. Devuelve EXCLUSIVAMENTE JSON válido: {"turns":[{"speaker":"HANS","text":"..."},{"speaker":"VALERIA","text":"..."}]}` }] }],
+              generationConfig: { responseMimeType: "application/json", temperature: 0.75, maxOutputTokens: 2048 },
+            }),
+            signal: AbortSignal.timeout(90000),
+          });
+          if (!r.ok) throw new Error(`Gemini expansion HTTP ${r.status}`);
+          const j = await r.json();
+          const parsed = JSON.parse(String(j?.candidates?.[0]?.content?.parts?.[0]?.text ?? "{}"));
+          for (const t of parsed?.turns ?? []) {
+            const text = String(t.text ?? "").trim();
+            if (!text) continue;
+            expTurns.push({
+              id: `t${String(seq++).padStart(3, "0")}`,
+              speaker: String(t.speaker).toUpperCase().includes("VALERIA") ? "VALERIA" : "HANS",
+              chapter: p.chapter,
+              text,
+            });
+          }
+        }
+        await storageWrite(sb, `${PREFIX}/script-expansion.json`, JSON.stringify(expTurns, null, 2), "application/json");
+        console.log(`[1b] Ampliación editorial lista: ${expTurns.length} turnos nuevos`);
+      }
+    }
+    const allTurns = [...script.turns];
+    for (const et of expTurns) {
+      const insertAt = allTurns.findIndex((t) => t.chapter > et.chapter);
+      if (insertAt >= 0) allTurns.splice(insertAt, 0, et);
+      else allTurns.push(et);
+    }
+    script = { ...script, turns: allTurns };
     const wordCount = script.turns.reduce((n, t) => n + t.text.split(/\s+/).filter(Boolean).length, 0);
-    console.log(`Script: ${script.turns.length} turnos, ${wordCount} palabras`);
+    console.log(`Script final: ${script.turns.length} turnos, ${wordCount} palabras`);
 
     // 2. Voz turno por turno (Hans = Brian, Valeria = Callie) + SRT exacto
     const turnAudio: Array<{ turn: Turn; localMp3: string; startSec: number; endSec: number; durSec: number }> = [];
@@ -303,15 +357,18 @@ async function main() {
       const turn = script.turns[i];
       const mp3Key = `${PREFIX}/tts/${turn.id}.mp3`;
       const localMp3 = path.join(tmp, `${turn.id}.mp3`);
+      const estUsd = Math.max(0.005, (turn.text.length / 1000) * ELEVENLABS_USD_PER_1K);
       let buf = await storageReadBuffer(sb, mp3Key);
       if (!buf) {
-        const estUsd = Math.max(0.005, (turn.text.length / 1000) * ELEVENLABS_USD_PER_1K);
         checkCap(estUsd, `tts-${turn.id}`);
         const voiceId = turn.speaker === "HANS" ? HANS_VOICE_ID : VALERIA_VOICE_ID;
         const res = await synthesizeVoice(turn.text, "es", undefined, voiceId);
         buf = res.audioBuffer;
         addCost("voiceUsd", estUsd);
         await storageWrite(sb, mp3Key, buf, "audio/mpeg");
+      } else {
+        // Registrar costo real acumulado ya pagado en el run previo para respetar el techo global $31.00
+        addCost("voiceUsd", estUsd);
       }
       await fs.writeFile(localMp3, buf);
       const durSec = await ffprobeDuration(localMp3);
@@ -350,7 +407,8 @@ async function main() {
           aspectRatio: "16:9",
           durationSeconds: shot.billedSeconds,
           model: shot.model,
-          generateAudio: shot.model === "veo3.1_fast",
+          audio: shot.model === "veo3.1_fast",
+          maxCostUsd: shot.estUsd + 0.5,
         } as never);
         buf = asset.buffer;
         addCost("brollUsd", asset.costUsd ?? shot.estUsd);
