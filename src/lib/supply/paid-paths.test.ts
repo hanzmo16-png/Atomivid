@@ -74,6 +74,7 @@ const REGISTRY: Record<string, Entry> = {
   "scripts/v6-fase5-produce.ts": { cls: "owner_unguarded", why: "runner manual Fase 5 de 30 min autorizado por el propietario (realVoiceProviderFor con techo USD 15)" },
   "scripts/produce-cinema-ultra-cert.ts": { cls: "owner_unguarded", why: "producción comercial autorizada CINEMA ULTRA A (YouTube 30 min, techo USD 32.04, caché idempotente por chunk/clip/imagen)" },
   "scripts/produce-extraterrestres-cert.ts": { cls: "owner_unguarded", why: "producción comercial autorizada CINEMA ULTRA Opción B (¿Y si los extraterrestres diseñaron a la humanidad?, 25 min, Brian, techo USD 26.00, caché idempotente)" },
+  "scripts/produce-nefilim-podcast-cert.ts": { cls: "owner_unguarded", why: "producción autorizada por Hans: Video Podcast Cinema Ultra NEFILIM (30 min, 5 min avatar, 60 s B-roll IA, techo USD 31.00, preflight obligatorio USD 0)" },
   "scripts/upgrade-cinema-ultra-v2.ts": { cls: "owner_unguarded", why: "mejora comercial CINEMA ULTRA v2 autorizada (Opción 1, Pexels HD + audio Veo + 4 pistas + ampliación editorial dentro de techo USD 26.00 / USD 0.00 en Doc A)" },
   "scripts/reel-v7-cinematic.ts": { cls: "owner_unguarded", why: "piloto manual V7 Opción B autorizado por el propietario (1 sola llamada Brian con caché idempotente y techo USD 5.80)" },
   // ── HeyGen
@@ -131,7 +132,7 @@ test("los únicos pagos sin fila en el ledger son scripts manuales del propietar
   const unguarded = Object.entries(REGISTRY).filter(([, e]) => e.cls === "owner_unguarded").map(([f]) => f);
   assert.ok(unguarded.every((f) => f.startsWith("scripts/")), "ningún archivo de src/ puede pagar sin guarda");
   assert.deepEqual(unguarded.sort(), ["scripts/audio-studio/ab-v4-turbo.ts", "scripts/elevenlabs-ab-test.ts", "scripts/generate-music-library.ts",
-    "scripts/produce-cinema-ultra-cert.ts", "scripts/produce-extraterrestres-cert.ts", "scripts/produce-long-form-video.ts", "scripts/reel-v7-cinematic.ts", "scripts/upgrade-cinema-ultra-v2.ts", "scripts/v6-entertainment-sample.ts", "scripts/v6-fase5-produce.ts", "scripts/voice-comparison.ts"]);
+    "scripts/produce-cinema-ultra-cert.ts", "scripts/produce-extraterrestres-cert.ts", "scripts/produce-long-form-video.ts", "scripts/produce-nefilim-podcast-cert.ts", "scripts/reel-v7-cinematic.ts", "scripts/upgrade-cinema-ultra-v2.ts", "scripts/v6-entertainment-sample.ts", "scripts/v6-fase5-produce.ts", "scripts/voice-comparison.ts"]);
   // La caché de disco sin ledger (tts-cache.ts) solo la usan scripts: ningún archivo de src/ llama a su función de pago.
   const direct = FILES.filter((f) => f.startsWith("src/") && f !== "src/lib/video/long-form/tts-cache.ts" && /synthesizeBeatNarrationCached\(/.test(read(f)));
   assert.deepEqual(direct, [], "código de producción usando la caché sin ledger");
