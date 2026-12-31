@@ -212,7 +212,7 @@ async function main() {
       {
         id: QA_IDS.reels,
         user_id: qaUserId,
-        mode: "normal",
+        mode: "visual",
         status: "completed",
         topic: "QA Aislado — Reel Vertical (9:16)",
         style: "cinematic",
