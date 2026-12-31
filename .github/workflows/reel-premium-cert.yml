@@ -22,6 +22,7 @@ on:
           - deliver-owner
           - upgrade-cinema-ultra-v2
           - recover-ext-v2
+          - provision-qa-identity
       execute:
         description: "Set true ONLY to run the real USD <= 1.10 Reel generation"
         required: false
@@ -703,6 +704,29 @@ jobs:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: npx tsx scripts/deliver-cinema-ultra-owner.ts
+
+  provision-qa-identity:
+    if: inputs.mode == 'provision-qa-identity'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: chmod +x node_modules/@ffprobe-installer/linux-x64/ffprobe
+      - name: Provision isolated QA identity synthetic assets (USD 0, zero provider keys)
+        env:
+          QA_PROVISION_EXECUTE: ${{ inputs.execute && 'true' || 'false' }}
+          QA_PROVISION_ROLLBACK: ${{ inputs.topic == 'rollback' && 'true' || 'false' }}
+          MYSTERY_SHOPPER_QA_EMAIL: ${{ secrets.MYSTERY_SHOPPER_QA_EMAIL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: npx tsx scripts/qa/provision-qa-identity.ts
 
 
 

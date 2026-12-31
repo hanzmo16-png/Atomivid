@@ -348,6 +348,8 @@ export async function generateDocumentaryScript(input: {
   styleMode?: "documentary" | "entertainment";
   /** Proveedor de guion opcional ("gemini" | "anthropic"). Por defecto usa Gemini en modo entretenimiento cuando GEMINI_API_KEY está configurada. */
   scriptProvider?: ScriptProviderKind;
+  /** Voz seleccionada (p. ej. Brian nPczCjzI2devNBz1zQrb) para calibrar WPM real por voz e idioma. */
+  voiceId?: string | null;
 }): Promise<(Pick<NarrativeBeat, "type" | "purpose" | "narration" | "claims" | "emotionalTone"> & { visuals?: { description: string; motion: boolean }[] })[]> {
   if (input.researchPack.sources.length === 0) {
     throw new Error(
@@ -358,6 +360,7 @@ export async function generateDocumentaryScript(input: {
 
   const history = (input.creativeHistory ?? []).slice(0, 5);
   const language = input.language ?? "es";
+  const voiceCalibration = input.voiceId ? { voiceId: input.voiceId, language } : undefined;
   const durationMinutes = Math.round(input.targetDurationSeconds / 60);
   const explicitNiche = input.niche && input.niche !== "general" ? input.niche : undefined;
   const entertainmentMode = input.styleMode === "entertainment";
@@ -367,8 +370,8 @@ export async function generateDocumentaryScript(input: {
   ].filter(Boolean).join("\n\n");
   const formattedNicheBlock = nicheNarrativeBlock ? `\n\n${nicheNarrativeBlock}` : "";
   // Presupuesto de duración (duration-budget.ts): palabras totales y por
-  // beat derivadas del ritmo REAL de la narración — no un rango fijo.
-  const budget = narrationWordBudget(input.targetDurationSeconds);
+  // beat derivadas del ritmo REAL calibrado por voz/idioma (o 2.5 conservador sin voiceId).
+  const budget = narrationWordBudget(input.targetDurationSeconds, voiceCalibration);
   const targetBeats = budget.beats;
 
   const system =
@@ -538,7 +541,7 @@ No añadas notas de producción, listas de tomas ni indicaciones visuales a la n
     }));
     await saveDraft(null);
     validateStoryPlan(parsed);
-    const evaluation = evaluateNarrationDuration(parsed.beats.reduce((sum, b) => sum + countWords(b.narration), 0), input.targetDurationSeconds);
+    const evaluation = evaluateNarrationDuration(parsed.beats.reduce((sum, b) => sum + countWords(b.narration), 0), input.targetDurationSeconds, voiceCalibration);
     const sourceIds = new Set(input.researchPack.sources.map(s => s.id));
     parsed.creativeDirection = anchorCreativeDirectionQuotes(parsed.creativeDirection, parsed.beats);
     // Capa B: el revisor recibe el anclaje de #188 (huella idéntica -> respuestas pagadas reutilizables);
