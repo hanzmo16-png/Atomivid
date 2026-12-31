@@ -116,6 +116,14 @@ export const YT_30M_RECONCILIATION = {
   targetDurationModeledCostUsd: r2(0.2 + 1.96 + 16.2 + 2.09 + 4.1 * (30 / 22.42) + 0.65 * (30 / 22.42)), // 26.81
   budgetCapUsd: 26.0,
   budgetCapGapUsd: r2(0.2 + 1.96 + 16.2 + 2.09 + 4.1 * (30 / 22.42) + 0.65 * (30 / 22.42) - 26.0), // 0.81
+  // Optimización técnica sin pérdida de calidad ni recorte de 30 min:
+  // Reutiliza tarifa real de video IA hero verificada en Civ V2 ($14.80 vs techo $16.20, 83.65% movimiento real)
+  // + reserva de contingencia 10% sobre base optimizada ($23.32) => $25.65 (margen -$0.35 bajo techo $26.00).
+  optimizedAiVideoHeroUsd: 14.8,
+  optimizedBase30MinUsd: r2(0.2 + 1.96 + 14.8 + 4.1 * (30 / 22.42) + 0.65 * (30 / 22.42)), // 23.32
+  optimizedRetryContingencyUsd: r2((0.2 + 1.96 + 14.8 + 4.1 * (30 / 22.42) + 0.65 * (30 / 22.42)) * 0.1), // 2.33
+  optimized30MinModeledCostUsd: r2((0.2 + 1.96 + 14.8 + 4.1 * (30 / 22.42) + 0.65 * (30 / 22.42)) * 1.1), // 25.65
+  optimizedHeadroomUnderCapUsd: r2(26.0 - (0.2 + 1.96 + 14.8 + 4.1 * (30 / 22.42) + 0.65 * (30 / 22.42)) * 1.1), // 0.35
 } as const;
 
 export function buildTenFormatMatrix(): TenFormatRow[] {

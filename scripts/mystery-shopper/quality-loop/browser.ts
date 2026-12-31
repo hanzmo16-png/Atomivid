@@ -11,6 +11,7 @@ import { resolveInspectorBrowser } from './playback-probe';
 import { accreditIsolated } from '../../../src/lib/mystery-shopper/quality-loop/accreditation';
 import { fullMetadataAllowed } from '../../../src/lib/mystery-shopper/quality-loop/full-media-budget';
 import { mediaTransferAdmission } from '../../../src/lib/mystery-shopper/quality-loop/media-budget';
+import { classifyMediaCheckDetail } from '../../../src/lib/mystery-shopper/quality-loop/media-window-gate';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { readSentinelReadiness } from './sentinel-readiness';
@@ -215,9 +216,12 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
             const proof=await certifyCompleteMedia(src,origin,cookie,product,sha,page,history.completeMedia,stopped);
             mediaBytesRead+=proof.bytesRead;
             const c=proof.certificate;
-            add({id:'download-sample',product,state:'PASS',severity:'P1',owner:'codex',module:'delivery',detail:`Complete object ${proof.reused?'receipt revalidated by strong ETag + exact length':'read'}; bytes=${c.bytes}; cycle transferred=${mediaBytesRead}; private source omitted`});
-            add({id:'playback-sample',product,state:c.browserPlayed?'PASS':'FAIL',severity:'P1',owner:'codex',module:'delivery',detail:c.browserPlayed?`Browser playback of COMPLETE bytes confirmed${proof.reused?' by prior receipt bound to unchanged object version':''}`:'Complete file decoded offline but actual browser playback did not advance'});
-            add({id:'full-file-integrity',product,state:'PASS',severity:'P1',owner:'codex',module:'delivery',detail:`complete-media/1; SHA256=${c.sha256}; bytes=${c.bytes}; object=${c.objectId}; verifiedAt=${c.verifiedAt}; sourceSha=${c.servedSha}; full audio/video decode; duration=${c.durationSeconds}s; ${proof.reused?'cached proof bound to same strong ETag and size':'all bytes read this cycle'}; no original-render hash attested; narrative/lip-sync not certified`});
+            const dlDetail=`Complete object ${proof.reused?'receipt revalidated by strong ETag + exact length':'read'}; bytes=${c.bytes}; cycle transferred=${mediaBytesRead}; private source omitted`;
+            const pbDetail=c.browserPlayed?`Browser playback of COMPLETE bytes confirmed${proof.reused?' by prior receipt bound to unchanged object version':''}`:'Complete file decoded offline but actual browser playback did not advance';
+            const ffDetail=`complete-media/1; SHA256=${c.sha256}; bytes=${c.bytes}; object=${c.objectId}; verifiedAt=${c.verifiedAt}; sourceSha=${c.servedSha}; full audio/video decode; duration=${c.durationSeconds}s; ${proof.reused?'cached proof bound to same strong ETag and size':'all bytes read this cycle'}; no original-render hash attested; narrative/lip-sync not certified`;
+            add({id:'download-sample',product,state:'PASS',severity:'P1',owner:'codex',module:'delivery',detail:`${dlDetail}; certStatus=${classifyMediaCheckDetail('PASS',dlDetail)}`});
+            add({id:'playback-sample',product,state:c.browserPlayed?'PASS':'FAIL',severity:'P1',owner:'codex',module:'delivery',detail:`${pbDetail}; certStatus=${classifyMediaCheckDetail(c.browserPlayed?'PASS':'FAIL',pbDetail)}`});
+            add({id:'full-file-integrity',product,state:'PASS',severity:'P1',owner:'codex',module:'delivery',detail:`${ffDetail}; certStatus=${classifyMediaCheckDetail('PASS',ffDetail)}`});
           }catch(error){
             if(error instanceof Error&&error.message==='STOPPED')throw error;
             const reason=error instanceof Error&&/^MEDIA_[A-Z_]+$/.test(error.message)?error.message:'MEDIA_COMPLETE_VERIFICATION_UNAVAILABLE';

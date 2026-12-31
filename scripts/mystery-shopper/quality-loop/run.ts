@@ -11,6 +11,8 @@ import { reserveFullTransfer, certificateFor, rememberCertificate } from '../../
 import { readFile } from 'node:fs/promises';
 import type { CompleteMediaControl } from './full-media';
 import { readRunIdentity, replayIdentity, assertAutomaticDailyCap } from '../../../src/lib/mystery-shopper/quality-loop/native-scheduler';
+import { classifyMediaCheckDetail, evaluateConsecutiveMediaWindows } from '../../../src/lib/mystery-shopper/quality-loop/media-window-gate';
+import { evaluateExecutionAdmission, evaluateInfrastructureReadiness } from '../../../src/lib/mystery-shopper/quality-loop/readiness-contract';
 
 async function main(){
  const e=process.env,repo=e.GITHUB_REPOSITORY||'hanzmo16-png/Atomivid';
@@ -73,8 +75,44 @@ async function main(){
  // Readback inside CAS preserves a concurrent emergency stop and fences an expired worker.
  await update(store,q=>finishCycle(q,cycle,token));
  const final=(await store.read()).state;
+ const mediaWindowGate=evaluateConsecutiveMediaWindows(final.cycles,cycle.sha);
+ const mediaStatuses=cycle.checks
+  .filter(c=>['download-sample','playback-sample','full-file-integrity'].includes(c.id))
+  .map(c=>({product:c.product,id:c.id,state:c.state,status:classifyMediaCheckDetail(c.state,c.detail)}));
+ const readinessContracts=PRODUCTS.map(product=>{
+  const infra=evaluateInfrastructureReadiness(product,[]);
+  const admission=evaluateExecutionAdmission({
+   product,
+   infrastructure:infra,
+   userVerified:cycle.authenticated,
+   ownershipVerified:false,
+   entitlementVerified:false,
+   creditsAvailable:null,
+   creditsRequired:0,
+   balanceSufficient:null,
+   budgetWithinCap:null,
+   providerPinned:false,
+   modelPinnedAndActive:false,
+   reservationAcquired:false,
+   idempotencyUnique:false,
+   concurrencyWithinLimit:false,
+   retryPolicySafe:false,
+   doubleChargeProtected:false,
+   transactionConsistent:false,
+   atomicAdmissionCommitted:false,
+   dependenciesVerified:false,
+  });
+  return {product,infrastructure:infra,executionAdmission:admission};
+ });
  await writeFile(path.join(out,'cycle.json'),JSON.stringify(cycle,null,2));
- await writeFile(path.join(out,'certification.json'),JSON.stringify({cycleId:cycle.id,sha:cycle.sha,products:certificationReport(cycle,cycle.finishedAt)},null,2));
+ await writeFile(path.join(out,'certification.json'),JSON.stringify({
+  cycleId:cycle.id,
+  sha:cycle.sha,
+  products:certificationReport(cycle,cycle.finishedAt),
+  mediaWindowGate,
+  mediaStatuses,
+  readinessContracts,
+ },null,2));
  const failures=cycle.checks.filter(c=>c.state==='FAIL'),blocks=cycle.checks.filter(c=>c.state==='BLOCKED');
  const signature=createHash('sha256').update(JSON.stringify(cycle.checks.filter(c=>c.state==='FAIL'||c.state==='BLOCKED').map(c=>[c.product,c.id,c.state,c.severity]))).digest('hex');
  if((failures.length||blocks.length)&&final.lastAlert!==signature){
@@ -83,9 +121,9 @@ async function main(){
   await update(store,q=>{q.lastAlert=signature;});
  }
  if(!failures.length&&!blocks.length)await update(store,q=>{q.lastAlert=null;});
- if(e.GITHUB_STEP_SUMMARY)await writeFile(e.GITHUB_STEP_SUMMARY,`### AUTONOMOUS QUALITY LOOP\n\n${id} · SHA ${cycle.sha||'NO VERIFICADO'} · USD 0 de proveedores\n\nPASS ${cycle.checks.filter(c=>c.state==='PASS').length} / FAIL ${failures.length} / BLOCKED ${blocks.length}\n\nAuthenticated: ${cycle.authenticated}; Sentinel: ${cycle.sentinel}.\n`,{flag:'a'});
+ if(e.GITHUB_STEP_SUMMARY)await writeFile(e.GITHUB_STEP_SUMMARY,`### AUTONOMOUS QUALITY LOOP\n\n${id} · SHA ${cycle.sha||'NO VERIFICADO'} · USD 0 de proveedores\n\nPASS ${cycle.checks.filter(c=>c.state==='PASS').length} / FAIL ${failures.length} / BLOCKED ${blocks.length}\n\nAuthenticated: ${cycle.authenticated}; Sentinel: ${cycle.sentinel}.\nVentanas elegibles consecutivas: ${mediaWindowGate.consecutiveEligiblePassed}/2 (certified=${mediaWindowGate.certified}${mediaWindowGate.invalidatedReason?`, reason=${mediaWindowGate.invalidatedReason}`:''}).\nAdmisión Nivel B en solo lectura: DENIED (fail-closed).\n`,{flag:'a'});
  if(e.GITHUB_STEP_SUMMARY)await writeFile(e.GITHUB_STEP_SUMMARY,certificationMarkdown(cycle,cycle.finishedAt),{flag:'a'});
- if(failures.length||blocks.length)process.exitCode=1;
+ if(failures.length||blocks.length||!cycle.authenticated||(cycle.sha!==null&&cycle.sha!==cycle.runnerSha))process.exitCode=1;
  event(final,new Date().toISOString(),'Summary emitted');
 }
 main().catch((e)=>{const message=e instanceof Error&&/^[A-Z_0-9]+$/.test(e.message)?e.message:'RUNNER_UNAVAILABLE';console.error(`Quality loop blocked: ${message}; credentials/HTTP bodies omitted`);process.exitCode=1;});

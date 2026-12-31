@@ -25,6 +25,9 @@ test("matriz de 10 formatos separa observado, modelado 30m, extrapolación linea
   assert.equal(civ.exceedsBudgetCap, true);
   assert.equal(civ.budgetCapGapUsd, 0.81);
   assert.equal(YT_30M_RECONCILIATION.naiveLinear30MinUsd, 31.53);
+  assert.equal(YT_30M_RECONCILIATION.optimized30MinModeledCostUsd, 25.65);
+  assert.equal(YT_30M_RECONCILIATION.optimizedHeadroomUnderCapUsd, 0.35);
+  assert.ok(YT_30M_RECONCILIATION.optimized30MinModeledCostUsd <= YT_30M_RECONCILIATION.budgetCapUsd);
 });
 
 test("matriz multi-plan evalúa 40 combinaciones y distingue créditos incluidos vs recarga/acumulación", () => {
