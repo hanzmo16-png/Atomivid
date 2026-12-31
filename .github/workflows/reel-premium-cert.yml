@@ -760,7 +760,7 @@ jobs:
             try {
               if (process.env.HEYGEN_API_KEY) {
                 const r = await fetch("https://api.heygen.com/v3/users/me", { headers: { "x-api-key": process.env.HEYGEN_API_KEY }, redirect: "error", signal: AbortSignal.timeout(15000) });
-                if (r.ok) { const j = await r.json(); const w = j?.data?.wallet ?? {}; const rem = typeof w.remaining_balance === "number" ? w.remaining_balance : null; out.heygen = { status: rem !== null ? "VERIFIED" : "UNVERIFIED", remainingBalance: rem, currency: typeof w.currency === "string" ? w.currency : null, autoReload: typeof w.auto_reload === "boolean" ? w.auto_reload : null, unit: w.currency === "USD" ? "usd" : "credit_or_wallet", http: r.status }; }
+                if (r.ok) { const j = await r.json(); const w = j?.data?.wallet ?? {}; const rem = typeof w.remaining_balance === "number" ? w.remaining_balance : null; out.heygen = { status: rem !== null ? "VERIFIED" : "UNVERIFIED", remainingBalance: rem, currency: typeof w.currency === "string" ? w.currency : null, autoReload: typeof w.auto_reload === "boolean" ? w.auto_reload : null, unit: String(w.currency ?? "").toUpperCase() === "USD" ? "usd" : "credit_or_wallet", http: r.status }; }
                 else out.heygen = { status: "UNVERIFIED", http: r.status };
               }
             } catch (e) { out.heygen = { status: "UNVERIFIED", err: "timeout_or_net" }; }
