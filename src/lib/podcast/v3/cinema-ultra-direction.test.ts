@@ -68,3 +68,35 @@ test("identidad editorial: audio-podcast vs video-podcast nunca mezclan marca", 
     false,
   );
 });
+
+test("dirección artística Cinema Ultra: detecta exceso de manuscritos/ruinas y aprueba balance épico", async () => {
+  const { ART_DIRECTION_POLICY, auditArtDirectionBalance } = await import("./cinema-ultra-direction");
+  assert.equal(ART_DIRECTION_POLICY.maxManuscriptOrRuinsSharePct, 15);
+  assert.equal(ART_DIRECTION_POLICY.minEpicRecreationSharePct, 45);
+  assert.equal(ART_DIRECTION_POLICY.requireFaceSafeAvatarFraming, true);
+
+  const mk = (stillId: string, i: number) => ({
+    index: i,
+    startOffsetSec: i * 6,
+    durationSec: 6,
+    stillId,
+    stillDomain: "enochic" as const,
+    label: stillId,
+    textSnippet: "test",
+    motion: "zoom_in" as const,
+  });
+
+  // Exceso de manuscritos/ruinas debe alertar
+  const docHeavy = auditArtDirectionBalance([mk("img-02", 0), mk("img-04", 1), mk("img-06", 2), mk("img-01", 3)]);
+  assert.equal(docHeavy.meetsArtDirection, false);
+  assert.ok(docHeavy.recommendations.length > 0);
+
+  // Mezcla épica con ciencia y pocos manuscritos debe aprobar
+  const balanced = auditArtDirectionBalance([
+    mk("img-01", 0), mk("img-05", 1), mk("img-08", 2), mk("img-09", 3),
+    mk("img-11", 4), mk("img-16", 5), mk("img-15", 6), mk("img-02", 7),
+  ]);
+  assert.equal(balanced.meetsArtDirection, true);
+  assert.equal(balanced.manuscriptOrRuinsPct, 12.5);
+  assert.equal(balanced.epicRecreationPct, 75);
+});

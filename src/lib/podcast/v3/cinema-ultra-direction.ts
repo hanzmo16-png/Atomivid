@@ -262,3 +262,81 @@ export function auditStoryboardSemantics(shots: readonly PlannedVisualShot[]): {
     strictDomainMismatches,
   };
 }
+
+/**
+ * Directrices artísticas permanentes de Video Podcast Cinema Ultra (Hans, 31-dic-2026):
+ * - Alinear la ambición cinematográfica de Video Podcast con Reels y YouTube Long Form.
+ * - No abusar de manuscritos, pergaminos, ruinas ni imágenes estáticas.
+ * - Priorizar representaciones épicas: personajes, gigantes, seres mitológicos,
+ *   comparaciones de escala con humanos y recreaciones de acontecimientos clave.
+ */
+export const ART_DIRECTION_POLICY = {
+  maxManuscriptOrRuinsSharePct: 15,
+  minEpicRecreationSharePct: 45,
+  preferredShotWindowSec: [PREFERRED_SHOT_MIN_SEC, PREFERRED_SHOT_MAX_SEC] as const,
+  maxStillHoldSec: ABSOLUTE_MAX_STILL_HOLD_SEC,
+  requireFaceSafeAvatarFraming: true,
+  requireBrandConsistency: true,
+  discloseAiRecreations: true,
+} as const;
+
+export type VisualCategory = "epic_recreation" | "manuscript_or_ruins" | "science_or_archive" | "environment_other";
+
+export function classifyStillVisualCategory(asset: StillAsset): VisualCategory {
+  if (["img-02", "img-04", "img-06", "img-07", "img-10"].includes(asset.id)) {
+    return "manuscript_or_ruins";
+  }
+  if (["img-13", "img-14", "img-15"].includes(asset.id)) {
+    return "science_or_archive";
+  }
+  if (["img-01", "img-05", "img-08", "img-09", "img-11", "img-12", "img-16"].includes(asset.id)) {
+    return "epic_recreation";
+  }
+  return "environment_other";
+}
+
+export function auditArtDirectionBalance(
+  shots: readonly PlannedVisualShot[],
+  catalog: readonly StillAsset[] = NEFILIM_STILL_CATALOG,
+): {
+  totalShots: number;
+  epicRecreationPct: number;
+  manuscriptOrRuinsPct: number;
+  scienceOrArchivePct: number;
+  meetsArtDirection: boolean;
+  recommendations: string[];
+} {
+  const total = Math.max(1, shots.length);
+  let epic = 0;
+  let docs = 0;
+  let sci = 0;
+  for (const s of shots) {
+    const asset = catalog.find((a) => a.id === s.stillId);
+    const cat = asset ? classifyStillVisualCategory(asset) : "environment_other";
+    if (cat === "epic_recreation") epic += 1;
+    else if (cat === "manuscript_or_ruins") docs += 1;
+    else if (cat === "science_or_archive") sci += 1;
+  }
+  const epicRecreationPct = Number(((epic / total) * 100).toFixed(1));
+  const manuscriptOrRuinsPct = Number(((docs / total) * 100).toFixed(1));
+  const scienceOrArchivePct = Number(((sci / total) * 100).toFixed(1));
+  const recommendations: string[] = [];
+  if (manuscriptOrRuinsPct > ART_DIRECTION_POLICY.maxManuscriptOrRuinsSharePct) {
+    recommendations.push(
+      `Reducir manuscritos/ruinas (${manuscriptOrRuinsPct}% > ${ART_DIRECTION_POLICY.maxManuscriptOrRuinsSharePct}%) sustituyendo por recreaciones épicas y comparaciones de escala.`,
+    );
+  }
+  if (epicRecreationPct < ART_DIRECTION_POLICY.minEpicRecreationSharePct) {
+    recommendations.push(
+      `Elevar recreaciones épicas y personajes (${epicRecreationPct}% < ${ART_DIRECTION_POLICY.minEpicRecreationSharePct}%) añadiendo escenas cinematográficas de gigantes, Vigilantes y acción.`,
+    );
+  }
+  return {
+    totalShots: shots.length,
+    epicRecreationPct,
+    manuscriptOrRuinsPct,
+    scienceOrArchivePct,
+    meetsArtDirection: recommendations.length === 0,
+    recommendations,
+  };
+}
