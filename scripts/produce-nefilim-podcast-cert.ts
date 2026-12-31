@@ -413,6 +413,8 @@ async function main() {
         buf = asset.buffer;
         addCost("brollUsd", asset.costUsd ?? shot.estUsd);
         await storageWrite(sb, clipKey, buf, "video/mp4");
+      } else {
+        addCost("brollUsd", shot.estUsd);
       }
       await fs.writeFile(localPath, buf);
       brollFiles.push({ id: shot.id, localPath, durSec: await ffprobeDuration(localPath), chapter: shot.chapter });
@@ -462,6 +464,8 @@ async function main() {
         buf = res.buffer;
         addCost("avatarUsd", res.costUsd ?? est);
         await storageWrite(sb, key, buf, "video/mp4");
+      } else {
+        addCost("avatarUsd", estimateHeygenCost(a.durSec));
       }
       await fs.writeFile(localMp4, buf);
       avatarMap.set(a.turn.id, localMp4);
@@ -469,7 +473,7 @@ async function main() {
     }
     console.log(`Avatares listos: ${avatarMap.size} clips, ${avatarTotalSec.toFixed(1)}s (${(avatarTotalSec / 60).toFixed(2)} min), $${ledger.avatarUsd.toFixed(2)}`);
 
-    // 5. Imágenes Recraft V4 cinematográficas (16:9, $0.04 c/u)
+    // 5. Imágenes Recraft V4 cinematográficas (modo standard, 16:9, $0.04 c/u)
     const stillPaths: string[] = [];
     for (const st of STILL_PROMPTS) {
       const key = `${PREFIX}/img/${st.id}.png`;
@@ -480,12 +484,15 @@ async function main() {
         const asset = await recraftImageProvider.generateImage!({
           prompt: st.prompt,
           aspectRatio: "16:9",
+          style: { mode: "standard" },
           disableRetries: true,
           maxCostUsd: 0.06,
         } as never);
         buf = asset.buffer;
         addCost("imagesUsd", asset.costUsd ?? 0.04);
         await storageWrite(sb, key, buf, "image/png");
+      } else {
+        addCost("imagesUsd", 0.04);
       }
       await fs.writeFile(localImg, buf);
       stillPaths.push(localImg);
