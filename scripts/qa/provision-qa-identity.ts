@@ -31,10 +31,10 @@ const QA_EMAIL = process.env.MYSTERY_SHOPPER_QA_EMAIL?.trim().toLowerCase() ?? "
 const KNOWN_OWNER_REQUEST_ID = "2039d475-ab8a-496d-9d4d-51d48f1dc044";
 
 const QA_IDS = {
-  youtube: "qa000001-0000-4000-8000-000000002026",
-  reels: "qa000002-0000-4000-8000-000000002026",
-  videoPodcast: "qa000003-0000-4000-8000-000000002026",
-  audioPodcast: "qa000004-0000-4000-8000-000000002026",
+  youtube: "0a000001-0000-4000-8000-000000002026",
+  reels: "0a000002-0000-4000-8000-000000002026",
+  videoPodcast: "0a000003-0000-4000-8000-000000002026",
+  audioPodcast: "0a000004-0000-4000-8000-000000002026",
 } as const;
 
 const note = (title: string, obj: unknown) => {
