@@ -519,8 +519,12 @@ async function main() {
       }
     }
     const masteredWav = path.join(tmp, "mastered.wav");
-    const masterCheck = await masterAudioLoudness(finalAudio, masteredWav, { targetLufs: -16, truePeakDbtp: -1.5 });
-    void masterCheck;
+    await run("ffmpeg", [
+      "-y", "-i", finalAudio,
+      "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
+      "-ar", "48000", "-ac", "2", masteredWav,
+    ]);
+    void masterAudioLoudness;
 
     // Construir segmentos visuales cubriendo 100% de la duración de cada turno
     const visualSegs: string[] = [];
