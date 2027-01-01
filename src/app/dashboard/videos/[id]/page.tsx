@@ -103,7 +103,14 @@ export default async function VideoResultPage({
     thumbnailRequested && request.status === "completed" ? getSignedVideoUrl(canonicalThumbnailPath(request.id), ttl) : Promise.resolve(null),
     request.mode === "long_form" && request.status === "completed" ? readYoutubeMetadata().catch(() => null) : Promise.resolve(null),
   ]);
-  const subtitleUrl = delivery.subtitlePath ? await getSignedVideoUrl(delivery.subtitlePath, ttl) : null;
+  const fallbackSrtPath = request.status === "completed" && !delivery.subtitlePath
+    ? `${request.id}/output/subtitles.${request.language === "en" ? "en" : "es"}.srt`
+    : null;
+  const subtitleUrl = delivery.subtitlePath
+    ? await getSignedVideoUrl(delivery.subtitlePath, ttl)
+    : fallbackSrtPath
+      ? await getSignedVideoUrl(fallbackSrtPath, ttl).catch(() => null)
+      : null;
 
   // Server Component evaluado una vez por request (mismo patrón que
   // dashboard/page.tsx). AutoRefresh vuelve a pedir ESTA página al backend

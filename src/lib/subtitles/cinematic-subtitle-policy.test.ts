@@ -137,5 +137,20 @@ describe("cinematic-subtitle-policy (NEFILIM V3 permanent directive)", () => {
       downloadableSrtContent: "",
     }));
   });
+
+  it("segments long dialogue turns preserving 100% of words and matching <=2 line limits", async () => {
+    const { segmentCuesPreservingWords } = await import("./cinematic-subtitle-policy");
+    const longText =
+      "Bienvenidos a Crónicas y Misterios del Universo. Hoy exploraremos el Libro de Enoc, los Vigilantes del monte Hermón, " +
+      "los fragmentos arameos hallados en las cuevas de Qumrán y la evidencia arqueológica real detrás de los relatos de gigantes.";
+    const segs = segmentCuesPreservingWords([{ startSeconds: 0, endSeconds: 18, text: longText }], "video-podcast");
+    assert.ok(segs.length >= 3);
+    assert.deepEqual(
+      segs.map((s) => s.text).join(" ").split(/\s+/),
+      longText.split(/\s+/),
+    );
+    assert.equal(segs[0].startSeconds, 0);
+    assert.equal(segs[segs.length - 1].endSeconds, 18);
+  });
 });
 

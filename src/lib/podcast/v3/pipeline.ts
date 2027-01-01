@@ -17,7 +17,13 @@ import { ffmpeg, ffprobeDuration } from "./ffmpeg";
 import { assertMuxComplete } from "./duration";
 import { assembleVoice, exportAudio, mixAndMaster, transitionTimes, type TimelineEntry } from "./audio";
 import { FPS, frameFor, muxEpisode, renderShot, shotFrames, type SubtitleWord } from "./compose";
-import { assertSubtitlesReadyForDelivery, buildSrtFromCues, getSubtitleProfile } from "@/lib/subtitles/cinematic-subtitle-policy";
+import {
+  assertSubtitlesReadyForDelivery,
+  buildSrtFromCues,
+  getSubtitleProfile,
+  segmentCuesPreservingWords,
+  validateEditorialSubtitlesBeforeTts,
+} from "@/lib/subtitles/cinematic-subtitle-policy";
 import type { Matte } from "./studios";
 import { progressRecord, stagesFor, type Stage, type StudioProgress } from "./progress";
 import { estimateEpisodeCost, opKey, paidOnce, markUndeliveredUncertain, committedUsd, BudgetExceededError, UnauthorizedChargeError, type CostEstimate, type SpendTicket, type StudioLedger } from "./cost";
@@ -343,6 +349,7 @@ export async function runEpisode(spec: StudioSpec, ctx: { owner: string; episode
     const ttsKey = new Map<string, string>();
     const turnWords = new Map<string, SubtitleWord[]>();
     step("voces", 0, pf.turns.length);
+    validateEditorialSubtitlesBeforeTts(pf.turns.map((t) => t.text));
     for (const [i, t] of pf.turns.entries()) {
       const dest = path.join(ctx.dir, `tts-${t.id}.mp3`);
       const wordsFile = `${dest}.palabras.json`;
@@ -486,10 +493,12 @@ export async function runEpisode(spec: StudioSpec, ctx: { owner: string; episode
     step("montaje", 0, plan.shots.length);
     for (const [i, shot] of plan.shots.entries()) {
       const line = shot.turn_id ? turnLine.get(shot.turn_id) : undefined;
-      const words = spec.visual.subtitles && shot.turn_id && line ? (turnWords.get(shot.turn_id) ?? [])
+      // Directriz permanente NEFILIM V3: subtítulos visibles y SRT obligatorios en Video Podcast (sin bypass heredado).
+      const mandatorySubtitles = true;
+      const words = mandatorySubtitles && shot.turn_id && line ? (turnWords.get(shot.turn_id) ?? [])
         .map((w) => ({ text: w.text, start: line.start + w.start - shot.start, end: line.start + w.end - shot.start }))
         .filter((w) => w.end > 0 && w.start < shot.end - shot.start) : [];
-      const src: Parameters<typeof renderShot>[4] = { title: spec.title, subtitle: spec.visual.subtitles && shot.turn_id ? turnText.get(shot.turn_id) ?? null : null, words: words.length ? words : undefined,
+      const src: Parameters<typeof renderShot>[4] = { title: spec.title, subtitle: mandatorySubtitles && shot.turn_id ? turnText.get(shot.turn_id) ?? null : null, words: words.length ? words : undefined,
         image: images.get(i) ?? null, card: shot.card ?? null };
       if (isAvatarShot(shot.kind)) {
         const sp = shot.speaker!;
@@ -514,29 +523,27 @@ export async function runEpisode(spec: StudioSpec, ctx: { owner: string; episode
     // listo (incidente 8f05fc37: el verificador no comprobaba ninguna duración). Lo pagado queda para el reintento.
     const durationSeconds = await ffprobeDuration(mp4);
     assertMuxComplete(durationSeconds, await ffprobeDuration(mix.master));
-    let subtitleSrtPath: string | null = null;
-    if (spec.visual.subtitles) {
-      const srtCues = voice.timeline
-        .filter((t) => (turnText.get(t.turn_id) ?? "").trim().length > 0)
-        .map((t) => ({
-          startSeconds: Math.max(0, t.start),
-          endSeconds: Math.min(durationSeconds, Math.max(t.start + 0.1, t.end)),
-          text: (turnText.get(t.turn_id) ?? "").trim(),
-        }));
-      const srtContent = buildSrtFromCues(srtCues);
-      const subFmt = spec.format === "9:16" ? "reels" : "video-podcast";
-      assertSubtitlesReadyForDelivery({
-        format: subFmt,
-        cues: srtCues,
-        durationSeconds,
-        burnedInPresent: true,
-        downloadableSrtContent: srtContent,
-        marginBottomPct: getSubtitleProfile(subFmt).safeMarginBottomPct,
-      });
-      subtitleSrtPath = path.join(ctx.dir, "subtitles.srt");
-      await writeFile(subtitleSrtPath, srtContent, "utf8");
-    }
-    return { ok: true, mp4, audio: audioOut, ...(subtitleSrtPath ? { subtitleSrtPath } : {}), durationSeconds, lufs: mix.lufs, truePeak: mix.truePeak, clipped: mix.clipped, musicTrack: mix.track?.file ?? null, mood: pf.mood, plan, timeline: voice.timeline,
+    const subFmt = spec.format === "9:16" ? "reels" : "video-podcast";
+    const rawSrtCues = voice.timeline
+      .filter((t) => (turnText.get(t.turn_id) ?? "").trim().length > 0)
+      .map((t) => ({
+        startSeconds: Math.max(0, t.start),
+        endSeconds: Math.min(durationSeconds, Math.max(t.start + 0.1, t.end)),
+        text: (turnText.get(t.turn_id) ?? "").trim(),
+      }));
+    const segmentedCues = segmentCuesPreservingWords(rawSrtCues, subFmt);
+    const srtContent = buildSrtFromCues(segmentedCues);
+    assertSubtitlesReadyForDelivery({
+      format: subFmt,
+      cues: segmentedCues,
+      durationSeconds,
+      burnedInPresent: clips.length > 0 && segmentedCues.length > 0,
+      downloadableSrtContent: srtContent,
+      marginBottomPct: getSubtitleProfile(subFmt).safeMarginBottomPct,
+    });
+    const subtitleSrtPath = path.join(ctx.dir, "subtitles.srt");
+    await writeFile(subtitleSrtPath, srtContent, "utf8");
+    return { ok: true, mp4, audio: audioOut, subtitleSrtPath, durationSeconds, lufs: mix.lufs, truePeak: mix.truePeak, clipped: mix.clipped, musicTrack: mix.track?.file ?? null, mood: pf.mood, plan, timeline: voice.timeline,
       spentUsd: await committedUsd(ctx.ledger, ctx.episode), reusedOps: reused, paidOps: paid, charged: true, shotFiles: clips, providers: labels };
   } catch (e) {
     // No entregado: el usuario no consume cuota (charged nunca es true aquí). Una reserva sin liquidar es un cobro

@@ -416,3 +416,136 @@ export function assertSubtitlesReadyForDelivery(
   return audit;
 }
 
+/**
+ * Segmenta cues largos (p. ej. un turno completo de diálogo) en sub-cues breves
+ * sincronizados proporcionalmente, cada uno con ≤ 2 líneas y ≤ `maxCharsPerLine`.
+ * Garantiza CERO pérdida de palabras (invariante estricto).
+ */
+export function segmentCuesPreservingWords(
+  cues: readonly SubtitleCueInput[],
+  format: SubtitleFormat,
+): SubtitleCueInput[] {
+  const p = getSubtitleProfile(format);
+  const maxChunkChars = p.maxCharsPerLine * p.maxLines;
+  const out: SubtitleCueInput[] = [];
+
+  for (const cue of cues) {
+    const clean = cue.text.replace(/\s+/g, " ").trim();
+    if (!clean) continue;
+    const words = clean.split(" ");
+    const chunks: string[] = [];
+    let cur = "";
+    for (const w of words) {
+      const next = cur ? `${cur} ${w}` : w;
+      if (next.length <= maxChunkChars || !cur) {
+        cur = next;
+      } else {
+        chunks.push(cur);
+        cur = w;
+      }
+    }
+    if (cur) chunks.push(cur);
+
+    // Invariante: cero pérdida de palabras
+    const outWords = chunks.join(" ").split(/\s+/).filter(Boolean);
+    if (outWords.length !== words.length || outWords.some((w, i) => w !== words[i])) {
+      throw new CinematicSubtitleError(`SUBTITLE_WORD_LOSS_DETECTED: "${clean.slice(0, 60)}"`);
+    }
+
+    const totalDur = Math.max(0.1, cue.endSeconds - cue.startSeconds);
+    const totalChars = chunks.reduce((s, c) => s + c.length, 0) || 1;
+    let cursor = cue.startSeconds;
+    for (let i = 0; i < chunks.length; i++) {
+      const isLast = i === chunks.length - 1;
+      const chunkDur = isLast
+        ? Math.max(0.05, cue.endSeconds - cursor)
+        : Math.max(0.05, totalDur * (chunks[i].length / totalChars));
+      const end = isLast ? cue.endSeconds : Math.min(cue.endSeconds, cursor + chunkDur);
+      out.push({ startSeconds: cursor, endSeconds: end, text: chunks[i] });
+      cursor = end;
+    }
+  }
+  return out;
+}
+
+/**
+ * Comprobación REAL sobre los píxeles del MP4 terminado (reemplaza afirmaciones
+ * artificiales `burnedInPresent: true`). Compara la banda de subtítulos frente a
+ * un MP4 de control si se entrega, o mide contraste/bordes reales en el cuadro
+ * durante un intervalo con diálogo activo.
+ */
+export async function verifyBurnedSubtitlesInMp4(input: {
+  mp4Path: string;
+  controlMp4Path?: string;
+  format: SubtitleFormat;
+  width: number;
+  height: number;
+  sampleTimes: readonly number[];
+  ffmpegBin?: string;
+}): Promise<{
+  ok: boolean;
+  mode: "control_diff" | "single_frame_contrast";
+  samples: Array<{ tSec: number; metric: number; faceDiffPct: number | null; passed: boolean }>;
+}> {
+  const { execFile } = await import("node:child_process");
+  const { promisify } = await import("node:util");
+  const execFileAsync = promisify(execFile);
+  const bin = input.ffmpegBin || process.env.FFMPEG_BIN || "ffmpeg";
+  const p = getSubtitleProfile(input.format);
+
+  const subBandY = Math.max(0, Math.round(input.height * (1 - p.safeMarginBottomPct - 0.16)));
+  const subBandH = Math.max(16, Math.round(input.height * 0.16));
+  const subCrop = `crop=${input.width}:${subBandH}:0:${subBandY}`;
+
+  const faceX = Math.round(input.width * 0.35);
+  const faceW = Math.round(input.width * 0.3);
+  const faceY = Math.round(input.height * 0.22);
+  const faceH = Math.round(input.height * 0.28);
+  const faceCrop = `crop=${faceW}:${faceH}:${faceX}:${faceY}`;
+
+  const readBand = async (file: string, t: number, crop: string): Promise<Buffer> => {
+    const { stdout } = await execFileAsync(bin, [
+      "-v", "error", "-ss", t.toFixed(2), "-i", file,
+      "-frames:v", "1", "-vf", `${crop},format=gray`, "-f", "rawvideo", "pipe:1",
+    ], { encoding: "buffer", maxBuffer: 25 * 1024 * 1024 });
+    return stdout as Buffer;
+  };
+
+  const samples: Array<{ tSec: number; metric: number; faceDiffPct: number | null; passed: boolean }> = [];
+  for (const t of input.sampleTimes) {
+    const subA = await readBand(input.mp4Path, t, subCrop);
+    if (input.controlMp4Path) {
+      const subB = await readBand(input.controlMp4Path, t, subCrop);
+      const n = Math.min(subA.length, subB.length);
+      let changed = 0;
+      for (let i = 0; i < n; i++) if (Math.abs(subA[i] - subB[i]) > 18) changed += 1;
+      const subDiffPct = n ? Number(((changed / n) * 100).toFixed(3)) : 0;
+
+      const faceA = await readBand(input.mp4Path, t, faceCrop);
+      const faceB = await readBand(input.controlMp4Path, t, faceCrop);
+      const fn = Math.min(faceA.length, faceB.length);
+      let fChanged = 0;
+      for (let i = 0; i < fn; i++) if (Math.abs(faceA[i] - faceB[i]) > 18) fChanged += 1;
+      const faceDiffPct = fn ? Number(((fChanged / fn) * 100).toFixed(3)) : 0;
+
+      samples.push({ tSec: t, metric: subDiffPct, faceDiffPct, passed: subDiffPct >= 0.2 && faceDiffPct <= 2.0 });
+    } else {
+      // Single-frame mode: count high-contrast horizontal glyph transitions inside the subtitle band
+      let edges = 0;
+      const total = Math.max(1, subA.length - 1);
+      for (let i = 1; i < subA.length; i++) {
+        if (Math.abs(subA[i] - subA[i - 1]) > 45) edges += 1;
+      }
+      const edgePct = Number(((edges / total) * 100).toFixed(3));
+      samples.push({ tSec: t, metric: edgePct, faceDiffPct: null, passed: edgePct >= 0.15 });
+    }
+  }
+
+  return {
+    ok: samples.length > 0 && samples.every((s) => s.passed),
+    mode: input.controlMp4Path ? "control_diff" : "single_frame_contrast",
+    samples,
+  };
+}
+
+

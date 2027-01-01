@@ -286,6 +286,17 @@ export function ResultView({
             >
               Descargar video
             </a>
+            {subtitleUrl && (
+              <a
+                href={asDownloadUrl(subtitleUrl, "atomicvid-subtitulos.srt")}
+                download
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-md border border-border px-4 py-2 text-sm font-medium text-ink hover:bg-surface-raised"
+              >
+                Descargar subtítulos (SRT)
+              </a>
+            )}
             {thumbnailUrl && (
               <div className="flex w-full max-w-md flex-col items-center gap-2">
                 {/* eslint-disable-next-line @next/next/no-img-element -- URL firmada y temporal de Storage */}

@@ -13,6 +13,7 @@ import {
   assertSubtitlesReadyForDelivery,
   buildSrtFromCues,
   getSubtitleProfile,
+  segmentCuesPreservingWords,
   validateEditorialSubtitlesBeforeTts,
 } from "@/lib/subtitles/cinematic-subtitle-policy";
 import { ProviderConfigurationError } from "@/lib/providers/production";
@@ -894,17 +895,18 @@ export async function generateVideoFromScript({
   });
   // Directriz permanente NEFILIM V3: verificar subtítulos (quemados + SRT descargable + sincronía + ortografía + márgenes seguros)
   // ANTES de publicar cualquier Reel. Falla cerrado ante cualquier incumplimiento crítico.
-  const reelSrtCues = renderCaptions.map((c) => ({
+  const rawReelCues = renderCaptions.map((c) => ({
     startSeconds: Math.max(0, c.startSeconds),
     endSeconds: Math.min(finalDurationSeconds, Math.max(c.startSeconds + 0.05, c.endSeconds)),
     text: c.text.trim(),
   }));
+  const reelSrtCues = segmentCuesPreservingWords(rawReelCues, "reels");
   const reelSrtContent = buildSrtFromCues(reelSrtCues);
   assertSubtitlesReadyForDelivery({
     format: "reels",
     cues: reelSrtCues,
     durationSeconds: finalDurationSeconds,
-    burnedInPresent: renderCaptions.length > 0,
+    burnedInPresent: renderCaptions.length > 0 && reelSrtCues.length > 0,
     downloadableSrtContent: reelSrtContent,
     marginBottomPct: getSubtitleProfile("reels").safeMarginBottomPct,
   });

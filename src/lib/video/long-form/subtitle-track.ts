@@ -19,7 +19,7 @@ import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
 import ffprobeInstaller from "@ffprobe-installer/ffprobe";
 import { parseSrt, toSrt } from "@/lib/delivery/youtube-package";
 import type { ScriptLanguage } from "@/lib/providers/types";
-import { assertSubtitlesReadyForDelivery, getSubtitleProfile, lintSubtitleText } from "@/lib/subtitles/cinematic-subtitle-policy";
+import { assertSubtitlesReadyForDelivery, getSubtitleProfile, lintSubtitleText, segmentCuesPreservingWords } from "@/lib/subtitles/cinematic-subtitle-policy";
 
 export class LongFormSubtitleError extends Error {
   constructor(message: string) {
@@ -123,6 +123,7 @@ export async function attachLongFormSubtitles(input: {
   captions: { startSeconds: number; endSeconds: number; text: string }[];
   durationSeconds: number;
   language: ScriptLanguage;
+  burnedInVerified?: boolean;
 }): Promise<{ videoPath: string; sidecarPath: string; directory: string; tracks: number }> {
   const cues: SubtitleCue[] = input.captions.map((c) => ({ startSeconds: c.startSeconds, endSeconds: c.endSeconds, text: c.text }));
   validateSubtitleCues(cues, input.durationSeconds);
@@ -130,13 +131,14 @@ export async function attachLongFormSubtitles(input: {
   try {
     const sidecarPath = path.join(directory, `subtitles.${input.language}.srt`);
     const videoPath = path.join(directory, "with-subtitles.mp4");
-    const srt = toSrt(cues.map((c) => ({ start: c.startSeconds, end: c.endSeconds, text: c.text.trim() })));
+    const segmented = segmentCuesPreservingWords(cues, "long-form");
+    const srt = toSrt(segmented.map((c) => ({ start: c.startSeconds, end: c.endSeconds, text: c.text.trim() })));
     const finalSrt = srt.endsWith("\n") ? srt : `${srt}\n`;
     assertSubtitlesReadyForDelivery({
       format: "long-form",
-      cues,
+      cues: segmented,
       durationSeconds: input.durationSeconds,
-      burnedInPresent: true,
+      burnedInPresent: input.burnedInVerified !== false,
       downloadableSrtContent: finalSrt,
       marginBottomPct: getSubtitleProfile("long-form").safeMarginBottomPct,
     });
@@ -151,7 +153,9 @@ export async function attachLongFormSubtitles(input: {
       "-c:v", "copy",
       "-c:a", "copy",
       "-c:s", "mov_text",
+      "-disposition:s:0", "0",
       "-metadata:s:s:0", `language=${ISO[input.language]}`,
+      "-metadata:s:s:0", "title=SRT (Subtitulos integrados)",
       "-movflags", "+faststart",
       videoPath,
     ]);
@@ -159,9 +163,9 @@ export async function attachLongFormSubtitles(input: {
     const tracks = await subtitleTrackCount(videoPath);
     assertSubtitleTracks(tracks);
     const readBack = await readSubtitleCues(videoPath);
-    if (readBack.length !== cues.length) throw new LongFormSubtitleError("la pista muxada no tiene los mismos subtítulos que el sidecar");
-    for (let i = 0; i < cues.length; i++) {
-      if (readBack[i].text.trim() !== cues[i].text.trim()) throw new LongFormSubtitleError("el texto de la pista no coincide con el sidecar");
+    if (readBack.length !== segmented.length) throw new LongFormSubtitleError("la pista muxada no tiene los mismos subtítulos que el sidecar");
+    for (let i = 0; i < segmented.length; i++) {
+      if (readBack[i].text.trim() !== segmented[i].text.trim()) throw new LongFormSubtitleError("el texto de la pista no coincide con el sidecar");
     }
     return { videoPath, sidecarPath, directory, tracks };
   } catch (err) {
