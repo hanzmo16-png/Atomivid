@@ -91,4 +91,51 @@ describe("cinematic-subtitle-policy (NEFILIM V3 permanent directive)", () => {
     assert.ok(res.errors.some((e) => e.includes("Margen inferior inseguro")));
     assert.ok(res.errors.some((e) => e.includes("Etiqueta o marcador")));
   });
+
+  it("rejects >2 lines, truncated/off-screen lines, duplicate cues, and bad pre-TTS text", async () => {
+    const {
+      assertSubtitlesReadyForDelivery,
+      buildSrtFromCues,
+      validateEditorialSubtitlesBeforeTts,
+    } = await import("./cinematic-subtitle-policy");
+
+    const overLines = verifySubtitlesBeforeDelivery({
+      format: "video-podcast",
+      cues: [
+        { startSeconds: 0, endSeconds: 3, text: "Línea uno\nLínea dos\nLínea tres prohibida" },
+        { startSeconds: 3.1, endSeconds: 6, text: "A".repeat(70) },
+      ],
+      durationSeconds: 10,
+      burnedInPresent: true,
+      downloadableSrtContent: VALID_SRT,
+      marginBottomPct: 0.075,
+    });
+    assert.equal(overLines.ok, false);
+    assert.ok(overLines.errors.some((e) => e.includes("2 líneas")));
+    assert.ok(overLines.errors.some((e) => e.includes("demasiado larga")));
+
+    const dup = verifySubtitlesBeforeDelivery({
+      format: "long-form",
+      cues: [
+        { startSeconds: 0, endSeconds: 2, text: "Hola mundo." },
+        { startSeconds: 2.1, endSeconds: 4, text: "Hola mundo." },
+      ],
+      durationSeconds: 10,
+      burnedInPresent: true,
+      downloadableSrtContent: buildSrtFromCues([{ startSeconds: 0, endSeconds: 2, text: "Hola mundo." }]),
+      marginBottomPct: 0.075,
+    });
+    assert.equal(dup.ok, false);
+    assert.ok(dup.errors.some((e) => e.includes("duplica")));
+
+    assert.throws(() => validateEditorialSubtitlesBeforeTts(["Texto válido", "Error <font>x</font>"]));
+    assert.throws(() => assertSubtitlesReadyForDelivery({
+      format: "reels",
+      cues: [],
+      durationSeconds: 10,
+      burnedInPresent: false,
+      downloadableSrtContent: "",
+    }));
+  });
 });
+

@@ -58,6 +58,7 @@ import { MUSIC_MANIFEST } from "@/lib/providers/music/manifest";
 import { signMusicLibraryUrl } from "@/lib/providers/music/storage";
 import { assertNarrationCoversRequestedDuration, assertScriptCoversRequestedDuration, LongFormRenderedDurationError, renderedDurationMismatch } from "./duration-shortfall";
 import { attachLongFormSubtitles } from "./subtitle-track";
+import { validateEditorialSubtitlesBeforeTts } from "@/lib/subtitles/cinematic-subtitle-policy";
 import { provenanceLabel } from "../../../../remotion/long-form-card-fit";
 import { defaultDirections, snapSceneBoundaries } from "./montage-direction";
 import { captionsWithinScenes } from "./scene-captions";
@@ -560,6 +561,7 @@ export async function generateLongFormVideoFromScript({
 
   await onProgress?.("scripting");
   await onProgress?.("storyboard", { completed: 0, total: beats.length, label: "narraciones" });
+  validateEditorialSubtitlesBeforeTts(beats.map((b) => b.narration));
 
   const baseSynth: BeatSynthesizer =
     runtime.synthesizeBeat ??

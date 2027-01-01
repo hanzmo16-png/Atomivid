@@ -8,6 +8,13 @@ import { supabaseLedgerStore } from "@/lib/paid-calls/supabase-ledger-store";
 import { supabaseResultStore } from "@/lib/paid-calls/result-store";
 import { buildSceneCaptions } from "./captions";
 import { VIDEO_TAIL_SECONDS } from "./script-pacing";
+import { canonicalSubtitlePath } from "@/lib/video/long-form/packaging";
+import {
+  assertSubtitlesReadyForDelivery,
+  buildSrtFromCues,
+  getSubtitleProfile,
+  validateEditorialSubtitlesBeforeTts,
+} from "@/lib/subtitles/cinematic-subtitle-policy";
 import { ProviderConfigurationError } from "@/lib/providers/production";
 import path from "node:path";
 import os from "node:os";
@@ -270,6 +277,7 @@ export async function generateVideoFromScript({
     voiceSpend.costUsd += r.costUsd;
     return r;
   };
+  validateEditorialSubtitlesBeforeTts(script.segments.map((s) => s.text));
   let voice = await synthesizeCounted(fullText);
 
   // Verificación de duración REAL (no estimada) contra el objetivo de la
@@ -884,6 +892,26 @@ export async function generateVideoFromScript({
     minSeconds: voice.durationSeconds * 0.5,
     expected: { width: 1080, height: 1920, fps: 30, durationSeconds: finalDurationSeconds, requireAudio: true, videoCodec: "h264" },
   });
+  // Directriz permanente NEFILIM V3: verificar subtítulos (quemados + SRT descargable + sincronía + ortografía + márgenes seguros)
+  // ANTES de publicar cualquier Reel. Falla cerrado ante cualquier incumplimiento crítico.
+  const reelSrtCues = renderCaptions.map((c) => ({
+    startSeconds: Math.max(0, c.startSeconds),
+    endSeconds: Math.min(finalDurationSeconds, Math.max(c.startSeconds + 0.05, c.endSeconds)),
+    text: c.text.trim(),
+  }));
+  const reelSrtContent = buildSrtFromCues(reelSrtCues);
+  assertSubtitlesReadyForDelivery({
+    format: "reels",
+    cues: reelSrtCues,
+    durationSeconds: finalDurationSeconds,
+    burnedInPresent: renderCaptions.length > 0,
+    downloadableSrtContent: reelSrtContent,
+    marginBottomPct: getSubtitleProfile("reels").safeMarginBottomPct,
+  });
+  const srtBuffer = Buffer.from(reelSrtContent, "utf8");
+  await uploadToStorage(supabase, canonicalSubtitlePath(requestId, language), srtBuffer, "application/x-subrip");
+  storageBytes += srtBuffer.byteLength;
+
   const videoBuffer = await fs.readFile(outputPath);
   storageBytes += videoBuffer.byteLength;
   const { path: videoPath } = await uploadToStorage(

@@ -19,7 +19,7 @@ import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
 import ffprobeInstaller from "@ffprobe-installer/ffprobe";
 import { parseSrt, toSrt } from "@/lib/delivery/youtube-package";
 import type { ScriptLanguage } from "@/lib/providers/types";
-import { lintSubtitleText } from "@/lib/subtitles/cinematic-subtitle-policy";
+import { assertSubtitlesReadyForDelivery, getSubtitleProfile, lintSubtitleText } from "@/lib/subtitles/cinematic-subtitle-policy";
 
 export class LongFormSubtitleError extends Error {
   constructor(message: string) {
@@ -131,7 +131,16 @@ export async function attachLongFormSubtitles(input: {
     const sidecarPath = path.join(directory, `subtitles.${input.language}.srt`);
     const videoPath = path.join(directory, "with-subtitles.mp4");
     const srt = toSrt(cues.map((c) => ({ start: c.startSeconds, end: c.endSeconds, text: c.text.trim() })));
-    await fs.writeFile(sidecarPath, srt.endsWith("\n") ? srt : `${srt}\n`);
+    const finalSrt = srt.endsWith("\n") ? srt : `${srt}\n`;
+    assertSubtitlesReadyForDelivery({
+      format: "long-form",
+      cues,
+      durationSeconds: input.durationSeconds,
+      burnedInPresent: true,
+      downloadableSrtContent: finalSrt,
+      marginBottomPct: getSubtitleProfile("long-form").safeMarginBottomPct,
+    });
+    await fs.writeFile(sidecarPath, finalSrt);
     const muxed = await run(ffmpegBin(), [
       "-y", "-v", "error",
       "-i", input.videoPath,

@@ -17,6 +17,7 @@ import { ffmpeg, ffprobeDuration } from "./ffmpeg";
 import { assertMuxComplete } from "./duration";
 import { assembleVoice, exportAudio, mixAndMaster, transitionTimes, type TimelineEntry } from "./audio";
 import { FPS, frameFor, muxEpisode, renderShot, shotFrames, type SubtitleWord } from "./compose";
+import { assertSubtitlesReadyForDelivery, buildSrtFromCues, getSubtitleProfile } from "@/lib/subtitles/cinematic-subtitle-policy";
 import type { Matte } from "./studios";
 import { progressRecord, stagesFor, type Stage, type StudioProgress } from "./progress";
 import { estimateEpisodeCost, opKey, paidOnce, markUndeliveredUncertain, committedUsd, BudgetExceededError, UnauthorizedChargeError, type CostEstimate, type SpendTicket, type StudioLedger } from "./cost";
@@ -249,7 +250,7 @@ const avatarRef = (spec: StudioSpec, id: "A" | "B") => { const a = spec.particip
 
 export type RunResult = {
   /** null en «solo audio»: no se renderiza video. */
-  ok: true; mp4: string | null; audio: string; durationSeconds: number; lufs: number; truePeak: number; clipped: number; musicTrack: string | null; mood: Mood;
+  ok: true; mp4: string | null; audio: string; subtitleSrtPath?: string; durationSeconds: number; lufs: number; truePeak: number; clipped: number; musicTrack: string | null; mood: Mood;
   plan: EditorialPlan; timeline: TimelineEntry[]; spentUsd: number; reusedOps: number; paidOps: number; providers: Record<string, ProviderLabel>; charged: true; shotFiles: string[];
 };
 
@@ -513,7 +514,29 @@ export async function runEpisode(spec: StudioSpec, ctx: { owner: string; episode
     // listo (incidente 8f05fc37: el verificador no comprobaba ninguna duración). Lo pagado queda para el reintento.
     const durationSeconds = await ffprobeDuration(mp4);
     assertMuxComplete(durationSeconds, await ffprobeDuration(mix.master));
-    return { ok: true, mp4, audio: audioOut, durationSeconds, lufs: mix.lufs, truePeak: mix.truePeak, clipped: mix.clipped, musicTrack: mix.track?.file ?? null, mood: pf.mood, plan, timeline: voice.timeline,
+    let subtitleSrtPath: string | null = null;
+    if (spec.visual.subtitles) {
+      const srtCues = voice.timeline
+        .filter((t) => (turnText.get(t.turn_id) ?? "").trim().length > 0)
+        .map((t) => ({
+          startSeconds: Math.max(0, t.start),
+          endSeconds: Math.min(durationSeconds, Math.max(t.start + 0.1, t.end)),
+          text: (turnText.get(t.turn_id) ?? "").trim(),
+        }));
+      const srtContent = buildSrtFromCues(srtCues);
+      const subFmt = spec.format === "9:16" ? "reels" : "video-podcast";
+      assertSubtitlesReadyForDelivery({
+        format: subFmt,
+        cues: srtCues,
+        durationSeconds,
+        burnedInPresent: true,
+        downloadableSrtContent: srtContent,
+        marginBottomPct: getSubtitleProfile(subFmt).safeMarginBottomPct,
+      });
+      subtitleSrtPath = path.join(ctx.dir, "subtitles.srt");
+      await writeFile(subtitleSrtPath, srtContent, "utf8");
+    }
+    return { ok: true, mp4, audio: audioOut, ...(subtitleSrtPath ? { subtitleSrtPath } : {}), durationSeconds, lufs: mix.lufs, truePeak: mix.truePeak, clipped: mix.clipped, musicTrack: mix.track?.file ?? null, mood: pf.mood, plan, timeline: voice.timeline,
       spentUsd: await committedUsd(ctx.ledger, ctx.episode), reusedOps: reused, paidOps: paid, charged: true, shotFiles: clips, providers: labels };
   } catch (e) {
     // No entregado: el usuario no consume cuota (charged nunca es true aquí). Una reserva sin liquidar es un cobro

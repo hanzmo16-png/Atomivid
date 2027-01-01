@@ -12,6 +12,7 @@ import { ffmpeg } from "./ffmpeg";
 import type { Shot } from "./editorial";
 import type { StudioSet } from "./spec";
 import { STUDIO_H, STUDIO_W, cameraFor, gradeFilter, legacyStudio, placeInSeat, seatOf, studioDef, studioFrontPath, studioPlatePath, type Camera, type Matte, type StudioDef } from "./studios";
+import { formatCueLines, getSubtitleProfile } from "@/lib/subtitles/cinematic-subtitle-policy";
 
 export const FPS = 25;
 export type Frame = { w: number; h: number };
@@ -151,18 +152,24 @@ export async function renderShot(dir: string, idx: number, shot: Shot, frames: n
     return parts;
   };
   const post: string[] = [];
+  const subProfile = getSubtitleProfile(w > h ? "video-podcast" : "reels");
+  const subBottomY = `h*${(1 - subProfile.safeMarginBottomPct).toFixed(3)}`;
+  const subMaxChars = subProfile.maxCharsPerLine;
   if (shot.label) post.push(...(await textFilter("tag", shot.label, "h*0.05", Math.round(fs * 0.9))).map((f) => f.replace("x=(w-text_w)/2", "x=w*0.04")));
   if (src.words?.length) {
-    for (const [k, page] of timedPages(src.words, w > h ? 60 : 32, frames / FPS).entries())
-      post.push(...(await textFilter(`sub${k}`, page.text, "h*0.93", fs, true, "bottom")).map((f) => f + `:enable='between(t,${page.start.toFixed(3)},${page.end.toFixed(3)})'`));
+    for (const [k, page] of timedPages(src.words, subMaxChars, frames / FPS).entries()) {
+      const capped = formatCueLines(page.text, subMaxChars, subProfile.maxLines).join("\n");
+      post.push(...(await textFilter(`sub${k}`, capped, subBottomY, fs, true, "bottom")).map((f) => f + `:enable='between(t,${page.start.toFixed(3)},${page.end.toFixed(3)})'`));
+    }
   } else if (src.subtitle) {
     // Subtítulos paginados: bloques de ≤2 líneas repartidos en el plano en proporción a sus caracteres.
-    const pages = subtitlePages(src.subtitle, w > h ? 60 : 32);
+    const pages = subtitlePages(src.subtitle, subMaxChars);
     const totalChars = pages.reduce((n, p) => n + p.length, 0) || 1;
     let acc = 0;
     for (const [k, page] of pages.entries()) {
       const a = acc / totalChars * (frames / FPS), b = (acc + page.length) / totalChars * (frames / FPS); acc += page.length;
-      post.push(...(await textFilter(`sub${k}`, page, "h*0.93", fs, true, "bottom")).map((f) => f + `:enable='between(t,${a.toFixed(3)},${b.toFixed(3)})'`));
+      const capped = formatCueLines(page, subMaxChars, subProfile.maxLines).join("\n");
+      post.push(...(await textFilter(`sub${k}`, capped, subBottomY, fs, true, "bottom")).map((f) => f + `:enable='between(t,${a.toFixed(3)},${b.toFixed(3)})'`));
     }
   }
   if (o.fade && frames > 2 * Math.round(FPS * 0.25)) {

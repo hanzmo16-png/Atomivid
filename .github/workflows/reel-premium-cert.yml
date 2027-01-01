@@ -21,6 +21,7 @@ on:
           - produce-nefilim-podcast
           - remaster-nefilim-v2
           - remaster-nefilim-v3
+          - verify-subtitles-real
           - sign-cinema-ultra-a
           - deliver-owner
           - upgrade-cinema-ultra-v2
@@ -666,6 +667,29 @@ jobs:
         with:
           name: nefilim-podcast-v3
           path: nefilim-v3-artifacts/
+          retention-days: 30
+
+  verify-subtitles-real:
+    if: inputs.mode == 'verify-subtitles-real'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: chmod +x node_modules/@ffprobe-installer/linux-x64/ffprobe
+      - name: Verify real burned-in subtitles, SRT, pixel clearance, and 6 negative regressions (USD 0.00)
+        run: npx tsx scripts/verify-subtitles-real.ts
+      - name: Upload subtitle verification artifacts (3 MP4, 3 SRT, 9 PNG, report)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: subtitle-real-verification
+          path: subtitle-real-artifacts/
           retention-days: 30
 
   sign-cinema-ultra-a:

@@ -313,13 +313,26 @@ export function verifySubtitlesBeforeDelivery(input: {
     for (const e of lint.errors) errors.push(`Cue ${idx}: ${e}`);
     for (const w of lint.warnings) warnings.push(`Cue ${idx}: ${w}`);
 
+    if (i > 0) {
+      const prevNorm = input.cues[i - 1].text.replace(/\s+/g, " ").trim().toLowerCase();
+      const curNorm = c.text.replace(/\s+/g, " ").trim().toLowerCase();
+      if (curNorm && curNorm === prevNorm && c.startSeconds - input.cues[i - 1].endSeconds < 0.5) {
+        errors.push(`Cue ${idx} duplica el subtítulo anterior ("${c.text.trim().slice(0, 40)}").`);
+      }
+    }
+
     const lines = c.text.includes("\n")
       ? c.text.split("\n").map((l) => l.trim()).filter(Boolean)
       : formatCueLines(c.text, p.maxCharsPerLine, p.maxLines);
     maxLinesObserved = Math.max(maxLinesObserved, lines.length);
-    for (const l of lines) maxLineLengthObserved = Math.max(maxLineLengthObserved, l.length);
+    for (const l of lines) {
+      maxLineLengthObserved = Math.max(maxLineLengthObserved, l.length);
+      if (l.length > p.maxCharsPerLine + 12) {
+        errors.push(`Cue ${idx} contiene línea demasiado larga (${l.length} > ${p.maxCharsPerLine + 12} caracteres): riesgo de texto cortado o fuera de pantalla.`);
+      }
+    }
     if (lines.length > p.maxLines) {
-      warnings.push(`Cue ${idx} excede ${p.maxLines} líneas (${lines.length}).`);
+      errors.push(`Cue ${idx} excede el máximo obligatorio de ${p.maxLines} líneas (${lines.length}).`);
     }
 
     const dur = c.endSeconds - c.startSeconds;
@@ -341,3 +354,65 @@ export function verifySubtitlesBeforeDelivery(input: {
     costImpactUsd: 0,
   };
 }
+
+export class CinematicSubtitleError extends Error {
+  constructor(
+    message: string,
+    readonly audit?: SubtitleDeliveryAudit,
+  ) {
+    super(message);
+    this.name = "CinematicSubtitleError";
+  }
+}
+
+function fmtSrtTime(sec: number): string {
+  const ms = Math.max(0, Math.round(sec * 1000));
+  const h = Math.floor(ms / 3_600_000);
+  const m = Math.floor((ms % 3_600_000) / 60_000);
+  const s = Math.floor((ms % 60_000) / 1000);
+  const r = ms % 1000;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")},${String(r).padStart(3, "0")}`;
+}
+
+/** Serializador SRT canónico y determinístico compartido por los tres motores (`$0.00`). */
+export function buildSrtFromCues(cues: readonly SubtitleCueInput[]): string {
+  return cues
+    .map((c, i) => `${i + 1}\n${fmtSrtTime(c.startSeconds)} --> ${fmtSrtTime(c.endSeconds)}\n${c.text.trim()}\n`)
+    .join("\n");
+}
+
+/**
+ * Validación editorial ANTES de sintetizar voz (evita pagar TTS con etiquetas,
+ * placeholders o texto corrupto). Falla cerrado con `CinematicSubtitleError`.
+ */
+export function validateEditorialSubtitlesBeforeTts(segments: readonly string[]): { ok: true; warnings: string[] } {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  for (let i = 0; i < segments.length; i++) {
+    const lint = lintSubtitleText(segments[i] ?? "");
+    for (const e of lint.errors) errors.push(`Segmento ${i + 1}: ${e}`);
+    for (const w of lint.warnings) warnings.push(`Segmento ${i + 1}: ${w}`);
+  }
+  if (errors.length > 0) {
+    throw new CinematicSubtitleError(`SUBTITLE_EDITORIAL_PRE_TTS_FAILED: ${errors.join(" | ")}`);
+  }
+  return { ok: true, warnings };
+}
+
+/**
+ * Puerta obligatoria fail-closed antes de entregar cualquier Video Podcast,
+ * YouTube Long Form o Reel.
+ */
+export function assertSubtitlesReadyForDelivery(
+  input: Parameters<typeof verifySubtitlesBeforeDelivery>[0],
+): SubtitleDeliveryAudit {
+  const audit = verifySubtitlesBeforeDelivery(input);
+  if (!audit.ok) {
+    throw new CinematicSubtitleError(
+      `SUBTITLE_DELIVERY_BLOCKED (${input.format}): ${audit.errors.join(" | ")}`,
+      audit,
+    );
+  }
+  return audit;
+}
+
