@@ -100,3 +100,32 @@ test("dirección artística Cinema Ultra: detecta exceso de manuscritos/ruinas y
   assert.equal(balanced.manuscriptOrRuinsPct, 12.5);
   assert.equal(balanced.epicRecreationPct, 75);
 });
+
+test("directriz NEFILIM V3: subtítulos obligatorios y clasificación de assets epic-*", async () => {
+  const { ART_DIRECTION_POLICY, classifyStillVisualCategory } = await import("./cinema-ultra-direction");
+  assert.equal(ART_DIRECTION_POLICY.requireBurnedInSubtitles, true);
+  assert.equal(ART_DIRECTION_POLICY.requireDownloadableSrt, true);
+  assert.equal(ART_DIRECTION_POLICY.requireSubtitleVerificationBeforeDelivery, true);
+
+  assert.equal(
+    classifyStillVisualCategory({
+      id: "epic-01",
+      label: "Gigante Nefilim",
+      domain: "enochic",
+      keywords: ["nefilim"],
+      chapters: [0],
+    }),
+    "epic_recreation",
+  );
+  assert.equal(
+    classifyStillVisualCategory({
+      id: "epic-34",
+      label: "Escala anatómica",
+      domain: "paleontology",
+      keywords: ["gigantismo"],
+      chapters: [9],
+    }),
+    "science_or_archive",
+  );
+});
+

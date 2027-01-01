@@ -1,0 +1,343 @@
+/**
+ * ATOMIVID — Directriz permanente y obligatoria de subtítulos cinematográficos (#320).
+ *
+ * Aprobada por Hans (31-dic-2026) tras validar NEFILIM V3:
+ *   1. Subtítulos visibles integrados (quemados) en el video final.
+ *   2. Sincronización precisa con la narración (monótona, sin solapes).
+ *   3. Ortografía y puntuación correctas (sin artefactos, etiquetas ni marcas huérfanas).
+ *   4. Tipografía cinematográfica, elegante y legible (costo $0.00 en FFmpeg/ASS o Remotion).
+ *   5. Posicionamiento seguro que no tapa rostros ni elementos visuales/UI importantes.
+ *   6. Archivo SRT descargable adicional (sidecar).
+ *   7. Verificación obligatoria fail-closed antes de entregar cualquier producción.
+ *
+ * Aplica a: Video Podcast, YouTube Long Form y Reels (sin aumentar costos).
+ */
+
+export type SubtitleFormat = "video-podcast" | "long-form" | "reels";
+
+export type SubtitleCueInput = {
+  startSeconds: number;
+  endSeconds: number;
+  text: string;
+};
+
+export type FormatSubtitleProfile = {
+  format: SubtitleFormat;
+  aspect: "16:9" | "9:16";
+  width: number;
+  height: number;
+  fontName: string;
+  fontSizePx: number;
+  primaryColorAss: string;
+  outlineColorAss: string;
+  backColorAss: string;
+  outlinePx: number;
+  shadowPx: number;
+  maxLines: number;
+  maxCharsPerLine: number;
+  minCueDurationSec: number;
+  maxCueDurationSec: number;
+  maxReadingSpeedCps: number;
+  safeMarginBottomPct: number;
+  safeMarginSidePct: number;
+  burnedInRequired: true;
+  downloadableSrtRequired: true;
+  preDeliveryVerificationRequired: true;
+  costImpactUsd: 0;
+};
+
+export const CINEMATIC_SUBTITLE_POLICY: Record<SubtitleFormat, FormatSubtitleProfile> = {
+  "video-podcast": {
+    format: "video-podcast",
+    aspect: "16:9",
+    width: 1920,
+    height: 1080,
+    fontName: "DejaVu Sans",
+    fontSizePx: 44,
+    primaryColorAss: "&H00FCFAF8", // off-white (#F8FAFC in BGR)
+    outlineColorAss: "&H00120F0A", // deep charcoal
+    backColorAss: "&H66000000", // subtle translucent box
+    outlinePx: 2.5,
+    shadowPx: 1.5,
+    maxLines: 2,
+    maxCharsPerLine: 44,
+    minCueDurationSec: 0.6,
+    maxCueDurationSec: 6.5,
+    maxReadingSpeedCps: 22,
+    safeMarginBottomPct: 0.075, // 81 px at 1080p: above player bar, below presenter faces
+    safeMarginSidePct: 0.07,
+    burnedInRequired: true,
+    downloadableSrtRequired: true,
+    preDeliveryVerificationRequired: true,
+    costImpactUsd: 0,
+  },
+  "long-form": {
+    format: "long-form",
+    aspect: "16:9",
+    width: 1920,
+    height: 1080,
+    fontName: "DejaVu Sans",
+    fontSizePx: 44,
+    primaryColorAss: "&H00FCFAF8",
+    outlineColorAss: "&H00120F0A",
+    backColorAss: "&H66000000",
+    outlinePx: 2.5,
+    shadowPx: 1.5,
+    maxLines: 2,
+    maxCharsPerLine: 44,
+    minCueDurationSec: 0.6,
+    maxCueDurationSec: 6.5,
+    maxReadingSpeedCps: 22,
+    safeMarginBottomPct: 0.075,
+    safeMarginSidePct: 0.07,
+    burnedInRequired: true,
+    downloadableSrtRequired: true,
+    preDeliveryVerificationRequired: true,
+    costImpactUsd: 0,
+  },
+  reels: {
+    format: "reels",
+    aspect: "9:16",
+    width: 1080,
+    height: 1920,
+    fontName: "DejaVu Sans",
+    fontSizePx: 54,
+    primaryColorAss: "&H00FCFAF8",
+    outlineColorAss: "&H00120F0A",
+    backColorAss: "&H70000000",
+    outlinePx: 3.0,
+    shadowPx: 2.0,
+    maxLines: 2,
+    maxCharsPerLine: 26,
+    minCueDurationSec: 0.5,
+    maxCueDurationSec: 4.5,
+    maxReadingSpeedCps: 23,
+    safeMarginBottomPct: 0.18, // 346 px at 1920p: clear of Reels/TikTok/Shorts UI & faces
+    safeMarginSidePct: 0.08,
+    burnedInRequired: true,
+    downloadableSrtRequired: true,
+    preDeliveryVerificationRequired: true,
+    costImpactUsd: 0,
+  },
+};
+
+export function getSubtitleProfile(format: SubtitleFormat): FormatSubtitleProfile {
+  return CINEMATIC_SUBTITLE_POLICY[format];
+}
+
+/** Envuelve un cue en ≤ `maxLines` líneas equilibradas respetando límites de lectura. */
+export function formatCueLines(rawText: string, maxCharsPerLine: number, maxLines = 2): string[] {
+  const clean = rawText.replace(/\s+/g, " ").trim();
+  if (!clean) return [];
+  if (clean.length <= maxCharsPerLine) return [clean];
+
+  const words = clean.split(" ");
+  const lines: string[] = [];
+  let cur = "";
+  for (const w of words) {
+    const candidate = cur ? `${cur} ${w}` : w;
+    if (candidate.length <= maxCharsPerLine || !cur) {
+      cur = candidate;
+    } else {
+      lines.push(cur);
+      cur = w;
+      if (lines.length === maxLines - 1) {
+        // Put remaining words on the last line and break so we never exceed maxLines
+        break;
+      }
+    }
+  }
+  const consumed = lines.join(" ").split(/\s+/).filter(Boolean).length;
+  const rest = words.slice(consumed).join(" ");
+  if (rest) lines.push(rest);
+  return lines.slice(0, maxLines);
+}
+
+/** Revisa ortografía básica, puntuación y limpieza de artefactos en un cue. */
+export function lintSubtitleText(text: string): { errors: string[]; warnings: string[] } {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const t = text.trim();
+  if (!t) {
+    errors.push("Subtítulo vacío");
+    return { errors, warnings };
+  }
+  if (/<\s*\/?\s*(font|b|i|u|span|div)\b/i.test(t) || /\*\*|\{\{|\}\}|\[pause\]|\[silencio\]/i.test(t)) {
+    errors.push(`Etiqueta o marcador sin limpiar en subtítulo: "${t.slice(0, 60)}"`);
+  }
+  if (/\b(undefined|null|NaN|TODO)\b/.test(t)) {
+    errors.push(`Token inválido detectado en subtítulo: "${t.slice(0, 60)}"`);
+  }
+  if (/\s+[,.;:!?]/.test(t)) {
+    warnings.push(`Espacio antes de signo de puntuación: "${t.slice(0, 60)}"`);
+  }
+  if (/  +/.test(t)) {
+    warnings.push(`Espacios múltiples consecutivos: "${t.slice(0, 60)}"`);
+  }
+  const openQ = (t.match(/¿/g) ?? []).length;
+  const closeQ = (t.match(/\?/g) ?? []).length;
+  if (openQ !== closeQ) {
+    warnings.push(`Signos de interrogación desbalanceados (¿=${openQ}, ?=${closeQ})`);
+  }
+  const openE = (t.match(/¡/g) ?? []).length;
+  const closeE = (t.match(/!/g) ?? []).length;
+  if (openE !== closeE) {
+    warnings.push(`Signos de exclamación desbalanceados (¡=${openE}, !=${closeE})`);
+  }
+  return { errors, warnings };
+}
+
+function fmtAssTime(sec: number): string {
+  const cs = Math.max(0, Math.round(sec * 100));
+  const h = Math.floor(cs / 360000);
+  const m = Math.floor((cs % 360000) / 6000);
+  const s = Math.floor((cs % 6000) / 100);
+  const r = cs % 100;
+  return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(r).padStart(2, "0")}`;
+}
+
+function escapeAssText(s: string): string {
+  return s.replace(/\\/g, "\\\\").replace(/\{/g, "\\{").replace(/\}/g, "\\}").replace(/\r?\n/g, "\\N");
+}
+
+/** Genera un archivo ASS cinematográfico listo para quemar en FFmpeg (`$0.00`). */
+export function buildCinematicAss(format: SubtitleFormat, cues: readonly SubtitleCueInput[]): string {
+  const p = getSubtitleProfile(format);
+  const marginV = Math.round(p.height * p.safeMarginBottomPct);
+  const marginLR = Math.round(p.width * p.safeMarginSidePct);
+
+  const header = [
+    "[Script Info]",
+    "ScriptType: v4.00+",
+    `PlayResX: ${p.width}`,
+    `PlayResY: ${p.height}`,
+    "WrapStyle: 0",
+    "ScaledBorderAndShadow: yes",
+    "",
+    "[V4+ Styles]",
+    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+    `Style: Cinema,${p.fontName},${p.fontSizePx},${p.primaryColorAss},${p.primaryColorAss},${p.outlineColorAss},${p.backColorAss},-1,0,0,0,100,100,0.4,0,3,${p.outlinePx},${p.shadowPx},2,${marginLR},${marginLR},${marginV},1`,
+    "",
+    "[Events]",
+    "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+  ];
+
+  const events = cues.map((cue) => {
+    const lines = formatCueLines(cue.text, p.maxCharsPerLine, p.maxLines);
+    const body = lines.map(escapeAssText).join("\\N");
+    return `Dialogue: 0,${fmtAssTime(cue.startSeconds)},${fmtAssTime(cue.endSeconds)},Cinema,,0,0,0,,${body}`;
+  });
+
+  return [...header, ...events, ""].join("\n");
+}
+
+/** Filtro FFmpeg seguro para quemar subtítulos ASS en una sola pasada (`$0.00`). */
+export function buildBurnedSubtitleFilter(assFilePath: string): string {
+  const escaped = assFilePath.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
+  return `ass='${escaped}'`;
+}
+
+export type SubtitleDeliveryAudit = {
+  ok: boolean;
+  format: SubtitleFormat;
+  cueCount: number;
+  burnedInPresent: boolean;
+  downloadableSrtPresent: boolean;
+  maxLinesObserved: number;
+  maxLineLengthObserved: number;
+  errors: string[];
+  warnings: string[];
+  costImpactUsd: 0;
+};
+
+/**
+ * Verificación obligatoria fail-closed antes de entregar cualquier producción
+ * (Video Podcast, YouTube Long Form o Reels).
+ */
+export function verifySubtitlesBeforeDelivery(input: {
+  format: SubtitleFormat;
+  cues: readonly SubtitleCueInput[];
+  durationSeconds: number;
+  burnedInPresent: boolean;
+  downloadableSrtContent: string | null | undefined;
+  marginBottomPct?: number;
+}): SubtitleDeliveryAudit {
+  const p = getSubtitleProfile(input.format);
+  const errors: string[] = [];
+  const warnings: string[] = [];
+
+  if (!input.burnedInPresent) {
+    errors.push(`Subtítulos integrados (quemados) obligatorios ausentes en ${input.format}.`);
+  }
+
+  const srt = input.downloadableSrtContent?.trim() ?? "";
+  const downloadableSrtPresent = srt.length > 0 && srt.includes("-->");
+  if (!downloadableSrtPresent) {
+    errors.push(`Archivo SRT descargable obligatorio ausente o inválido en ${input.format}.`);
+  }
+
+  if (typeof input.marginBottomPct === "number") {
+    const minSafe = input.format === "reels" ? 0.12 : 0.05;
+    if (input.marginBottomPct < minSafe) {
+      errors.push(`Margen inferior inseguro (${(input.marginBottomPct * 100).toFixed(1)}% < ${(minSafe * 100).toFixed(1)}%): riesgo de tapar UI o elementos clave.`);
+    }
+  }
+
+  if (!Number.isFinite(input.durationSeconds) || input.durationSeconds <= 0) {
+    errors.push("Duración de video inválida para validar sincronización de subtítulos.");
+  }
+
+  if (input.cues.length === 0) {
+    errors.push("No hay subtítulos para verificar (0 cues).");
+  }
+
+  let prevEnd = -Infinity;
+  let maxLinesObserved = 0;
+  let maxLineLengthObserved = 0;
+
+  for (let i = 0; i < input.cues.length; i++) {
+    const c = input.cues[i];
+    const idx = i + 1;
+    if (!Number.isFinite(c.startSeconds) || !Number.isFinite(c.endSeconds) || c.startSeconds < 0 || c.endSeconds <= c.startSeconds) {
+      errors.push(`Cue ${idx} tiene rango temporal inválido (${c.startSeconds}–${c.endSeconds}).`);
+    }
+    if (c.startSeconds + 1e-3 < prevEnd) {
+      errors.push(`Cue ${idx} se solapa con el anterior (${c.startSeconds.toFixed(2)} < ${prevEnd.toFixed(2)}).`);
+    }
+    if (Number.isFinite(input.durationSeconds) && c.endSeconds > input.durationSeconds + 0.25) {
+      errors.push(`Cue ${idx} termina fuera de la duración (${c.endSeconds.toFixed(2)}s > ${input.durationSeconds.toFixed(2)}s).`);
+    }
+    prevEnd = Math.max(prevEnd, c.endSeconds);
+
+    const lint = lintSubtitleText(c.text);
+    for (const e of lint.errors) errors.push(`Cue ${idx}: ${e}`);
+    for (const w of lint.warnings) warnings.push(`Cue ${idx}: ${w}`);
+
+    const lines = c.text.includes("\n")
+      ? c.text.split("\n").map((l) => l.trim()).filter(Boolean)
+      : formatCueLines(c.text, p.maxCharsPerLine, p.maxLines);
+    maxLinesObserved = Math.max(maxLinesObserved, lines.length);
+    for (const l of lines) maxLineLengthObserved = Math.max(maxLineLengthObserved, l.length);
+    if (lines.length > p.maxLines) {
+      warnings.push(`Cue ${idx} excede ${p.maxLines} líneas (${lines.length}).`);
+    }
+
+    const dur = c.endSeconds - c.startSeconds;
+    if (dur > 0 && c.text.trim().length / dur > p.maxReadingSpeedCps + 4) {
+      warnings.push(`Cue ${idx} supera velocidad de lectura recomendada (${(c.text.trim().length / dur).toFixed(1)} cps).`);
+    }
+  }
+
+  return {
+    ok: errors.length === 0,
+    format: input.format,
+    cueCount: input.cues.length,
+    burnedInPresent: input.burnedInPresent,
+    downloadableSrtPresent,
+    maxLinesObserved,
+    maxLineLengthObserved,
+    errors,
+    warnings,
+    costImpactUsd: 0,
+  };
+}

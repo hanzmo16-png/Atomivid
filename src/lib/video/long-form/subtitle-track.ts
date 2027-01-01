@@ -19,6 +19,7 @@ import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
 import ffprobeInstaller from "@ffprobe-installer/ffprobe";
 import { parseSrt, toSrt } from "@/lib/delivery/youtube-package";
 import type { ScriptLanguage } from "@/lib/providers/types";
+import { lintSubtitleText } from "@/lib/subtitles/cinematic-subtitle-policy";
 
 export class LongFormSubtitleError extends Error {
   constructor(message: string) {
@@ -80,6 +81,8 @@ export function validateSubtitleCues(cues: SubtitleCue[], durationSeconds: numbe
     if (cue.startSeconds + 1e-3 < prevEnd || cue.startSeconds + 1e-6 < prevStart) throw new LongFormSubtitleError(`subtítulo ${n} no es monótono`);
     // ffprobe can report the container a frame shorter than the last caption clamped to the composition.
     if (cue.endSeconds > durationSeconds + 1 / 30) throw new LongFormSubtitleError(`subtítulo ${n} termina fuera de la duración (${cue.endSeconds} > ${durationSeconds})`);
+    const lint = lintSubtitleText(text);
+    if (lint.errors.length > 0) throw new LongFormSubtitleError(`subtítulo ${n} inválido: ${lint.errors.join("; ")}`);
     prevStart = cue.startSeconds;
     prevEnd = cue.endSeconds;
   }

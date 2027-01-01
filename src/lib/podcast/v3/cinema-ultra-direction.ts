@@ -277,6 +277,9 @@ export const ART_DIRECTION_POLICY = {
   maxStillHoldSec: ABSOLUTE_MAX_STILL_HOLD_SEC,
   requireFaceSafeAvatarFraming: true,
   requireBrandConsistency: true,
+  requireBurnedInSubtitles: true,
+  requireDownloadableSrt: true,
+  requireSubtitleVerificationBeforeDelivery: true,
   discloseAiRecreations: true,
 } as const;
 
@@ -290,6 +293,27 @@ export function classifyStillVisualCategory(asset: StillAsset): VisualCategory {
     return "science_or_archive";
   }
   if (["img-01", "img-05", "img-08", "img-09", "img-11", "img-12", "img-16"].includes(asset.id)) {
+    return "epic_recreation";
+  }
+  // Assets modernos (p. ej. epic-01..epic-40 de NEFILIM V3): clasificar por dominio/etiqueta.
+  if (asset.domain === "paleontology" || asset.domain === "archive_fraud" || asset.domain === "genetics_science") {
+    return "science_or_archive";
+  }
+  if (asset.domain === "hebrew_text" || asset.domain === "levant_arch") {
+    return "manuscript_or_ruins";
+  }
+  if (
+    asset.id.startsWith("epic-") ||
+    asset.domain === "enochic" ||
+    asset.domain === "bronze_warrior" ||
+    asset.domain === "megalith_bashan" ||
+    asset.domain === "mesopotamia" ||
+    asset.domain === "greece" ||
+    asset.domain === "nordic" ||
+    asset.domain === "mesoamerica" ||
+    asset.domain === "qumran" ||
+    asset.domain === "cosmic_closing"
+  ) {
     return "epic_recreation";
   }
   return "environment_other";
