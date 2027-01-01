@@ -91,7 +91,8 @@ function sliceAndRebaseCues(srtRaw: string, startOffsetSec: number, durSec: numb
   return out.filter((c) => c.endSeconds > c.startSeconds + 0.1);
 }
 
-async function downloadToFile(sb: ReturnType<typeof createClient>, key: string, dest: string): Promise<boolean> {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function downloadToFile(sb: any, key: string, dest: string): Promise<boolean> {
   const { data, error } = await sb.storage.from(BUCKET).download(key);
   if (error || !data) return false;
   await fs.writeFile(dest, Buffer.from(await data.arrayBuffer()));
@@ -311,6 +312,9 @@ async function main() {
       const { error: u2 } = await sb.storage.from(BUCKET).upload(srtStorageKey, Buffer.from(srtContent, "utf8"), { contentType: "application/x-subrip", upsert: true });
       if (u2) throw new Error(`Upload SRT failed (${job.format}): ${u2.message}`);
 
+      const dbDurationSeconds = job.mode === "long_form"
+        ? Math.min(1800, Math.max(180, Math.round(segDur)))
+        : Math.min(120, Math.max(30, Math.round(segDur)));
       const { error: dbErr } = await sb.from("video_requests").upsert({
         id: job.requestId,
         user_id: ownerUserId,
@@ -319,7 +323,7 @@ async function main() {
         production_quality_profile: "cinema_ultra",
         topic: job.title,
         style: "cinematic",
-        duration_seconds: Math.round(segDur),
+        duration_seconds: dbDurationSeconds,
         language: "es",
         aspect_ratio: job.aspect,
         video_path: mp4StorageKey,
