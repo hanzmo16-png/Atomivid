@@ -23,6 +23,7 @@ on:
           - remaster-nefilim-v3
           - verify-subtitles-real
           - verify-subtitles-real-media
+          - produce-reel-seis-veces
           - sign-cinema-ultra-a
           - deliver-owner
           - upgrade-cinema-ultra-v2
@@ -104,7 +105,7 @@ jobs:
           '
           exit $RC
       - name: Consolidated Reels, Credits & Stripe Test unit suites
-        run: node --import tsx --test src/lib/subtitles/cinematic-subtitle-policy.test.ts src/lib/podcast/v3/cinema-ultra-direction.test.ts src/lib/mystery-shopper/quality-loop/media-window-gate.test.ts src/lib/mystery-shopper/quality-loop/readiness-contract.test.ts src/lib/video/cinema-ultra-executor.test.ts src/lib/video/long-form/duration-calibration-integration.test.ts src/lib/i18n/i18n.test.ts src/lib/video/commercial-release.test.ts src/lib/billing/credit-ledger.test.ts src/lib/billing/commercial-margin-audit.test.ts src/lib/billing/product-economics-audit.test.ts src/lib/billing/ten-format-matrix.test.ts src/lib/billing/checkout.test.ts src/lib/billing/webhook.test.ts src/lib/billing/quota.test.ts src/lib/billing/usage.test.ts src/lib/video/quality-profiles.test.ts src/lib/video/reel-profiles.test.ts src/lib/providers/video-gen/runway.test.ts src/lib/video/deliverable-check.test.ts src/lib/video/quality-gate.test.ts src/lib/video/script-quality.test.ts src/lib/video/editorial-qa.test.ts src/lib/video/voice-tempo.test.ts src/lib/video/storyboard/persist.test.ts src/lib/providers/image/recraft.test.ts src/lib/video/recraft-reel.test.ts src/lib/video/director/correspondence.test.ts src/lib/video/director/director.test.ts src/lib/billing/reel-economics.test.ts src/app/dashboard/new/draft-key.test.ts src/lib/video/short-faststart.test.ts src/lib/supply/reel-budget.test.ts src/lib/billing/plans.test.ts
+        run: node --import tsx --test src/lib/supply/sentinel-live-evidence.test.ts src/lib/mystery-shopper/quality-loop/media-budget.test.ts src/lib/subtitles/cinematic-subtitle-policy.test.ts src/lib/podcast/v3/cinema-ultra-direction.test.ts src/lib/mystery-shopper/quality-loop/media-window-gate.test.ts src/lib/mystery-shopper/quality-loop/readiness-contract.test.ts src/lib/video/cinema-ultra-executor.test.ts src/lib/video/long-form/duration-calibration-integration.test.ts src/lib/i18n/i18n.test.ts src/lib/video/commercial-release.test.ts src/lib/billing/credit-ledger.test.ts src/lib/billing/commercial-margin-audit.test.ts src/lib/billing/product-economics-audit.test.ts src/lib/billing/ten-format-matrix.test.ts src/lib/billing/checkout.test.ts src/lib/billing/webhook.test.ts src/lib/billing/quota.test.ts src/lib/billing/usage.test.ts src/lib/video/quality-profiles.test.ts src/lib/video/reel-profiles.test.ts src/lib/providers/video-gen/runway.test.ts src/lib/video/deliverable-check.test.ts src/lib/video/quality-gate.test.ts src/lib/video/script-quality.test.ts src/lib/video/editorial-qa.test.ts src/lib/video/voice-tempo.test.ts src/lib/video/storyboard/persist.test.ts src/lib/providers/image/recraft.test.ts src/lib/video/recraft-reel.test.ts src/lib/video/director/correspondence.test.ts src/lib/video/director/director.test.ts src/lib/billing/reel-economics.test.ts src/app/dashboard/new/draft-key.test.ts src/lib/video/short-faststart.test.ts src/lib/supply/reel-budget.test.ts src/lib/billing/plans.test.ts
       - name: Reel budget & ledger PostgreSQL checks
         run: |
           node --import tsx scripts/qa/quality-profiles-postgres.ts
@@ -718,6 +719,46 @@ jobs:
         with:
           name: subtitle-existing-real-media
           path: subtitle-existing-artifacts/
+          retention-days: 30
+
+  produce-reel-seis-veces:
+    if: inputs.mode == 'produce-reel-seis-veces'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: chmod +x node_modules/@ffprobe-installer/linux-x64/ffprobe
+      - name: Produce certified 60s Reel (Seis veces destruida, Brian, NO HeyGen, Cap USD 2.50)
+        run: |
+          set +e
+          npx tsx scripts/produce-reel-seis-veces-cert.ts 2>&1 | tee /tmp/reel-seis.log
+          RC=${PIPESTATUS[0]}
+          if [ "$RC" -ne 0 ]; then
+            MSG=$(tail -n 18 /tmp/reel-seis.log | tr '\r\n' ' ' | cut -c1-1500)
+            echo "::error title=reel_seis_failure::$MSG"
+          fi
+          exit "$RC"
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          RUNWAY_API_KEY: ${{ secrets.RUNWAY_API_KEY }}
+          FAL_KEY: ${{ secrets.FAL_KEY }}
+          REEL_SEIS_CAP_USD: "2.50"
+      - name: Upload 60s Reel certification artifacts (MP4, SRT, 3 PNG, audit)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reel-seis-veces-cert
+          path: reel-seis-veces-artifacts/
           retention-days: 30
 
   sign-cinema-ultra-a:

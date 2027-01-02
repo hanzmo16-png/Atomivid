@@ -54,3 +54,38 @@ export function mediaTransferAdmission(snapshot: unknown, run: MediaRun, now: Da
   if (!mediaSlotEligible(run)) return deny('NOT_A_MEDIA_SLOT_OR_ALLOWANCE_USED');
   return { allowed: true, reason: 'ADMITTED', plannedMonthlyBytes: planned };
 }
+
+/**
+ * Clave de ventana automática de 6 h (`YYYY-MM-DDTHH`, HH ∈ {00,06,12,18}).
+ */
+export function mediaWindowKey(cycleId: string): string | null {
+  const m = /^cron-(\d{4}-\d{2}-\d{2})T(\d{2}):(00|30):00\.000Z$/.exec(cycleId);
+  if (!m) return null;
+  const h = Number(m[2]);
+  if (!Number.isInteger(h) || h < 0 || h > 23) return null;
+  const bucket = Math.floor(h / 6) * 6;
+  return `${m[1]}T${String(bucket).padStart(2, '0')}`;
+}
+
+/**
+ * Tolerancia acotada a retrasos reales de cron en GitHub Actions (ej. tick 06:23 entregado
+ * a las 06:49 -> slot 06:30): admite un slot :30 de la hora 00/06/12/18 SOLO si ningún otro
+ * ciclo `schedule` ya usó esa misma ventana de 6 h. Conserva el tope exacto de 4 ventanas/día.
+ */
+export function delayedMediaSlotEligible(
+  run: MediaRun,
+  priorCycles: readonly { id?: unknown; trigger?: unknown }[],
+): boolean {
+  if (mediaSlotEligible(run)) return true;
+  if (run.trigger !== 'schedule') return false;
+  const m = /^cron-(\d{4}-\d{2}-\d{2})T(\d{2}):30:00\.000Z$/.exec(run.cycleId);
+  if (!m || Number(m[2]) % 6 !== 0) return false;
+  const targetWindow = mediaWindowKey(run.cycleId);
+  if (!targetWindow) return false;
+  const alreadyUsed = priorCycles.some((c) => {
+    const id = String(c?.id ?? '');
+    return id !== run.cycleId && c?.trigger === 'schedule' && mediaWindowKey(id) === targetWindow && /^cron-\d{4}-\d{2}-\d{2}T(00|06|12|18):(00|30):00\.000Z$/.test(id);
+  });
+  return !alreadyUsed;
+}
+

@@ -40,3 +40,16 @@ test('denies missing/foreign/out-of-cycle snapshots and thin headroom', () => {
   assert.equal(mediaTransferAdmission({ ...snap, egress: { usedGb: 200, quotaGb: 250 } }, manual(0), NOW).reason, 'EGRESS_HEADROOM_INSUFFICIENT');
   assert.equal(mediaTransferAdmission({ ...snap, cachedEgress: { usedGb: 'x', quotaGb: 250 } }, manual(0), NOW).reason, 'EGRESS_HEADROOM_INSUFFICIENT');
 });
+
+test('delayed 6h tick (:30) is admitted once per window when :00 did not run, preserving 4/day cap', async () => {
+  const { delayedMediaSlotEligible } = await import('./media-budget');
+  const delayed0630 = cron('2027-01-02T06:30:00.000Z');
+  assert.equal(delayedMediaSlotEligible(delayed0630, []), true);
+  assert.equal(
+    delayedMediaSlotEligible(delayed0630, [{ id: 'cron-2027-01-02T06:00:00.000Z', trigger: 'schedule' }]),
+    false,
+  );
+  assert.equal(delayedMediaSlotEligible(cron('2027-01-02T14:00:00.000Z'), []), false);
+  assert.equal(delayedMediaSlotEligible(cron('2027-01-02T23:30:00.000Z'), []), false);
+});
+
