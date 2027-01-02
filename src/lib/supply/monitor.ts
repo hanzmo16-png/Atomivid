@@ -138,3 +138,16 @@ async function refreshObservation(service: SupabaseClient, provider: Refreshable
   if (error) throw new Error(`SUPPLY_MONITOR_${provider.toUpperCase()}_SNAPSHOT_UNAVAILABLE`);
   return row.reliability === "provider_api" && row.available !== null;
 }
+
+/** Native health gate: existing billing GET adapters only. No client, persistence, alerts or admission. */
+export async function readOnlyProviderHealth(env: Record<string,string|undefined> = process.env, request: typeof fetch = fetch, at = new Date().toISOString()) {
+  const snapshots = await Promise.all([
+    elevenLabsSnapshot(request, env, 0, 0, at), runwayApiSnapshot(request, env, at),
+    heygenApiSnapshot(request, env, at), falApiSnapshot(request, env, at),
+  ]);
+  return { scope: "READ_ONLY_PROVIDER_OBSERVATION_NOT_ADMISSION" as const, observedAt: at,
+    providers: snapshots.map(s => ({ provider: s.provider, unit: s.unit, health: s.health,
+      balanceVerified: s.reliability === "provider_api" && s.available !== null,
+      positiveObservedBalance: s.reliability === "provider_api" && s.available !== null ? s.available > 0 : null })),
+  };
+}
