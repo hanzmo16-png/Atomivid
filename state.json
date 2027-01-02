@@ -82141,9 +82141,10 @@
     "version": 1,
     "cycleStart": "2026-12-27T00:00:00Z",
     "cycleEnd": "2027-01-27T00:00:00Z",
-    "reservedBytes": 5616653,
+    "reservedBytes": 11760103,
     "reservations": {
-      "cron-2027-01-02T06:00:00.000Z:e9d67a5e027cc6f643eee623718464c9614dfa34a4abd541a2861f21240d3dcc": 5616653
+      "cron-2027-01-02T06:00:00.000Z:e9d67a5e027cc6f643eee623718464c9614dfa34a4abd541a2861f21240d3dcc": 5616653,
+      "cron-2027-01-02T06:00:00.000Z:ea1fee51af08a93e9a7f9f6317d09c83faae7f9c68ff7414aaa82d8537d10598": 6143450
     },
     "certificates": {
       "e9d67a5e027cc6f643eee623718464c9614dfa34a4abd541a2861f21240d3dcc": {
