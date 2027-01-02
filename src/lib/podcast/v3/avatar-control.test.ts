@@ -223,3 +223,12 @@ test("revisión: un borrador ligado a un episodio antes del límite de avatar no
   assert.equal(bindEpisode({ ...d, boundSpec: specKey(d) }).episodeId, "e1");
   assert.equal(bindEpisode({ ...d, boundSpec: specKey({ ...d, minutes: 59 }) }).episodeId, null);
 });
+
+// Escala 2026-12-13: con fusible el mensaje lo dice; el dueño exento solo depende del saldo verificado.
+test("heygenShortfall: fusible de anomalía y cuenta exenta", () => {
+  const t: HeygenToday = { maxDailyCalls: 400, callsUsedToday: 399, callsLeft: 1, dailyCapUsd: 100, spentTodayUsd: 99.5, usdLeft: 0.5, walletUsd: 50, timezone: "America/Cancun" };
+  assert.match(heygenShortfall({ clips: 3, usd: 0.4 }, { ...t, fuse: true })!, /fusible de seguridad/);
+  assert.match(heygenShortfall({ clips: 1, usd: 2 }, { ...t, fuse: true })!, /fusible de seguridad de gasto/);
+  assert.equal(heygenShortfall({ clips: 30, usd: 20 }, { ...t, callsLeft: 0, usdLeft: 0, exempt: true }), null, "dueño: sin límites diarios");
+  assert.match(heygenShortfall({ clips: 30, usd: 60 }, { ...t, exempt: true })!, /saldo verificado/, "dueño: el saldo sí aplica");
+});

@@ -125,7 +125,8 @@ export async function runStudioJob(episodeId: string) {
     // The shared checker and the native cap trigger retain the actual daily/monthly committed totals.
     const demands = studioSupplyDemands(needs, {});
     if (!demands.length) return null;
-    const r = await ensureJobSupplyReady(service, demands);
+    // ownerId: la cuenta exenta (dueño) no tiene topes DIARIOS; saldo, mensuales y tope por episodio siguen.
+    const r = await ensureJobSupplyReady(service, demands, { ownerId: owner });
     console.log("STUDIO_READINESS", JSON.stringify(publicStudioReadiness(r)));
     return r.ready ? null : readinessMessage(r.failure);
   };

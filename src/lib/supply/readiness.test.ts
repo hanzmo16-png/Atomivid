@@ -12,19 +12,20 @@ type Snap = StoreRow & { provider: string; available: number | null; reliability
 
 /** In-memory supply store. pi_supply_state applies the production freshness rule:
  * provider_api readings older than 5 minutes (or unverified) are UNKNOWN; manual_entry does not expire. */
-function fakeSupply(snaps: Snap[], opts: { spentToday?: Record<string, number>; todayCalls?: Record<string, number> } = {}) {
+function fakeSupply(snaps: Snap[], opts: { spentToday?: Record<string, number>; todayCalls?: Record<string, number>; policyPatch?: Record<string, StoreRow>; exempt?: string[] } = {}) {
   const policies = [
     { provider: "__global__", enabled: true, unit: "usd", unit_cost_usd: 0, daily_cap_usd: 40, monthly_cap_usd: 300, timezone: "America/Cancun", evidence: "owner-funded" },
     { provider: "elevenlabs", enabled: true, unit: "character", unit_cost_usd: 0.0002, daily_cap_usd: 20, monthly_cap_usd: 150, max_daily_calls: 14, timezone: "America/Cancun" },
     { provider: "openai", enabled: true, unit: "usd", unit_cost_usd: 1, daily_cap_usd: 20, monthly_cap_usd: 150, timezone: "America/Cancun" },
     { provider: "runway", enabled: true, unit: "credit", unit_cost_usd: 0.01, daily_cap_usd: 20, monthly_cap_usd: 150, timezone: "America/Cancun" },
-  ];
+  ].map(p => ({ ...p, ...(opts.policyPatch?.[p.provider] ?? {}) }));
+  const exemptRows = (opts.exempt ?? []).map(user_id => ({ user_id }));
   const writes: string[] = [];
   const alerts: StoreRow[] = [];
   const service = {
     snaps, writes,
     from(table: string) {
-      if (!["pi_supply_policies", "pi_capacity_snapshots", "pi_supply_alerts"].includes(table)) throw new Error(`unexpected supply table ${table}`);
+      if (!["pi_supply_policies", "pi_capacity_snapshots", "pi_supply_alerts", "pi_quota_exempt_users"].includes(table)) throw new Error(`unexpected supply table ${table}`);
       let columns = "*", maximum = Infinity, ordering: { key: string; ascending: boolean } | null = null;
       const filters: ((row: StoreRow) => boolean)[] = [];
       const chain = {
@@ -35,6 +36,7 @@ function fakeSupply(snaps: Snap[], opts: { spentToday?: Record<string, number>; 
         limit(value: number) { maximum = value; return chain; },
         async insert(row: Snap) { writes.push(`${table}:${row.provider}`); if (table === "pi_capacity_snapshots") snaps.push({ ...row }); return { data: null, error: null }; },
         async upsert(row: StoreRow) { if (!alerts.some(existing => existing.id === row.id)) alerts.push({ created_at: new Date(NOW).toISOString(), ...row }); return { data: null, error: null }; },
+        async maybeSingle() { return { data: exemptRows.find(row => filters.every(filter => filter(row))) ?? null, error: null }; },
         then(resolve: (value: { data: StoreRow[]; error: null }) => unknown) {
           const source: StoreRow[] = table === "pi_supply_policies" ? policies : table === "pi_capacity_snapshots" ? snaps : table === "pi_supply_alerts" ? alerts : [];
           const selected = source.filter(row => filters.every(filter => filter(row)));
@@ -188,4 +190,33 @@ test("daily call quota: a job that would run out of calls halfway is refused bef
   assert.equal(fits.ready, true, "8 + 6 = 14 calls fit a quota of 14");
   const noCount = await ensureJobSupplyReady(busy, [demand], { refresh: false, now: () => NOW });
   assert.equal(noCount.ready, true, "jobs that do not state their calls keep the previous rule");
+});
+
+// Escala 2026-12-13 (aprobado por Hans): el tope diario pasa a ser un fusible de anomalía alto, la cuenta exenta (dueño) no
+// tiene topes DIARIOS, y los topes mensuales y el saldo siguen aplicando a todos. Misma regla que pi_supply_daily_refusal.
+test("escala: fusible diario reemplaza la cuota heredada; dueño exento de topes diarios pero no del mensual ni del saldo", async () => {
+  const fresh = () => [{ provider: "elevenlabs", available: 100000, reliability: "provider_api", checked_at: at(1) }];
+  const demand = { provider: "elevenlabs", unit: "character" as const, units: 9000, usd: 0.9, calls: 14 };
+  const OWNER = "d2064950-7a95-4208-8dfb-d93b470d141d";
+  const legacy = fakeSupply(fresh(), { todayCalls: { elevenlabs: 8 }, exempt: [OWNER] }) as unknown as SupabaseClient;
+  assert.deepEqual((await ensureJobSupplyReady(legacy, [demand], { refresh: false, now: () => NOW })).failure, { provider: "elevenlabs", reason: "daily request quota" }, "sin fusible: regla de siempre");
+  assert.equal((await ensureJobSupplyReady(legacy, [demand], { refresh: false, now: () => NOW, ownerId: "otro" })).ready, false, "otra cuenta no exenta");
+  assert.equal((await ensureJobSupplyReady(legacy, [demand], { refresh: false, now: () => NOW, ownerId: OWNER })).ready, true, "dueño: sin cuota diaria de llamadas");
+  const fused = fakeSupply(fresh(), { todayCalls: { elevenlabs: 8 }, spentToday: { elevenlabs: 19.5 }, policyPatch: { elevenlabs: { fuse_daily_usd: "60", fuse_daily_calls: 3000 }, __global__: { fuse_daily_usd: 150 } } }) as unknown as SupabaseClient;
+  assert.equal((await ensureJobSupplyReady(fused, [demand], { refresh: false, now: () => NOW })).ready, true, "con fusible: 19.5 + 0.9 > 20 heredado ya no bloquea, ni 8 + 14 > 14 llamadas");
+  const tripped = fakeSupply(fresh(), { spentToday: { elevenlabs: 59.5 }, policyPatch: { elevenlabs: { fuse_daily_usd: 60 }, __global__: { fuse_daily_usd: 150 } } }) as unknown as SupabaseClient;
+  assert.deepEqual((await ensureJobSupplyReady(tripped, [demand], { refresh: false, now: () => NOW })).failure, { provider: "elevenlabs", reason: "daily anomaly fuse" });
+  const gTripped = fakeSupply(fresh(), { spentToday: { elevenlabs: 1, heygen: 149.5 }, policyPatch: { elevenlabs: { fuse_daily_usd: 60, fuse_daily_calls: 3000 }, __global__: { fuse_daily_usd: 150, monthly_cap_usd: 10000 } } }) as unknown as SupabaseClient;
+  assert.deepEqual((await ensureJobSupplyReady(gTripped, [demand], { refresh: false, now: () => NOW })).failure, { provider: "production", reason: "global daily anomaly fuse" });
+  const monthly = fakeSupply(fresh(), { spentToday: { elevenlabs: 149.5 }, exempt: [OWNER] }) as unknown as SupabaseClient;
+  assert.deepEqual((await ensureJobSupplyReady(monthly, [demand], { refresh: false, now: () => NOW, ownerId: OWNER })).failure, { provider: "elevenlabs", reason: "provider funded spend ceiling" }, "dueño: el tope MENSUAL sigue");
+  const poor = fakeSupply([{ provider: "elevenlabs", available: 5000, reliability: "provider_api", checked_at: at(1) }], { exempt: [OWNER] }) as unknown as SupabaseClient;
+  assert.deepEqual((await ensureJobSupplyReady(poor, [demand], { refresh: false, now: () => NOW, ownerId: OWNER })).failure, { provider: "elevenlabs", reason: "supplier balance unavailable" }, "dueño: el saldo sigue");
+});
+
+test("escala: margen de saldo al lanzar (SUPPLY_LAUNCH_BALANCE_MARGIN_PCT), 0 por defecto", async () => {
+  const s = () => fakeSupply([{ provider: "elevenlabs", available: 10000, reliability: "provider_api", checked_at: at(1) }]) as unknown as SupabaseClient;
+  const demand = { provider: "elevenlabs", unit: "character" as const, units: 9000, usd: 0.9 };
+  assert.equal((await ensureJobSupplyReady(s(), [demand], { refresh: false, now: () => NOW, env: {} })).ready, true);
+  assert.deepEqual((await ensureJobSupplyReady(s(), [demand], { refresh: false, now: () => NOW, env: { SUPPLY_LAUNCH_BALANCE_MARGIN_PCT: "20" } })).failure, { provider: "elevenlabs", reason: "supplier balance unavailable" }, "9000 × 1.2 > 10000");
 });

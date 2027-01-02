@@ -40,7 +40,7 @@ test("a budget refusal from the database is a terminal RecoveryBudgetExceededErr
   // Existing behaviour unchanged for the other answers.
   assert.equal(await submitWithSupply(fakeService(() => ({ submitted: false, reason: "already_claimed" })).service, op), false);
   assert.equal(await submitWithSupply(fakeService(() => ({ submitted: true, reason: "admitted" })).service, op), true);
-  await assert.rejects(submitWithSupply(fakeService(() => ({ submitted: false, reason: "concurrency" })).service, op), SupplyUnavailableError);
+  await assert.rejects(submitWithSupply(fakeService(() => ({ submitted: false, reason: "concurrency" })).service, op, { concurrencyWaitMs: 0 }), SupplyUnavailableError);
 });
 
 test("refused before the provider: zero provider calls and the operation stays RESERVED (it does not consume the budget)", async () => {

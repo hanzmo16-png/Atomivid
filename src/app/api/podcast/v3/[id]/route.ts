@@ -9,6 +9,8 @@ import { STUDIO_COLUMNS, STUDIO_OPS_TABLE, STUDIO_TABLE, type StudioEpisodeRow }
 import { dispatchPodcastJob } from "@/lib/podcast/video-jobs";
 import { studioRecraftBlocker } from "@/lib/podcast/v3/readiness";
 import { failureEventFor, recordCustomerFailure } from "@/lib/customer-watcher/record";
+import { podcastQuotaFor } from "@/lib/billing/podcast-quota";
+import { studioQaPilot } from "@/lib/podcast/v3/qa-pilot";
 
 const BUCKET = "videos";
 
@@ -58,7 +60,18 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const out = await authorizeAction({
     userId: user.id, viewer: user, voices: () => listAccountVoices(), enabled: studioGenerationEnabled(user), llm: null,
     insert: async () => null, load: (x) => load(service, x),
-    authorize: async (x, usd) => { const { data } = await service.from(STUDIO_TABLE).update({ status: "authorized", authorized_usd: usd, authorized_at: new Date().toISOString(), error: null, updated_at: new Date().toISOString() }).eq("id", x).eq("user_id", user.id).in("status", ["draft", "failed"]).select("id"); return (data?.length ?? 0) === 1; },
+    authorize: async (x, usd, quota) => {
+      const at = new Date().toISOString();
+      const base = { status: "authorized", authorized_usd: usd, authorized_at: at, error: null, updated_at: at };
+      const run = (patch: Record<string, unknown>) => service.from(STUDIO_TABLE).update(patch).eq("id", x).eq("user_id", user.id).in("status", ["draft", "failed"]).select("id");
+      let { data, error } = await run(quota ? { ...base, billable_minutes: quota.billableMinutes, quota_limit_minutes: quota.limitMinutes } : base);
+      // Disparador podcast_studio_quota (propuesta 20261213200100): otra autorización simultánea agotó la cuota.
+      if (error && /STUDIO_QUOTA/.test(error.message ?? "")) return "quota";
+      // Antes de aplicar esa propuesta las columnas no existen: se autoriza igual (la cuota ya se comprobó arriba).
+      if (error && quota && /billable_minutes|quota_limit_minutes|42703|PGRST204/.test(`${error.code ?? ""} ${error.message ?? ""}`)) ({ data, error } = await run(base));
+      return !error && (data?.length ?? 0) === 1;
+    },
+    podcastQuota: () => podcastQuotaFor(service, user, { qaPilot: studioQaPilot(user) }),
     dispatch: (x) => dispatchPodcastJob(x, "studio"),
     recraftBlocker: () => studioRecraftBlocker(service),
     markStale: async (x, startedBefore) => {

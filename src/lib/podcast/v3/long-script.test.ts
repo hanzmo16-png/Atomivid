@@ -269,6 +269,17 @@ test("API: tope diario por persona (24 h): al alcanzarlo no se llama a la IA y e
   assert.equal(down.status, 503); assert.equal(f.calls.length, 1, "sin lectura del libro no se llama a la IA");
 });
 
+test("API: la cuenta exenta (dueño) no tiene tope DIARIO de guion; las demás sí (escala 2026-12-13)", async () => {
+  const f = fakeModel(30);
+  const owner = await studioAction(deps(() => f.llm, { scriptSpend: async () => 3.2, quotaExempt: async () => true }), body(30));
+  assert.equal(owner.status, 200); assert.equal(f.calls.length, 1);
+  const other = await studioAction(deps(() => f.llm, { scriptSpend: async () => 3.2, quotaExempt: async () => false }), body(30));
+  assert.equal(other.status, 429); assert.equal(f.calls.length, 1);
+  const unknown = await studioAction(deps(() => f.llm, { scriptSpend: async () => 3.2, quotaExempt: async () => { throw new Error("db"); } }), body(30));
+  assert.equal(unknown.status, 429, "sin poder confirmar la exención, se aplica el tope");
+  assert.match(describeLlmFailure(Object.assign(new Error("SUPPLY_UNAVAILABLE:anthropic:daily anomaly fuse"), { name: "SupplyUnavailableError" })).error, /fusible de seguridad/);
+});
+
 test("libro de gastos: el guion del estudio NO está en el espacio «podcast-» de los episodios (allí exige autorización de episodio)", async () => {
   const { studioScriptProject } = await import("./adapters");
   const id = studioScriptProject("6b1c2d3e-0000-4000-8000-000000000001", JOB);
