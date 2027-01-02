@@ -199,14 +199,16 @@ async function main() {
         }
       }
       if (!srcSrtRaw) {
-        summary.push({
+        const entry = {
           format: job.format,
           source: job.sampleNote,
           sourceMp4Key: job.sourceMp4Key,
           expectedOwnSrtKey: job.sourceSrtKey,
           status: "BLOCKED_MISSING_OWN_SRT",
           reason: `No existe SRT propio (${job.sourceSrtKey ?? "none"}); prohibido usar subtítulos ajenos o fallback silencioso.`,
-        });
+        };
+        note(`subtitle_blocked_${job.format}`, entry);
+        summary.push(entry);
         continue;
       }
 
@@ -291,6 +293,15 @@ async function main() {
         height: profile.height,
         sampleTimes,
       });
+
+      if (!pixelCheck.ok) {
+        note(`subtitle_pixel_diag_${job.format}`, {
+          format: job.format,
+          source: job.sampleNote,
+          ownSrtKey: job.sourceSrtKey,
+          pixelCheck,
+        });
+      }
 
       const subAudit = assertSubtitlesReadyForDelivery({
         format: job.format,
