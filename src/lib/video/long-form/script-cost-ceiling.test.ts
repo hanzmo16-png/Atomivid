@@ -69,3 +69,26 @@ test("citation repair quote covers the generator's actual output allowance", asy
   const quoted = scriptCallPlan(30).find(c => c.label.startsWith("reparación de referencias del revisor"))!;
   assert.ok(quoted.outputTokens >= Number(match[1]));
 });
+
+test("documentary admission quotes the same effective price and all 77 calls before charging", async () => {
+  const { configuredScriptDemand, configuredScriptCostCeilings } = await import("./script-cost-config");
+  const d = configuredScriptDemand(30);
+  assert.equal(d.calls,77);
+  assert.equal(d.usd,configuredScriptCostCeilings().ceilings[30]);
+  assert.equal(d.units,d.usd);
+  assert.equal(d.provider,"anthropic");
+  for (const value of [NaN,Infinity,2,31]) assert.throws(()=>configuredScriptDemand(value));
+});
+
+test("admission never turns an invalid tariff or an unpriced model into a default quote", async () => {
+ const {configuredScriptDemand}=await import("./script-cost-config");
+ const names=["PRICING_SCRIPT_INPUT_USD_PER_1M_TOKENS","PRICING_SCRIPT_OUTPUT_USD_PER_1M_TOKENS","ANTHROPIC_LONG_FORM_SCRIPT_MODEL"] as const;
+ const old=Object.fromEntries(names.map(k=>[k,process.env[k]]));
+ try {
+  process.env.PRICING_SCRIPT_INPUT_USD_PER_1M_TOKENS="invalid";
+  assert.throws(()=>configuredScriptDemand(30),/price unverified/);
+  delete process.env.PRICING_SCRIPT_INPUT_USD_PER_1M_TOKENS;delete process.env.PRICING_SCRIPT_OUTPUT_USD_PER_1M_TOKENS;
+  process.env.ANTHROPIC_LONG_FORM_SCRIPT_MODEL="unpriced-model";
+  assert.throws(()=>configuredScriptDemand(30),/price unverified/);
+ } finally {for(const k of names){if(old[k]===undefined)delete process.env[k];else process.env[k]=old[k];}}
+});

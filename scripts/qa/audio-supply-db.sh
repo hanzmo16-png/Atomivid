@@ -31,4 +31,5 @@ for name in 20261024000000_spend_authorizations 20261024120000_resume_authorizat
  "${PS[@]}" -f "$R/supabase/proposals/$name.sql" > "$W/logs/$name.log" 2>&1
 done
 "${PS[@]}" -f "$R/supabase/migrations/20261127050646_audio_supply_authorization_contract.sql" > "$W/logs/audio-contract.log" 2>&1
+"${PS[@]}" -f "$R/supabase/proposals/20261212031000_documentary_funded_capacity.sql" > "$W/logs/documentary-capacity.log" 2>&1
 PGHOST="$W/run" PGPORT="$P" PGUSER=postgres PGDATABASE=postgres node --import tsx "$R/scripts/qa/audio-supply-postgres.ts"

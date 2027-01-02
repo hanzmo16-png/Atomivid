@@ -189,3 +189,11 @@ test("daily call quota: a job that would run out of calls halfway is refused bef
   const noCount = await ensureJobSupplyReady(busy, [demand], { refresh: false, now: () => NOW });
   assert.equal(noCount.ready, true, "jobs that do not state their calls keep the previous rule");
 });
+
+test("documentary exemption never changes another provider's call quota or funded ceiling", async () => {
+ const fresh=[{provider:"elevenlabs",available:100000,reliability:"provider_api",checked_at:at(1)}];
+ const d={provider:"elevenlabs",unit:"character" as const,units:9000,usd:0.9,calls:77};
+ const s=fakeSupply(fresh,{todayCalls:{elevenlabs:0}}) as unknown as SupabaseClient;
+ const r=await ensureJobSupplyReady(s,[d],{refresh:false,now:()=>NOW,documentaryEnvelope:true});
+ assert.equal(r.failure?.reason,"daily request quota");
+});
