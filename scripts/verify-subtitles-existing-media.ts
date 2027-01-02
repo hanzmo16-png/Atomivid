@@ -118,6 +118,11 @@ async function main() {
     const ownerUserId = String(ownerRef.user_id);
 
     // 2. Discover newest real completed Reel in Storage (fallback to real vertical crop of NEFILIM V3)
+    const VERIFY_SAMPLE_IDS = new Set([
+      "c1a00010-0000-4000-8000-000000002026",
+      "c1a00011-0000-4000-8000-000000002026",
+      "c1a00012-0000-4000-8000-000000002026",
+    ]);
     const { data: reelRows } = await sb
       .from("video_requests")
       .select("id, video_path, language, duration_seconds, created_at")
@@ -126,8 +131,8 @@ async function main() {
       .eq("aspect_ratio", "9:16")
       .not("video_path", "is", null)
       .order("created_at", { ascending: false })
-      .limit(5);
-    const chosenReel = (reelRows ?? []).find((r) => Boolean(r.video_path));
+      .limit(10);
+    const chosenReel = (reelRows ?? []).find((r) => Boolean(r.video_path) && !VERIFY_SAMPLE_IDS.has(String(r.id)));
 
     type Job = {
       format: SubtitleFormat;
