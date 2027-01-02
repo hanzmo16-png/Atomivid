@@ -240,26 +240,27 @@ test('Level A blocks on insufficient balance/capacity and never promotes Level B
 });
 
 test('query failures, multiple active rows, invalid evidence, ownership/clock mismatches and legacy catch-all NEVER count as idle QA',async()=>{
+ const reasonOf=(s:ReturnType<typeof reelSelection>)=>{assert.equal(s.state,'UNKNOWN');if(s.state!=='UNKNOWN')assert.fail();return s.reason;};
  // Failed query (null) != empty array ([])
- assert.equal(reelSelection(null,owner,now).reason,'SELECTED_PLAN_QUERY_FAILED');
- assert.equal(audioSelection(null,owner,now).reason,'SELECTED_PLAN_QUERY_FAILED');
- assert.equal(studioSelection(null,owner,now).reason,'SELECTED_PLAN_QUERY_FAILED');
+ assert.equal(reasonOf(reelSelection(null,owner,now)),'SELECTED_PLAN_QUERY_FAILED');
+ assert.equal(reasonOf(audioSelection(null,owner,now)),'SELECTED_PLAN_QUERY_FAILED');
+ assert.equal(reasonOf(studioSelection(null,owner,now)),'SELECTED_PLAN_QUERY_FAILED');
  // Confirmed empty array IS idle
- assert.equal(reelSelection([],owner,now).reason,'NO_ACTIVE_SELECTED_PLAN');
- assert.equal(audioSelection([],owner,now).reason,'NO_ACTIVE_SELECTED_PLAN');
- assert.equal(studioSelection([],owner,now).reason,'NO_ACTIVE_SELECTED_PLAN');
+ assert.equal(reasonOf(reelSelection([],owner,now)),'NO_ACTIVE_SELECTED_PLAN');
+ assert.equal(reasonOf(audioSelection([],owner,now)),'NO_ACTIVE_SELECTED_PLAN');
+ assert.equal(reasonOf(studioSelection([],owner,now)),'NO_ACTIVE_SELECTED_PLAN');
  // Multiple active rows
- assert.equal(reelSelection([reelRow(),reelRow()],owner,now).reason,'MULTIPLE_ACTIVE_SELECTIONS');
- assert.equal(audioSelection([audioRow(),audioRow()],owner,now).reason,'MULTIPLE_ACTIVE_SELECTIONS');
- assert.equal(studioSelection([studioRow(),studioRow()],owner,now).reason,'MULTIPLE_ACTIVE_SELECTIONS');
+ assert.equal(reasonOf(reelSelection([reelRow(),reelRow()],owner,now)),'MULTIPLE_ACTIVE_SELECTIONS');
+ assert.equal(reasonOf(audioSelection([audioRow(),audioRow()],owner,now)),'MULTIPLE_ACTIVE_SELECTIONS');
+ assert.equal(reasonOf(studioSelection([studioRow(),studioRow()],owner,now)),'MULTIPLE_ACTIVE_SELECTIONS');
  // Identity / clock mismatch
- assert.equal(reelSelection([{...reelRow(),user_id:id}],owner,now).reason,'SELECTION_IDENTITY_OR_CLOCK_UNVERIFIED');
- assert.equal(audioSelection([{...audioRow(),created_at:new Date(now+5000).toISOString()}],owner,now).reason,'SELECTION_IDENTITY_OR_CLOCK_UNVERIFIED');
- assert.equal(studioSelection([{...studioRow(),user_id:id}],owner,now).reason,'SELECTION_IDENTITY_OR_CLOCK_UNVERIFIED');
+ assert.equal(reasonOf(reelSelection([{...reelRow(),user_id:id}],owner,now)),'SELECTION_IDENTITY_OR_CLOCK_UNVERIFIED');
+ assert.equal(reasonOf(audioSelection([{...audioRow(),created_at:new Date(now+5000).toISOString()}],owner,now)),'SELECTION_IDENTITY_OR_CLOCK_UNVERIFIED');
+ assert.equal(reasonOf(studioSelection([{...studioRow(),user_id:id}],owner,now)),'SELECTION_IDENTITY_OR_CLOCK_UNVERIFIED');
  // Invalid evidence / corrupted hash
- assert.equal(reelSelection([{...reelRow(),reel_image_source:'stock'}],owner,now).reason,'SELECTION_EVIDENCE_INVALID');
- assert.equal(audioSelection([{...audioRow(),auth_ref:'0'.repeat(64)}],owner,now).reason,'SELECTION_EVIDENCE_INVALID');
- assert.equal(studioSelection([{...studioRow(),spec:{...studioRow().spec,output:'audio'}}],owner,now).reason,'SELECTION_EVIDENCE_INVALID');
+ assert.equal(reasonOf(reelSelection([{...reelRow(),reel_image_source:'stock'}],owner,now)),'SELECTION_EVIDENCE_INVALID');
+ assert.equal(reasonOf(audioSelection([{...audioRow(),auth_ref:'0'.repeat(64)}],owner,now)),'SELECTION_EVIDENCE_INVALID');
+ assert.equal(reasonOf(studioSelection([{...studioRow(),spec:{...studioRow().spec,output:'audio'}}],owner,now)),'SELECTION_EVIDENCE_INVALID');
  // Failed selection query through productionContextResponse must NOT become Level A READY
  const failResp=await productionContextResponse({
   user:async()=>user,
