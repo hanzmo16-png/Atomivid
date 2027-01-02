@@ -2,10 +2,61 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildCheckoutUrl } from "./checkout";
 import { CheckoutUrlMissingError } from "./checkout-error";
+import { build } from "esbuild";
+import { createRequire } from "node:module";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { ReactNode } from "react";
 
 const FAKE_PRICE_ID = "price_FAKEVALUEFORTESTINGONLY";
 const FAKE_SITE_URL = "https://atomivid.example.test";
 const FAKE_USER = { id: "user-123", email: "user@example.test" };
+
+test("billing page never offers another purchase when subscription verification fails", async () => {
+  // Render the actual page. Only its database and Stripe action boundaries are doubled;
+  // the error guard, plan cards and user-facing messages are real application code.
+  const compiled = await build({
+    entryPoints: ["src/app/dashboard/billing/page.tsx"], bundle: true, write: false,
+    platform: "node", format: "cjs", packages: "external", jsx: "automatic",
+    plugins: [{ name: "isolated-billing-boundaries", setup(builder) {
+      builder.onLoad({ filter: /\/lib\/supabase\/server\.ts$/ }, () => ({ contents: `
+        export async function createClient() {
+          const chain = { select() { return chain }, eq() { return chain },
+            async maybeSingle() { return globalThis.__billingPageQuery } };
+          return { auth: { async getUser() { return { data: { user: { id: 'ordinary-subscriber' } } } } },
+            from() { return chain } };
+        }`, loader: "js" }));
+      builder.onLoad({ filter: /\/dashboard\/billing\/actions\.ts$/ }, () => ({ contents:
+        "export async function createCheckoutSession() { throw new Error('NO_STRIPE_CALLS') }; export async function createPortalSession() { throw new Error('NO_STRIPE_CALLS') }", loader: "js" }));
+    } }],
+  });
+  const target = { exports: {} as { default?: (props: { searchParams: Promise<object> }) => Promise<ReactNode> } };
+  new Function("require", "module", "exports", compiled.outputFiles[0].text)(createRequire(import.meta.url), target, target.exports);
+  const fixture = globalThis as typeof globalThis & { __billingPageQuery?: unknown };
+  const previous = fixture.__billingPageQuery;
+  try {
+    for (const data of [null, { status: "active", price_id: "price_isolated" }]) {
+      for (const query of [{}, { checkout: "success" }]) {
+      fixture.__billingPageQuery = { data, error: { code: "42501", message: "private upstream detail" } };
+      const html = renderToStaticMarkup(await target.exports.default!({ searchParams: Promise.resolve(query) }));
+      assert.match(html, /No pudimos verificar tu suscripción/);
+      assert.match(html, /No vuelvas a pagar/);
+      assert.doesNotMatch(html, /Elegir (Starter|Pro|Business)|Administrar suscripción|private upstream detail/);
+      }
+    }
+    fixture.__billingPageQuery = { data: { status: "active", price_id: null }, error: null };
+    const active = renderToStaticMarkup(await target.exports.default!({ searchParams: Promise.resolve({}) }));
+    assert.match(active, /Plan actual/);
+    assert.match(active, /Administrar suscripción/);
+    assert.doesNotMatch(active, /Elegir Starter|No pudimos verificar/);
+    fixture.__billingPageQuery = { data: null, error: null };
+    const noPlan = renderToStaticMarkup(await target.exports.default!({ searchParams: Promise.resolve({}) }));
+    assert.match(noPlan, /Starter/);
+    assert.doesNotMatch(noPlan, /Plan actual|No pudimos verificar/);
+  } finally {
+    if (previous === undefined) delete fixture.__billingPageQuery;
+    else fixture.__billingPageQuery = previous;
+  }
+});
 
 test("buildCheckoutUrl crea una Checkout Session simulada y devuelve su URL", async () => {
   let capturedParams: unknown = null;
