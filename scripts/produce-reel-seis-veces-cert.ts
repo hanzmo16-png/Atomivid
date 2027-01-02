@@ -319,10 +319,10 @@ async function main() {
       "-y", "-v", "error",
       "-i", localVoiceMp3, "-i", suspenseWav,
       "-filter_complex",
-      `[0:a]aresample=48000,apad=whole_dur=${finalDur}[v];` +
+      `[0:a]aresample=48000,apad=whole_dur=${finalDur},asplit=2[v1][v2];` +
       `[1:a]volume=-14dB[m];` +
-      `[m][v]sidechaincompress=threshold=0.02:ratio=8:attack=25:release=350[md];` +
-      `[v][md]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-16:TP=-1.5:LRA=11[out]`,
+      `[m][v1]sidechaincompress=threshold=0.02:ratio=8:attack=25:release=350[md];` +
+      `[v2][md]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-16:TP=-1.5:LRA=11[out]`,
       "-map", "[out]", "-ar", "48000", "-ac", "2", "-t", String(finalDur), mixedWav,
     ]);
 
