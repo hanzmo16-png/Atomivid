@@ -23,6 +23,7 @@ import {
   getSubtitleProfile,
   segmentCuesPreservingWords,
   validateEditorialSubtitlesBeforeTts,
+  verifyBurnedSubtitlesInMp4,
 } from "@/lib/subtitles/cinematic-subtitle-policy";
 import type { Matte } from "./studios";
 import { progressRecord, stagesFor, type Stage, type StudioProgress } from "./progress";
@@ -533,11 +534,26 @@ export async function runEpisode(spec: StudioSpec, ctx: { owner: string; episode
       }));
     const segmentedCues = segmentCuesPreservingWords(rawSrtCues, subFmt);
     const srtContent = buildSrtFromCues(segmentedCues);
+    const pickCue = (idx: number) => segmentedCues[Math.min(segmentedCues.length - 1, Math.max(0, idx))];
+    const sampleTimes = segmentedCues.length > 0
+      ? [
+          Number(((pickCue(0).startSeconds + pickCue(0).endSeconds) / 2).toFixed(2)),
+          Number(((pickCue(Math.floor(segmentedCues.length / 2)).startSeconds + pickCue(Math.floor(segmentedCues.length / 2)).endSeconds) / 2).toFixed(2)),
+          Number(((pickCue(segmentedCues.length - 1).startSeconds + pickCue(segmentedCues.length - 1).endSeconds) / 2).toFixed(2)),
+        ]
+      : [];
+    const pixelCheck = await verifyBurnedSubtitlesInMp4({
+      mp4Path: mp4,
+      format: subFmt,
+      width: fr.w,
+      height: fr.h,
+      sampleTimes,
+    }).catch(() => ({ ok: false, mode: "single_frame_contrast" as const, samples: [] }));
     assertSubtitlesReadyForDelivery({
       format: subFmt,
       cues: segmentedCues,
       durationSeconds,
-      burnedInPresent: clips.length > 0 && segmentedCues.length > 0,
+      burnedInPresent: pixelCheck.ok,
       downloadableSrtContent: srtContent,
       marginBottomPct: getSubtitleProfile(subFmt).safeMarginBottomPct,
     });

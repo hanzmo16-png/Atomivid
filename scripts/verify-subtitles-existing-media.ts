@@ -18,6 +18,7 @@ import { parseSrt } from "../src/lib/delivery/youtube-package";
 import { canonicalSubtitlePath } from "../src/lib/video/long-form/packaging";
 import { attachLongFormSubtitles, subtitleTrackCount } from "../src/lib/video/long-form/subtitle-track";
 import {
+  assertSrtMatchesVideoSource,
   assertSubtitlesReadyForDelivery,
   buildBurnedSubtitleFilter,
   buildCinematicAss,
@@ -164,30 +165,19 @@ async function main() {
         startOffsetSec: 30,
         sampleNote: "Civilizaciones V2 real (narración Brian, movimiento real)",
       },
-      chosenReel
-        ? {
-            format: "reels",
+      ...(chosenReel
+        ? [{
+            format: "reels" as const,
             requestId: "c1a00012-0000-4000-8000-000000002026",
-            mode: "visual",
-            aspect: "9:16",
-            title: "Muestra Subtítulos Reales — Reels Premium (45s vertical)",
+            mode: "visual" as const,
+            aspect: "9:16" as const,
+            title: "Muestra Subtítulos Reales — Reels Premium (b6887980)",
             sourceMp4Key: String(chosenReel.video_path),
-            sourceSrtKey: null,
+            sourceSrtKey: canonicalSubtitlePath(String(chosenReel.id), chosenReel.language === "en" ? "en" : "es"),
             startOffsetSec: 0,
             sampleNote: `Reel real existente (${chosenReel.id})`,
-          }
-        : {
-            format: "reels",
-            requestId: "c1a00012-0000-4000-8000-000000002026",
-            mode: "visual",
-            aspect: "9:16",
-            title: "Muestra Subtítulos Reales — Reels Vertical (NEFILIM V3 9:16, 45s)",
-            sourceMp4Key: "cinema-ultra-cert/nefilim-podcast-01/final-v3.mp4",
-            sourceSrtKey: "cinema-ultra-cert/nefilim-podcast-01/subtitles-v3.srt",
-            startOffsetSec: 12,
-            cropVerticalFromHorizontal: true,
-            sampleNote: "Reencuadre vertical 9:16 real desde NEFILIM V3 (sin Reel 9:16 previo)",
-          },
+          }]
+        : []),
     ];
 
     const summary: Array<Record<string, unknown>> = [];
@@ -197,26 +187,34 @@ async function main() {
       const okMp4 = await downloadToFile(sb, job.sourceMp4Key, srcMp4);
       if (!okMp4) throw new Error(`SOURCE_MP4_MISSING: ${job.sourceMp4Key}`);
 
+      // STRICT PROVENANCE: never borrow another video's SRT or silently fall back from V2 to V1!
       let srcSrtRaw = "";
+      let srtSourceId: string | null = null;
       if (job.sourceSrtKey) {
         const srcSrtPath = path.join(tmp, `${job.format}-src.srt`);
         const okSrt = await downloadToFile(sb, job.sourceSrtKey, srcSrtPath);
-        if (okSrt) srcSrtRaw = await fs.readFile(srcSrtPath, "utf8");
-      }
-      if (!srcSrtRaw && job.format === "long-form") {
-        // Fallback to v1 SRT if v2 SRT isn't stored separately
-        const fallbackSrtPath = path.join(tmp, "lf-fb.srt");
-        if (await downloadToFile(sb, "cinema-ultra-cert/long-form-a/subtitles.srt", fallbackSrtPath)) {
-          srcSrtRaw = await fs.readFile(fallbackSrtPath, "utf8");
+        if (okSrt) {
+          srcSrtRaw = await fs.readFile(srcSrtPath, "utf8");
+          srtSourceId = job.sourceSrtKey;
         }
       }
       if (!srcSrtRaw) {
-        // If standalone Reel has no SRT sidecar, use real NEFILIM V3 narration cues trimmed to real duration
-        const fallbackSrtPath = path.join(tmp, "reel-fb.srt");
-        if (await downloadToFile(sb, "cinema-ultra-cert/nefilim-podcast-01/subtitles-v3.srt", fallbackSrtPath)) {
-          srcSrtRaw = await fs.readFile(fallbackSrtPath, "utf8");
-        }
+        summary.push({
+          format: job.format,
+          source: job.sampleNote,
+          sourceMp4Key: job.sourceMp4Key,
+          expectedOwnSrtKey: job.sourceSrtKey,
+          status: "BLOCKED_MISSING_OWN_SRT",
+          reason: `No existe SRT propio (${job.sourceSrtKey ?? "none"}); prohibido usar subtítulos ajenos o fallback silencioso.`,
+        });
+        continue;
       }
+
+      assertSrtMatchesVideoSource({
+        expectedSourceId: job.sourceSrtKey!,
+        srtSourceId,
+        srtContent: srcSrtRaw,
+      });
 
       const srcMeta = await ffprobeMeta(srcMp4);
       const segDur = Math.min(SEGMENT_SECONDS, Math.max(10, srcMeta.durationSec - job.startOffsetSec));
@@ -251,6 +249,23 @@ async function main() {
         "-c:a", "copy", "-movflags", "+faststart", burnedMp4,
       ]);
 
+      // Real pixel-level check during 3 actual dialogue cues BEFORE muxing mov_text (no hardcoded true!)
+      const pickCue = (idx: number) => segmentedCues[Math.min(segmentedCues.length - 1, Math.max(0, idx))];
+      const c0 = pickCue(0);
+      const cMid = pickCue(Math.floor(segmentedCues.length / 2));
+      const cEnd = pickCue(segmentedCues.length - 1);
+      const midT = (c: SubtitleCueInput) => Number(((c.startSeconds + c.endSeconds) / 2).toFixed(2));
+      const sampleTimes = [midT(c0), midT(cMid), midT(cEnd)];
+
+      const preMuxPixelCheck = await verifyBurnedSubtitlesInMp4({
+        mp4Path: burnedMp4,
+        controlMp4Path: controlMp4,
+        format: job.format,
+        width: profile.width,
+        height: profile.height,
+        sampleTimes,
+      });
+
       const finalMp4 = path.join(OUT_DIR, `${job.format}-real-sample.mp4`);
       let embeddedSubtitleTracks = 0;
       if (job.format === "long-form") {
@@ -259,7 +274,7 @@ async function main() {
           captions: segmentedCues,
           durationSeconds: segDur,
           language: "es",
-          burnedInVerified: true,
+          burnedInVerified: preMuxPixelCheck.ok,
         });
         await fs.copyFile(attached.videoPath, finalMp4);
         embeddedSubtitleTracks = await subtitleTrackCount(finalMp4);
@@ -267,14 +282,6 @@ async function main() {
       } else {
         await fs.copyFile(burnedMp4, finalMp4);
       }
-
-      // Real pixel-level check during 3 actual dialogue cues (start, center, end)
-      const pickCue = (idx: number) => segmentedCues[Math.min(segmentedCues.length - 1, Math.max(0, idx))];
-      const c0 = pickCue(0);
-      const cMid = pickCue(Math.floor(segmentedCues.length / 2));
-      const cEnd = pickCue(segmentedCues.length - 1);
-      const midT = (c: SubtitleCueInput) => Number(((c.startSeconds + c.endSeconds) / 2).toFixed(2));
-      const sampleTimes = [midT(c0), midT(cMid), midT(cEnd)];
 
       const pixelCheck = await verifyBurnedSubtitlesInMp4({
         mp4Path: finalMp4,
@@ -312,25 +319,31 @@ async function main() {
       const { error: u2 } = await sb.storage.from(BUCKET).upload(srtStorageKey, Buffer.from(srtContent, "utf8"), { contentType: "application/x-subrip", upsert: true });
       if (u2) throw new Error(`Upload SRT failed (${job.format}): ${u2.message}`);
 
-      const dbDurationSeconds = job.mode === "long_form"
-        ? Math.min(1800, Math.max(180, Math.round(segDur)))
-        : Math.min(120, Math.max(30, Math.round(segDur)));
-      const { error: dbErr } = await sb.from("video_requests").upsert({
-        id: job.requestId,
-        user_id: ownerUserId,
-        mode: job.mode,
-        status: "completed",
-        production_quality_profile: "cinema_ultra",
-        topic: job.title,
-        style: "cinematic",
-        duration_seconds: dbDurationSeconds,
-        language: "es",
-        aspect_ratio: job.aspect,
-        video_path: mp4StorageKey,
-        provider_spend_cap_usd: null,
-        reel_voice_id: "nPczCjzI2devNBz1zQrb",
-      }, { onConflict: "id" });
-      if (dbErr) throw new Error(`DB upsert failed (${job.format}): ${dbErr.message}`);
+      // NEVER falsify duration_seconds in video_requests: only upsert when real measured duration fits DB constraint!
+      const realDurInt = Math.round(segDur);
+      const fitsDbCheck = job.mode === "long_form"
+        ? realDurInt >= 180 && realDurInt <= 1800
+        : realDurInt >= 30 && realDurInt <= 120;
+      let dbRowRegistered = false;
+      if (fitsDbCheck) {
+        const { error: dbErr } = await sb.from("video_requests").upsert({
+          id: job.requestId,
+          user_id: ownerUserId,
+          mode: job.mode,
+          status: "completed",
+          production_quality_profile: "cinema_ultra",
+          topic: job.title,
+          style: "cinematic",
+          duration_seconds: realDurInt,
+          language: "es",
+          aspect_ratio: job.aspect,
+          video_path: mp4StorageKey,
+          provider_spend_cap_usd: null,
+          reel_voice_id: "nPczCjzI2devNBz1zQrb",
+        }, { onConflict: "id" });
+        if (dbErr) throw new Error(`DB upsert failed (${job.format}): ${dbErr.message}`);
+        dbRowRegistered = true;
+      }
 
       const checkHttp = async (key: string) => {
         const { data, error } = await sb.storage.from(BUCKET).createSignedUrl(key, 60);
@@ -347,9 +360,13 @@ async function main() {
       const outMeta = await ffprobeMeta(finalMp4);
       summary.push({
         format: job.format,
+        status: "CERTIFIED_OWN_SRT",
         source: job.sampleNote,
+        ownSrtKey: job.sourceSrtKey,
         requestId: job.requestId,
-        appUrl: `https://atomicvid.app/dashboard/videos/${job.requestId}`,
+        dbRowRegistered,
+        dbDurationNote: fitsDbCheck ? "truthful_exact_duration" : "stored_in_storage_and_artifact_only_no_fake_180s_db_row",
+        appUrl: dbRowRegistered ? `https://atomicvid.app/dashboard/videos/${job.requestId}` : null,
         meta: outMeta,
         embeddedSubtitleTracks,
         cueCount: subAudit.cueCount,

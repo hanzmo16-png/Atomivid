@@ -152,5 +152,23 @@ describe("cinematic-subtitle-policy (NEFILIM V3 permanent directive)", () => {
     assert.equal(segs[0].startSeconds, 0);
     assert.equal(segs[segs.length - 1].endSeconds, 18);
   });
+
+  it("rejects foreign/borrowed SRT files and stays deterministic under concurrent retries", async () => {
+    const { assertSrtMatchesVideoSource, buildSrtFromCues, segmentCuesPreservingWords } = await import("./cinematic-subtitle-policy");
+    const ownSrt = buildSrtFromCues([{ startSeconds: 0, endSeconds: 3, text: "Texto propio." }]);
+
+    assert.equal(assertSrtMatchesVideoSource({ expectedSourceId: "reel-b6887980", srtSourceId: "reel-b6887980", srtContent: ownSrt }).ok, true);
+    assert.throws(() => assertSrtMatchesVideoSource({ expectedSourceId: "reel-b6887980", srtSourceId: "nefilim-v3", srtContent: ownSrt }), /SRT_FOREIGN_SOURCE_REJECTED/);
+    assert.throws(() => assertSrtMatchesVideoSource({ expectedSourceId: "civilizaciones-v2", srtSourceId: "civilizaciones-v1", srtContent: ownSrt }), /SRT_FOREIGN_SOURCE_REJECTED/);
+    assert.throws(() => assertSrtMatchesVideoSource({ expectedSourceId: "reel-b6887980", srtSourceId: null, srtContent: ownSrt }), /SRT_PROVENANCE_MISSING/);
+
+    // Concurrent idempotent retry check
+    const runs = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        Promise.resolve(buildSrtFromCues(segmentCuesPreservingWords([{ startSeconds: 0, endSeconds: 8, text: "Prueba concurrente e idempotente de subtítulos." }], "reels"))),
+      ),
+    );
+    assert.ok(runs.every((r) => r === runs[0]));
+  });
 });
 

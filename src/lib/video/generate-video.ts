@@ -15,6 +15,7 @@ import {
   getSubtitleProfile,
   segmentCuesPreservingWords,
   validateEditorialSubtitlesBeforeTts,
+  verifyBurnedSubtitlesInMp4,
 } from "@/lib/subtitles/cinematic-subtitle-policy";
 import { ProviderConfigurationError } from "@/lib/providers/production";
 import path from "node:path";
@@ -902,11 +903,26 @@ export async function generateVideoFromScript({
   }));
   const reelSrtCues = segmentCuesPreservingWords(rawReelCues, "reels");
   const reelSrtContent = buildSrtFromCues(reelSrtCues);
+  const pickReelCue = (idx: number) => reelSrtCues[Math.min(reelSrtCues.length - 1, Math.max(0, idx))];
+  const reelSampleTimes = reelSrtCues.length > 0
+    ? [
+        Number(((pickReelCue(0).startSeconds + pickReelCue(0).endSeconds) / 2).toFixed(2)),
+        Number(((pickReelCue(Math.floor(reelSrtCues.length / 2)).startSeconds + pickReelCue(Math.floor(reelSrtCues.length / 2)).endSeconds) / 2).toFixed(2)),
+        Number(((pickReelCue(reelSrtCues.length - 1).startSeconds + pickReelCue(reelSrtCues.length - 1).endSeconds) / 2).toFixed(2)),
+      ]
+    : [];
+  const reelPixelCheck = await verifyBurnedSubtitlesInMp4({
+    mp4Path: outputPath,
+    format: "reels",
+    width: 1080,
+    height: 1920,
+    sampleTimes: reelSampleTimes,
+  }).catch(() => ({ ok: false, mode: "single_frame_contrast" as const, samples: [] }));
   assertSubtitlesReadyForDelivery({
     format: "reels",
     cues: reelSrtCues,
     durationSeconds: finalDurationSeconds,
-    burnedInPresent: renderCaptions.length > 0 && reelSrtCues.length > 0,
+    burnedInPresent: reelPixelCheck.ok,
     downloadableSrtContent: reelSrtContent,
     marginBottomPct: getSubtitleProfile("reels").safeMarginBottomPct,
   });

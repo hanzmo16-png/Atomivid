@@ -19,7 +19,13 @@ import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
 import ffprobeInstaller from "@ffprobe-installer/ffprobe";
 import { parseSrt, toSrt } from "@/lib/delivery/youtube-package";
 import type { ScriptLanguage } from "@/lib/providers/types";
-import { assertSubtitlesReadyForDelivery, getSubtitleProfile, lintSubtitleText, segmentCuesPreservingWords } from "@/lib/subtitles/cinematic-subtitle-policy";
+import {
+  assertSubtitlesReadyForDelivery,
+  getSubtitleProfile,
+  lintSubtitleText,
+  segmentCuesPreservingWords,
+  verifyBurnedSubtitlesInMp4,
+} from "@/lib/subtitles/cinematic-subtitle-policy";
 
 export class LongFormSubtitleError extends Error {
   constructor(message: string) {
@@ -134,11 +140,24 @@ export async function attachLongFormSubtitles(input: {
     const segmented = segmentCuesPreservingWords(cues, "long-form");
     const srt = toSrt(segmented.map((c) => ({ start: c.startSeconds, end: c.endSeconds, text: c.text.trim() })));
     const finalSrt = srt.endsWith("\n") ? srt : `${srt}\n`;
+    let burnedOk = input.burnedInVerified === true;
+    if (input.burnedInVerified === undefined) {
+      const sampleCue = segmented[Math.floor(segmented.length / 2)] ?? segmented[0];
+      const probe = await verifyBurnedSubtitlesInMp4({
+        mp4Path: input.videoPath,
+        format: "long-form",
+        width: 1920,
+        height: 1080,
+        sampleTimes: [Number(((sampleCue.startSeconds + sampleCue.endSeconds) / 2).toFixed(2))],
+        ffmpegBin: ffmpegBin(),
+      }).catch(() => ({ ok: false }));
+      burnedOk = probe.ok;
+    }
     assertSubtitlesReadyForDelivery({
       format: "long-form",
       cues: segmented,
       durationSeconds: input.durationSeconds,
-      burnedInPresent: input.burnedInVerified !== false,
+      burnedInPresent: burnedOk,
       downloadableSrtContent: finalSrt,
       marginBottomPct: getSubtitleProfile("long-form").safeMarginBottomPct,
     });

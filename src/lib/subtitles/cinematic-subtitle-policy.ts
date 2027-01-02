@@ -548,4 +548,30 @@ export async function verifyBurnedSubtitlesInMp4(input: {
   };
 }
 
+/**
+ * Impide acreditar un video utilizando un SRT perteneciente a otro video/versión.
+ * Exige coincidencia explícita de identificador de origen y prohíbe fallbacks cruzados.
+ */
+export function assertSrtMatchesVideoSource(input: {
+  expectedSourceId: string;
+  srtSourceId: string | null | undefined;
+  srtContent: string | null | undefined;
+}): { ok: true; sourceId: string } {
+  const expected = input.expectedSourceId.trim();
+  const actual = input.srtSourceId?.trim() ?? "";
+  if (!expected || !actual) {
+    throw new CinematicSubtitleError(`SRT_PROVENANCE_MISSING: no existe SRT propio para "${expected || "desconocido"}".`);
+  }
+  if (actual !== expected) {
+    throw new CinematicSubtitleError(
+      `SRT_FOREIGN_SOURCE_REJECTED: el SRT pertenece a "${actual}", no a "${expected}". Se prohíbe acreditar con subtítulos ajenos.`,
+    );
+  }
+  if (!(input.srtContent?.trim() ?? "").includes("-->")) {
+    throw new CinematicSubtitleError(`SRT_EMPTY_OR_INVALID: el SRT de "${expected}" está vacío o no contiene marcas de tiempo.`);
+  }
+  return { ok: true, sourceId: actual };
+}
+
+
 
