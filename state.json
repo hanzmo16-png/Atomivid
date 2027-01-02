@@ -82139,88 +82139,12 @@
   },
   "mediaCertification": {
     "version": 1,
-    "cycleStart": "2026-11-27T00:00:00Z",
-    "cycleEnd": "2026-12-27T00:00:00Z",
-    "reservedBytes": 150345886,
+    "cycleStart": "2026-12-27T00:00:00Z",
+    "cycleEnd": "2027-01-27T00:00:00Z",
+    "reservedBytes": 5616653,
     "reservations": {
-      "manual-46308442081:74cf6e933e743fcedaa92428e7eebcf09df5ee48a924f59352384a8c4bfd9014": 53994214,
-      "manual-46308442081:aaad2298ac7dbf73409728686e86036ab846afb4759c379bca4ab5004b44df14": 11932588,
-      "manual-46308442081:d6d190566c7a133b0ae9033b3a98149d3d3449e37920bf82749dfb285459e71f": 4496877,
-      "manual-46308442081:95613544e54fca4c6d9f6194e65b1dd2d195f812d00ab7bd80c58b61c524e6b9": 4749264,
-      "manual-46313594457:74cf6e933e743fcedaa92428e7eebcf09df5ee48a924f59352384a8c4bfd9014": 53994214,
-      "manual-46313594457:aaad2298ac7dbf73409728686e86036ab846afb4759c379bca4ab5004b44df14": 11932588,
-      "manual-46313594457:d6d190566c7a133b0ae9033b3a98149d3d3449e37920bf82749dfb285459e71f": 4496877,
-      "manual-46313594457:95613544e54fca4c6d9f6194e65b1dd2d195f812d00ab7bd80c58b61c524e6b9": 4749264
+      "cron-2027-01-02T06:00:00.000Z:e9d67a5e027cc6f643eee623718464c9614dfa34a4abd541a2861f21240d3dcc": 5616653
     },
-    "certificates": {
-      "74cf6e933e743fcedaa92428e7eebcf09df5ee48a924f59352384a8c4bfd9014": {
-        "version": "complete-media/1",
-        "objectId": "74cf6e933e743fcedaa92428e7eebcf09df5ee48a924f59352384a8c4bfd9014",
-        "product": "youtube",
-        "etag": "\"fe59223d8d6a27a997825740a242225b-4\"",
-        "bytes": 53994214,
-        "sha256": "30da802a300c0dd46f06f8deb01fe4131b948a4d04e9a40a449b7b415ed38600",
-        "verifiedAt": "2026-11-29T21:44:55.097Z",
-        "servedSha": "35ec18fa0712b7a68e105cf36a2c5a2cbd09f63d",
-        "durationSeconds": 180,
-        "audioTracks": 1,
-        "videoCodec": "h264",
-        "audioCodec": "aac",
-        "aspect": "16:9",
-        "fullDecode": true,
-        "browserPlayed": true
-      },
-      "aaad2298ac7dbf73409728686e86036ab846afb4759c379bca4ab5004b44df14": {
-        "version": "complete-media/1",
-        "objectId": "aaad2298ac7dbf73409728686e86036ab846afb4759c379bca4ab5004b44df14",
-        "product": "reels",
-        "etag": "\"9ad37df9c19175b60c3aad79c48982f8\"",
-        "bytes": 11932588,
-        "sha256": "b558a867c6094ecfd0e5f6083a90f146a30884dc7a83237261bb5888ec3f994b",
-        "verifiedAt": "2026-11-29T21:45:16.063Z",
-        "servedSha": "35ec18fa0712b7a68e105cf36a2c5a2cbd09f63d",
-        "durationSeconds": 31.893,
-        "audioTracks": 1,
-        "videoCodec": "h264",
-        "audioCodec": "aac",
-        "aspect": "9:16",
-        "fullDecode": true,
-        "browserPlayed": true
-      },
-      "d6d190566c7a133b0ae9033b3a98149d3d3449e37920bf82749dfb285459e71f": {
-        "version": "complete-media/1",
-        "objectId": "d6d190566c7a133b0ae9033b3a98149d3d3449e37920bf82749dfb285459e71f",
-        "product": "audio-podcast",
-        "etag": "\"8d819a5b0a9ad0966745141b991a5b29\"",
-        "bytes": 4496877,
-        "sha256": "bde3a69d88f7980c0b319206f379ffd44fa91c179c123ea1d4faad79217d7c0e",
-        "verifiedAt": "2026-11-29T21:45:27.859Z",
-        "servedSha": "35ec18fa0712b7a68e105cf36a2c5a2cbd09f63d",
-        "durationSeconds": 187.344,
-        "audioTracks": 1,
-        "videoCodec": null,
-        "audioCodec": "mp3",
-        "aspect": null,
-        "fullDecode": true,
-        "browserPlayed": true
-      },
-      "95613544e54fca4c6d9f6194e65b1dd2d195f812d00ab7bd80c58b61c524e6b9": {
-        "version": "complete-media/1",
-        "objectId": "95613544e54fca4c6d9f6194e65b1dd2d195f812d00ab7bd80c58b61c524e6b9",
-        "product": "video-podcast",
-        "etag": "\"f4b271d65b2d5daa409c8a578b3035b9\"",
-        "bytes": 4749264,
-        "sha256": "8e2499e66cb40af41f3a35084b9880462cfdacde23ab7c3ed8e251cb678f379c",
-        "verifiedAt": "2026-11-29T21:45:56.171Z",
-        "servedSha": "35ec18fa0712b7a68e105cf36a2c5a2cbd09f63d",
-        "durationSeconds": 57.759,
-        "audioTracks": 1,
-        "videoCodec": "h264",
-        "audioCodec": "aac",
-        "aspect": "16:9",
-        "fullDecode": true,
-        "browserPlayed": true
-      }
-    }
+    "certificates": {}
   }
 }
