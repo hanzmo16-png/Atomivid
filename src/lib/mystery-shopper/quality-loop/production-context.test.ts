@@ -239,3 +239,47 @@ test('Level A blocks on insufficient balance/capacity and never promotes Level B
  assert.equal(changedRes.levelA,'UNKNOWN');assert.equal(changedRes.levelB,'DENIED');
 });
 
+test('query failures, multiple active rows, invalid evidence, ownership/clock mismatches and legacy catch-all NEVER count as idle QA',async()=>{
+ // Failed query (null) != empty array ([])
+ assert.equal(reelSelection(null,owner,now).reason,'SELECTED_PLAN_QUERY_FAILED');
+ assert.equal(audioSelection(null,owner,now).reason,'SELECTED_PLAN_QUERY_FAILED');
+ assert.equal(studioSelection(null,owner,now).reason,'SELECTED_PLAN_QUERY_FAILED');
+ // Confirmed empty array IS idle
+ assert.equal(reelSelection([],owner,now).reason,'NO_ACTIVE_SELECTED_PLAN');
+ assert.equal(audioSelection([],owner,now).reason,'NO_ACTIVE_SELECTED_PLAN');
+ assert.equal(studioSelection([],owner,now).reason,'NO_ACTIVE_SELECTED_PLAN');
+ // Multiple active rows
+ assert.equal(reelSelection([reelRow(),reelRow()],owner,now).reason,'MULTIPLE_ACTIVE_SELECTIONS');
+ assert.equal(audioSelection([audioRow(),audioRow()],owner,now).reason,'MULTIPLE_ACTIVE_SELECTIONS');
+ assert.equal(studioSelection([studioRow(),studioRow()],owner,now).reason,'MULTIPLE_ACTIVE_SELECTIONS');
+ // Identity / clock mismatch
+ assert.equal(reelSelection([{...reelRow(),user_id:id}],owner,now).reason,'SELECTION_IDENTITY_OR_CLOCK_UNVERIFIED');
+ assert.equal(audioSelection([{...audioRow(),created_at:new Date(now+5000).toISOString()}],owner,now).reason,'SELECTION_IDENTITY_OR_CLOCK_UNVERIFIED');
+ assert.equal(studioSelection([{...studioRow(),user_id:id}],owner,now).reason,'SELECTION_IDENTITY_OR_CLOCK_UNVERIFIED');
+ // Invalid evidence / corrupted hash
+ assert.equal(reelSelection([{...reelRow(),reel_image_source:'stock'}],owner,now).reason,'SELECTION_EVIDENCE_INVALID');
+ assert.equal(audioSelection([{...audioRow(),auth_ref:'0'.repeat(64)}],owner,now).reason,'SELECTION_EVIDENCE_INVALID');
+ assert.equal(studioSelection([{...studioRow(),spec:{...studioRow().spec,output:'audio'}}],owner,now).reason,'SELECTION_EVIDENCE_INVALID');
+ // Failed selection query through productionContextResponse must NOT become Level A READY
+ const failResp=await productionContextResponse({
+  user:async()=>user,
+  rows:async()=>{throw Error('db down');},
+  selectionRows:async()=>({reels:null,audio:null,studio:null}),
+  resources:async()=>assert.fail('must not read resources on failed queries'),
+  sha,now,env,
+ });
+ const failData=await failResp.json();
+ assert.equal(evaluateLevelAOperationalReadiness({sentinel:'READ',contextStatus:200,contextData:failData,product:'youtube',sha,now}).levelA,'UNKNOWN');
+ for(const p of ['reels','audio-podcast','video-podcast'] as const){
+  assert.equal(failData.products[p].reason,'SELECTED_PLAN_QUERY_FAILED');
+  const r=evaluateLevelAOperationalReadiness({sentinel:'READ',contextStatus:200,contextData:failData,product:p,sha,now});
+  assert.notEqual(r.levelA,'READY',`${p} query failure must NEVER pass Level A`);
+  assert.equal(r.idleQaAccount,false);
+  assert.equal(r.levelB,'DENIED');
+ }
+ // Legacy catch-all SELECTED_PLAN_UNVERIFIED must NOT pass Level A anymore
+ const legacy={version:'production-plan-context/1',scope:'READ_ONLY_NOT_ATOMIC_ADMISSION',sha,observedAt:new Date(now).toISOString(),products:{reels:{state:'UNKNOWN',reason:'SELECTED_PLAN_UNVERIFIED'}}};
+ assert.notEqual(evaluateLevelAOperationalReadiness({sentinel:'READ',contextStatus:200,contextData:legacy,product:'reels',sha,now}).levelA,'READY');
+});
+
+

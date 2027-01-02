@@ -64,8 +64,17 @@ test('green readiness is neither a completed financial audit nor a real generati
   const c = cycle(); c.checks.filter(v => v.id === 'provider-readiness').forEach(v => { v.state = 'PASS'; v.detail = 'Readiness observed only; paid tests remain prohibited'; });
   const r = certificationReport(c, AT)[0];
   assert.equal(r.providerObservation.state, 'OBSERVED_READY');
+  assert.equal(r.providerObservation.scope, 'OBSERVED_PROVIDER_ONLY');
+  assert.equal(r.providerObservation.executionAdmitted, false);
+  assert.equal(r.providerObservation.balanceSufficiencyVerified, false);
   assert.equal(r.financialAudit.state, 'PENDING');
   assert.equal(r.newGeneration.state, 'NOT_EVALUATED');
+
+  const la = cycle(); la.checks.filter(v => v.id === 'provider-readiness').forEach(v => { v.state = 'PASS'; v.detail = 'Level A READY (read-only infrastructure, SHA verified, fresh); Level B NOT_APPLICABLE (NO_ACTIVE_SELECTED_PLAN); paid tests remain prohibited'; });
+  const lr = certificationReport(la, AT)[0];
+  assert.equal(lr.providerObservation.scope, 'LEVEL_A_READ_ONLY_INFRASTRUCTURE');
+  assert.equal(lr.providerObservation.executionAdmitted, false);
+  assert.equal(lr.providerObservation.balanceSufficiencyVerified, false);
 });
 
 

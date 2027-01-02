@@ -10,43 +10,57 @@ const finite=(x:unknown):x is number=>typeof x==='number'&&Number.isFinite(x)&&x
 const fresh=(x:unknown,now:number)=>typeof x==='string'&&Number.isFinite(Date.parse(x))&&Date.parse(x)<=now&&now-Date.parse(x)<=12*3600_000;
 export type Selection = {state:'RECORDED_SELECTION';source:'VIDEO_REQUEST'|'AUDIO_IMMUTABLE_AUTHORIZATION'|'STUDIO_SPEC';fingerprint:string;selectedProviders:string[]} | {state:'UNKNOWN';reason:string};
 export type SelectionRows = {reels?:unknown;audio?:unknown;studio?:unknown};
-function one(rows:unknown):Record<string,unknown>|null {
- if(!Array.isArray(rows)||rows.length!==1)return null;
- return object(rows[0]);
+function classifyRows(rows:unknown,owner:string):{row:Record<string,unknown>}|{error:Selection} {
+ if(!uuid.test(owner))return {error:{state:'UNKNOWN',reason:'SELECTION_IDENTITY_OR_CLOCK_UNVERIFIED'}};
+ if(!Array.isArray(rows))return {error:{state:'UNKNOWN',reason:'SELECTED_PLAN_QUERY_FAILED'}};
+ if(rows.length===0)return {error:{state:'UNKNOWN',reason:'NO_ACTIVE_SELECTED_PLAN'}};
+ if(rows.length>1)return {error:{state:'UNKNOWN',reason:'MULTIPLE_ACTIVE_SELECTIONS'}};
+ const row=object(rows[0]);
+ if(!row)return {error:{state:'UNKNOWN',reason:'SELECTION_EVIDENCE_INVALID'}};
+ return {row};
 }
-const absent=():Selection=>({state:'UNKNOWN',reason:'SELECTED_PLAN_UNVERIFIED'});
+const invalidIdentity=():Selection=>({state:'UNKNOWN',reason:'SELECTION_IDENTITY_OR_CLOCK_UNVERIFIED'});
+const invalidEvidence=():Selection=>({state:'UNKNOWN',reason:'SELECTION_EVIDENCE_INVALID'});
 /** Only the image choice is persisted here. Voice, footage, music and worker selection remain unverified. */
 export function reelSelection(rows:unknown,owner:string,now:number):Selection {
- const r=one(rows);if(!uuid.test(owner)||!r||!uuid.test(String(r.id))||r.user_id!==owner||r.mode!=='visual'||r.status!=='processing'||!Number.isSafeInteger(r.render_attempts)||Number(r.render_attempts)<1||!fresh(r.render_started_at,now))return absent();
+ const check=classifyRows(rows,owner);if('error' in check)return check.error;
+ const r=check.row;
+ if(!uuid.test(String(r.id))||r.user_id!==owner||r.mode!=='visual'||r.status!=='processing'||!Number.isSafeInteger(r.render_attempts)||Number(r.render_attempts)<1||!fresh(r.render_started_at,now))return invalidIdentity();
  const script=object(r.script_json),segments=script?.segments;
- if(r.script_json!==undefined&&(!Array.isArray(segments)||!segments.length||segments.length>500||segments.some(s=>!object(s)||typeof s.text!=='string'||!s.text.trim())))return absent();
- if(r.reel_image_source!==null&&!['default','recraft','flux'].includes(String(r.reel_image_source)))return absent();
+ if(r.script_json!==undefined&&(!Array.isArray(segments)||!segments.length||segments.length>500||segments.some(s=>!object(s)||typeof s.text!=='string'||!s.text.trim())))return invalidEvidence();
+ if(r.reel_image_source!==null&&!['default','recraft','flux'].includes(String(r.reel_image_source)))return invalidEvidence();
  return {state:'RECORDED_SELECTION',source:'VIDEO_REQUEST',fingerprint:hash([r.id,r.render_attempts,r.render_started_at,r.script_json,r.reel_image_source]),selectedProviders:['recraft','flux'].includes(String(r.reel_image_source))?[String(r.reel_image_source)]:[]};
 }
 /** The existing immutable facts hash binds owner, model and revision. The observer does not fetch segment manifests. ACTIVE does NOT mean running. */
 export function audioSelection(rows:unknown,owner:string,now:number):Selection {
- const r=one(rows),f=object(r?.facts);if(!uuid.test(owner)||!r||!f||r.status!=='ACTIVE'||f.ownerId!==owner||!uuid.test(String(f.projectId))||r.project_key!==`audio:${owner}:${f.projectId}`||!Number.isSafeInteger(r.attempt)||Number(r.attempt)<1||!Number.isSafeInteger(f.revision)||Number(f.revision)<1||!['eleven_multilingual_v2','eleven_v4_turbo'].includes(String(f.model))||!sha.test(String(f.fingerprint))||!fresh(f.at,now)||!fresh(r.created_at,now)||!finite(f.usd)||f.usd<=0||f.usd>20)return absent();
+ const check=classifyRows(rows,owner);if('error' in check)return check.error;
+ const r=check.row,f=object(r.facts);
+ if(!f)return invalidEvidence();
+ if(r.status!=='ACTIVE'||f.ownerId!==owner||!uuid.test(String(f.projectId))||r.project_key!==`audio:${owner}:${f.projectId}`||!Number.isSafeInteger(r.attempt)||Number(r.attempt)<1||!Number.isSafeInteger(f.revision)||Number(f.revision)<1||!fresh(f.at,now)||!fresh(r.created_at,now))return invalidIdentity();
+ if(!['eleven_multilingual_v2','eleven_v4_turbo'].includes(String(f.model))||!sha.test(String(f.fingerprint))||!finite(f.usd)||f.usd<=0||f.usd>20)return invalidEvidence();
  const facts={ownerId:f.ownerId,projectId:f.projectId,usd:f.usd,revision:f.revision,model:f.model,at:f.at,fingerprint:f.fingerprint};
  // PostgreSQL jsonb reorders object keys. Restore the exact audioContract serialization before verifying its reference.
- if(r.auth_ref!==hash(facts))return absent();
+ if(r.auth_ref!==hash(facts))return invalidEvidence();
  if(r.manifest!==undefined){
- if(!Array.isArray(r.manifest)||!r.manifest.length||r.manifest.length>1000)return absent();
+ if(!Array.isArray(r.manifest)||!r.manifest.length||r.manifest.length>1000)return invalidEvidence();
  const keys=new Set<string>();let units=0,total=0;
- for(const item of r.manifest){const d=object(item);if(!d||d.provider!=='elevenlabs'||d.model!==f.model||!sha.test(String(d.segment))||!Number.isSafeInteger(d.characters)||Number(d.characters)<=0||!finite(d.usd)||d.usd<=0||!/^audio_[a-f0-9]{64}$/.test(String(d.key))||d.key!==`audio_${textHash(`${r.project_key}:${r.auth_ref}:${d.segment}`)}`||keys.has(String(d.key)))return absent();keys.add(String(d.key));units+=Number(d.characters);total+=d.usd;}
- if(!Number.isSafeInteger(units)||!Number.isFinite(total)||total>f.usd+1e-9)return absent();
+ for(const item of r.manifest){const d=object(item);if(!d||d.provider!=='elevenlabs'||d.model!==f.model||!sha.test(String(d.segment))||!Number.isSafeInteger(d.characters)||Number(d.characters)<=0||!finite(d.usd)||d.usd<=0||!/^audio_[a-f0-9]{64}$/.test(String(d.key))||d.key!==`audio_${textHash(`${r.project_key}:${r.auth_ref}:${d.segment}`)}`||keys.has(String(d.key)))return invalidEvidence();keys.add(String(d.key));units+=Number(d.characters);total+=d.usd;}
+ if(!Number.isSafeInteger(units)||!Number.isFinite(total)||total>f.usd+1e-9)return invalidEvidence();
  }
  return {state:'RECORDED_SELECTION',source:'AUDIO_IMMUTABLE_AUTHORIZATION',fingerprint:hash([r.auth_ref,r.attempt,r.created_at,r.manifest]),selectedProviders:['elevenlabs']};
 }
 /** A saved StudioSpec proves selections, not the worker's environment or which providers actually ran. */
 export function studioSelection(rows:unknown,owner:string,now:number):Selection {
- const r=one(rows);if(!uuid.test(owner)||!r||!uuid.test(String(r.id))||r.user_id!==owner||r.status!=='generating'||!fresh(r.authorized_at,now)||!fresh(r.run_started_at,now)||Date.parse(String(r.run_started_at))<Date.parse(String(r.authorized_at)))return absent();
+ const check=classifyRows(rows,owner);if('error' in check)return check.error;
+ const r=check.row;
+ if(!uuid.test(String(r.id))||r.user_id!==owner||r.status!=='generating'||!fresh(r.authorized_at,now)||!fresh(r.run_started_at,now)||Date.parse(String(r.run_started_at))<Date.parse(String(r.authorized_at)))return invalidIdentity();
  let source:string;
  if(r.spec===undefined){
-  if(r.spec_version!=='podcast-studio/3'||r.spec_mode!==r.mode||!['narracion','avatar','dialogo'].includes(String(r.mode))||r.output!=='video'||!['recraft','pexels','solo_set'].includes(String(r.visual_provider))||!fresh(r.updated_at,now))return absent();
+  if(r.spec_version!=='podcast-studio/3'||r.spec_mode!==r.mode||!['narracion','avatar','dialogo'].includes(String(r.mode))||r.output!=='video'||!['recraft','pexels','solo_set'].includes(String(r.visual_provider))||!fresh(r.updated_at,now))return invalidEvidence();
   source=String(r.visual_provider);
  }else{
-  const rawSpec=object(r.spec),visual=object(rawSpec?.visual);if(!visual||!['recraft','pexels','solo_set'].includes(String(visual.provider)))return absent();
-  const parsed=StudioSpec.safeParse(r.spec);if(!parsed.success||parsed.data.output!=='video'||r.mode!==parsed.data.mode)return absent();
+  const rawSpec=object(r.spec),visual=object(rawSpec?.visual);if(!visual||!['recraft','pexels','solo_set'].includes(String(visual.provider)))return invalidEvidence();
+  const parsed=StudioSpec.safeParse(r.spec);if(!parsed.success||parsed.data.output!=='video'||r.mode!==parsed.data.mode)return invalidEvidence();
   source=parsed.data.visual.provider;
  }
  return {state:'RECORDED_SELECTION',source:'STUDIO_SPEC',fingerprint:hash([r.id,r.authorized_at,r.run_started_at,r.spec??[r.spec_version,r.spec_mode,r.visual_provider,r.output,r.updated_at]]),selectedProviders:source==='recraft'?['recraft']:[]};

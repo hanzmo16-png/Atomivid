@@ -95,7 +95,7 @@ export function contextResourceObservation(data:unknown,product:Product,sha:stri
  const age=now-Date.parse(d?.observedAt??'');
  if(!sha||!SHA.test(sha)||d?.version!=='production-plan-context/1'||d.scope!=='READ_ONLY_NOT_ATOMIC_ADMISSION'||d.sha!==sha||!Number.isFinite(age)||age<0||age>60_000)return unknown('PRODUCTION_PLAN_UNVERIFIED');
  const c=d.products?.[product];
- if(c?.state==='UNKNOWN'&&['SELECTED_PLAN_UNVERIFIED','SELECTED_PLAN_CHANGED_DURING_OBSERVATION'].includes(c.reason??''))return unknown(c.reason!);
+ if(c?.state==='UNKNOWN'&&['NO_ACTIVE_SELECTED_PLAN','SELECTED_PLAN_QUERY_FAILED','MULTIPLE_ACTIVE_SELECTIONS','SELECTION_IDENTITY_OR_CLOCK_UNVERIFIED','SELECTION_EVIDENCE_INVALID','SELECTED_PLAN_UNVERIFIED','SELECTED_PLAN_CHANGED_DURING_OBSERVATION'].includes(c.reason??''))return unknown(c.reason!);
  const selected=(c as {selection?:unknown}|undefined)?.selection;
  if(c?.state==='UNKNOWN'&&c.reason==='SELECTED_PLAN_EXECUTION_UNVERIFIED'&&publicSelection(selected)&&({reels:'VIDEO_REQUEST','audio-podcast':'AUDIO_IMMUTABLE_AUTHORIZATION','video-podcast':'STUDIO_SPEC'} as Record<string,string>)[product]===selected.source)return {state:'UNKNOWN',reason:'SELECTED_PLAN_EXECUTION_UNVERIFIED',planState:'RECORDED_SELECTION'};
  if(c?.state!=='KNOWN'||!SHA256.test(c.fingerprint??'')||!Array.isArray(c.providers)||!c.providers.length||c.providers.length>16
@@ -115,9 +115,10 @@ export type LevelAOperationalReadiness = {
   http200AloneAuthorizesExecution: false;
 };
 
+/** ONLY confirmed empty query results may classify a QA account as idle. Failed/null/invalid/ambiguous queries NEVER count as idle. */
 const IDLE_QA_REASONS = new Set([
   'NO_ACTIVE_RECORDED_PLAN',
-  'SELECTED_PLAN_UNVERIFIED',
+  'NO_ACTIVE_SELECTED_PLAN',
 ]);
 
 /**
@@ -129,7 +130,7 @@ const IDLE_QA_REASONS = new Set([
  * - HTTP 200 NUNCA basta por sí solo: exige Sentinel === 'READ' (OIDC verificado).
  * - Exige contrato `production-plan-context/1`, scope `READ_ONLY_NOT_ATOMIC_ADMISSION`,
  *   SHA exacto coincidente con el build desplegado y frescura <= 60 s.
- * - Si la cuenta QA está en reposo (`NO_ACTIVE_RECORDED_PLAN` o `SELECTED_PLAN_UNVERIFIED`),
+ * - Si la cuenta QA está en reposo (`NO_ACTIVE_RECORDED_PLAN` o `NO_ACTIVE_SELECTED_PLAN` tras consulta exitosa vacía),
  *   Nivel A puede ser `READY` mientras Nivel B permanece estrictamente `NOT_APPLICABLE`.
  * - Cualquier evidencia caducada, SHA incorrecto, error de observación, estado alterado,
  *   o `paidEnvelopeState` no-READY en un intento conocido bloquea Nivel A.

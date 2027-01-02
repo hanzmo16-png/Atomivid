@@ -5,7 +5,7 @@ import type { Cycle, Product } from './model';
 
 const PRODUCTS: readonly Product[] = ['youtube', 'reels', 'audio-podcast', 'video-podcast'];
 const FINANCIAL = new Set(['BALANCE_UNKNOWN', 'BALANCE_STALE', 'BALANCE_ESTIMATED', 'FREE_CAPACITY_UNKNOWN', 'FREE_CAPACITY_NOT_POSITIVE', 'CROSS_PRODUCT_LEDGER_UNVERIFIED']);
-const TECHNICAL = new Set(['PRODUCTION_PLAN_UNVERIFIED', 'SELECTED_PLAN_EXECUTION_UNVERIFIED', 'SELECTED_PLAN_UNVERIFIED', 'SELECTED_PLAN_CHANGED_DURING_OBSERVATION', 'EXECUTION_DEPENDENCIES_UNVERIFIED', 'RECORDED_RESOURCE_UNVERIFIED', 'WORKER_CAPACITY_UNVERIFIED_OR_UNAVAILABLE', 'WORKER_COVERAGE_UNVERIFIED']);
+const TECHNICAL = new Set(['PRODUCTION_PLAN_UNVERIFIED', 'SELECTED_PLAN_EXECUTION_UNVERIFIED', 'SELECTED_PLAN_UNVERIFIED', 'NO_ACTIVE_SELECTED_PLAN', 'SELECTED_PLAN_QUERY_FAILED', 'MULTIPLE_ACTIVE_SELECTIONS', 'SELECTION_IDENTITY_OR_CLOCK_UNVERIFIED', 'SELECTION_EVIDENCE_INVALID', 'SELECTED_PLAN_CHANGED_DURING_OBSERVATION', 'EXECUTION_DEPENDENCIES_UNVERIFIED', 'RECORDED_RESOURCE_UNVERIFIED', 'WORKER_CAPACITY_UNVERIFIED_OR_UNAVAILABLE', 'WORKER_COVERAGE_UNVERIFIED']);
 const MIXED = new Set(['OBSERVATION_MISSING', 'ADMISSION_UNVERIFIED_OR_REFUSED', 'RESOURCE_OR_CROSS_PRODUCT_COVERAGE_UNVERIFIED']);
 export const OBSERVED_LABEL = { PASS: 'Aprobadas en el alcance observado', FAIL: 'Fallo funcional observado', PENDING: 'Verificación funcional pendiente' } as const;
 
@@ -43,9 +43,16 @@ export function certificationReport(cycle: Cycle | null | undefined, now: string
       financialAudit: { state: 'PENDING' as const, label: 'Auditoría financiera pendiente',
         observations: authentic ? codes.filter(code => FINANCIAL.has(code)) : [],
         reason: 'Una lectura de disponibilidad no sustituye la auditoría de saldos, reservas y consumos.' },
-      providerObservation: { state: authentic && provider?.state === 'PASS' ? 'OBSERVED_READY' as const : 'UNVERIFIED' as const,
+      providerObservation: {
+        state: authentic && provider?.state === 'PASS' ? 'OBSERVED_READY' as const : 'UNVERIFIED' as const,
+        scope: authentic && provider?.state === 'PASS'
+          ? (provider.detail.startsWith('Level A READY') ? 'LEVEL_A_READ_ONLY_INFRASTRUCTURE' as const : 'OBSERVED_PROVIDER_ONLY' as const)
+          : 'UNVERIFIED' as const,
+        executionAdmitted: false as const,
+        balanceSufficiencyVerified: false as const,
         technical: authentic ? codes.filter(code => TECHNICAL.has(code)) : [],
-        unresolved: !authentic || unknown ? ['RESOURCE_OR_CROSS_PRODUCT_COVERAGE_UNVERIFIED'] : codes.filter(code => MIXED.has(code)) },
+        unresolved: !authentic || unknown ? ['RESOURCE_OR_CROSS_PRODUCT_COVERAGE_UNVERIFIED'] : codes.filter(code => MIXED.has(code)),
+      },
     };
   });
 }

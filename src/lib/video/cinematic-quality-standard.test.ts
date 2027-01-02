@@ -119,9 +119,18 @@ describe("ATOMIVID_PREMIUM_CINEMATIC_QUALITY_STANDARD_V1", () => {
   it("builds full economic matrix for Reels (15-90s) and Long Form (5-30m) separating measured vs modeled", () => {
     const m = buildGoldenStandardEconomicMatrix();
     assert.equal(m.filter((x) => x.product === "reels_premium").length, 5);
-    assert.equal(m.filter((x) => x.product === "youtube_long_form").length, 6);
+    assert.equal(m.filter((x) => x.product === "youtube_long_form").length, 7);
     const gm = m.find((x) => x.product === "reels_premium" && x.durationLabel === "60s")!;
     assert.equal(gm.basis, "MEASURED");
     assert.equal(gm.totalCostUsd, 1.9282);
+    const civ = m.find((x) => x.product === "youtube_long_form" && x.durationLabel === "22.42m (Civ V2)")!;
+    assert.equal(civ.basis, "MEASURED");
+    assert.equal(civ.totalCostUsd, 23.56);
+    const lf25 = m.find((x) => x.product === "youtube_long_form" && x.durationLabel === "25m")!;
+    assert.equal(lf25.basis, "MODELED");
+    assert.equal(lf25.totalCostUsd, 24.1);
+    const lf30 = m.find((x) => x.product === "youtube_long_form" && x.durationLabel === "30m")!;
+    assert.equal(lf30.basis, "MODELED");
+    assert.equal(lf30.totalCostUsd, 25.65);
   });
 });
