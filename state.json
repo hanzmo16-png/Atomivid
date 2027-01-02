@@ -82145,6 +82145,24 @@
     "reservations": {
       "cron-2027-01-02T06:00:00.000Z:e9d67a5e027cc6f643eee623718464c9614dfa34a4abd541a2861f21240d3dcc": 5616653
     },
-    "certificates": {}
+    "certificates": {
+      "e9d67a5e027cc6f643eee623718464c9614dfa34a4abd541a2861f21240d3dcc": {
+        "version": "complete-media/1",
+        "objectId": "e9d67a5e027cc6f643eee623718464c9614dfa34a4abd541a2861f21240d3dcc",
+        "product": "youtube",
+        "etag": "\"65f8602bf23397bdf6272b9e8cf29c5a\"",
+        "bytes": 5616653,
+        "sha256": "e537b3e885f4ad2e56e3895836f0ad6a0c8058a33ae5d1ae742421a01cfdc1d7",
+        "verifiedAt": "2027-01-02T06:51:09.136Z",
+        "servedSha": "3ecfa1fd397e217c7ea3b113f236a720d74b26d0",
+        "durationSeconds": 12,
+        "audioTracks": 1,
+        "videoCodec": "h264",
+        "audioCodec": "aac",
+        "aspect": "16:9",
+        "fullDecode": true,
+        "browserPlayed": true
+      }
+    }
   }
 }
