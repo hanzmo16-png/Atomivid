@@ -17,6 +17,7 @@ import {
   validateEditorialSubtitlesBeforeTts,
   verifyBurnedSubtitlesInMp4,
 } from "@/lib/subtitles/cinematic-subtitle-policy";
+import { assertNotProtectedOverwrite, STANDARD_VERSION } from "@/lib/video/cinematic-quality-standard";
 import { ProviderConfigurationError } from "@/lib/providers/production";
 import path from "node:path";
 import os from "node:os";
@@ -279,6 +280,8 @@ export async function generateVideoFromScript({
     voiceSpend.costUsd += r.costUsd;
     return r;
   };
+  assertNotProtectedOverwrite(requestId, "reel-render");
+  console.log("[atomivid:quality-standard]", JSON.stringify({ requestId, standardVersion: STANDARD_VERSION }));
   validateEditorialSubtitlesBeforeTts(script.segments.map((s) => s.text));
   let voice = await synthesizeCounted(fullText);
 

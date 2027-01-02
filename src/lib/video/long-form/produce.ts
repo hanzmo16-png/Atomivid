@@ -59,6 +59,7 @@ import { signMusicLibraryUrl } from "@/lib/providers/music/storage";
 import { assertNarrationCoversRequestedDuration, assertScriptCoversRequestedDuration, LongFormRenderedDurationError, renderedDurationMismatch } from "./duration-shortfall";
 import { attachLongFormSubtitles } from "./subtitle-track";
 import { validateEditorialSubtitlesBeforeTts } from "@/lib/subtitles/cinematic-subtitle-policy";
+import { assertNotProtectedOverwrite, YOUTUBE_LONG_FORM_CINEMATIC_PREMIUM_V1 } from "@/lib/video/cinematic-quality-standard";
 import { provenanceLabel } from "../../../../remotion/long-form-card-fit";
 import { defaultDirections, snapSceneBoundaries } from "./montage-direction";
 import { captionsWithinScenes } from "./scene-captions";
@@ -561,6 +562,8 @@ export async function generateLongFormVideoFromScript({
 
   await onProgress?.("scripting");
   await onProgress?.("storyboard", { completed: 0, total: beats.length, label: "narraciones" });
+  assertNotProtectedOverwrite(requestId, "long-form-render");
+  console.log("[atomivid:quality-standard]", JSON.stringify({ requestId, standardVersion: YOUTUBE_LONG_FORM_CINEMATIC_PREMIUM_V1.id }));
   validateEditorialSubtitlesBeforeTts(beats.map((b) => b.narration));
 
   const baseSynth: BeatSynthesizer =
