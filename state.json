@@ -82163,6 +82163,23 @@
         "aspect": "16:9",
         "fullDecode": true,
         "browserPlayed": true
+      },
+      "ea1fee51af08a93e9a7f9f6317d09c83faae7f9c68ff7414aaa82d8537d10598": {
+        "version": "complete-media/1",
+        "objectId": "ea1fee51af08a93e9a7f9f6317d09c83faae7f9c68ff7414aaa82d8537d10598",
+        "product": "reels",
+        "etag": "\"4a72fcefedf1d8c23dae0ad31a711e9c\"",
+        "bytes": 6143450,
+        "sha256": "2e83b1be4d2d26af7ad1a14a2bdb43ff96df45c6874fcbba4e2df0eae4ff0c0c",
+        "verifiedAt": "2027-01-02T06:51:24.792Z",
+        "servedSha": "3ecfa1fd397e217c7ea3b113f236a720d74b26d0",
+        "durationSeconds": 12,
+        "audioTracks": 1,
+        "videoCodec": "h264",
+        "audioCodec": "aac",
+        "aspect": "9:16",
+        "fullDecode": true,
+        "browserPlayed": true
       }
     }
   }
