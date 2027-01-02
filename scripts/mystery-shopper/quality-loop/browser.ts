@@ -1,4 +1,4 @@
-import { contextResourceObservation } from '../../../src/lib/mystery-shopper/quality-loop/production-context';
+import { contextResourceObservation, evaluateLevelAOperationalReadiness } from '../../../src/lib/mystery-shopper/quality-loop/production-context';
 import { readOnlyInspectionLoginPath, readOnlyInspectionUrl, supportsReadOnlyInspection } from "../../../src/lib/mystery-shopper/quality-loop/readonly-inspection";
 /** Reuses Mystery Shopper observation and detection. No jobStore, service role, ledger, or paid runner. */
 import { findingsFrom, technicalTerms, type PageMetrics } from '../../../src/lib/mystery-shopper/live';
@@ -119,11 +119,12 @@ export async function observe(env: Record<string,string|undefined>, input: Pick<
     const selectedContext=await getJSON('/api/mystery-shopper/production-context');
     // Only operational statuses leave this process; never provider balances or private financial rows.
     for(const product of PRODUCTS){
-      // The QA-only endpoint verifies a persisted attempt against its script and ownership.
-      // Missing or partial context stays UNKNOWN; the global supplier catalog selects nothing.
+      // Nivel A (disponibilidad operativa de solo lectura) se separa de Nivel B (admisión atómica de ejecución).
+      // Una cuenta QA en reposo puede acreditar Nivel A manteniendo Nivel B estrictamente DENIED / NOT_APPLICABLE.
       const observation=contextResourceObservation(selectedContext.status===200?selectedContext.data:null,product,sha);
-      const good=sentinel==='READ'&&observation.state==='READY';
-      add({id:'provider-readiness',product,state:good?'PASS':'BLOCKED',severity:'P1',owner:'codex',module:'sentinel',detail:good?'Recorded plan resource observation only; paid tests remain prohibited':`Resource evidence unverified: ${observation.reason}; no provider calls made`});
+      const levelA=evaluateLevelAOperationalReadiness({sentinel,contextStatus:selectedContext.status,contextData:selectedContext.data,product,sha});
+      const good=levelA.levelA==='READY';
+      add({id:'provider-readiness',product,state:good?'PASS':'BLOCKED',severity:'P1',owner:'codex',module:'sentinel',detail:good?`Level A READY (read-only infrastructure, SHA verified, fresh); Level B ${levelA.levelB} (${levelA.reason}); paid tests remain prohibited`:`Resource evidence unverified: ${observation.reason}; no provider calls made`});
     }
     const routes=[{product:'youtube',path:'/dashboard/long-form/new'},{product:'reels',path:'/dashboard/new?formato=reel'},{product:'audio-podcast',path:'/dashboard/audio-studio'},{product:'video-podcast',path:'/dashboard/podcast'},{product:'library',path:'/dashboard'},{product:'commercial',path:'/dashboard/billing'}] as const;
     for(const viewport of [{width:412,height:915},{width:1440,height:900}]){

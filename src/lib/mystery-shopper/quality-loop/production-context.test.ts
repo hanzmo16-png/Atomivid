@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { computeProductionPlan, REAL_LONG_FORM_PROVIDER_NAMES } from '../../video/long-form/production-plan';
 import { documentary180sFixture } from '../../video/long-form/test-fixtures';
-import { recordedAttemptContext, productionContextResponse, contextResourceObservation, type ContextRow } from './production-context';
+import { recordedAttemptContext, productionContextResponse, contextResourceObservation, evaluateLevelAOperationalReadiness, type ContextRow } from './production-context';
 import { allowBrowserRequest } from './policy';
 const owner='00000000-0000-4000-8000-000000000001',id='00000000-0000-4000-8000-000000000002';
 const now=Date.parse('2026-12-02T18:00:00Z'),sha='a'.repeat(40),env={BETA_QA_USER_IDS:owner};
@@ -182,3 +182,60 @@ test('minimal SELECT projections retain selection evidence without reading scrip
  assert.match(selected,/visual_provider:spec->visual->>provider/);
  const longFormReader=source.slice(0,source.indexOf('selectionRows:'));assert.match(longFormReader,/\.eq\('mode','long_form'\)/);assert.doesNotMatch(longFormReader,/\.in\('mode'/);
 });
+
+test('Level A READY on idle QA account keeps Level B strictly NOT_APPLICABLE across all 4 products',async()=>{
+ const r=await productionContextResponse({
+  user:async()=>user,
+  rows:async()=>[],
+  selectionRows:async()=>({reels:[],audio:[],studio:[]}),
+  resources:async()=>assert.fail('idle QA must not trigger financial reads'),
+  sha,now,env,
+ });
+ assert.equal(r.status,200);
+ const data=await r.json();
+ for(const product of ['youtube','reels','audio-podcast','video-podcast'] as const){
+  const res=evaluateLevelAOperationalReadiness({sentinel:'READ',contextStatus:200,contextData:data,product,sha,now});
+  assert.equal(res.levelA,'READY',`${product} idle QA should pass Level A`);
+  assert.equal(res.levelB,'NOT_APPLICABLE',`${product} idle QA must never admit Level B`);
+  assert.equal(res.idleQaAccount,true);
+  assert.equal(res.requiresActivePlan,false);
+  assert.equal(res.http200AloneAuthorizesExecution,false);
+  // Existing Level B invariant remains strictly UNKNOWN
+  assert.equal(contextResourceObservation(data,product,sha,now).state,'UNKNOWN');
+ }
+});
+
+test('Level A fails closed without Sentinel READ, on expired/future clock, wrong SHA, forged scope, or non-200 HTTP',()=>{
+ const idle={version:'production-plan-context/1',scope:'READ_ONLY_NOT_ATOMIC_ADMISSION',sha,observedAt:new Date(now).toISOString(),products:{youtube:{state:'UNKNOWN',reason:'NO_ACTIVE_RECORDED_PLAN'},reels:{state:'UNKNOWN',reason:'SELECTED_PLAN_UNVERIFIED'},'audio-podcast':{state:'UNKNOWN',reason:'SELECTED_PLAN_UNVERIFIED'},'video-podcast':{state:'UNKNOWN',reason:'SELECTED_PLAN_UNVERIFIED'}}};
+ // HTTP 200 without Sentinel READ is NEVER enough
+ const noSent=evaluateLevelAOperationalReadiness({sentinel:'BLOCKED',contextStatus:200,contextData:idle,product:'youtube',sha,now});
+ assert.equal(noSent.levelA,'BLOCKED');assert.equal(noSent.levelB,'DENIED');assert.equal(noSent.reason,'SENTINEL_UNVERIFIED');
+ // Wrong SHA
+ const wrongSha=evaluateLevelAOperationalReadiness({sentinel:'READ',contextStatus:200,contextData:{...idle,sha:'b'.repeat(40)},product:'youtube',sha,now});
+ assert.equal(wrongSha.levelA,'BLOCKED');assert.equal(wrongSha.levelB,'DENIED');assert.equal(wrongSha.reason,'SHA_MISMATCH');
+ // Expired & future timestamps
+ for(const ts of [new Date(now-60_001).toISOString(),new Date(now+1).toISOString()]){
+  const stale=evaluateLevelAOperationalReadiness({sentinel:'READ',contextStatus:200,contextData:{...idle,observedAt:ts},product:'reels',sha,now});
+  assert.equal(stale.levelA,'BLOCKED');assert.equal(stale.levelB,'DENIED');assert.equal(stale.reason,'EVIDENCE_EXPIRED');
+ }
+ // Forged scope
+ const badScope=evaluateLevelAOperationalReadiness({sentinel:'READ',contextStatus:200,contextData:{...idle,scope:'ATOMIC_ADMISSION'},product:'reels',sha,now});
+ assert.equal(badScope.levelA,'BLOCKED');assert.equal(badScope.levelB,'DENIED');
+ // Non-200 HTTP
+ for(const status of [0,401,403,404,500]){
+  const err=evaluateLevelAOperationalReadiness({sentinel:'READ',contextStatus:status,contextData:idle,product:'youtube',sha,now});
+  assert.equal(err.levelA,'UNKNOWN');assert.equal(err.levelB,'DENIED');
+ }
+});
+
+test('Level A blocks on insufficient balance/capacity and never promotes Level B on active attempts',()=>{
+ const knownBase={version:'production-plan-context/1',scope:'READ_ONLY_NOT_ATOMIC_ADMISSION',sha,observedAt:new Date(now).toISOString(),products:{youtube:{state:'KNOWN',reason:'PERSISTED_CONFIRMED_ATTEMPT',fingerprint:'f'.repeat(64),providers:['elevenlabs'],paidEnvelopeState:'READY',executionReadiness:'UNKNOWN',executionReason:'EXECUTION_DEPENDENCIES_UNVERIFIED'}}};
+ const readyEnv=evaluateLevelAOperationalReadiness({sentinel:'READ',contextStatus:200,contextData:knownBase,product:'youtube',sha,now});
+ assert.equal(readyEnv.levelA,'READY');assert.equal(readyEnv.levelB,'DENIED');assert.equal(readyEnv.idleQaAccount,false);
+ const blockedEnv=evaluateLevelAOperationalReadiness({sentinel:'READ',contextStatus:200,contextData:{...knownBase,products:{youtube:{...knownBase.products.youtube,paidEnvelopeState:'BLOCKED'}}},product:'youtube',sha,now});
+ assert.equal(blockedEnv.levelA,'BLOCKED');assert.equal(blockedEnv.levelB,'DENIED');assert.equal(blockedEnv.reason,'BALANCE_OR_CAPACITY_BLOCKED');
+ const changed={...knownBase,products:{reels:{state:'UNKNOWN',reason:'SELECTED_PLAN_CHANGED_DURING_OBSERVATION'}}};
+ const changedRes=evaluateLevelAOperationalReadiness({sentinel:'READ',contextStatus:200,contextData:changed,product:'reels',sha,now});
+ assert.equal(changedRes.levelA,'UNKNOWN');assert.equal(changedRes.levelB,'DENIED');
+});
+

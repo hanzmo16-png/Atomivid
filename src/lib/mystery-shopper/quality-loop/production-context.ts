@@ -105,3 +105,171 @@ export function contextResourceObservation(data:unknown,product:Product,sha:stri
  return {state:'UNKNOWN' as const,reason:'EXECUTION_DEPENDENCIES_UNVERIFIED',planState:'KNOWN' as const,paidEnvelopeState:c.paidEnvelopeState};
 }
 const SHA256=/^[a-f0-9]{64}$/;
+
+export type LevelAOperationalReadiness = {
+  levelA: 'READY' | 'BLOCKED' | 'UNKNOWN';
+  levelB: 'DENIED' | 'NOT_APPLICABLE';
+  reason: string;
+  idleQaAccount: boolean;
+  requiresActivePlan: false;
+  http200AloneAuthorizesExecution: false;
+};
+
+const IDLE_QA_REASONS = new Set([
+  'NO_ACTIVE_RECORDED_PLAN',
+  'SELECTED_PLAN_UNVERIFIED',
+]);
+
+/**
+ * NIVEL A — Disponibilidad operativa de solo lectura (sin exigir trabajo activo).
+ * Separa explícitamente la salud operativa del sistema (Nivel A) de la admisión
+ * atómica para ejecutar generaciones pagadas (Nivel B).
+ *
+ * REGLAS ESTRICTAS:
+ * - HTTP 200 NUNCA basta por sí solo: exige Sentinel === 'READ' (OIDC verificado).
+ * - Exige contrato `production-plan-context/1`, scope `READ_ONLY_NOT_ATOMIC_ADMISSION`,
+ *   SHA exacto coincidente con el build desplegado y frescura <= 60 s.
+ * - Si la cuenta QA está en reposo (`NO_ACTIVE_RECORDED_PLAN` o `SELECTED_PLAN_UNVERIFIED`),
+ *   Nivel A puede ser `READY` mientras Nivel B permanece estrictamente `NOT_APPLICABLE`.
+ * - Cualquier evidencia caducada, SHA incorrecto, error de observación, estado alterado,
+ *   o `paidEnvelopeState` no-READY en un intento conocido bloquea Nivel A.
+ */
+export function evaluateLevelAOperationalReadiness(input: {
+  sentinel: 'READ' | 'BLOCKED' | string;
+  contextStatus: number;
+  contextData: unknown;
+  product: Product;
+  sha: string | null;
+  now?: number;
+}): LevelAOperationalReadiness {
+  const now = input.now ?? Date.now();
+  const base = {
+    requiresActivePlan: false as const,
+    http200AloneAuthorizesExecution: false as const,
+  };
+
+  if (input.sentinel !== 'READ') {
+    return {
+      ...base,
+      levelA: 'BLOCKED',
+      levelB: 'DENIED',
+      reason: 'SENTINEL_UNVERIFIED',
+      idleQaAccount: false,
+    };
+  }
+
+  if (input.contextStatus !== 200 || !input.contextData || typeof input.contextData !== 'object') {
+    return {
+      ...base,
+      levelA: 'UNKNOWN',
+      levelB: 'DENIED',
+      reason: 'PRODUCTION_PLAN_UNVERIFIED',
+      idleQaAccount: false,
+    };
+  }
+
+  const d = input.contextData as {
+    version?: string;
+    scope?: string;
+    sha?: string;
+    observedAt?: string;
+    products?: Record<Product, {
+      state?: string;
+      reason?: string;
+      fingerprint?: string;
+      providers?: unknown;
+      paidEnvelopeState?: string;
+      executionReadiness?: string;
+      executionReason?: string;
+    }>;
+  };
+
+  const age = now - Date.parse(d.observedAt ?? '');
+  if (!input.sha || !SHA.test(input.sha) || d.sha !== input.sha) {
+    return {
+      ...base,
+      levelA: 'BLOCKED',
+      levelB: 'DENIED',
+      reason: 'SHA_MISMATCH',
+      idleQaAccount: false,
+    };
+  }
+  if (d.version !== 'production-plan-context/1' || d.scope !== 'READ_ONLY_NOT_ATOMIC_ADMISSION') {
+    return {
+      ...base,
+      levelA: 'BLOCKED',
+      levelB: 'DENIED',
+      reason: 'PRODUCTION_PLAN_UNVERIFIED',
+      idleQaAccount: false,
+    };
+  }
+  if (!Number.isFinite(age) || age < 0 || age > 60_000) {
+    return {
+      ...base,
+      levelA: 'BLOCKED',
+      levelB: 'DENIED',
+      reason: 'EVIDENCE_EXPIRED',
+      idleQaAccount: false,
+    };
+  }
+
+  const c = d.products?.[input.product];
+  if (!c) {
+    return {
+      ...base,
+      levelA: 'UNKNOWN',
+      levelB: 'DENIED',
+      reason: 'PRODUCTION_PLAN_UNVERIFIED',
+      idleQaAccount: false,
+    };
+  }
+
+  if (c.state === 'UNKNOWN' && IDLE_QA_REASONS.has(c.reason ?? '')) {
+    return {
+      ...base,
+      levelA: 'READY',
+      levelB: 'NOT_APPLICABLE',
+      reason: c.reason!,
+      idleQaAccount: true,
+    };
+  }
+
+  const obs = contextResourceObservation(input.contextData, input.product, input.sha, now);
+  if (obs.planState === 'KNOWN') {
+    if (obs.paidEnvelopeState === 'READY') {
+      return {
+        ...base,
+        levelA: 'READY',
+        levelB: 'DENIED',
+        reason: 'EXECUTION_DEPENDENCIES_UNVERIFIED',
+        idleQaAccount: false,
+      };
+    }
+    return {
+      ...base,
+      levelA: obs.paidEnvelopeState === 'BLOCKED' ? 'BLOCKED' : 'UNKNOWN',
+      levelB: 'DENIED',
+      reason: obs.paidEnvelopeState === 'BLOCKED' ? 'BALANCE_OR_CAPACITY_BLOCKED' : 'RESOURCE_EVIDENCE_UNKNOWN',
+      idleQaAccount: false,
+    };
+  }
+
+  if (obs.planState === 'RECORDED_SELECTION') {
+    return {
+      ...base,
+      levelA: 'READY',
+      levelB: 'DENIED',
+      reason: 'SELECTED_PLAN_EXECUTION_UNVERIFIED',
+      idleQaAccount: false,
+    };
+  }
+
+  return {
+    ...base,
+    levelA: 'UNKNOWN',
+    levelB: 'DENIED',
+    reason: obs.reason,
+    idleQaAccount: false,
+  };
+}
+
